@@ -92,12 +92,46 @@ fn run_with_env(dir: &Path, env: &MapEnv, rest: &[&str], reply: &str) -> (i32, S
 }
 
 #[test]
+fn patch_prints_only_a_git_patch_and_the_rest_goes_to_standard_error() {
+    let d = cart_project();
+    let (code, out, err) = run(d.path(), &["src/shop/cart.py:3", "--patch"], CART_REPLY);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.starts_with("diff --git a/src/shop/cart.py b/src/shop/cart.py\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("--- a/src/shop/cart.py\n+++ b/src/shop/cart.py\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("new file mode 100644\n--- /dev/null\n+++ b/src/shop/cart__test.py\n"),
+        "{out}"
+    );
+    assert!(!out.contains("goal:") && !out.contains("parses"), "{out}");
+    assert!(err.contains("goal: fill total"), "{err}");
+    assert!(err.contains("src/shop/cart.py: parses"), "{err}");
+    assert!(err.contains("haiku · $0.001"), "{err}");
+    let patch_file = d.path().join("change.patch");
+    std::fs::write(&patch_file, &out).unwrap();
+    let applied = std::process::Command::new("git")
+        .args(["apply", "--check", "change.patch"])
+        .current_dir(d.path())
+        .status()
+        .unwrap();
+    assert!(applied.success());
+}
+
+#[test]
 fn conjure_at_a_line_prints_the_goal_and_the_diff_and_writes_nothing() {
     let d = cart_project();
     let (code, out, err) = run(d.path(), &["src/shop/cart.py:3"], CART_REPLY);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("goal: fill total"), "{out}");
-    assert!(out.contains("--- src/shop/cart.py"), "{out}");
+    assert!(
+        out.contains("--- src/shop/cart.py\n+++ src/shop/cart.py\n"),
+        "{out}"
+    );
     assert!(out.contains("-        pass\n+        return 0"), "{out}");
     assert!(
         out.contains("--- src/shop/cart__test.py (new file)"),

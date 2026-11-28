@@ -39,6 +39,39 @@ fn run_with_env(dir: &Path, env: &MapEnv, rest: &[&str]) -> (i32, String, String
     )
 }
 
+/// A reader that has gone away, as `| head` does after its first line.
+struct ClosedPipe;
+
+impl std::io::Write for ClosedPipe {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_reader_that_hangs_up_ends_the_command_quietly() {
+    let dir = bistro_project();
+    let env = MapEnv::default().with_user_dirs(dir.path());
+    let wire = |mut project: Project| -> sorcerer_core::Result<Wired> {
+        point_at_vendored(&mut project.languages);
+        wired(project, test_cache(), Arc::new(FixedClock::at_noon()))
+    };
+    let mut err = Vec::new();
+    let code = main_with(
+        args(&["list"]),
+        dir.path(),
+        &env,
+        &wire,
+        &mut ClosedPipe,
+        &mut err,
+    );
+    assert_eq!(code, 0);
+    assert_eq!(String::from_utf8(err).unwrap(), "");
+}
+
 const MAIN: &str = "src/bistro/booking/commands/cancel_table.py";
 
 #[test]

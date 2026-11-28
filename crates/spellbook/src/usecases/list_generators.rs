@@ -23,6 +23,10 @@ pub struct InputSummary {
     pub kind: String,
     pub prompt: String,
     pub optional: bool,
+    /// What an empty answer gives, when the generator says (`default = "50"`); the editors
+    /// offer it in the box they ask in. Left out of the JSON when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
 }
 
 /// Every generator of the project, by name, each summarised or the problem that stopped it.
@@ -49,6 +53,7 @@ fn summary_of(generator: &Generator) -> GeneratorSummary {
                 kind: input.kind.word().into(),
                 prompt: input.prompt.clone(),
                 optional: input.optional,
+                default: input.default.clone(),
             })
             .collect(),
     }

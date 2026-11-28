@@ -430,6 +430,20 @@ spellbook: service: the service it belongs to (booking, kitchen)
   give it with --set service=VALUE
 ```
 
+An enum whose search finds no file at all stops with the glob it looked for, and says how to get
+one. When a generator in the project creates files at such a place, it is named; when none does,
+you are told to create one first:
+
+```
+$ spellbook new usecase --set feature=progress --set usecase=best_set_per_session
+spellbook: port: nothing matches src/features/progress/ports/*.rs
+  make one first: spellbook new port
+```
+
+(The match is by the shape of the paths each generator creates, so the generator named is the
+likely one, not a promise. Without one: `no generator in this project writes there: create one
+first`.) `spellbook fix` stops the same way.
+
 `--plan` prints the same and each file's text, and writes nothing. `--json` prints
 `{ "plan", "applied", "written", "skipped", "holes" }` (a stop prints `{ "stop", "input",
 "choices" }`).
@@ -518,6 +532,9 @@ spellbook lsp                      the editor's language server (the editor star
 
 `spellbook doctor` says "holes can be conjured in the editor" when `conjure` is on the PATH, and
 "holes are filled by hand; install conjure to fill them with a model" when it is not.
+
+Piping any of them into something that stops reading, as in `spellbook show crud | head`, ends the
+command quietly with exit 0, with no `Broken pipe` line. (`scry`, `conjure` and `lackey` do the same.)
 
 ## Rules and check
 
@@ -1181,7 +1198,8 @@ display back (`conjure.sign` for the star).
 2. **Answer its inputs**, in order. An input you gave as `name=value` is not asked. An enum
    (`app`, `service`) offers what the project holds now (a `choices` list offers its values), and an enum with one choice takes it
    without asking; an `ident`, `text` or `list` input is typed (a list as one line, its prompt
-   giving the item syntax). An optional input offers `(skip)`, or an empty answer.
+   giving the item syntax). An input with a `default` is asked with it already typed in the
+   prompt, so you see what an empty answer keeps (`How many rows a page shows: 50`). An optional input offers `(skip)`, or an empty answer.
 3. **Read the plan** in a float: each file as `+ path (N lines)`, `= path (exists, skipped)` or,
    for a region the plan refreshes, `~ path (region modules: +1 −0)`,
    how many holes there are to fill, then each new file's text coloured as its
@@ -1263,7 +1281,8 @@ in the folder of the file you are in (with no file open and several folders, it 
 1. **Pick the generator** in a quick pick, its summary beside it.
 2. **Answer its inputs**, in order: an enum in a quick pick (one choice taken without asking, an
    optional one offers `(skip)`), an `ident`, `text` or `list` input in an input box (a list as one
-   line, `name:text,price:int`, its prompt giving the item syntax; a bad item is asked once more). `Esc` anywhere
+   line, `name:text,price:int`, its prompt giving the item syntax; a bad item is asked once more; an
+   input with a `default` starts with it typed in the box). `Esc` anywhere
    cancels, and nothing is said. An input taken without asking is named in the plan's title, so
    you see what was picked for you: `· app bistro, service booking (the only choices)`.
 3. **Read the plan.** Each new file opens as a read-only preview, coloured as its language by

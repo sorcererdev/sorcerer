@@ -7,6 +7,8 @@ export interface Input {
   type: 'enum' | 'ident' | 'text' | 'list' | string;
   prompt: string;
   optional?: boolean;
+  // What an empty answer gives (`default = "50"` in the generator), when it has one.
+  default?: string;
 }
 
 // A generator, as `spellbook.generators` sends it.
@@ -49,6 +51,14 @@ export function takenWithoutAsking(input: Input, choices: readonly string[]): st
 // Example: `The command, a verb phrase (cancel_booking, close_table)`.
 export function promptText(input: Input): string {
   return input.optional ? `${input.prompt} (empty to skip)` : input.prompt;
+}
+
+// textBoxOptions is how the input box for a typed input looks: the question, the input's name as
+// the placeholder and the input's default, when it has one, already typed in, so the person sees
+// what an empty answer keeps.
+// Example: an input `page_size` with default '50' gives value '50'.
+export function textBoxOptions(input: Input, prompt: string): { title: string; prompt: string; placeHolder: string; value?: string } {
+  return { title: 'spellbook: new', prompt, placeHolder: input.name, value: input.default };
 }
 
 // answerValue is the value an answer gives: undefined (a cancel) stays undefined, `(skip)` is the

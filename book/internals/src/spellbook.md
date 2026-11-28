@@ -60,7 +60,9 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   as `YYYYMMDDHHMMSS` unless given), `Values` (inputs, then the built-in timestamp
   (`with_built_ins`, not counted among the recorded inputs, left out when the generator declares
   its own `timestamp` input), then derived names, in order, as `fill` takes them; `with_derived`),
-  `InputStop` and `input_stop_text` (`InputStop::BadItem { input, item, why }` for a list item that
+  `InputStop` and `input_stop_text` (`InputStop::NoChoices { input, glob }` is an enum whose filled
+  glob matched nothing: `port: nothing matches src/features/progress/ports/*.rs`;
+  `InputStop::BadItem { input, item, why }` for a list item that
   does not follow its pattern), `is_a_name`, and
   `query_choices(files, glob, exclude, value)`: the glob compiled with `literal_separator` (so `*` is one
   folder), matched against every file **and every folder above it**, read as the parent
@@ -204,7 +206,10 @@ read fresh with `[spellbook.rules]` over them, the baseline, the settings and th
 one file a cli subcommand (`init.rs`, `list.rs`, `show.rs`, `new.rs`, `fix.rs`, `sync.rs`, `holes.rs`, `check.rs`, `doctor.rs`, `trust.rs`, `lsp.rs`;
 `run_before_a_project` serves `lsp` and `init`, which run before a project is opened: `init` takes
 `Project::root_above(cwd)`, else the folder itself),
-`format.rs` (`columns`, `count`, and the plan rows the commands share: `file_row`, which words a region's
+`format.rs` (`columns`, `count`, `input_hint_text`, the line under an input's stop: `give it with
+--set X=VALUE`, or for `NoChoices` the generators named by `domain/writers_of.rs`
+(`generators_writing_to`: a `create` path, its `[derive]` names written out, compared a folder at a
+time with the glob) as `make one first: spellbook new port`, or `create one first` when none, and the plan rows the commands share: `file_row`, which words a region's
 row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, `notes_text`), `console.rs`.
 
 ## One generation, end to end
@@ -403,7 +408,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 
   | command | arguments | reply |
   |---|---|---|
-  | `spellbook.generators` | none | `[GeneratorSummary]` (a broken generator is left out and logged) |
+  | `spellbook.generators` | none | `[GeneratorSummary]`, each input with its `name`, `type`, `prompt`, `optional` and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
   | `spellbook.apply` | plan id | `{ changed, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |

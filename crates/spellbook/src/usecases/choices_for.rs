@@ -194,7 +194,7 @@ fn enum_choices(
     if choices.is_empty() {
         return Err(InputStop::NoChoices {
             input: name.into(),
-            query: one_of.clone(),
+            glob,
         });
     }
     Ok(choices)

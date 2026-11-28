@@ -68,7 +68,7 @@ pub(super) fn conjure_here(
     };
     match conjure_change(&request, &deps) {
         Ok(change) => {
-            write!(out, "{}", change_text(&change, wired.writer.model()))?;
+            print_change(&change, wired.writer.model(), args.patch, out, err)?;
             Ok(0)
         }
         Err(refused) => {
@@ -76,6 +76,24 @@ pub(super) fn conjure_here(
             Ok(2)
         }
     }
+}
+
+/// Prints the change. With `--patch` the patch alone goes to `out` and the rest of the text
+/// (goal, whether each file parses, cost) to `err`, so `conjure … --patch | git apply` works.
+fn print_change(
+    change: &ConjuredChange,
+    model: &str,
+    patch: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<()> {
+    if patch {
+        write!(out, "{}", patch_text(change))?;
+        write!(err, "{}", change_text(change, model, Diffs::Left))?;
+    } else {
+        write!(out, "{}", change_text(change, model, Diffs::Shown))?;
+    }
+    Ok(())
 }
 
 /// A place as typed: `src/cart.py:12` or `src/cart.py:12-20`.
@@ -134,17 +152,59 @@ fn project_relative(project: &Project, cwd: &Path, file: &Path) -> Result<PathBu
 
 // The command's text.
 
+/// Whether the change's text carries each file's diff, or only whether it parses.
+#[derive(Clone, Copy)]
+enum Diffs {
+    Shown,
+    Left,
+}
+
+/// The change as one git-format patch (`diff --git`, `---`, `+++`, hunks) that `git apply`
+/// takes. A file whose text did not change adds nothing.
+fn patch_text(change: &ConjuredChange) -> String {
+    change.files.iter().map(file_patch_text).collect()
+}
+
+fn file_patch_text(file: &ChangedFile) -> String {
+    let path = forward_slashes(&file.path);
+    let hunks = hunks_text(file);
+    if hunks.is_empty() {
+        return String::new();
+    }
+    let (mode, old_side) = if file.new {
+        ("new file mode 100644\n", "/dev/null".to_string())
+    } else {
+        ("", format!("a/{path}"))
+    };
+    format!("diff --git a/{path} b/{path}\n{mode}--- {old_side}\n+++ b/{path}\n{hunks}")
+}
+
+fn hunks_text(file: &ChangedFile) -> String {
+    let before = file.before.as_deref().unwrap_or("");
+    TextDiff::from_lines(before, &file.after)
+        .unified_diff()
+        .context_radius(3)
+        .to_string()
+}
+
 /// The change as the command prints it: its goal, each file's diff with whether it parses, the
 /// paths not written, then the model, cost and time. A change with no files is `no change ·
-/// <goal>`.
-fn change_text(change: &ConjuredChange, model: &str) -> String {
+/// <goal>`. With `Diffs::Left` a file is one line, `path: parses`, for the patch's companion text.
+fn change_text(change: &ConjuredChange, model: &str, diffs: Diffs) -> String {
     let goal = change.goal.as_deref().unwrap_or("(no goal given)");
     let head = if change.files.is_empty() {
         format!("no change · {goal}\n")
     } else {
         format!("goal: {goal}\n")
     };
-    let files: String = change.files.iter().map(file_text).collect();
+    let files: String = change
+        .files
+        .iter()
+        .map(|file| match diffs {
+            Diffs::Shown => file_text(file),
+            Diffs::Left => format!("{}: {}\n", forward_slashes(&file.path), parses_text(file)),
+        })
+        .collect();
     format!(
         "{head}{}{}{files}{}{}",
         asked_again_text(&change.rules),
@@ -156,14 +216,10 @@ fn change_text(change: &ConjuredChange, model: &str) -> String {
 
 fn file_text(file: &ChangedFile) -> String {
     let new = if file.new { " (new file)" } else { "" };
-    let before = file.before.as_deref().unwrap_or("");
-    let diff = TextDiff::from_lines(before, &file.after)
-        .unified_diff()
-        .context_radius(3)
-        .to_string();
+    let path = forward_slashes(&file.path);
     format!(
-        "--- {}{new}\n{diff}{}\n",
-        forward_slashes(&file.path),
+        "--- {path}{new}\n+++ {path}\n{}{}\n",
+        hunks_text(file),
         parses_text(file)
     )
 }

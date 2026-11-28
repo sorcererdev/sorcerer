@@ -29,4 +29,5 @@ pub mod rule_settings;
 pub mod tables;
 pub mod template;
 pub mod template_checks;
+pub mod writers_of;
 // spellbook:end domain-modules

@@ -1,6 +1,9 @@
 //! How the commands print rows.
 
+use crate::domain::inputs::InputStop;
 use crate::domain::plan::{FileStatus, Plan, PlannedFile};
+use crate::domain::writers_of::generators_writing_to;
+use crate::ports::generators::Generators;
 
 /// Rows as columns, each column as wide as its widest cell, two spaces apart, each line
 /// indented by `indent` and with no space at its end.
@@ -88,4 +91,28 @@ pub(super) fn hunks_text(file: &PlannedFile) -> String {
 /// The plan's notes, one line each (a region not set up, regions not refreshed).
 pub(super) fn notes_text(plan: &Plan) -> String {
     plan.notes.iter().map(|note| format!("{note}\n")).collect()
+}
+
+/// What to do about a stop on an input, one indented line; none when the stop is not about an
+/// input. An input to give is `give it with --set port=VALUE`. An enum with nothing to choose
+/// from names the generators that could make what it looks for.
+///
+/// Example: `  make one first: spellbook new port` or, when no generator writes there,
+/// `  no generator here writes there: create one first`.
+pub(super) fn input_hint_text(stop: &InputStop, generators: &dyn Generators) -> Option<String> {
+    let input = stop.input()?;
+    let InputStop::NoChoices { glob, .. } = stop else {
+        return Some(format!("  give it with --set {input}=VALUE"));
+    };
+    let loaded: Vec<_> = generators.all().into_iter().flatten().collect();
+    let makers = generators_writing_to(glob, &loaded);
+    Some(if makers.is_empty() {
+        "  no generator in this project writes there: create one first".to_string()
+    } else {
+        let commands: Vec<String> = makers
+            .iter()
+            .map(|id| format!("spellbook new {id}"))
+            .collect();
+        format!("  make one first: {}", commands.join(" or "))
+    })
 }

@@ -196,8 +196,8 @@ pub enum InputStop {
         given: String,
         choices: Vec<String>,
     },
-    /// The query behind an enum found nothing in the project.
-    NoChoices { input: String, query: String },
+    /// The query behind an enum found nothing in the project: no path matches its glob.
+    NoChoices { input: String, glob: String },
     /// An ident that is not a name.
     NotAName { input: String, given: String },
     /// An item of a list input that does not follow its pattern.
@@ -234,7 +234,8 @@ impl InputStop {
 
 /// The stop as one sentence.
 ///
-/// Example: `service: the service it belongs to (booking, kitchen)`.
+/// Example: `service: the service it belongs to (booking, kitchen)`; for an enum whose query
+/// finds nothing, `port: nothing matches src/features/progress/ports/*.rs`.
 pub fn input_stop_text(stop: &InputStop) -> String {
     match stop {
         InputStop::Missing {
@@ -247,9 +248,7 @@ pub fn input_stop_text(stop: &InputStop) -> String {
             given,
             choices,
         } => format!("{input}: \"{given}\" is not one of: {}", choices.join(", ")),
-        InputStop::NoChoices { input, query } => {
-            format!("{input}: nothing to choose from (the query {query} found nothing)")
-        }
+        InputStop::NoChoices { input, glob } => format!("{input}: nothing matches {glob}"),
         InputStop::NotAName { input, given } => {
             format!("{input}: \"{given}\" is not a name (letters, digits, _, - and spaces)")
         }
