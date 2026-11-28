@@ -191,6 +191,27 @@ fn a_target_without_a_line_or_with_a_missing_file_exits_2() {
 }
 
 #[test]
+fn a_finding_alone_conjures_at_the_findings_own_place() {
+    let d = cart_project();
+    write(
+        d.path(),
+        ".sorcerer/state/scry/findings.json",
+        r#"{"version": 2, "data": {"findings": [{"id": "3fa9c0", "issue_type": "bug", "rule": null,
+        "statement": "total ignores the items", "place": {"file": "src/shop/cart.py", "unit": "Cart.total",
+        "lines": {"start": 3, "end": 3}, "fingerprint": null}, "evidence": [], "status": "open"}]}}"#,
+    );
+    let (code, out, err) = run(d.path(), &["--finding", "3fa9c0"], CART_REPLY);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("src/shop/cart.py"), "{out}");
+    let (code, _, err) = run(d.path(), &["--finding", "nope"], CART_REPLY);
+    assert_eq!(code, 2);
+    assert!(err.contains("no finding `nope`"), "{err}");
+    let (code, _, err) = run(d.path(), &[], CART_REPLY);
+    assert_eq!(code, 2);
+    assert!(err.contains("FILE:LINE"), "{err}");
+}
+
+#[test]
 fn dropped_paths_and_a_file_that_does_not_parse_are_said() {
     let d = cart_project();
     let reply = "<goal>g</goal>\n<file path=\"../x.py\">\nx\n</file>\n<file path=\"src/shop/cart.py\">\nclass Cart:\n    def total(self:\n        return 0\n</file>\n";

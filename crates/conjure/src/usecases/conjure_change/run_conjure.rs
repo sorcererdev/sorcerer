@@ -97,7 +97,7 @@ fn written_and_checked(
         facts: site.facts.clone(),
     })?;
     let reply = read_reply(&written.text);
-    let (files, dropped) = check::checked_files(&reply, deps)?;
+    let (files, dropped) = check::checked_files(&reply, &site.notes, deps)?;
     let checked = rules_broken_by(&files, deps);
     let (goal, rules) = if checked.timed_out {
         (

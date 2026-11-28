@@ -139,7 +139,9 @@ made against what the writer was shown and a disk that moved on meanwhile is see
 
 ## One change, end to end
 
-`conjure src/cart.py:12` becomes `Place::parse` and `project_relative` in `cli/run.rs`, a
+`conjure src/cart.py:12` becomes `Asked::of` (a typed `Place::parse`d place, or with no place
+`--finding ID` alone, whose place `place_of_finding` reads from `ProjectContext::scry_findings`:
+the finding's file and first line), `Asked::place` (`project_relative`) in `cli/run.rs`, a
 `ChangeRequest`, and `conjure_change`. `print_change` then prints the result: `change_text` (each
 file as `--- path` / `+++ path` and its hunks, then whether it parses), or with `--patch`
 (`RunArgs.patch`) `patch_text` alone on stdout (`diff --git`, `new file mode` and `/dev/null` for
@@ -150,11 +152,21 @@ a new file, `a/` and `b/` paths, built by `file_patch_text` from the same `hunks
    line (a selection's first line): the unit from `unit_at`, else, when the parser lost the unit,
    the innermost tree-sitter ERROR region holding the line (`broken_region_at`, in
    `sorcerer-core/src/domain/broken_region.rs`), a `Unit` of kind `UnitKind::BrokenRegion`. Its
-   situation (`where_the_cursor_is` in `domain/situation.rs`, from `Situation.broken_region`) says
-   the code does not parse and is to be repaired. No language, a language without units
-   (`Languages::with_units_for_path`: its grammar is not loaded), or no unit and no region, is
-   `ChangeRefused::OutsideAUnit`. The code action (`in_a_unit`) and the working text
-   (`show_writing`) ask the same view method, and so does `fingerprint_now` for scry's notes.
+   situation (`where_the_cursor_is` in `domain/situation.rs`, from `Situation.cursor_in`, a
+   `CursorIn`) says the code does not parse and is to be repaired. With no unit and no region,
+   `hole_unit_at` (`domain/hole_here.rs`) looks at the line's own text for `hole NAME:` (the word
+   every language's hole placeholder carries, whatever its comment or string form): a hit is a
+   `Unit` of kind `Other("hole")` (`HOLE_KIND`) over that one line, in any language that has files
+   (`Languages::for_path`, so a template or a language without units counts; `unit_at` asks the
+   view only for a language with units, `with_units_for_path`, whose grammar is not loaded
+   otherwise), with default `Facts`; its situation line says the placeholder is to be filled
+   (`CursorIn::Hole`). No language, or no unit, region or hole, is `ChangeRefused::OutsideAUnit`.
+   The code action (`in_a_unit`) and the working text (`show_writing`) ask the same view method
+   and `hole_unit_at`, and so does `fingerprint_now` for scry's notes (the view method only).
+   `Site.notes` is the `InstructionNotes` (`domain/instruction_note.rs`) of the unit: its
+   `conjure:` comment lines (by `CommentMarks::inside`) in the unit and the comment lines just
+   above; `changed_file` in `check.rs` runs `removed_from` over a file that changed, so the
+   landed text never holds a note the change fulfils; a file equal to its base stays no change.
 2. **The day.** `spent_since` over the ledger's `conjure` errands, the user's local day;
    `day_allows` refuses a first call at or over `budget_per_day`, and Try harder also when
    its $0.25 would pass it.

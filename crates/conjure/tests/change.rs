@@ -9,7 +9,7 @@ use conjure::domain::change_prompt::CHANGE_SYSTEM;
 use conjure::domain::context_choice::Closeness;
 use conjure::domain::rules::{RULES_CAP, rules_text};
 use conjure::domain::scry_notes::{FindingsRead, ScryNote, StoredFinding, notes_near};
-use conjure::domain::situation::{RelatedFile, Situation, situation_text};
+use conjure::domain::situation::{CursorIn, RelatedFile, Situation, situation_text};
 use sorcerer_core::domain::unit::Span;
 use support::*;
 
@@ -38,7 +38,7 @@ fn fixed_situation() -> Situation {
         unit_words: "a top-level class or function name (Name) or a method (Class.method)".into(),
         file: "src/cancel.py".into(),
         unit: "Cancel.handle".into(),
-        broken_region: false,
+        cursor_in: CursorIn::Definition,
         line: 40,
         span: Span { start: 38, end: 52 },
         module: "class Cancel:\n    def handle(self):\n        pass\n".into(),
@@ -688,6 +688,98 @@ fn a_line_with_no_unit_and_no_broken_region_is_still_refused() {
     let rig = Rig::new(d.path(), "<goal>nothing</goal>");
     let refused = conjure_change(&ask("src/cart.rs", 1), &rig.deps()).unwrap_err();
     assert_eq!(refused, ChangeRefused::OutsideAUnit);
+}
+
+const HOME_PAGE: &str = "<h1>Home</h1>\n<!-- hole tagline: one line under the title -->\n<p>Welcome</p>\n";
+
+#[test]
+fn a_hole_outside_any_function_is_conjured_as_its_own_line() {
+    let d = git_project();
+    write(d.path(), "src/home.html", HOME_PAGE);
+    write(d.path(), "README.md", "# shop\n");
+    commit(d.path(), "page");
+    let reply = "<goal>write the tagline</goal>\n<file path=\"src/home.html\">\n<h1>Home</h1>\n<p>Lift heavy.</p>\n<p>Welcome</p>\n</file>\n";
+    let rig = Rig::new(d.path(), reply);
+    let change = conjure_change(&ask("src/home.html", 2), &rig.deps()).unwrap();
+    assert_eq!(change.unit, "hole tagline");
+    assert_eq!(change.unit_lines, Span { start: 2, end: 2 });
+    assert_eq!(change.files.len(), 1);
+    assert_eq!(change.files[0].first_changed_line, 2);
+    let shown = &rig.writer.situations()[0];
+    assert!(
+        shown.contains("The cursor is on a placeholder, `hole tagline`, in src/home.html, line 2"),
+        "{shown}"
+    );
+    assert!(shown.contains("(the placeholder is lines 2-2)"), "{shown}");
+    // a line with no hole in the same file, and a file with no hole at all, are still refused
+    let refused = conjure_change(&ask("src/home.html", 1), &rig.deps()).unwrap_err();
+    assert_eq!(refused, ChangeRefused::OutsideAUnit);
+    let refused = conjure_change(&ask("README.md", 1), &rig.deps()).unwrap_err();
+    assert_eq!(refused, ChangeRefused::OutsideAUnit);
+}
+
+#[test]
+fn a_hole_in_a_language_with_no_units_is_conjured_the_same_way() {
+    let d = cart_project();
+    write(
+        d.path(),
+        ".sorcerer/languages/settings/language.toml",
+        "files = [\"**/*.settings\"]\ngrammar = { path = \"missing\" }\ncomment = \"#\"\n",
+    );
+    write(d.path(), "app.settings", "port = 1\nname = \"hole name: the app's name\"\n");
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    let change = conjure_change(&ask("app.settings", 2), &rig.deps()).unwrap();
+    assert_eq!(change.unit, "hole name");
+    assert!(change.files.is_empty());
+}
+
+const NOTED_CART: &str = "class Cart:\n    # conjure: total is the sum of the items\n    def total(self):\n        pass\n\n    def empty(self):\n        return True\n";
+
+fn noted_cart_project() -> tempfile::TempDir {
+    let d = git_project();
+    write(d.path(), "src/shop/cart.py", NOTED_CART);
+    commit(d.path(), "noted");
+    d
+}
+
+#[test]
+fn the_note_a_change_fulfils_is_taken_out_though_the_writer_left_it() {
+    let d = noted_cart_project();
+    let kept = NOTED_CART.replace("        pass\n", "        return 0\n");
+    let reply = format!("<goal>fill total</goal>\n<file path=\"src/shop/cart.py\">\n{kept}</file>\n");
+    let rig = Rig::new(d.path(), &reply);
+    let change = conjure_change(&ask("src/shop/cart.py", 4), &rig.deps()).unwrap();
+    let cart = &change.files[0];
+    assert!(!cart.after.contains("conjure:"), "{}", cart.after);
+    assert!(cart.after.contains("return 0"));
+    assert!(cart.after.contains("def empty"));
+    assert_eq!(cart.lines_changed, 2, "the note's line and the body");
+}
+
+#[test]
+fn a_change_that_does_nothing_leaves_the_note_where_it_is() {
+    let d = noted_cart_project();
+    let reply = format!("<goal>fill total</goal>\n<file path=\"src/shop/cart.py\">\n{NOTED_CART}</file>\n");
+    let rig = Rig::new(d.path(), &reply);
+    let change = conjure_change(&ask("src/shop/cart.py", 4), &rig.deps()).unwrap();
+    assert!(change.files.is_empty());
+}
+
+#[test]
+fn a_note_in_another_unit_stays() {
+    let d = noted_cart_project();
+    let kept = NOTED_CART
+        .replace("        pass\n", "        return 0\n")
+        .replace("    def empty", "    # conjure: keep me\n    def empty");
+    let before = NOTED_CART.replace("    def empty", "    # conjure: keep me\n    def empty");
+    write(d.path(), "src/shop/cart.py", &before);
+    commit(d.path(), "two notes");
+    let reply = format!("<goal>fill total</goal>\n<file path=\"src/shop/cart.py\">\n{kept}</file>\n");
+    let rig = Rig::new(d.path(), &reply);
+    let change = conjure_change(&ask("src/shop/cart.py", 4), &rig.deps()).unwrap();
+    let after = &change.files[0].after;
+    assert!(!after.contains("total is the sum"), "{after}");
+    assert!(after.contains("# conjure: keep me"), "{after}");
 }
 
 #[test]
