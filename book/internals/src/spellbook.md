@@ -110,7 +110,14 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   [A sync, end to end](#a-sync-end-to-end).
 - `record.rs`: `GenerationRecord` (a line of `generations.jsonl`; a fix adds `fix: RecordedFix`
   and `changed: Vec<ChangedFile>`, whose `region` names the owned region that rewrote the file), `OpenHole` and `HolesFile`
-  (`holes.json`, a core `Versioned` at version 1), `record_of`, `open_holes_of`.
+  (`holes.json`, a core `Versioned` at version 1), `record_of`, `open_holes_of`. Each
+  `RecordedFile` carries `units: Vec<RecordedUnit>` (`name`, core `Fingerprint`; left out of the
+  JSON when empty, and empty in a line written before it existed), the units the generation wrote
+  whole, which scry skips while they are unchanged. `units_written(file, after, before)` decides
+  them: every unit of a `New` file; in a `Changed` file, a unit whose name is not among `before`'s
+  units and whose every line holding a letter or digit is in `added_lines(before, text)`
+  (`AddedLines`), so a unit an insert only grew, or a fix's replacement that kept the found code,
+  is not recorded; none for a skipped or unchanged file.
 - `open_hole_places.rs`: `still_open(hole, text)`: a placeholder carrying `hole <name>:` is
   found by that text anywhere, nearest the recorded line first; a short one (`todo_field`) as a
   whole word on its line or within `NEARBY_LINES` (20), standing between the same signs it was written
@@ -173,7 +180,7 @@ work), `planned_view.rs` (`PlannedView`: a `CodebaseView` that answers
 `exists`, `text` and `glob` with the plan so far laid over the project and passes every other
 question on), `fixes_for.rs`
 (`FixOffer`, `fixes_for`, `region_fix_offer`), `plan_fix.rs` (`FixDeps`, `FindingAt`, `plan_fix`), `apply_plan.rs`
-(`ApplyDeps`, `apply_plan(deps, plan, ChangesLanded)`, `AppliedGeneration` with `changed`), `open_holes.rs` (`HolesDeps`, `open_holes`), `check_files.rs` (`CheckDeps`, which carries `regions`, `off` and `baseline`, `check_files`), `check_project.rs`
+(`ApplyDeps`, which carries `grammars` to find units with, `apply_plan(deps, plan, ChangesLanded)`, `AppliedGeneration` with `changed`; `units_written_in` parses each kept new or changed file's planned text and `before` with core's `units_of` and asks `units_written`, records none for a fix or a file whose grammar cannot be had), `open_holes.rs` (`HolesDeps`, `open_holes`), `check_files.rs` (`CheckDeps`, which carries `regions`, `off` and `baseline`, `check_files`), `check_project.rs`
 (`check_project`), `check_since.rs` (`check_since(deps, rev)`), `check_texts.rs`
 (`check_texts(deps, texts)`: texts not on disk, over a `PlannedView`), `install_pack.rs`
 (`InstallDeps`, `install_pack(deps, address)` → `InstalledPack { record, copied, kept }`: refuse a
@@ -240,7 +247,7 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
 4. `apply_plan` writes each new file's `PlannedFile::bytes()` through `Workspace::write_new` (`DiskWorkspace`
    refuses with `Fences::allows`, which follows links, and opens with `create_new`, so a file
    that appeared since the plan is never overwritten), stops at the first refusal, appends the
-   record for what was written, and adds the placeholder places to `holes.json`. Rows kept for
+   record for what was written (with the units each file got whole, `units_written_in`), and adds the placeholder places to `holes.json`. Rows kept for
    a file it has just written whole are dropped first (`remembered_outside`): that file replaces
    whatever was remembered at its path, so a file deleted by hand and generated again lists each
    hole once.

@@ -3,10 +3,16 @@
 
 use std::path::Path;
 
-use crate::domain::plan::{FileStatus, Plan};
-use crate::domain::record::{OpenHole, open_holes_of, record_of, sorted_open_holes};
+use sorcerer_core::domain::unit::units_of;
+
+use crate::domain::plan::{FileStatus, Plan, PlannedFile};
+use crate::domain::record::{
+    OpenHole, RecordedUnit, UnitsWritten, open_holes_of, record_of, sorted_open_holes,
+    units_written,
+};
 use crate::ports::clock::Clock;
 use crate::ports::generation_store::GenerationStore;
+use crate::ports::grammars::Grammars;
 use crate::ports::holes_store::HolesStore;
 use crate::ports::workspace::{Workspace, WriteRefused};
 
@@ -16,6 +22,8 @@ pub struct ApplyDeps<'a> {
     pub generations: &'a dyn GenerationStore,
     pub holes: &'a dyn HolesStore,
     pub clock: &'a dyn Clock,
+    /// What finds the units of the files written, for the record.
+    pub grammars: &'a dyn Grammars,
 }
 
 /// What applying did: the files changed, written and skipped, and the file refused, if one was.
@@ -41,7 +49,8 @@ pub enum ChangesLanded {
 /// Applies a plan: (1) lands its changed files, each only if the disk still has the text the
 /// plan saw, stopping at the first refusal with nothing else written; (2) writes its new files in
 /// order, stopping at the first refusal (the files already written stay: each is a whole new file
-/// the person can delete); (3) appends the generation's record; (4) adds the placeholder places in
+/// the person can delete); (3) appends the generation's record, with the units it wrote whole in
+/// each file (see `units_written_in`); (4) adds the placeholder places in
 /// the changed and written files to the open holes.
 ///
 /// Example: if `cancel_table.py` appeared between the plan and now, it is refused, the test
@@ -77,8 +86,9 @@ pub fn apply_plan(
         .chain(&changed)
         .cloned()
         .collect();
+    let units = units_written_in(deps.grammars, &plan, &kept);
     deps.generations
-        .append(&record_of(&plan, deps.clock.now(), &kept))?;
+        .append(&record_of(&plan, deps.clock.now(), &kept, &units))?;
     let with_holes: Vec<String> = changed.iter().chain(&written).cloned().collect();
     let open = remembered_outside(deps.holes.read()?, &written)
         .into_iter()
@@ -92,6 +102,32 @@ pub fn apply_plan(
         skipped,
         refused,
     })
+}
+
+/// The units the generation wrote whole in each kept file it wrote or changed, by path (see
+/// `units_written`). A fix records none: its text can carry the code its finding was about. A
+/// file whose grammar cannot be had, or that does not parse, records none. Recording too few
+/// only means scry reviews more.
+fn units_written_in(grammars: &dyn Grammars, plan: &Plan, kept: &[String]) -> UnitsWritten {
+    if plan.fix.is_some() {
+        return UnitsWritten::new();
+    }
+    plan.files
+        .iter()
+        .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
+        .filter(|file| kept.contains(&file.path))
+        .map(|file| (file.path.clone(), units_written_to(grammars, file)))
+        .filter(|(_, units)| !units.is_empty())
+        .collect()
+}
+
+/// The units one file's text as planned holds that the generation wrote whole.
+fn units_written_to(grammars: &dyn Grammars, file: &PlannedFile) -> Vec<RecordedUnit> {
+    let Ok(Some(language)) = grammars.for_path(Path::new(&file.path)) else {
+        return Vec::new();
+    };
+    let units_in = |text: &str| units_of(&language, text).unwrap_or_default();
+    units_written(file, &units_in(&file.text), &units_in(&file.before))
 }
 
 /// The remembered holes that are not in a file just written whole. A new file replaces whatever

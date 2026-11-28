@@ -98,6 +98,7 @@ impl Wired {
             generations: &self.generations,
             holes: &self.holes,
             clock: self.clock.as_ref(),
+            grammars: &self.grammars,
         }
     }
 

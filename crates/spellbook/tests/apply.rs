@@ -144,6 +144,67 @@ fn the_generation_record_is_one_versioned_line() {
     assert_eq!(line["at"], "2026-11-22T12:00:00Z");
 }
 
+#[test]
+fn the_record_names_each_unit_written_with_its_fingerprint() {
+    use sorcerer_core::ports::view::CodebaseView;
+
+    let dir = bistro_project();
+    let rig = PlanRig::new(dir.path());
+    rig.apply(rig.plan("command", &[("command", "cancel_table")]).unwrap());
+    let records = rig.apply_rig().generations.all().unwrap();
+    let main = records[0].files.iter().find(|f| f.path == MAIN).unwrap();
+    let on_disk: Vec<(String, String)> = rig
+        .view
+        .units(std::path::Path::new(MAIN))
+        .unwrap()
+        .into_iter()
+        .map(|unit| (unit.name, unit.fingerprint.to_string()))
+        .collect();
+    let recorded: Vec<(String, String)> = main
+        .units
+        .iter()
+        .map(|unit| (unit.name.clone(), unit.fingerprint.to_string()))
+        .collect();
+    assert!(!recorded.is_empty());
+    assert_eq!(recorded, on_disk);
+    let skipped = &records[0].files[0];
+    assert!(skipped.units.is_empty(), "{skipped:?}");
+    let text = read(dir.path(), ".sorcerer/state/spellbook/generations.jsonl");
+    let line: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(line["files"][1]["units"][0]["name"], recorded[0].0.as_str());
+    assert_eq!(
+        line["files"][1]["units"][0]["fingerprint"],
+        recorded[0].1.as_str()
+    );
+}
+
+#[test]
+fn an_insert_records_the_function_it_added_not_the_one_it_grew() {
+    let dir = bistro_project();
+    write_file(dir.path(), "src/grow.py", "def keep(a):\n    return a\n");
+    write_generator(
+        dir.path(),
+        "grow",
+        "name = \"Grow\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\n\
+         [[edits]]\ninsert = \"src/grow.py\"\nat = \"end of parameters in keep\"\ntext = \"{= name =}=None\"\n\
+         [[edits]]\ninsert = \"src/grow.py\"\nat = \"end of file\"\ntext = \"\\n\\ndef {= name =}():\\n    return 2\"\n",
+        &[],
+    );
+    let rig = PlanRig::new(dir.path());
+    let applied = rig.apply(rig.plan("grow", &[("name", "added")]).unwrap());
+    assert_eq!(applied.changed, ["src/grow.py"]);
+    let grown = read(dir.path(), "src/grow.py");
+    assert!(grown.contains("def keep(a, added=None):"), "{grown}");
+    assert!(grown.contains("def added():"), "{grown}");
+    let records = rig.apply_rig().generations.all().unwrap();
+    let names: Vec<&str> = records[0].files[0]
+        .units
+        .iter()
+        .map(|unit| unit.name.as_str())
+        .collect();
+    assert_eq!(names, ["added"]);
+}
+
 /// The open holes after `new command`, as (name, file, line).
 fn open_after(rig: &PlanRig, files: Option<&[std::path::PathBuf]>) -> Vec<(String, String, u32)> {
     use spellbook::usecases::open_holes::{HolesDeps, open_holes};

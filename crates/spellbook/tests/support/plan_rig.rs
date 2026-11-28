@@ -109,6 +109,7 @@ impl PlanRig {
             generations: &rig.generations,
             holes: &rig.holes,
             clock: &self.clock,
+            grammars: &self.grammars,
         };
         apply_plan(&deps, plan, ChangesLanded::NotYet).unwrap()
     }

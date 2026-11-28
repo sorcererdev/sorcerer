@@ -6,6 +6,7 @@ use spellbook::adapters::query_rules::QueryRules;
 use spellbook::adapters::rules_toml::load_rules;
 use spellbook::domain::inputs::Given;
 use spellbook::domain::plan::{Applied, FileStatus, PlanStop, plan_stop_text};
+use spellbook::ports::generation_store::GenerationStore;
 use spellbook::usecases::apply_plan::{ChangesLanded, apply_plan};
 use spellbook::usecases::fixes_for::fixes_for;
 use spellbook::usecases::plan_fix::{FindingAt, FixDeps, plan_fix};
@@ -99,6 +100,12 @@ fn use_port_on_the_import_changes_two_files_and_a_second_run_has_nothing_to_do()
     let applied = apply_plan(&wired.apply_deps(), plan, ChangesLanded::NotYet).unwrap();
     assert_eq!(applied.refused, None);
     assert_eq!(applied.changed, vec![MODULE.to_string(), TEST.to_string()]);
+    let record = wired.generations.all().unwrap().pop().unwrap();
+    assert!(
+        record.files.iter().all(|file| file.units.is_empty()),
+        "a fix records no unit as written whole: {:?}",
+        record.files
+    );
 
     let wired = wired_at(dir.path());
     let deps = FixDeps {
