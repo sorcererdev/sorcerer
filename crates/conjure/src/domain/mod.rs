@@ -7,6 +7,8 @@ pub mod config;
 pub mod context_choice;
 pub mod drop_notes;
 pub mod edits;
+pub mod hole_here;
+pub mod instruction_note;
 pub mod language_tables;
 pub mod log_text;
 pub mod record;

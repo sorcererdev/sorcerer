@@ -7,13 +7,14 @@ use std::time::SystemTime;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use sorcerer_core::domain::language::Language;
-use sorcerer_core::domain::unit::{Span, UnitKind};
+use sorcerer_core::domain::unit::{Span, Unit, UnitKind};
 
 use super::{ChangeDeps, ChangeRefused, ChangeRequest, Site};
 use crate::domain::context_choice::{CONTEXT_BUDGET_TOKENS, Chosen, chosen_within, closest_first};
+use crate::domain::hole_here::HOLE_KIND;
 use crate::domain::language_tables::tests_path;
 use crate::domain::scry_notes::{FindingsRead, ScryNote, StoredFinding, note_of, notes_near};
-use crate::domain::situation::{RelatedFile, Situation, session_text, situation_text};
+use crate::domain::situation::{CursorIn, RelatedFile, Situation, session_text, situation_text};
 use crate::domain::spellbook_findings::rules_for_the_file_text;
 
 /// The situation text for a site: everything the writer is shown.
@@ -51,7 +52,7 @@ pub(super) fn situation_for(
         unit_words: language.unit_words.clone().unwrap_or_default(),
         file: site.file.clone(),
         unit: site.unit.name.clone(),
-        broken_region: site.unit.kind == UnitKind::BrokenRegion,
+        cursor_in: cursor_in(&site.unit),
         line: request.line,
         span: site.span,
         module: site.text.clone(),
@@ -71,6 +72,14 @@ pub(super) fn situation_for(
     });
     let kept = rules_for_the_file_text(&deps.checker.rules_for(&site.file));
     Ok(format!("{situation}{kept}"))
+}
+
+fn cursor_in(unit: &Unit) -> CursorIn {
+    match &unit.kind {
+        UnitKind::BrokenRegion => CursorIn::BrokenRegion,
+        UnitKind::Other(kind) if kind == HOLE_KIND => CursorIn::Hole,
+        _ => CursorIn::Definition,
+    }
 }
 
 /// The related files the step has room for, whole: the imports the unit uses first, then the

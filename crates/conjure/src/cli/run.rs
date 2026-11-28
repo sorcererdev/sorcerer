@@ -14,10 +14,11 @@ use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::unit::Span;
 
 use super::RunArgs;
-use crate::adapters::wiring::Wire;
+use crate::adapters::wiring::{Wire, Wired};
 use crate::domain::config::ConjureConfig;
 use crate::domain::record::Attempt;
 use crate::domain::retry_drops::{CheckedDrop, quiet_drops_text, said_drops_text};
+use crate::domain::scry_notes::FindingsRead;
 use crate::domain::spellbook_findings::RulesOutcome;
 use crate::usecases::conjure_change::{
     ChangeDeps, ChangeRequest, ChangedFile, ConjuredChange, conjure_change,
@@ -36,12 +37,9 @@ pub(super) fn conjure_here(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<i32> {
-    let Some(target) = &args.target else {
-        bail!("give a place to conjure at: FILE:LINE (see --help)");
-    };
-    let place = Place::parse(target)?;
-    let file = project_relative(&project, cwd, &place.file)?;
+    let asked = Asked::of(args)?;
     let wired = wire(project, config, attempt)?;
+    let place = asked.place(cwd, &wired)?;
     let fences = Fences::for_project(&wired.project)?;
     let cancel = sorcerer_core::Cancel::default();
     let deps = ChangeDeps {
@@ -59,7 +57,7 @@ pub(super) fn conjure_here(
         name_case: wired.name_case,
     };
     let request = ChangeRequest {
-        file,
+        file: place.file,
         line: place.line,
         selection: place.selection,
         finding: args.finding.clone(),
@@ -94,6 +92,55 @@ fn print_change(
         write!(out, "{}", change_text(change, model, Diffs::Shown))?;
     }
     Ok(())
+}
+
+/// Where the person asked to conjure: a place they typed, or only a scry finding, whose own
+/// place is then used.
+enum Asked {
+    Typed(Place),
+    Finding(String),
+}
+
+impl Asked {
+    /// A typed place wins; with none, `--finding ID` stands for the finding's place. With
+    /// neither there is nowhere to conjure.
+    fn of(args: &RunArgs) -> Result<Asked> {
+        match (&args.target, &args.finding) {
+            (Some(target), _) => Ok(Asked::Typed(Place::parse(target)?)),
+            (None, Some(id)) => Ok(Asked::Finding(id.clone())),
+            (None, None) => bail!("give a place to conjure at: FILE:LINE (see --help)"),
+        }
+    }
+
+    /// The place with its file relative to the project's root. A finding's place is where
+    /// scry stored it: its file, and the first line of its lines.
+    fn place(&self, cwd: &Path, wired: &Wired) -> Result<Place> {
+        match self {
+            Asked::Typed(place) => Ok(Place {
+                file: project_relative(&wired.project, cwd, &place.file)?,
+                line: place.line,
+                selection: place.selection,
+            }),
+            Asked::Finding(id) => place_of_finding(id, wired),
+        }
+    }
+}
+
+/// The place scry stored for a finding. A finding scry does not have is an error naming it.
+fn place_of_finding(id: &str, wired: &Wired) -> Result<Place> {
+    let findings = match wired.context.scry_findings() {
+        FindingsRead::Found(findings) => findings,
+        FindingsRead::NoFile | FindingsRead::OtherVersion(_) => Vec::new(),
+    };
+    let finding = findings
+        .iter()
+        .find(|finding| finding.id == id)
+        .ok_or_else(|| anyhow!("no finding `{id}` in scry's findings"))?;
+    Ok(Place {
+        file: finding.place.file.clone(),
+        line: finding.place.lines.start,
+        selection: None,
+    })
 }
 
 /// A place as typed: `src/cart.py:12` or `src/cart.py:12-20`.

@@ -31,6 +31,7 @@ use super::{Server, lock, project_file};
 use crate::adapters::editor_view::EditorView;
 use crate::adapters::scry_files::read_findings;
 use crate::domain::config::conjure_config;
+use crate::domain::hole_here::hole_unit_at;
 use crate::domain::scry_notes::{FindingsRead, StoredFinding};
 
 pub(super) const CONJURE: &str = "conjure.conjure";
@@ -110,7 +111,8 @@ impl Server {
         Ok(Value::Null)
     }
 
-    /// Whether the line (from 1) is in one of the file's units, or in a region the parser lost, as the editor has the file now.
+    /// Whether the line (from 1) is in one of the file's units, in a region the parser lost, or
+    /// on a spellbook hole, as the editor has the file now.
     fn in_a_unit(&self, project: &Project, path: &Path, file: &Path, line: u32) -> bool {
         let open: BTreeMap<PathBuf, String> = self
             .client
@@ -122,6 +124,10 @@ impl Server {
         let view = EditorView::new(files, open);
         view.unit_or_broken_region_at(file, line)
             .is_ok_and(|found| found.is_some())
+            || (project.languages.for_path(file).is_some()
+                && view
+                    .text(file)
+                    .is_ok_and(|text| hole_unit_at(&text, line).is_some()))
     }
 
     /// The actions of the marks the request is about: those whose change id the editor's

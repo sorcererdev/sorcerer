@@ -7,6 +7,9 @@ use sorcerer_core::domain::language::Language;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::unit::{Span, Unit};
 
+use crate::domain::hole_here::hole_unit_at;
+use crate::domain::instruction_note::InstructionNotes;
+
 use super::request_and_result::{ChangeDeps, ChangeRefused, ChangeRequest};
 
 /// The place in the code a change is asked at.
@@ -19,11 +22,15 @@ pub(super) struct Site {
     /// The unit's lines, or the person's selection.
     pub(super) span: Span,
     pub(super) facts: Facts,
+    /// The `conjure:` notes in or just above the unit, which the change takes out.
+    pub(super) notes: InstructionNotes,
 }
 
 /// The unit under the cursor (or at the start of the selection) and its facts. When the parser
 /// lost the unit, the broken region around the cursor stands in for it, for the writer to repair.
-/// A file of no language, or a line in no unit and no broken region, is `OutsideAUnit`.
+/// A line in no unit that holds a spellbook hole (in a template, say, or a language with no
+/// units) is that hole's own line. A file of no language, or a line in no unit, no broken region
+/// and no hole, is `OutsideAUnit`.
 pub(super) fn find_site(request: &ChangeRequest, deps: &ChangeDeps) -> Result<Site, ChangeRefused> {
     let failed = |e: sorcerer_core::Error| ChangeRefused::Failed(e.to_string());
     if !deps.fences.allows(&request.file) {
@@ -35,16 +42,26 @@ pub(super) fn find_site(request: &ChangeRequest, deps: &ChangeDeps) -> Result<Si
     let language = deps
         .project
         .languages
-        .with_units_for_path(&request.file)
+        .for_path(&request.file)
         .ok_or(ChangeRefused::OutsideAUnit)?;
     let text = deps.view.text(&request.file).map_err(failed)?;
     let anchor = request.selection.map_or(request.line, |lines| lines.start);
-    let unit = deps
-        .view
-        .unit_or_broken_region_at(&request.file, anchor)
-        .map_err(failed)?
-        .ok_or(ChangeRefused::OutsideAUnit)?;
-    let facts = deps.view.facts(&request.file, &unit).map_err(failed)?;
+    let (unit, facts) = match unit_at(request, anchor, deps).map_err(failed)? {
+        Some(unit) => {
+            let facts = deps.view.facts(&request.file, &unit).map_err(failed)?;
+            (unit, facts)
+        }
+        None => (
+            hole_unit_at(&text, anchor).ok_or(ChangeRefused::OutsideAUnit)?,
+            Facts::default(),
+        ),
+    };
+    let notes = InstructionNotes::in_unit(
+        &request.file,
+        &text,
+        unit.span,
+        language.comment_marks().as_ref(),
+    );
     Ok(Site {
         file: request.file.clone(),
         span: request.selection.unwrap_or(unit.span),
@@ -52,5 +69,18 @@ pub(super) fn find_site(request: &ChangeRequest, deps: &ChangeDeps) -> Result<Si
         text,
         unit,
         facts,
+        notes,
     })
+}
+
+/// The unit or broken region at the line, when the file's language has units at all.
+fn unit_at(
+    request: &ChangeRequest,
+    anchor: u32,
+    deps: &ChangeDeps,
+) -> sorcerer_core::Result<Option<Unit>> {
+    match deps.project.languages.with_units_for_path(&request.file) {
+        Some(_) => deps.view.unit_or_broken_region_at(&request.file, anchor),
+        None => Ok(None),
+    }
 }
