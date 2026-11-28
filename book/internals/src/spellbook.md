@@ -52,21 +52,31 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `resolution_text` and `anchor_text` for the sentences.
 - `change.rs`: `TextChange` (whole lines, rows from 0), `apply_changes` (bottom up, refusing
   overlaps), `change_at` (a rendered text placed at a `Place`, indented, in the file's line
-  ending), `changes_between` and `hunks` (both over `similar`), `added_and_removed`,
+  ending), `changes_between` and `hunks` (both over `similar`), `added_lines`, `kept_lines` (each
+  line of the new text that was in the old, with where it was), `added_and_removed`,
   `with_line_ending`.
 - `holes_table.rs`: `holes_table(language)` reads `[holes]` strictly from `Language.rest`;
   `placeholder(language, kind, name, instruction)` fills a kind's template with core's `fill`.
-- `inputs.rs`: `Given` (what was typed; `with_timestamp(now)` adds the built-in `TIMESTAMP`
-  as `YYYYMMDDHHMMSS` unless given), `Values` (inputs, then the built-in timestamp
+- `inputs.rs`: `Given` (what was typed; `with_timestamp(timestamp)` adds the built-in
+  `TIMESTAMP` unless given, `has_timestamp` says whether it was), `Values` (inputs, then the built-in timestamp
   (`with_built_ins`, not counted among the recorded inputs, left out when the generator declares
   its own `timestamp` input), then derived names, in order, as `fill` takes them; `with_derived`),
-  `InputStop` and `input_stop_text` (`InputStop::NoChoices { input, glob }` is an enum whose filled
-  glob matched nothing: `port: nothing matches src/features/progress/ports/*.rs`;
+  `InputStop` and `input_stop_text` (`InputStop::NoChoices { input, query: EmptyQuery { glob,
+  exclude, known } }` is an enum whose filled glob matched nothing, with its filled excludes and
+  the inputs resolved before it: `port: nothing matches src/features/progress/ports/*.rs`;
   `InputStop::BadItem { input, item, why }` for a list item that
   does not follow its pattern), `is_a_name`, and
   `query_choices(files, glob, exclude, value)`: the glob compiled with `literal_separator` (so `*` is one
   folder), matched against every file **and every folder above it**, read as the parent
   folder's name, the stem or the path; a match that any `exclude` glob (a `[query.X]` `exclude`, filled like the glob in `choices_for`) also matches is dropped.
+- `timestamp.rs`: `Timestamp` (`at(time)`, the clock's second; `parse` and `text`, the
+  `YYYYMMDDHHMMSS` form; `next(last, now)`, the clock's second, or one past the last one issued
+  when the clock has not moved past it).
+- `writers_of.rs`: `generators_writing_to(query, generators)` → `Maker { generator, inputs }`, for
+  the hint under a `NoChoices` stop: a generator whose `create` path, its `[derive]` names written
+  out and the query's `known` inputs it takes filled in, could be a file the query finds (a path
+  with nothing left to fill is matched with the glob and the excludes; one with placeholders is
+  compared a folder at a time, `could_be_the_same_name`), with those known inputs to suggest.
 - `template.rs`: `render(template, values, derived, placeholder_of)` → `Rendered { text, holes }`:
   the body read by core's `parse_body`, expanded by core's `expand` against `Values::bindings()`
   (every name as text, each list input as its items, each lookup table as a record), then each
@@ -92,8 +102,9 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 - `holes.rs`: `Hole { name, kind, instruction, source: HoleOrigin, places }`,
   `HolePlace { file, line, text }`, and `HoleBook`, which gathers one generation's holes file by
   file (one hole per name, every place).
-- `plan.rs`: `Plan { id, generator, inputs, files, holes, fix, notes }` (`notes`: the generators'
-  `[notes] after`, then region hints), `FixOrigin`, `PlannedFile`
+- `plan.rs`: `Plan { id, generator, inputs, files, holes, fix, notes, issued_timestamp }`
+  (`notes`: the generators' `[notes] after`, then region hints; `issued_timestamp`: the
+  `timestamp` spellbook issued it, `None` when given or for a sync), `FixOrigin`, `PlannedFile`
   (`new_file`, `copied(path, bytes)` (UTF-8 bytes become text; others `binary: Some(BinaryBody)`,
   which serializes as its length, with empty `text`), `bytes()` (what `apply_plan` writes), `left`, `changed(path, before, after)`, which works out `changes`, `hunks`,
   `added`, `removed`; `before` is what the apply checks the disk against; `region` and `set_up` when an
@@ -111,13 +122,21 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 - `record.rs`: `GenerationRecord` (a line of `generations.jsonl`; a fix adds `fix: RecordedFix`
   and `changed: Vec<ChangedFile>`, whose `region` names the owned region that rewrote the file), `OpenHole` and `HolesFile`
   (`holes.json`, a core `Versioned` at version 1), `record_of`, `open_holes_of`. Each
-  `RecordedFile` carries `units: Vec<RecordedUnit>` (`name`, core `Fingerprint`; left out of the
-  JSON when empty, and empty in a line written before it existed), the units the generation wrote
-  whole, which scry skips while they are unchanged. `units_written(file, after, before)` decides
-  them: every unit of a `New` file; in a `Changed` file, a unit whose name is not among `before`'s
-  units and whose every line holding a letter or digit is in `added_lines(before, text)`
-  (`AddedLines`), so a unit an insert only grew, or a fix's replacement that kept the found code,
-  is not recorded; none for a skipped or unchanged file.
+  `RecordedFile` carries `units: Vec<RecordedUnit>` (`name`, core `Fingerprint`, and `tokens`, the
+  unit's core token fingerprint; left out of the JSON when empty or none, and missing in a line
+  written before each existed), the units the generation wrote whole, which scry skips while they
+  are unchanged. `units_written(file, after, before, earlier)` decides them, `after` and `before`
+  being `UnitsOfText` (the units of the text as planned and as it was, each with its token
+  fingerprint) and `earlier` a `WrittenEarlier` (`of(records)`: every unit the records name, by
+  path, name and either fingerprint). Every unit of a `New` file counts. A `Changed` file is a
+  `GrownFile` (the planned lines and `kept_lines(before, text)`), and its
+  `units_written_whole` counts a unit when either every line of it holding a letter or digit was
+  added and the file holds more units of its name than before (`how_many_more_of_each_name`, so
+  a second crud's `impl From<…> for AppError` blocks count beside the first's), or the plan added
+  lines to it and every line it kept was inside one unit of that name before that `earlier`
+  holds unchanged (`grew_a_generated_unit`). So a unit of yours an insert grew, a unit the plan
+  did not touch, or a fix's replacement that kept the found code is not recorded; none for a
+  skipped or unchanged file.
 - `open_hole_places.rs`: `still_open(hole, text)`: a placeholder carrying `hole <name>:` is
   found by that text anywhere, nearest the recorded line first; a short one (`todo_field`) as a
   whole word on its line or within `NEARBY_LINES` (20), standing between the same signs it was written
@@ -163,7 +182,9 @@ the loaded language of a path, or none; `covers` and `comment_marks` (core's `Co
 comment's start and, where comments close, its end), which `CachedGrammars` answers from the
 language's data without loading a grammar), `workspace.rs` (`Workspace::write_new(path, bytes)`,
 `Workspace::write_changed(path, before, after)`, `WriteRefused` with `Changed`),
-`generation_store.rs`, `holes_store.rs`, `clock.rs`, `rule_runner.rs` (`RuleRunner::findings_in`,
+`generation_store.rs`, `holes_store.rs`, `clock.rs`, `issued_timestamps.rs` (`IssuedTimestamps`:
+`last`, the last `timestamp` an applied plan was issued, `None` when nothing readable is kept;
+`keep`), `rule_runner.rs` (`RuleRunner::findings_in`,
 `RuleRunner::enclosing(file, text, span, kinds)`: the nearest node of those kinds around a
 finding), `anchors.rs` (`Anchors::resolve(file, text, anchor)`, and
 `resolve_inserting(file, text, anchor, inserting)`, which an insert's `at` uses so a target may
@@ -173,14 +194,19 @@ the project's `.sorcerer/`, which the `Workspace` port fences off).
 
 `usecases/`: `list_generators.rs` (`GeneratorSummary`, also the editor's picker reply),
 `choices_for.rs` (`resolve_inputs`, `choices_for`), `plan_generation.rs` (`PlanDeps`, which
-carries `anchors` and `regions`; `plan_generation` = `plan_edits` then `refresh_regions`; `plan_edits`'s `Insert` places an insert edit and its `with_used` plans each
+carries `anchors`, `regions` and `timestamps`, and whose `timestamp_to_issue` is
+`Timestamp::next(timestamps.last(), clock.now())`; `plan_generation` = `plan_edits` then `refresh_regions`; `plan_edits`'s `Insert` places an insert edit and its `with_used` plans each
 `[[uses]]` over a `PlannedView`), `sync_regions.rs` (`SyncMode`, `SyncPlan`, `plan_sync`,
 `refresh_regions`, `region_findings`, `instances`, `not_set_up_text`; the private `Keeper` does the
 work), `planned_view.rs` (`PlannedView`: a `CodebaseView` that answers
 `exists`, `text` and `glob` with the plan so far laid over the project and passes every other
 question on), `fixes_for.rs`
 (`FixOffer`, `fixes_for`, `region_fix_offer`), `plan_fix.rs` (`FixDeps`, `FindingAt`, `plan_fix`), `apply_plan.rs`
-(`ApplyDeps`, which carries `grammars` to find units with, `apply_plan(deps, plan, ChangesLanded)`, `AppliedGeneration` with `changed`; `units_written_in` parses each kept new or changed file's planned text and `before` with core's `units_of` and asks `units_written`, records none for a fix or a file whose grammar cannot be had), `open_holes.rs` (`HolesDeps`, `open_holes`), `check_files.rs` (`CheckDeps`, which carries `regions`, `off` and `baseline`, `check_files`), `check_project.rs`
+(`ApplyDeps`, which carries `grammars` to find units with and `timestamps` to keep the plan's
+`issued_timestamp` in, `apply_plan(deps, plan, ChangesLanded)`, `AppliedGeneration` with `changed`;
+`units_written_in` reads every earlier record into a `WrittenEarlier`, parses each kept new or
+changed file's planned text and `before` with core's `units_of` and `TokenFingerprints::of_units`
+and asks `units_written`, records none for a fix or a file whose grammar cannot be had), `open_holes.rs` (`HolesDeps`, `open_holes`), `check_files.rs` (`CheckDeps`, which carries `regions`, `off` and `baseline`, `check_files`), `check_project.rs`
 (`check_project`), `check_since.rs` (`check_since(deps, rev)`), `check_texts.rs`
 (`check_texts(deps, texts)`: texts not on disk, over a `PlannedView`), `install_pack.rs`
 (`InstallDeps`, `install_pack(deps, address)` → `InstalledPack { record, copied, kept }`: refuse a
@@ -205,7 +231,9 @@ rule's fixes against `generator_named`), `query_rules.rs` (`QueryRules`, the `Ru
 tree-sitter), `query_anchors.rs` (`QueryAnchors<G>`, the `Anchors` port over a language's query captures,
 read through core's `Captures`), `checking.rs` (`Wired::checking()`: the rules
 read fresh with `[spellbook.rules]` over them, the baseline, the settings and the runner, then `Checking::deps()` and `Checking::fix_deps()`), `system_clock.rs`, `wiring.rs` (`Wired`, `live`, `wired`, and
-`plan_deps`/`apply_deps`/`holes_deps`; `Wired.regions` is `regions.toml` read once).
+`plan_deps`/`apply_deps`/`holes_deps`; `Wired.regions` is `regions.toml` read once),
+`timestamp_file.rs` (`TimestampFile`, the `IssuedTimestamps` port as
+`.sorcerer/state/spellbook/timestamp`, one line).
 
 `adapters/lsp/`: the server, below.
 
@@ -215,8 +243,9 @@ one file a cli subcommand (`init.rs`, `list.rs`, `show.rs`, `new.rs`, `fix.rs`, 
 `Project::root_above(cwd)`, else the folder itself),
 `format.rs` (`columns`, `count`, `input_hint_text`, the line under an input's stop: `give it with
 --set X=VALUE`, or for `NoChoices` the generators named by `domain/writers_of.rs`
-(`generators_writing_to`: a `create` path, its `[derive]` names written out, compared a folder at a
-time with the glob) as `make one first: spellbook new port`, or `create one first` when none, and the plan rows the commands share: `file_row`, which words a region's
+(`generators_writing_to`, above) as `make one first: spellbook new port --set feature=progress`
+(`make_command_text`; a value a shell would misread is single-quoted), or `create one first`
+when none, and the plan rows the commands share: `file_row`, which words a region's
 row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, `notes_text`), `console.rs`.
 
 ## One generation, end to end
@@ -224,8 +253,9 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
 1. `generator_named` loads the directory: `read_generator`, the `files/` bytes, `tables.toml`, then
    `check_generator` (with `keys_of_name_tables`, `tables_are_not_named_like_inputs` and each
    body's `check_body`).
-2. `plan_edits` adds the built-in timestamp from `PlanDeps.clock` (`Given::with_timestamp`;
-   `--set timestamp=…` wins). `resolve_inputs` takes the inputs in the generator's order: a given value (an enum's
+2. `plan_edits` adds the built-in timestamp, `PlanDeps::timestamp_to_issue` (the clock's second,
+   or one past the last one kept when the clock has not moved past it), and keeps it as the
+   plan's `issued_timestamp` (`Given::with_timestamp`; `--set timestamp=…` wins and is not kept). `resolve_inputs` takes the inputs in the generator's order: a given value (an enum's
    checked against `choices_for`, an ident's against `is_a_name`), else an enum's only choice,
    else the default, else empty when optional, else `InputStop::Missing` with the choices. A list
    input's value is read into items (`list_items`, `InputStop::BadItem` on a typo). Then
@@ -247,7 +277,8 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
 4. `apply_plan` writes each new file's `PlannedFile::bytes()` through `Workspace::write_new` (`DiskWorkspace`
    refuses with `Fences::allows`, which follows links, and opens with `create_new`, so a file
    that appeared since the plan is never overwritten), stops at the first refusal, appends the
-   record for what was written (with the units each file got whole, `units_written_in`), and adds the placeholder places to `holes.json`. Rows kept for
+   record for what was written (with the units each file got whole, `units_written_in`), keeps the
+   plan's `issued_timestamp` through `IssuedTimestamps::keep`, and adds the placeholder places to `holes.json`. Rows kept for
    a file it has just written whole are dropped first (`remembered_outside`): that file replaces
    whatever was remembered at its path, so a file deleted by hand and generated again lists each
    hole once.

@@ -23,10 +23,12 @@ use crate::domain::plan::{
 };
 use crate::domain::region::DeclaredRegions;
 use crate::domain::template::{Rendered, render};
+use crate::domain::timestamp::Timestamp;
 use crate::ports::anchors::Anchors;
 use crate::ports::clock::Clock;
 use crate::ports::generators::Generators;
 use crate::ports::grammars::Grammars;
+use crate::ports::issued_timestamps::IssuedTimestamps;
 use crate::usecases::choices_for::{Resolved, resolve_inputs};
 use crate::usecases::planned_view::PlannedView;
 use crate::usecases::sync_regions::refresh_regions;
@@ -40,8 +42,18 @@ pub struct PlanDeps<'a> {
     pub generators: &'a dyn Generators,
     pub fences: &'a Fences,
     pub clock: &'a dyn Clock,
+    /// The last `timestamp` a generation was applied with, so the next one is later.
+    pub timestamps: &'a dyn IssuedTimestamps,
     /// The owned regions every plan refreshes at its end.
     pub regions: &'a DeclaredRegions,
+}
+
+impl PlanDeps<'_> {
+    /// The `timestamp` a plan made now gets: the clock's time, or one second past the last one
+    /// issued when the clock has not moved past it (see [`Timestamp::next`]).
+    pub fn timestamp_to_issue(&self) -> Timestamp {
+        Timestamp::next(self.timestamps.last(), self.clock.now())
+    }
 }
 
 /// Plans a generation: its edits (see [`plan_edits`]), then every owned region refreshed over
@@ -60,7 +72,7 @@ pub fn plan_generation(
 }
 
 /// Plans a generation's edits, regions left alone: the inputs resolved (the built-in
-/// `timestamp` from the clock unless given), each edit's path and text rendered (placeholders
+/// `timestamp` issued unless given, see [`PlanDeps::timestamp_to_issue`]), each edit's path and text rendered (placeholders
 /// from the language of the file's own path), each path kept inside the project and off the
 /// fences, an existing file skipped or the plan stopped as the edit says, each insert placed by
 /// its phrase (or left out when its `unless` holds), every `[[uses]]` planned after it, and every
@@ -72,7 +84,9 @@ pub fn plan_generation(
 /// there), `cancel_table.py` and `cancel_table__test.py`, and the holes `field`, `type` and
 /// `handle` with placeholders in the code.
 pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Result<Plan, PlanStop> {
-    let given = given.with_timestamp(deps.clock.now());
+    let issued_timestamp = (!given.has_timestamp()).then(|| deps.timestamp_to_issue());
+    let given =
+        issued_timestamp.map_or_else(|| given.clone(), |issued| given.with_timestamp(issued));
     let values = match resolve_inputs(deps.view, generator, &given) {
         Resolved::Ready(values) => values,
         Resolved::Stop(stop) => return Err(PlanStop::Input(stop)),
@@ -98,6 +112,7 @@ pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Resu
         holes: planned.holes,
         fix: None,
         notes: planned.notes,
+        issued_timestamp,
     })
 }
 
@@ -204,6 +219,7 @@ fn with_used(
         generators: deps.generators,
         fences: deps.fences,
         clock: deps.clock,
+        timestamps: deps.timestamps,
         regions: deps.regions,
     };
     let plan = match plan_edits(&over_the_plan, &generator, &given) {

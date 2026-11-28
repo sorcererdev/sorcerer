@@ -18,6 +18,7 @@ use crate::adapters::jsonl_generation_store::JsonlGenerationStore;
 use crate::adapters::query_anchors::QueryAnchors;
 use crate::adapters::regions_toml::load_regions;
 use crate::adapters::system_clock::SystemClock;
+use crate::adapters::timestamp_file::TimestampFile;
 use crate::domain::region::DeclaredRegions;
 use crate::ports::clock::Clock;
 use crate::usecases::apply_plan::ApplyDeps;
@@ -35,6 +36,7 @@ pub struct Wired {
     pub fences: Fences,
     pub workspace: DiskWorkspace,
     pub generations: JsonlGenerationStore,
+    pub timestamps: TimestampFile,
     pub holes: JsonHoles,
     pub report: JsonReport,
     pub clock: Arc<dyn Clock>,
@@ -70,6 +72,7 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
             fences: fences.clone(),
         },
         generations: JsonlGenerationStore::for_project(&project)?,
+        timestamps: TimestampFile::for_project(&project)?,
         holes: JsonHoles::for_project(&project)?,
         report: JsonReport::for_project(&project)?,
         regions: load_regions(&project),
@@ -88,6 +91,7 @@ impl Wired {
             generators: &self.generators,
             fences: &self.fences,
             clock: self.clock.as_ref(),
+            timestamps: &self.timestamps,
             regions: &self.regions,
         }
     }
@@ -99,6 +103,7 @@ impl Wired {
             holes: &self.holes,
             clock: self.clock.as_ref(),
             grammars: &self.grammars,
+            timestamps: &self.timestamps,
         }
     }
 

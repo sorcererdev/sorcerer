@@ -2,7 +2,7 @@
 
 use crate::domain::inputs::InputStop;
 use crate::domain::plan::{FileStatus, Plan, PlannedFile};
-use crate::domain::writers_of::generators_writing_to;
+use crate::domain::writers_of::{Maker, generators_writing_to};
 use crate::ports::generators::Generators;
 
 /// Rows as columns, each column as wide as its widest cell, two spaces apart, each line
@@ -95,24 +95,42 @@ pub(super) fn notes_text(plan: &Plan) -> String {
 
 /// What to do about a stop on an input, one indented line; none when the stop is not about an
 /// input. An input to give is `give it with --set port=VALUE`. An enum with nothing to choose
-/// from names the generators that could make what it looks for.
+/// from names the generators that could make what it looks for, each with the inputs already
+/// known that it takes.
 ///
-/// Example: `  make one first: spellbook new port` or, when no generator writes there,
-/// `  no generator here writes there: create one first`.
+/// Example: `  make one first: spellbook new port --set feature=progress` or, when no generator
+/// writes there, `  no generator in this project writes there: create one first`.
 pub(super) fn input_hint_text(stop: &InputStop, generators: &dyn Generators) -> Option<String> {
     let input = stop.input()?;
-    let InputStop::NoChoices { glob, .. } = stop else {
+    let InputStop::NoChoices { query, .. } = stop else {
         return Some(format!("  give it with --set {input}=VALUE"));
     };
     let loaded: Vec<_> = generators.all().into_iter().flatten().collect();
-    let makers = generators_writing_to(glob, &loaded);
+    let makers = generators_writing_to(query, &loaded);
     Some(if makers.is_empty() {
         "  no generator in this project writes there: create one first".to_string()
     } else {
-        let commands: Vec<String> = makers
-            .iter()
-            .map(|id| format!("spellbook new {id}"))
-            .collect();
+        let commands: Vec<String> = makers.iter().map(make_command_text).collect();
         format!("  make one first: {}", commands.join(" or "))
     })
+}
+
+/// `spellbook new port --set feature=progress`. A value a shell could read otherwise (one with a
+/// space, a `?` or a quote) is put in single quotes: `--set 'fields=note:text?'`.
+fn make_command_text(maker: &Maker) -> String {
+    let sets: String = maker
+        .inputs
+        .iter()
+        .map(|(name, value)| format!(" --set {}", shell_word(&format!("{name}={value}"))))
+        .collect();
+    format!("spellbook new {}{sets}", maker.generator)
+}
+
+fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "_-.,:/=+@%".contains(c);
+    if text.chars().all(plain) {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
 }

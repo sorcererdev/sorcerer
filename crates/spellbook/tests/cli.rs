@@ -832,3 +832,58 @@ fn init_pack_refuses_a_project_with_a_spellbook_and_a_revision_git_lacks() {
     );
     assert!(!empty.path().join(".sorcerer").exists());
 }
+
+/// bistro with `usecase`, whose `port` is a file in `adapters/` that no service has yet, and
+/// three generators that write into `adapters/`: only `adapter` makes a file `port` can choose.
+fn project_with_no_adapters_yet() -> tempfile::TempDir {
+    let dir = bistro_project();
+    let root = dir.path();
+    write_generator(
+        root,
+        "usecase",
+        "name = \"Usecase\"\nlanguage = \"python\"\n\
+         [inputs.service]\ntype = \"ident\"\n\
+         [inputs.port]\ntype = \"enum\"\none_of = \"ports\"\n\
+         [query.ports]\nglob = \"src/bistro/{= service =}/adapters/*.py\"\n\
+         exclude = [\"src/bistro/{= service =}/adapters/__init__.py\"]\nvalue = \"stem\"\n\
+         [[edits]]\ncreate = \"src/bistro/{= service =}/uses_{= port =}.py\"\ntext = \"\"\n",
+        &[],
+    );
+    write_generator(
+        root,
+        "package",
+        "name = \"Package\"\nlanguage = \"python\"\n[inputs.service]\ntype = \"ident\"\n\
+         [derive]\ndir = \"src/bistro/{= service|snake =}/adapters\"\n\
+         [[edits]]\ncreate = \"{= dir =}/__init__.py\"\ntext = \"\"\n",
+        &[],
+    );
+    write_generator(
+        root,
+        "adapter",
+        "name = \"Adapter\"\nlanguage = \"python\"\n\
+         [inputs.service]\ntype = \"ident\"\n[inputs.adapter]\ntype = \"ident\"\n\
+         [derive]\ndir = \"src/bistro/{= service|snake =}/adapters\"\n\
+         [[edits]]\ncreate = \"{= dir =}/{= adapter|snake =}.py\"\ntext = \"\"\n",
+        &[],
+    );
+    write_generator(
+        root,
+        "page",
+        "name = \"Page\"\nlanguage = \"python\"\n[inputs.page]\ntype = \"ident\"\n\
+         [[edits]]\ncreate = \"src/bistro/booking/adapters/{= page =}.html\"\ntext = \"\"\n",
+        &[],
+    );
+    dir
+}
+
+#[test]
+fn make_one_first_names_only_a_generator_that_writes_a_file_the_enum_can_choose() {
+    let dir = project_with_no_adapters_yet();
+    let (code, _, err) = run(dir.path(), &["new", "usecase", "--set", "service=booking"]);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(
+        err,
+        "spellbook: port: nothing matches src/bistro/booking/adapters/*.py\n  \
+         make one first: spellbook new adapter --set service=booking\n"
+    );
+}

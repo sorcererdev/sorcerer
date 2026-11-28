@@ -1,7 +1,7 @@
 //! Changes to a file that is already there, made of whole lines: what an `insert` edit or a fix's
 //! `replace` does to the text, and the line diff a plan shows for it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -196,6 +196,22 @@ pub fn added_lines(old: &str, new: &str) -> BTreeSet<u32> {
         .collect()
 }
 
+/// The lines of `new` that were in `old` already, each with the line it was there (both counted
+/// from 1): every line [`added_lines`] leaves out. Line endings do not count.
+///
+/// Example: `a\nb\nc\n` to `a\nB\nc\nd\n` keeps line 1 (from 1) and line 3 (from 3).
+pub fn kept_lines(old: &str, new: &str) -> BTreeMap<u32, u32> {
+    let (old, new) = (old.replace("\r\n", "\n"), new.replace("\r\n", "\n"));
+    let row = |row: usize| u32::try_from(row + 1).unwrap_or(u32::MAX);
+    TextDiff::from_lines(&old, &new)
+        .ops()
+        .iter()
+        .filter(|op| matches!(op, DiffOp::Equal { .. }))
+        .flat_map(|op| op.new_range().zip(op.old_range()))
+        .map(|(new_row, old_row)| (row(new_row), row(old_row)))
+        .collect()
+}
+
 /// The whole-line changes that turn `old` into `new`, rows counted in `old`: what an editor
 /// applies to the file as it was when the plan was made.
 ///
@@ -375,6 +391,14 @@ mod tests {
                 new: "B\n".into()
             }
         );
+    }
+
+    #[test]
+    fn kept_lines_say_where_each_line_was() {
+        let kept: Vec<(u32, u32)> = kept_lines("a\nb\nc\n", "z\na\nB\nc\n")
+            .into_iter()
+            .collect();
+        assert_eq!(kept, [(2, 1), (4, 3)]);
     }
 
     #[test]

@@ -208,6 +208,7 @@ fn generation_or_nothing(
                 holes: Vec::new(),
                 fix: None,
                 notes: Vec::new(),
+                issued_timestamp: None,
             })
         }
         planned => planned,
@@ -218,7 +219,7 @@ fn values_of(deps: &PlanDeps, generator: &Generator, inputs: &Given) -> Result<V
     match resolve_inputs(
         deps.view,
         generator,
-        &inputs.with_timestamp(deps.clock.now()),
+        &inputs.with_timestamp(deps.timestamp_to_issue()),
     ) {
         Resolved::Ready(values) => Ok(values),
         Resolved::Stop(stop) => Err(PlanStop::Input(stop)),

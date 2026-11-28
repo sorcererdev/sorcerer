@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::Result;
 use crate::domain::facts::Facts;
+use crate::domain::token_fingerprint::TokenFingerprints;
 use crate::domain::unit::Unit;
 
 /// One line that a search matched.
@@ -38,6 +39,13 @@ pub trait CodebaseView: Send + Sync {
     /// The file's units at a commit; none when the file did not exist there or no language
     /// covers it.
     fn units_at(&self, path: &Path, rev: &str) -> Result<Vec<Unit>>;
+    /// The token fingerprint of each unit of the file as it is now: what stays the same
+    /// through any formatter (see [`TokenFingerprints`]). A view that cannot work them out gives
+    /// none, so nothing is known to be unchanged through formatting.
+    fn token_fingerprints(&self, path: &Path) -> Result<TokenFingerprints> {
+        let _ = path;
+        Ok(TokenFingerprints::default())
+    }
     /// What the code alone says about one of the file's units (see
     /// [`Facts`](crate::domain::facts::Facts)).
     fn facts(&self, path: &Path, unit: &Unit) -> Result<Facts>;

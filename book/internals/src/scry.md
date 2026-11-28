@@ -35,9 +35,11 @@ Scry is in five layers (see [Architecture](architecture.md)); a dependency only 
 
 - `config.rs`: `ScryConfig`, `GeneratedCode` (`Skip`, the default, or `Review`: `[scry]
   generated`), `MAX_SHOWN`, `scry_config`.
-- `generated_units.rs`: `GeneratedUnits` (`from_records`, `generation_of`) and `Generation`:
-  scry's own reader of spellbook's `generations.jsonl` (version 1, only `id`, `generator` and each
-  file's `path` and `units`), keyed by path, unit name and fingerprint.
+- `generated_units.rs`: `GeneratedUnits` (`from_records`, `generation_of`, `names_units_in`) and
+  `Generation`: scry's own reader of spellbook's `generations.jsonl` (version 1, only `id`,
+  `generator` and each file's `path` and `units`, each unit's `fingerprint` and, when the line has
+  one, `tokens`), keyed by path, unit name and fingerprint, once for each of a unit's two
+  fingerprints.
 - `issue_type.rs`: `IssueType`, `Verify`, `ISSUE_TYPES`, `issue_type`.
 - `finding.rs`: `Finding`, `FindingId`, `Status`, `Place`, `Evidence`, `Scores`,
   `StoredVerdict`, `StoredCitation`, `Dismissal` (`Here`, `Everywhere`), `status_word`.
@@ -262,10 +264,13 @@ the file's text when that is empty; `units_now` names every unit now, for the go
 ### Units spellbook wrote
 
 `set_apart_generated` moves a unit in scope to `Scope::as_generated` when
-`GeneratedUnits::generation_of(file, unit)` finds a record with the same path (forward
-slashes), the same name and the same fingerprint; every other unit is reviewed. So the skip can
-only hide text spellbook itself produced: an edit changes the fingerprint, a unit someone added
-is in no record, and spellbook records only units it wrote whole (`units_written` in
+`GeneratedUnits::generation_of(file, unit, tokens)` finds a record with the same path (forward
+slashes), the same name and the same fingerprint, either the unit's ordinary one or its token
+fingerprint (`tokens`, core's `TokenFingerprints`, which no formatter changes); every other unit
+is reviewed. `Scoping::set_apart_generated` asks the view for the file's token fingerprints
+(`CodebaseView::token_fingerprints`, one more parse) only when `names_units_in(file)` says a
+record names a unit of it. So the skip can only hide text spellbook itself produced: an edit
+changes both fingerprints, a unit someone added is in no record, and spellbook records only units it wrote whole (`units_written` in
 `crates/spellbook/src/domain/record.rs`, see the internals' Spellbook chapter). A record line
 that does not read, of another version, or from before spellbook kept `units`, names nothing.
 

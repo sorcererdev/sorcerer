@@ -14,6 +14,7 @@ use crate::adapters::grammar::GrammarCache;
 use crate::domain::broken_region::unit_or_broken_region_at;
 use crate::domain::facts::{Facts, facts_of};
 use crate::domain::project::Project;
+use crate::domain::token_fingerprint::TokenFingerprints;
 use crate::domain::unit::{Unit, units_of};
 use crate::ports::view::{CodebaseView, GrepHit};
 use crate::{Error, Result};
@@ -93,6 +94,15 @@ impl CodebaseView for FilesView {
             Some(text) => self.units_in(path, &text),
             None => Ok(Vec::new()),
         }
+    }
+
+    fn token_fingerprints(&self, path: &Path) -> Result<TokenFingerprints> {
+        let Some(lang) = self.project.languages.with_units_for_path(path) else {
+            return Ok(TokenFingerprints::default());
+        };
+        let loaded = self.project.languages.load(&lang.name, &self.cache)?;
+        let text = self.text(path)?;
+        TokenFingerprints::of_units(&loaded, &text, &units_of(&loaded, &text)?)
     }
 
     fn facts(&self, path: &Path, unit: &Unit) -> Result<Facts> {

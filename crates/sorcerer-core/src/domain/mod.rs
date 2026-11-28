@@ -21,6 +21,7 @@ pub mod template_blocks;
 pub mod template_conditions;
 pub mod template_paths;
 pub mod templates;
+pub mod token_fingerprint;
 pub mod trust;
 pub mod unit;
 pub mod versioned;

@@ -2,11 +2,13 @@
 //! (`[scry] generated = "review"`, `scry --generated`).
 //!
 //! spellbook appends one line to `.sorcerer/state/spellbook/generations.jsonl` for each
-//! generation it applies, naming every unit it wrote whole with the unit's fingerprint. scry
-//! reads that file with a reader of its own (products never import each other), so only the
-//! fields scry needs are here. A unit counts as generated only while its file, its name and its
-//! fingerprint are all still the ones recorded: any edit to what the code says changes the
-//! fingerprint, and the unit is reviewed again.
+//! generation it applies, naming every unit it wrote whole with the unit's fingerprint and its
+//! token fingerprint. scry reads that file with a reader of its own (products never import each
+//! other), so only the fields scry needs are here. A unit counts as generated only while its
+//! file, its name and one of its fingerprints are all still the ones recorded. The token
+//! fingerprint is the same through anything a formatter does (`cargo fmt` joining or splitting
+//! lines, a trailing comma), so formatting generated code keeps it generated; any edit to what
+//! the code says changes both, and the unit is reviewed again.
 //!
 //! The file is local state, never committed: a fresh clone, or CI, has none and reviews
 //! everything.
@@ -31,8 +33,8 @@ pub struct Generation {
     pub id: String,
 }
 
-/// Every unit the generation records name, by file, unit name and fingerprint. Empty when
-/// there are no records, or when the run reviews generated code.
+/// Every unit the generation records name, by file, unit name and fingerprint (ordinary or
+/// token). Empty when there are no records, or when the run reviews generated code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GeneratedUnits {
     by_place: BTreeMap<(String, String, Fingerprint), Generation>,
@@ -55,12 +57,31 @@ impl GeneratedUnits {
         GeneratedUnits { by_place }
     }
 
-    /// The generation that wrote this unit of the file, when the unit is still exactly as
-    /// written: same path, same name, same fingerprint. `None` for any unit someone edited or
-    /// wrote by hand.
-    pub fn generation_of(&self, file: &Path, unit: &Unit) -> Option<&Generation> {
-        let place = (forward_slashes(file), unit.name.clone(), unit.fingerprint);
-        self.by_place.get(&place)
+    /// The generation that wrote this unit of the file, when the unit is still as written,
+    /// formatting aside: same path, same name, and its fingerprint or its token fingerprint
+    /// (`tokens`, when known) the one recorded. `None` for any unit someone edited or wrote by
+    /// hand.
+    pub fn generation_of(
+        &self,
+        file: &Path,
+        unit: &Unit,
+        tokens: Option<Fingerprint>,
+    ) -> Option<&Generation> {
+        std::iter::once(unit.fingerprint)
+            .chain(tokens)
+            .find_map(|fingerprint| {
+                self.by_place
+                    .get(&(forward_slashes(file), unit.name.clone(), fingerprint))
+            })
+    }
+
+    /// Whether any record names a unit of this file: only then is it worth working out its
+    /// token fingerprints.
+    pub fn names_units_in(&self, file: &Path) -> bool {
+        let path = forward_slashes(file);
+        self.by_place
+            .keys()
+            .any(|(recorded, _, _)| *recorded == path)
     }
 }
 
@@ -84,10 +105,14 @@ struct FileLine {
 struct UnitLine {
     name: String,
     fingerprint: Fingerprint,
+    /// Written since spellbook kept token fingerprints; older lines have none.
+    #[serde(default)]
+    tokens: Option<Fingerprint>,
 }
 
 impl RecordLine {
-    /// Each unit the record names, keyed by where it is, with the generation that wrote it.
+    /// Each unit the record names, keyed by where it is, once for each of its fingerprints, with
+    /// the generation that wrote it.
     fn into_places(self) -> Vec<((String, String, Fingerprint), Generation)> {
         let generation = Generation {
             generator: self.generator,
@@ -97,9 +122,12 @@ impl RecordLine {
             .into_iter()
             .flat_map(|file| {
                 let path = file.path;
-                file.units
-                    .into_iter()
-                    .map(move |unit| (path.clone(), unit.name, unit.fingerprint))
+                file.units.into_iter().flat_map(move |unit| {
+                    let path = path.clone();
+                    std::iter::once(unit.fingerprint)
+                        .chain(unit.tokens)
+                        .map(move |fingerprint| (path.clone(), unit.name.clone(), fingerprint))
+                })
             })
             .map(|place| (place, generation.clone()))
             .collect()
@@ -127,7 +155,7 @@ mod tests {
     fn a_unit_as_written_is_generated() {
         let generated = GeneratedUnits::from_records(LINE);
         let generation = generated
-            .generation_of(Path::new("src/notes.x"), &unit("list", "8fe4240"))
+            .generation_of(Path::new("src/notes.x"), &unit("list", "8fe4240"), None)
             .unwrap();
         assert_eq!(
             (generation.generator.as_str(), generation.id.as_str()),
@@ -140,19 +168,43 @@ mod tests {
         let generated = GeneratedUnits::from_records(LINE);
         assert!(
             generated
-                .generation_of(Path::new("src/notes.x"), &unit("list", "8fe4241"))
+                .generation_of(Path::new("src/notes.x"), &unit("list", "8fe4241"), None)
                 .is_none()
         );
         assert!(
             generated
-                .generation_of(Path::new("src/notes.x"), &unit("show", "8fe4240"))
+                .generation_of(Path::new("src/notes.x"), &unit("show", "8fe4240"), None)
                 .is_none()
         );
         assert!(
             generated
-                .generation_of(Path::new("src/other.x"), &unit("list", "8fe4240"))
+                .generation_of(Path::new("src/other.x"), &unit("list", "8fe4240"), None)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_unit_reformatted_since_is_generated_by_its_token_fingerprint() {
+        let line = LINE.replace(
+            r#""fingerprint":"8fe4240"}"#,
+            r#""fingerprint":"8fe4240","tokens":"1234567"}"#,
+        );
+        let generated = GeneratedUnits::from_records(&line);
+        let reformatted = unit("list", "abcdef0");
+        let file = Path::new("src/notes.x");
+        assert!(generated.generation_of(file, &reformatted, None).is_none());
+        assert!(
+            generated
+                .generation_of(file, &reformatted, Fingerprint::parse("1234567"))
+                .is_some()
+        );
+        assert!(
+            generated
+                .generation_of(file, &reformatted, Fingerprint::parse("7654321"))
+                .is_none()
+        );
+        assert!(generated.names_units_in(file));
+        assert!(!generated.names_units_in(Path::new("src/other.x")));
     }
 
     #[test]

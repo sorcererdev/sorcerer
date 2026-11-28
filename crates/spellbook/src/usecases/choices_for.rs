@@ -4,7 +4,7 @@ use sorcerer_core::domain::templates::fill;
 use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::generator::{Generator, Input, InputKind};
-use crate::domain::inputs::{Given, InputStop, Values, is_a_name, query_choices};
+use crate::domain::inputs::{EmptyQuery, Given, InputStop, Values, is_a_name, query_choices};
 use crate::domain::list_items::ListItem;
 
 /// Every input had, then the derived names; or why not.
@@ -194,7 +194,11 @@ fn enum_choices(
     if choices.is_empty() {
         return Err(InputStop::NoChoices {
             input: name.into(),
-            glob,
+            query: EmptyQuery {
+                glob,
+                exclude,
+                known: before.inputs(),
+            },
         });
     }
     Ok(choices)

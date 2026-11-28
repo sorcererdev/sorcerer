@@ -290,6 +290,18 @@ So re-indenting, CRLF line endings, blank lines and a formatter's line splitting
 any token changes it, and so does a comment. Every verdict sorcerer records is "true when
 the unit hashed to this". `Fingerprint` serialises as its seven-character string.
 
+It does not survive everything a formatter does: `cargo fmt` joining `Router::new()` and
+`.route(…)` onto one line, or splitting a struct literal over several, changes it.
+`domain/token_fingerprint.rs` has a second kind for that, used only to know that generated code is
+still as spellbook wrote it (verdicts and the baseline keep the first).
+`TokenFingerprints::of_units(loaded, text, units)` parses the text once, reads its tokens in order
+(`tokens_of`: every leaf of the tree with some text, `leaves_of`, and any text between two leaves
+that is not blank, trimmed, each with the line it starts on), and for each unit hashes the tokens
+starting on its lines, joined by one space, a `,` just before `)`, `]` or `}` left out
+(`fingerprint_of_tokens`, FNV-1a 64 like the other). `of(unit)` looks one up by the unit's span;
+when the parser gives up there are none. Spaces and line breaks between tokens never count; a
+space inside a string or a comment does.
+
 `domain/compare.rs`: `compare_units(before, after)` pairs units by name and by which of that name
 they are (the second `Order` impl with the second), and says `Same`, `Changed`, `Added` or
 `Removed`. Scry's scope is the `Added` and `Changed` units of a file against `HEAD`.
@@ -362,7 +374,8 @@ lowercase words, and `apply_filter(filter, value)` writes them again as `snake`,
 
 `ports/view.rs`. Products and the researcher's tools never touch the file system directly: they
 ask a `CodebaseView` for a file's `text`, its `text_at(rev)`, its `units` (now, or
-`units_at(rev)`), a unit's `facts`, a `grep`, a `glob`, whether a path `exists`, or the files `changed_since(rev)`
+`units_at(rev)`), its units' `token_fingerprints` (a provided method that knows none; `FilesView`
+parses the file), a unit's `facts`, a `grep`, a `glob`, whether a path `exists`, or the files `changed_since(rev)`
 (a rename is listed as both paths, `--no-renames`, so the old path reads as deleted). The trait exists because a
 separate sorcerer tool will serve a codebase as a graph over an API; when a product needs
 it, that service is one more implementation of this trait.

@@ -10,6 +10,7 @@ use crate::domain::change::{Hunk, TextChange, added_and_removed, changes_between
 use crate::domain::holes::{Hole, HoleOrigin};
 use crate::domain::inputs::{InputStop, input_stop_text};
 use crate::domain::region::REGIONS_FILE;
+use crate::domain::timestamp::Timestamp;
 
 /// What a generation would do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -28,6 +29,10 @@ pub struct Plan {
     /// `regions.toml` not loading.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// The `timestamp` spellbook issued for this plan, kept as the project's last once the plan
+    /// is applied; `None` when the person gave one (`--set timestamp=…`) or the plan is a sync.
+    #[serde(skip)]
+    pub issued_timestamp: Option<Timestamp>,
 }
 
 /// The finding a fix answers, and which of its rule's fixes it is (from 1).

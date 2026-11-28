@@ -252,21 +252,28 @@ A pass also leaves out the units spellbook wrote that nobody has edited since: a
 new` that adds a crud writes a hundred or more functions, and reviewing them all costs about
 $0.20 a pass for code the generator's own templates already settle. Each time spellbook
 applies a generation it records, in `.sorcerer/state/spellbook/generations.jsonl`, every unit
-it wrote whole with its fingerprint (see [Spellbook](spellbook.md)). A unit is left out only
-while its file, its name and its fingerprint are all still the recorded ones:
+it wrote whole with two fingerprints (see [Spellbook](spellbook.md)): one of its lines, and one
+of its tokens alone. A unit is left out only while its file, its name and one of its
+fingerprints are all still the recorded ones:
 
-- **Any edit brings it back.** Change one character of what a generated function says, fill
-  a hole in it, or let conjure write its body, and its fingerprint changes: the next pass
-  reviews it. Reformatting (reindenting, a formatter spreading a call over lines) keeps the
-  fingerprint, so a formatter run after a generation does not.
+- **Any edit brings it back.** Change one token of what a generated function says, fill a hole
+  in it, or let conjure write its body, and both fingerprints change: the next pass reviews it.
+- **Formatting does not.** `cargo fmt` joining a call onto one line, splitting a struct literal
+  over several, or adding a trailing comma changes no token, so a formatter run after a
+  generation keeps the code generated. A space inside a string, or a comment edited, does count.
 - **What you write by hand is reviewed**, even in a generated file: a function you add beside
   the generated ones is not in the record.
-- **A unit spellbook only added lines to is reviewed.** An insert that grows a function you
+- **Inserts count.** The handlers, `impl From<…> for AppError` blocks and tests a crud puts into
+  files that are there already are recorded like its new files, even when the file holds
+  others of the same name. A generated function a later generator grows (`routes` gaining a
+  route, a struct gaining a field) stays generated, as long as nobody had edited it.
+- **A unit of yours spellbook added lines to is reviewed.** An insert that grows a function you
   wrote (a new parameter, a new arm) leaves code of yours in it, so spellbook does not record
   it. A fix records nothing.
 - **The record is local.** `.sorcerer/state/` is not committed, so a fresh clone or CI has no
   record and reviews everything; a record written by an older spellbook, with no
-  fingerprints, also leaves nothing out.
+  fingerprints, also leaves nothing out. One from spellbook 0.7.0, with no token fingerprints,
+  stops counting a unit once a formatter has changed its lines.
 
 The run's summary line counts the units left out (`130 as generated`) and its log names them,
 by generation. `scry --generated` reviews them for one run, and `generated = "review"` in

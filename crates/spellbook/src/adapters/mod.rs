@@ -16,6 +16,7 @@ pub mod query_rules;
 pub mod regions_toml;
 pub mod rules_toml;
 pub mod system_clock;
+pub mod timestamp_file;
 pub mod wiring;
 // spellbook:end adapters-modules
 // spellbook:region adapters-folders (from crates/spellbook/src/adapters/*/mod.rs; edit .sorcerer/spellbook/regions.toml, not this block)
