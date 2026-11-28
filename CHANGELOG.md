@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-11-28
 
 - **`{= timestamp =}` only goes up in a project.** Two generations applied in the same second
   (`spellbook new crud …` then `spellbook new add-field …`, pasted together) used to write two
