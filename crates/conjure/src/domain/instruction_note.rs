@@ -37,7 +37,7 @@ impl InstructionNotes {
         let lines = all
             .iter()
             .enumerate()
-            .filter(|(index, _)| first <= index + 1 && index + 1 <= unit.end as usize)
+            .filter(|(index, _)| (first..=unit.end as usize).contains(&(index + 1)))
             .filter(|(_, line)| is_note(line, marks))
             .map(|(_, line)| line.trim().to_string())
             .collect();
@@ -55,13 +55,15 @@ impl InstructionNotes {
         }
         let mut still_to_remove = self.lines.clone();
         text.split_inclusive('\n')
-            .filter(|line| match still_to_remove.iter().position(|n| n == line.trim()) {
-                Some(at) => {
-                    still_to_remove.remove(at);
-                    false
-                }
-                None => true,
-            })
+            .filter(
+                |line| match still_to_remove.iter().position(|n| n == line.trim()) {
+                    Some(at) => {
+                        still_to_remove.remove(at);
+                        false
+                    }
+                    None => true,
+                },
+            )
             .collect()
     }
 }
@@ -94,7 +96,7 @@ mod tests {
 
     fn notes() -> InstructionNotes {
         InstructionNotes::in_unit(
-            Path::new("a.py"),
+            Path::new("a.txt"),
             TEXT,
             Span { start: 3, end: 5 },
             Some(&CommentMarks::line("#")),
@@ -113,10 +115,10 @@ mod tests {
     fn removing_takes_each_note_line_once_and_only_from_its_file() {
         let after = "x = 1\n# conjure: at most 60\ndef f():\n    # conjure: and trim it\n    return 1\n\n# conjure: elsewhere\ndef g():\n    pass\n";
         assert_eq!(
-            notes().removed_from(Path::new("a.py"), after),
+            notes().removed_from(Path::new("a.txt"), after),
             "x = 1\ndef f():\n    return 1\n\n# conjure: elsewhere\ndef g():\n    pass\n"
         );
-        assert_eq!(notes().removed_from(Path::new("b.py"), after), after);
+        assert_eq!(notes().removed_from(Path::new("b.txt"), after), after);
     }
 
     #[test]

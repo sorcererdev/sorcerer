@@ -690,7 +690,8 @@ fn a_line_with_no_unit_and_no_broken_region_is_still_refused() {
     assert_eq!(refused, ChangeRefused::OutsideAUnit);
 }
 
-const HOME_PAGE: &str = "<h1>Home</h1>\n<!-- hole tagline: one line under the title -->\n<p>Welcome</p>\n";
+const HOME_PAGE: &str =
+    "<h1>Home</h1>\n<!-- hole tagline: one line under the title -->\n<p>Welcome</p>\n";
 
 #[test]
 fn a_hole_outside_any_function_is_conjured_as_its_own_line() {
@@ -726,7 +727,11 @@ fn a_hole_in_a_language_with_no_units_is_conjured_the_same_way() {
         ".sorcerer/languages/settings/language.toml",
         "files = [\"**/*.settings\"]\ngrammar = { path = \"missing\" }\ncomment = \"#\"\n",
     );
-    write(d.path(), "app.settings", "port = 1\nname = \"hole name: the app's name\"\n");
+    write(
+        d.path(),
+        "app.settings",
+        "port = 1\nname = \"hole name: the app's name\"\n",
+    );
     let rig = Rig::new(d.path(), "<goal>nothing</goal>");
     let change = conjure_change(&ask("app.settings", 2), &rig.deps()).unwrap();
     assert_eq!(change.unit, "hole name");
@@ -746,7 +751,8 @@ fn noted_cart_project() -> tempfile::TempDir {
 fn the_note_a_change_fulfils_is_taken_out_though_the_writer_left_it() {
     let d = noted_cart_project();
     let kept = NOTED_CART.replace("        pass\n", "        return 0\n");
-    let reply = format!("<goal>fill total</goal>\n<file path=\"src/shop/cart.py\">\n{kept}</file>\n");
+    let reply =
+        format!("<goal>fill total</goal>\n<file path=\"src/shop/cart.py\">\n{kept}</file>\n");
     let rig = Rig::new(d.path(), &reply);
     let change = conjure_change(&ask("src/shop/cart.py", 4), &rig.deps()).unwrap();
     let cart = &change.files[0];
@@ -759,7 +765,8 @@ fn the_note_a_change_fulfils_is_taken_out_though_the_writer_left_it() {
 #[test]
 fn a_change_that_does_nothing_leaves_the_note_where_it_is() {
     let d = noted_cart_project();
-    let reply = format!("<goal>fill total</goal>\n<file path=\"src/shop/cart.py\">\n{NOTED_CART}</file>\n");
+    let reply =
+        format!("<goal>fill total</goal>\n<file path=\"src/shop/cart.py\">\n{NOTED_CART}</file>\n");
     let rig = Rig::new(d.path(), &reply);
     let change = conjure_change(&ask("src/shop/cart.py", 4), &rig.deps()).unwrap();
     assert!(change.files.is_empty());
@@ -774,7 +781,8 @@ fn a_note_in_another_unit_stays() {
     let before = NOTED_CART.replace("    def empty", "    # conjure: keep me\n    def empty");
     write(d.path(), "src/shop/cart.py", &before);
     commit(d.path(), "two notes");
-    let reply = format!("<goal>fill total</goal>\n<file path=\"src/shop/cart.py\">\n{kept}</file>\n");
+    let reply =
+        format!("<goal>fill total</goal>\n<file path=\"src/shop/cart.py\">\n{kept}</file>\n");
     let rig = Rig::new(d.path(), &reply);
     let change = conjure_change(&ask("src/shop/cart.py", 4), &rig.deps()).unwrap();
     let after = &change.files[0].after;

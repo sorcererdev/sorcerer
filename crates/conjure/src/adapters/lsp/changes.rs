@@ -44,8 +44,8 @@ use crate::adapters::jsonl_change_store::JsonlChangeStore;
 use crate::adapters::project_context::FilesContext;
 use crate::adapters::why_text::why_text;
 use crate::domain::config::conjure_config;
-use crate::domain::hole_here::hole_unit_at;
 use crate::domain::edits::{NameCase, same_text};
+use crate::domain::hole_here::hole_unit_at;
 use crate::domain::record::{
     Attempt, ChangeRecord, Choice, RECORD_VERSION, RecordedDrop, RecordedFacts, RecordedFile,
     Trigger, change_id,
