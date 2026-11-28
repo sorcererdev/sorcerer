@@ -3,17 +3,19 @@
 
 use std::path::Path;
 
+use sorcerer_core::domain::token_fingerprint::TokenFingerprints;
 use sorcerer_core::domain::unit::units_of;
 
 use crate::domain::plan::{FileStatus, Plan, PlannedFile};
 use crate::domain::record::{
-    OpenHole, RecordedUnit, UnitsWritten, open_holes_of, record_of, sorted_open_holes,
-    units_written,
+    OpenHole, RecordedUnit, UnitsOfText, UnitsWritten, WrittenEarlier, open_holes_of, record_of,
+    sorted_open_holes, units_written,
 };
 use crate::ports::clock::Clock;
 use crate::ports::generation_store::GenerationStore;
 use crate::ports::grammars::Grammars;
 use crate::ports::holes_store::HolesStore;
+use crate::ports::issued_timestamps::IssuedTimestamps;
 use crate::ports::workspace::{Workspace, WriteRefused};
 
 /// What applying writes to.
@@ -24,6 +26,8 @@ pub struct ApplyDeps<'a> {
     pub clock: &'a dyn Clock,
     /// What finds the units of the files written, for the record.
     pub grammars: &'a dyn Grammars,
+    /// Where the plan's issued `timestamp` is kept as the project's last.
+    pub timestamps: &'a dyn IssuedTimestamps,
 }
 
 /// What applying did: the files changed, written and skipped, and the file refused, if one was.
@@ -50,8 +54,9 @@ pub enum ChangesLanded {
 /// plan saw, stopping at the first refusal with nothing else written; (2) writes its new files in
 /// order, stopping at the first refusal (the files already written stay: each is a whole new file
 /// the person can delete); (3) appends the generation's record, with the units it wrote whole in
-/// each file (see `units_written_in`); (4) adds the placeholder places in
-/// the changed and written files to the open holes.
+/// each file (see `units_written_in`); (4) keeps the `timestamp` spellbook issued the plan as the
+/// project's last, so the next plan's is later; (5) adds the placeholder places in the changed
+/// and written files to the open holes.
 ///
 /// Example: if `cancel_table.py` appeared between the plan and now, it is refused, the test
 /// file after it is not written, and the record names only what was; if `close_table.py` was
@@ -86,9 +91,12 @@ pub fn apply_plan(
         .chain(&changed)
         .cloned()
         .collect();
-    let units = units_written_in(deps.grammars, &plan, &kept);
+    let units = units_written_in(deps, &plan, &kept);
     deps.generations
         .append(&record_of(&plan, deps.clock.now(), &kept, &units))?;
+    if let Some(issued) = plan.issued_timestamp {
+        deps.timestamps.keep(issued)?;
+    }
     let with_holes: Vec<String> = changed.iter().chain(&written).cloned().collect();
     let open = remembered_outside(deps.holes.read()?, &written)
         .into_iter()
@@ -105,29 +113,51 @@ pub fn apply_plan(
 }
 
 /// The units the generation wrote whole in each kept file it wrote or changed, by path (see
-/// `units_written`). A fix records none: its text can carry the code its finding was about. A
-/// file whose grammar cannot be had, or that does not parse, records none. Recording too few
-/// only means scry reviews more.
-fn units_written_in(grammars: &dyn Grammars, plan: &Plan, kept: &[String]) -> UnitsWritten {
+/// `units_written`, which also counts a unit an earlier generation wrote and this one grew). A
+/// fix records none: its text can carry the code its finding was about. A file whose grammar
+/// cannot be had, or that does not parse, records none, and records that do not read name no
+/// earlier units. Recording too few only means scry reviews more.
+fn units_written_in(deps: &ApplyDeps, plan: &Plan, kept: &[String]) -> UnitsWritten {
     if plan.fix.is_some() {
         return UnitsWritten::new();
     }
+    let earlier = WrittenEarlier::of(&deps.generations.all().unwrap_or_default());
     plan.files
         .iter()
         .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
         .filter(|file| kept.contains(&file.path))
-        .map(|file| (file.path.clone(), units_written_to(grammars, file)))
+        .map(|file| {
+            (
+                file.path.clone(),
+                units_written_to(deps.grammars, file, &earlier),
+            )
+        })
         .filter(|(_, units)| !units.is_empty())
         .collect()
 }
 
 /// The units one file's text as planned holds that the generation wrote whole.
-fn units_written_to(grammars: &dyn Grammars, file: &PlannedFile) -> Vec<RecordedUnit> {
+fn units_written_to(
+    grammars: &dyn Grammars,
+    file: &PlannedFile,
+    earlier: &WrittenEarlier,
+) -> Vec<RecordedUnit> {
     let Ok(Some(language)) = grammars.for_path(Path::new(&file.path)) else {
         return Vec::new();
     };
-    let units_in = |text: &str| units_of(&language, text).unwrap_or_default();
-    units_written(file, &units_in(&file.text), &units_in(&file.before))
+    let units_in = |text: &str| {
+        let units = units_of(&language, text).unwrap_or_default();
+        UnitsOfText {
+            tokens: TokenFingerprints::of_units(&language, text, &units).unwrap_or_default(),
+            units,
+        }
+    };
+    units_written(
+        file,
+        &units_in(&file.text),
+        &units_in(&file.before),
+        earlier,
+    )
 }
 
 /// The remembered holes that are not in a file just written whole. A new file replaces whatever

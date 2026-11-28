@@ -1,2 +1,2 @@
 spellbook: port: nothing matches src/booking/ports/*/mod.rs
-  make one first: spellbook new port
+  make one first: spellbook new port --set service=booking

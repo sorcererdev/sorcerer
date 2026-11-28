@@ -22,6 +22,7 @@ use sorcerer_core::domain::compare::{UnitChange, compare_units};
 use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::domain::fingerprint::Fingerprint;
 use sorcerer_core::domain::project::Project;
+use sorcerer_core::domain::token_fingerprint::TokenFingerprints;
 use sorcerer_core::domain::unit::Unit;
 use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_core::{Error, Result};
@@ -268,18 +269,25 @@ impl<'a> Scoping<'a> {
     }
 
     /// The file's units in scope, split into the ones to review and the ones
-    /// a generation wrote that are still exactly as written (same name, same
-    /// fingerprint). Any edit to what a unit says changes its fingerprint,
-    /// so it lands with the ones to review.
+    /// a generation wrote that are still as written, formatting aside (same
+    /// name, and the same fingerprint or token fingerprint). Any edit to what
+    /// a unit says changes both, so it lands with the ones to review. A file
+    /// whose token fingerprints cannot be worked out is matched by the
+    /// ordinary fingerprint alone.
     fn set_apart_generated(
         &self,
         file: &Path,
         in_scope: Vec<Unit>,
     ) -> (Vec<Unit>, Vec<GeneratedUnit>) {
+        let tokens = if self.generated.names_units_in(file) {
+            self.view.token_fingerprints(file).unwrap_or_default()
+        } else {
+            TokenFingerprints::default()
+        };
         in_scope.into_iter().fold(
             (Vec::new(), Vec::new()),
             |(mut to_review, mut as_generated), unit| {
-                match self.generated.generation_of(file, &unit) {
+                match self.generated.generation_of(file, &unit, tokens.of(&unit)) {
                     Some(generation) => as_generated.push(GeneratedUnit {
                         file: file.to_path_buf(),
                         generation: generation.clone(),

@@ -13,6 +13,7 @@ use spellbook::adapters::json_holes::JsonHoles;
 use spellbook::adapters::jsonl_generation_store::JsonlGenerationStore;
 use spellbook::adapters::query_anchors::QueryAnchors;
 use spellbook::adapters::regions_toml::load_regions;
+use spellbook::adapters::timestamp_file::TimestampFile;
 use spellbook::domain::generator::Generator;
 use spellbook::domain::inputs::Given;
 use spellbook::domain::plan::{Plan, PlanStop};
@@ -30,6 +31,7 @@ pub struct PlanRig {
     pub generators: GeneratorDirs,
     pub fences: Fences,
     pub clock: FixedClock,
+    pub timestamps: TimestampFile,
     pub regions: DeclaredRegions,
 }
 
@@ -48,6 +50,9 @@ impl PlanRig {
             fences: Fences::for_project(&project).unwrap(),
             generators: GeneratorDirs::new(project.clone()),
             clock: FixedClock::at_noon(),
+            timestamps: TimestampFile {
+                path: project.state.join("spellbook/timestamp"),
+            },
             regions: load_regions(&project),
             project,
             view,
@@ -62,6 +67,7 @@ impl PlanRig {
             generators: &self.generators,
             fences: &self.fences,
             clock: &self.clock,
+            timestamps: &self.timestamps,
             regions: &self.regions,
         }
     }
@@ -110,6 +116,7 @@ impl PlanRig {
             holes: &rig.holes,
             clock: &self.clock,
             grammars: &self.grammars,
+            timestamps: &self.timestamps,
         };
         apply_plan(&deps, plan, ChangesLanded::NotYet).unwrap()
     }

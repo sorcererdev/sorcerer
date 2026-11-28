@@ -11,6 +11,7 @@ use crate::domain::fix::{FixBuiltins, fix_inputs, fix_label};
 use crate::domain::generator::Generator;
 use crate::domain::inputs::{Given, InputStop};
 use crate::domain::rule::Rule;
+use crate::domain::timestamp::Timestamp;
 use crate::ports::generators::Generators;
 use crate::usecases::choices_for::{Resolved, resolve_inputs};
 use crate::usecases::sync_regions::SYNC_GENERATOR;
@@ -95,7 +96,7 @@ pub fn region_fix_offer(finding: &Finding) -> Option<FixOffer> {
 /// input is missing, standing in its first choice (or a name) to find the next.
 fn missing_inputs(view: &dyn CodebaseView, generator: &Generator, given: &Given) -> Vec<String> {
     // any time stands in for the plan's: only the inputs a person gives are asked
-    let mut asked = given.with_timestamp(chrono::DateTime::UNIX_EPOCH);
+    let mut asked = given.with_timestamp(Timestamp::at(chrono::DateTime::UNIX_EPOCH));
     let mut missing = Vec::new();
     for _ in 0..generator.inputs.len() {
         match resolve_inputs(view, generator, &asked) {

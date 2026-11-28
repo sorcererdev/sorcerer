@@ -32,15 +32,23 @@ fn generated_project() -> TempDir {
 }
 
 /// Appends a generation record naming the given units of `notes.py` as they are now, each with
-/// its fingerprint, in the shape spellbook writes (`RecordedFile.units`).
+/// its fingerprint and token fingerprint, in the shape spellbook writes (`RecordedFile.units`).
 fn record_generation(dir: &Path, names: &[&str]) {
     let (_, view) = support::project_with_vendored_grammars(dir);
+    let notes = Path::new("notes.py");
+    let tokens = view.token_fingerprints(notes).unwrap();
     let units: Vec<serde_json::Value> = view
-        .units(Path::new("notes.py"))
+        .units(notes)
         .unwrap()
         .into_iter()
         .filter(|unit| names.contains(&unit.name.as_str()))
-        .map(|unit| serde_json::json!({"name": unit.name, "fingerprint": unit.fingerprint}))
+        .map(|unit| {
+            serde_json::json!({
+                "name": unit.name,
+                "fingerprint": unit.fingerprint,
+                "tokens": tokens.of(&unit),
+            })
+        })
         .collect();
     assert_eq!(units.len(), names.len(), "{names:?}");
     append_record(
@@ -141,6 +149,38 @@ fn the_same_unit_edited_by_one_character_is_reviewed() {
         r.out,
         "0 findings, 1 unit looked at, 1 as generated, $0.04\n"
     );
+}
+
+#[test]
+fn a_generated_unit_a_formatter_reflowed_is_still_skipped() {
+    let dir = generated_project();
+    record_generation(dir.path(), &["add_note", "list_notes"]);
+    write(
+        dir.path(),
+        "notes.py",
+        &NOTES.replace("notes.append(note)", "notes.append( note )"),
+    );
+    let d = Doubles::new(dir.path(), StubReviewer::new());
+    let r = scry(dir.path(), &d, &[]);
+    assert!(sent(&d).is_empty(), "{:?}", sent(&d));
+    assert_eq!(
+        r.out,
+        "0 findings, 0 units looked at, 2 as generated, $0.00\n"
+    );
+}
+
+#[test]
+fn a_reflowed_unit_with_one_token_changed_is_reviewed() {
+    let dir = generated_project();
+    record_generation(dir.path(), &["add_note", "list_notes"]);
+    write(
+        dir.path(),
+        "notes.py",
+        &NOTES.replace("notes.append(note)", "notes.append( notes )"),
+    );
+    let d = Doubles::new(dir.path(), StubReviewer::new());
+    scry(dir.path(), &d, &[]);
+    assert_eq!(sent(&d), ["add_note"]);
 }
 
 #[test]

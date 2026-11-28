@@ -5,7 +5,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
 use globset::GlobBuilder;
 use sorcerer_core::domain::name_forms::words_of;
 use sorcerer_core::domain::paths::forward_slashes;
@@ -15,6 +14,7 @@ use sorcerer_core::domain::templates::fill;
 use crate::domain::generator::{Generator, QueryValue};
 use crate::domain::list_items::ListItem;
 use crate::domain::tables::Tables;
+use crate::domain::timestamp::Timestamp;
 
 /// What the person gave, by input name, as typed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -40,12 +40,18 @@ impl Given {
         self.0.get(name).map(String::as_str)
     }
 
-    /// These inputs with the built-in `timestamp` set to `now` (UTC, `YYYYMMDDHHMMSS`), unless
-    /// it was given already: `--set timestamp=…` wins, so a test or a re-run can fix it.
+    /// These inputs with the built-in `timestamp` set to this one, unless it was given already:
+    /// `--set timestamp=…` wins, so a test or a re-run can fix it.
     ///
-    /// Example: at 2026-11-22 12:00:00 UTC, with nothing given, `timestamp` is `20261122120000`.
-    pub fn with_timestamp(&self, now: DateTime<Utc>) -> Given {
-        self.with_timestamp_text(&now.format("%Y%m%d%H%M%S").to_string())
+    /// Example: with nothing given and the timestamp 2026-11-22 12:00:00, `timestamp` is
+    /// `20261122120000`.
+    pub fn with_timestamp(&self, timestamp: Timestamp) -> Given {
+        self.with_timestamp_text(&timestamp.text())
+    }
+
+    /// Whether the person gave the `timestamp` themselves, so spellbook issues none.
+    pub fn has_timestamp(&self) -> bool {
+        self.0.contains_key(TIMESTAMP)
     }
 
     /// These inputs with `timestamp` set to this text, unless it was given already.
@@ -59,8 +65,9 @@ impl Given {
 }
 
 /// The built-in input every generator may use without declaring it: the time the plan was made,
-/// UTC, as `YYYYMMDDHHMMSS` (`20261122120000`), the way migration tools name their files.
-/// A generator that declares its own `timestamp` input has that instead.
+/// UTC, as `YYYYMMDDHHMMSS` (`20261122120000`), the way migration tools name their files, and
+/// always later than the last one a generation in the project was applied with (see
+/// [`Timestamp::next`]). A generator that declares its own `timestamp` input has that instead.
 pub const TIMESTAMP: &str = "timestamp";
 
 /// The inputs resolved, then the derived names, in order: what a template may use. An ident is
@@ -181,6 +188,19 @@ impl Values {
     }
 }
 
+/// What an enum's query looked for when it found nothing: its glob and the paths it leaves out,
+/// both filled with the inputs resolved before the enum, and those inputs. The hint under the
+/// stop names the generators that could make such a file, with these inputs already given.
+///
+/// Example: `port` in `--set feature=progress` looked for `src/features/progress/ports/*.rs`,
+/// leaving out `src/features/progress/ports/mod.rs`, with `feature = progress` known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmptyQuery {
+    pub glob: String,
+    pub exclude: Vec<String>,
+    pub known: BTreeMap<String, String>,
+}
+
 /// Why the inputs could not all be had.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputStop {
@@ -197,7 +217,7 @@ pub enum InputStop {
         choices: Vec<String>,
     },
     /// The query behind an enum found nothing in the project: no path matches its glob.
-    NoChoices { input: String, glob: String },
+    NoChoices { input: String, query: EmptyQuery },
     /// An ident that is not a name.
     NotAName { input: String, given: String },
     /// An item of a list input that does not follow its pattern.
@@ -248,7 +268,9 @@ pub fn input_stop_text(stop: &InputStop) -> String {
             given,
             choices,
         } => format!("{input}: \"{given}\" is not one of: {}", choices.join(", ")),
-        InputStop::NoChoices { input, glob } => format!("{input}: nothing matches {glob}"),
+        InputStop::NoChoices { input, query } => {
+            format!("{input}: nothing matches {}", query.glob)
+        }
         InputStop::NotAName { input, given } => {
             format!("{input}: \"{given}\" is not a name (letters, digits, _, - and spaces)")
         }
@@ -323,7 +345,8 @@ pub fn query_choices(
     Ok(found)
 }
 
-fn matcher_of(glob: &str) -> Result<globset::GlobMatcher, String> {
+/// A matcher for a glob over project paths, where `*` stays inside one folder.
+pub(crate) fn matcher_of(glob: &str) -> Result<globset::GlobMatcher, String> {
     GlobBuilder::new(glob)
         .literal_separator(true)
         .build()

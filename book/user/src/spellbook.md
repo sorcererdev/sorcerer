@@ -207,9 +207,15 @@ code already` and exits 3.
   several files); it is one hole, with one kind and one instruction. The instruction is plain
   text: no quotes, backslashes, braces or new lines, since the placeholder puts it inside a string.
 - `{= timestamp =}` is built in: the time the plan was made, in UTC, as `YYYYMMDDHHMMSS`
-  (`20261122120000`), the way migration tools name their files. It works in paths, `[derive]`,
-  templates and notes without being declared, and `--set timestamp=20260101093000` fixes it (a test,
-  or a re-run that must name the same file). A `[[uses]]` chain shares one timestamp. A generator
+  (`20261122120000`), the way migration tools name their files. It only ever goes up in a project:
+  when the clock has not moved past the last timestamp a generation was applied with, the next is
+  one second later. So `spellbook new crud …` then `spellbook new add-field …`, pasted and run in
+  the same second, write `20261128185718_create_bodyweight.sql` and
+  `20261128185719_add_fields_to_bodyweight.sql`, and the migrations run in the order you made them.
+  The last one is kept in `.sorcerer/state/spellbook/timestamp`; a plan you only look at (`--plan`)
+  uses none up. It works in paths, `[derive]`, templates and notes without being declared, and
+  `--set timestamp=20260101093000` fixes it (a test, or a re-run that must name the same file); a
+  timestamp you give is not kept as the last. A `[[uses]]` chain shares one timestamp. A generator
   that declares its own `timestamp` input has that instead. It is not recorded among the inputs.
 - Another template language's marks are text: an askama or Jinja page keeps its `{{ title }}`,
   `{% for item in items %}` and `{% block content %}` as written, and the HTML grammar reads them
@@ -431,18 +437,20 @@ spellbook: service: the service it belongs to (booking, kitchen)
 ```
 
 An enum whose search finds no file at all stops with the glob it looked for, and says how to get
-one. When a generator in the project creates files at such a place, it is named; when none does,
-you are told to create one first:
+one. When a generator in the project creates a file the search would find, it is named, with the
+inputs you already gave that it takes; when none does, you are told to create one first:
 
 ```
 $ spellbook new usecase --set feature=progress --set usecase=best_set_per_session
 spellbook: port: nothing matches src/features/progress/ports/*.rs
-  make one first: spellbook new port
+  make one first: spellbook new model --set feature=progress or spellbook new port --set feature=progress
 ```
 
-(The match is by the shape of the paths each generator creates, so the generator named is the
-likely one, not a promise. Without one: `no generator in this project writes there: create one
-first`.) `spellbook fix` stops the same way.
+A generator is named only when a path it creates, with those inputs filled in, could be one the
+search finds: `feature` writes `src/features/progress/ports/mod.rs`, which the search leaves out,
+so it is not named, and neither is a generator whose files are `.html`. The match is by the
+shape of the paths, so the generator named is the likely one, not a promise. Without one: `no
+generator in this project writes there: create one first`. `spellbook fix` stops the same way.
 
 `--plan` prints the same and each file's text, and writes nothing. `--json` prints
 `{ "plan", "applied", "written", "skipped", "holes" }` (a stop prints `{ "stop", "input",
@@ -1378,8 +1386,9 @@ init --pack`, spellbook writes only its own state under `.sorcerer/state/spellbo
 
 | file | what it holds |
 |---|---|
-| `generations.jsonl` | one line per generation applied: its id, time, generator, inputs, files and holes (each file `{ "path", "lines", "status", "units" }`, where `units` is `[{ "name", "fingerprint" }]`, the units the generation wrote whole: every unit of a new file; in a changed file, a unit whose name is new to it and whose every line holding a letter or digit was added; none for a fix. scry leaves a unit out of review while its name and fingerprint are still these. A line from before spellbook kept units has no `units`), and for a fix `"fix": { "rule", "file", "line", "fingerprint", "index" }` and `"changed": [{ "path", "added", "removed", "region" }]` (`region` when an owned region rewrote the file; a `spellbook sync` is a line whose generator is `"sync"`; each line has `"version": 1`) |
+| `generations.jsonl` | one line per generation applied: its id, time, generator, inputs, files and holes (each file `{ "path", "lines", "status", "units" }`, where `units` is `[{ "name", "fingerprint", "tokens" }]`, the units the generation wrote whole: every unit of a new file; in a changed file, each unit it added whole (a crud adding four more `impl From<…> for AppError` to a file that has four records the four new ones), and each unit an earlier generation wrote that it grew while nobody had edited it; none for a fix. `tokens` is a fingerprint of the unit's tokens alone, which `cargo fmt` and other formatters do not change. scry leaves a unit out of review while its name and either fingerprint are still these. A line from before spellbook kept units has no `units`, and one from before it kept token fingerprints has no `tokens`), and for a fix `"fix": { "rule", "file", "line", "fingerprint", "index" }` and `"changed": [{ "path", "added", "removed", "region" }]` (`region` when an owned region rewrote the file; a `spellbook sync` is a line whose generator is `"sync"`; each line has `"version": 1`) |
 | `holes.json` | the open holes, `{"version": 1, "data": {"holes": [...]}}`, refreshed by `new` and `holes` |
+| `timestamp` | one line, the last `{= timestamp =}` spellbook gave a generation it applied (`20261128185719`), so the next one is later; delete it and the next is the clock's time again |
 | `report.json` | the findings of the last check (a baselined one with `"existing": true`), `{"version": 1, "data": {"checked": …, "findings": [...]}}`: rewritten whole by `spellbook check`, a file at a time by the editor's server |
 
 ## Settings

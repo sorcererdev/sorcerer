@@ -104,6 +104,7 @@ pub fn plan_sync(deps: &PlanDeps, mode: &SyncMode) -> Result<SyncPlan, PlanStop>
             holes: Vec::new(),
             fix: None,
             notes: kept.notes,
+            issued_timestamp: None,
         },
     })
 }

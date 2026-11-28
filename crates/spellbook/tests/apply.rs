@@ -145,7 +145,7 @@ fn the_generation_record_is_one_versioned_line() {
 }
 
 #[test]
-fn the_record_names_each_unit_written_with_its_fingerprint() {
+fn the_record_names_each_unit_written_with_both_its_fingerprints() {
     use sorcerer_core::ports::view::CodebaseView;
 
     let dir = bistro_project();
@@ -153,17 +153,28 @@ fn the_record_names_each_unit_written_with_its_fingerprint() {
     rig.apply(rig.plan("command", &[("command", "cancel_table")]).unwrap());
     let records = rig.apply_rig().generations.all().unwrap();
     let main = records[0].files.iter().find(|f| f.path == MAIN).unwrap();
-    let on_disk: Vec<(String, String)> = rig
+    let path = std::path::Path::new(MAIN);
+    let tokens = rig.view.token_fingerprints(path).unwrap();
+    let on_disk: Vec<(String, String, String)> = rig
         .view
-        .units(std::path::Path::new(MAIN))
+        .units(path)
         .unwrap()
         .into_iter()
-        .map(|unit| (unit.name, unit.fingerprint.to_string()))
+        .map(|unit| {
+            let token_fingerprint = tokens.of(&unit).unwrap().to_string();
+            (unit.name, unit.fingerprint.to_string(), token_fingerprint)
+        })
         .collect();
-    let recorded: Vec<(String, String)> = main
+    let recorded: Vec<(String, String, String)> = main
         .units
         .iter()
-        .map(|unit| (unit.name.clone(), unit.fingerprint.to_string()))
+        .map(|unit| {
+            (
+                unit.name.clone(),
+                unit.fingerprint.to_string(),
+                unit.tokens.unwrap().to_string(),
+            )
+        })
         .collect();
     assert!(!recorded.is_empty());
     assert_eq!(recorded, on_disk);
@@ -175,6 +186,10 @@ fn the_record_names_each_unit_written_with_its_fingerprint() {
     assert_eq!(
         line["files"][1]["units"][0]["fingerprint"],
         recorded[0].1.as_str()
+    );
+    assert_eq!(
+        line["files"][1]["units"][0]["tokens"],
+        recorded[0].2.as_str()
     );
 }
 
@@ -203,6 +218,36 @@ fn an_insert_records_the_function_it_added_not_the_one_it_grew() {
         .map(|unit| unit.name.as_str())
         .collect();
     assert_eq!(names, ["added"]);
+}
+
+#[test]
+fn a_function_an_earlier_generation_wrote_stays_recorded_when_an_insert_grows_it() {
+    let dir = bistro_project();
+    write_generator(
+        dir.path(),
+        "make",
+        "name = \"Make\"\nlanguage = \"python\"\n\
+         [[edits]]\ncreate = \"src/made.py\"\ntext = \"def made(a):\\n    return a\\n\"\n",
+        &[],
+    );
+    write_generator(
+        dir.path(),
+        "grow",
+        "name = \"Grow\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\n\
+         [[edits]]\ninsert = \"src/made.py\"\nat = \"end of parameters in made\"\ntext = \"{= name =}=None\"\n",
+        &[],
+    );
+    let rig = PlanRig::new(dir.path());
+    rig.apply(rig.plan("make", &[]).unwrap());
+    rig.apply(rig.plan("grow", &[("name", "more")]).unwrap());
+    assert!(read(dir.path(), "src/made.py").contains("def made(a, more=None):"));
+    let records = rig.apply_rig().generations.all().unwrap();
+    let names: Vec<&str> = records[1].files[0]
+        .units
+        .iter()
+        .map(|unit| unit.name.as_str())
+        .collect();
+    assert_eq!(names, ["made"]);
 }
 
 /// The open holes after `new command`, as (name, file, line).

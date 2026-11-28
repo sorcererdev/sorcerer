@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **`{= timestamp =}` only goes up in a project.** Two generations applied in the same second
+  (`spellbook new crud …` then `spellbook new add-field …`, pasted together) used to write two
+  migrations with one timestamp, which ran in the wrong order. spellbook now keeps the last
+  timestamp it issued in `.sorcerer/state/spellbook/timestamp` and gives the next one a second
+  later when the clock has not moved past it. `--set timestamp=…` still wins.
+- **scry keeps generated code generated through `cargo fmt`, and counts inserted code.** spellbook
+  records a second fingerprint for each unit it writes, over the unit's tokens alone, which no
+  formatter changes; scry skips a unit when either fingerprint matches. Units a generator inserts
+  into an existing file are recorded even when the file holds others of the same name (a second
+  crud's `impl From<…> for AppError` blocks), and a generated unit a later generator grows (a
+  route added to `routes`) stays generated while nobody has edited it. On a replay of the trial
+  app's generations followed by `cargo fmt`, a pass now looks at 6 units instead of 113.
+- **"make one first" names only generators that write a file the input could choose**, with the
+  inputs you already gave filled in: `make one first: spellbook new port --set feature=progress`.
 - **conjure fills a hole outside a function.** A spellbook hole in a template or in a language with
   no functions (`<!-- hole tagline: … -->` in HTML) is a place conjure works on, in the editor and
   on the command line: the hole's own line is the unit.

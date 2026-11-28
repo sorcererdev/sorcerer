@@ -61,6 +61,7 @@ mod tests {
                 holes: Vec::new(),
                 fix: None,
                 notes: Vec::new(),
+                issued_timestamp: None,
             },
         }
     }
