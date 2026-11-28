@@ -51,7 +51,15 @@ root does the same.
 belongs there) is code in a function like any other, so its line offers *Conjure here* with no
 setup. With spellbook's `conjure_holes = true`, `:Spellbook new` runs it on the first hole once the
 files are written; conjure writes the unit whole, so the holes of one unit are one change, marked
-and undoable.
+and undoable. A hole that is not in a function (the `<!-- hole tagline: … -->` line of an HTML or
+askama template, a hole in a file whose language has no functions) is offered and conjured too:
+the hole's own line is the place, and the writer is told to fill just that.
+
+**A `conjure:` note.** A comment such as `// conjure: names at most 60 characters` (the
+language's own comment form) in the function, or in the comment lines just above it, is an
+instruction conjure acts on. When a change is made there, conjure takes the note's line out of
+the file itself, whether or not the writer did. A step that changes nothing leaves the note.
+Only notes in or above the function being changed go; a note elsewhere stays.
 
 **VS Code.** The `Conjure` extension (`editors/vscode/conjure`) starts `conjure lsp` for each
 workspace folder. It finds the binary from the `conjure.path` setting (user settings only; a
@@ -71,7 +79,7 @@ any of them in Keyboard Shortcuts (search `conjure.keys`).
 (`<leader>mn` in Neovim, or `vim.lsp.buf.code_action()`; `ctrl+m n` or `Ctrl+.` in VS Code). *Conjure here* asks for one change
 there. On a line where scry has an open finding, *Conjure for this finding* asks for a change led
 by that finding. Outside a function nothing is offered (`put the cursor in a function to
-conjure` if you ask anyway).
+conjure` if you ask anyway), except on a spellbook hole (see Holes below).
 
 **When the code does not parse.** A stray line such as `if the party is too big say so` can open a
 block the file never closes, and the parser then loses the whole function. Conjure does not give
@@ -177,6 +185,7 @@ with documentChanges)`.
 conjure src/cart.py:12            # one change at line 12 (the function the line is in)
 conjure src/cart.py:12-20         # the change is about these lines
 conjure src/cart.py:12 --finding 3fa9c0   # for a scry finding (see `scry list`)
+conjure --finding 3fa9c0          # the same, at the finding's own file and line
 conjure src/cart.py:12 --try-harder       # the stronger model, which may read the project first
 conjure src/cart.py:12 --patch | git apply   # only a git patch on stdout; the rest on stderr
 conjure doctor                    # whether conjure can run here

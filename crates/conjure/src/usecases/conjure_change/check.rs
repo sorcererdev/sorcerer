@@ -11,6 +11,7 @@ use crate::domain::edits::{
     DropReason, Landing, NameCase, first_changed_line, in_base_line_endings,
     keep_unterminated_last_line, lexical_relative, line_edits, lines_changed,
 };
+use crate::domain::instruction_note::InstructionNotes;
 use crate::domain::reply::ChangeReply;
 
 /// The files that land, and the paths dropped with why.
@@ -20,6 +21,7 @@ pub(super) type CheckedFiles = (Vec<ChangedFile>, Vec<(String, DropReason)>);
 /// with why. A reply that says nothing, or whose every file equals its base, has no files.
 pub(super) fn checked_files(
     reply: &ChangeReply,
+    notes: &InstructionNotes,
     deps: &ChangeDeps,
 ) -> Result<CheckedFiles, ChangeRefused> {
     if reply.is_nothing() {
@@ -31,7 +33,7 @@ pub(super) fn checked_files(
     for (written, text) in &one_block_per_file(&reply.files, deps) {
         match landing_of(written, &excluded, deps) {
             Landing::Dropped { path, why } => dropped.push((path, why)),
-            Landing::Lands(path) => match changed_file(path, text, deps) {
+            Landing::Lands(path) => match changed_file(path, text, notes, deps) {
                 Err(why) => dropped.push((written.clone(), why)),
                 Ok(Some(file)) => files.push(file),
                 Ok(None) => {}
@@ -106,10 +108,12 @@ fn landing_of(written: &str, excluded: &GlobSet, deps: &ChangeDeps) -> Landing {
 }
 
 /// One file as edits against what is there now. `Ok(None)` when it equals its base; an error
-/// when what is there cannot be read as text.
+/// when what is there cannot be read as text. A change takes out the `conjure:` notes it
+/// fulfils, whether or not the writer did.
 fn changed_file(
     path: PathBuf,
     written: &str,
+    notes: &InstructionNotes,
     deps: &ChangeDeps,
 ) -> Result<Option<ChangedFile>, DropReason> {
     let before = if deps.view.exists(&path) {
@@ -118,7 +122,11 @@ fn changed_file(
         None
     };
     let base = before.as_deref().unwrap_or("");
-    let after = keep_unterminated_last_line(base, &in_base_line_endings(base, written));
+    let written = keep_unterminated_last_line(base, &in_base_line_endings(base, written));
+    if first_changed_line(base, &written).is_none() {
+        return Ok(None);
+    }
+    let after = notes.removed_from(&path, &written);
     let edits = line_edits(base, &after);
     let Some(first) = first_changed_line(base, &after) else {
         return Ok(None);

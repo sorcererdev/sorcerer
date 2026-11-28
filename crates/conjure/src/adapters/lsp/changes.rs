@@ -45,6 +45,7 @@ use crate::adapters::project_context::FilesContext;
 use crate::adapters::why_text::why_text;
 use crate::domain::config::conjure_config;
 use crate::domain::edits::{NameCase, same_text};
+use crate::domain::hole_here::hole_unit_at;
 use crate::domain::record::{
     Attempt, ChangeRecord, Choice, RECORD_VERSION, RecordedDrop, RecordedFacts, RecordedFile,
     Trigger, change_id,
@@ -343,6 +344,10 @@ impl Server {
         let Ok(found) = view.unit_or_broken_region_at(file, ask.line) else {
             return;
         };
+        let found = found.or_else(|| {
+            let text = view.text(file).ok()?;
+            hole_unit_at(&text, ask.line)
+        });
         if let Some(unit) = found {
             self.client
                 .show_working(WRITING_INLINE, &[(ask.path.clone(), unit.span.start)]);

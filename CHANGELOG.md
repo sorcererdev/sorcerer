@@ -16,6 +16,13 @@
   app's generations followed by `cargo fmt`, a pass now looks at 6 units instead of 113.
 - **"make one first" names only generators that write a file the input could choose**, with the
   inputs you already gave filled in: `make one first: spellbook new port --set feature=progress`.
+- **conjure fills a hole outside a function.** A spellbook hole in a template or in a language with
+  no functions (`<!-- hole tagline: … -->` in HTML) is a place conjure works on, in the editor and
+  on the command line: the hole's own line is the unit.
+- **conjure removes the `conjure:` note it fulfils.** A note in the language's comment form in or
+  just above the changed function is taken out of the landed text whatever the writer did; a step
+  that changes nothing leaves it.
+- **`conjure --finding ID` needs no `FILE:LINE`.** It uses the finding's own file and line.
 
 ## 0.7.0 — 2026-11-28
 

@@ -32,6 +32,17 @@ pub struct RelatedFile {
     pub names: Vec<String>,
 }
 
+/// What the place under the cursor is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorIn {
+    /// A definition: a function, a method, a class.
+    Definition,
+    /// Code the parser could not read.
+    BrokenRegion,
+    /// A spellbook hole outside any definition, such as one in a template.
+    Hole,
+}
+
 /// Everything the writer is shown about one place in the code.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Situation {
@@ -41,8 +52,8 @@ pub struct Situation {
     pub unit_words: String,
     pub file: PathBuf,
     pub unit: String,
-    /// Whether `unit` is a stretch the parser could not read, not a definition.
-    pub broken_region: bool,
+    /// What `unit` is: a definition, a stretch the parser could not read, or a hole.
+    pub cursor_in: CursorIn,
     /// The cursor's line, from 1.
     pub line: u32,
     pub span: Span,
@@ -116,28 +127,37 @@ fn head_lines(s: &Situation) -> Vec<String> {
 }
 
 /// The sentence that places the cursor. In a broken region it says the code does not parse
-/// there and that the change is to repair it.
+/// there and that the change is to repair it; on a hole outside any definition it says the line
+/// is a placeholder to fill.
 ///
 /// Example: `The cursor is in code that does not parse, in src/a.rs, line 8 (the parser lost
 /// the code on lines 7-10). Repair it: …`
 fn where_the_cursor_is(s: &Situation) -> String {
-    if s.broken_region {
-        return format!(
+    match s.cursor_in {
+        CursorIn::BrokenRegion => format!(
             "The cursor is in code that does not parse, in {}, line {} (the parser lost the code on lines {}-{}). Repair it: work out what the code meant to say, and change the file so it parses and does that.",
             forward_slashes(&s.file),
             s.line,
             s.span.start,
             s.span.end
-        );
+        ),
+        CursorIn::Hole => format!(
+            "The cursor is on a placeholder, `{}`, in {}, line {} (the placeholder is lines {}-{}). Fill it: replace those lines with what its instruction says belongs there, and change nothing else in the file unless that needs it.",
+            s.unit,
+            forward_slashes(&s.file),
+            s.line,
+            s.span.start,
+            s.span.end
+        ),
+        CursorIn::Definition => format!(
+            "The cursor is in `{}` in {}, line {} (the unit is lines {}-{}).",
+            s.unit,
+            forward_slashes(&s.file),
+            s.line,
+            s.span.start,
+            s.span.end
+        ),
     }
-    format!(
-        "The cursor is in `{}` in {}, line {} (the unit is lines {}-{}).",
-        s.unit,
-        forward_slashes(&s.file),
-        s.line,
-        s.span.start,
-        s.span.end
-    )
 }
 
 fn file_lines(s: &Situation) -> Vec<String> {
