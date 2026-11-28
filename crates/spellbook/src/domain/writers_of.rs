@@ -4,15 +4,17 @@ use regex::Regex;
 
 use crate::domain::generator::{Edit, Generator};
 
-/// The ids of the generators with a `create` path that could land where the glob looks. Both
-/// are compared a folder at a time, after the generator's own derived names are written out in
-/// its paths (`{= dir =}/mod.rs` becomes `src/{= service|snake =}/ports/{= port|snake =}/mod.rs`): a part with `*` in the glob, or a `{= … =}` in the
-/// generator's path, matches any name, and a `**` in the glob matches the rest. It is a guess
-/// from the paths' shape, not a promise that the generator makes a file the glob accepts.
+/// The ids of the generators with a `create` path that could land where the glob looks.
 ///
-/// Example: for `src/features/progress/ports/*.rs`, a generator creating
-/// `src/features/{= feature|snake =}/ports/{= port|snake =}.rs` is one, and one creating
-/// `src/features/{= feature|snake =}/domain/{= model|snake =}.rs` is not.
+/// A generator's derived names are first written out in its paths (`{= dir =}/mod.txt` becomes
+/// `src/{= service|snake =}/ports/{= port|snake =}/mod.txt`). Then the glob and the path are
+/// compared a folder at a time: a part with `*` in the glob, or a `{= … =}` in the path, matches
+/// any name, and a `**` in the glob matches the rest. It is a guess from the paths' shape, not a
+/// promise that the generator makes a file the glob accepts.
+///
+/// Example: for `src/features/progress/ports/*.txt`, a generator creating
+/// `src/features/{= feature|snake =}/ports/{= port|snake =}.txt` is one, and one creating
+/// `src/features/{= feature|snake =}/domain/{= model|snake =}.txt` is not.
 pub fn generators_writing_to<'a>(glob: &str, generators: &'a [Generator]) -> Vec<&'a str> {
     generators
         .iter()
@@ -68,19 +70,19 @@ mod tests {
 
     #[test]
     fn a_glob_matches_the_shape_of_a_create_path() {
-        let ports = "src/features/progress/ports/*.rs";
+        let ports = "src/features/progress/ports/*.txt";
         assert!(could_be_the_same_place(
             ports,
-            "src/features/{= feature|snake =}/ports/{= port|snake =}.rs"
+            "src/features/{= feature|snake =}/ports/{= port|snake =}.txt"
         ));
         assert!(!could_be_the_same_place(
             ports,
-            "src/features/{= feature|snake =}/domain/{= model|snake =}.rs"
+            "src/features/{= feature|snake =}/domain/{= model|snake =}.txt"
         ));
         assert!(!could_be_the_same_place(
             ports,
-            "src/features/x/ports/a/b.rs"
+            "src/features/x/ports/a/b.txt"
         ));
-        assert!(could_be_the_same_place("src/**", "src/a/{= b =}.rs"));
+        assert!(could_be_the_same_place("src/**", "src/a/{= b =}.txt"));
     }
 }
