@@ -30,6 +30,21 @@ pub struct ScryConfig {
     pub budget_per_day: f64,
     /// Glob patterns of files never reviewed, such as `gen/**`.
     pub exclude: Vec<String>,
+    /// What a pass does with units spellbook wrote and nobody has edited since: `skip` them
+    /// (the default) or `review` them like any other.
+    pub generated: GeneratedCode,
+}
+
+/// What a pass does with units spellbook wrote and nobody has edited since (see
+/// `domain/generated_units.rs`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GeneratedCode {
+    /// Leave them out of the pass, and count them in its summary.
+    #[default]
+    Skip,
+    /// Review them like any other unit.
+    Review,
 }
 
 impl Default for ScryConfig {
@@ -44,6 +59,7 @@ impl Default for ScryConfig {
             budget_per_pass: 0.25,
             budget_per_day: 3.00,
             exclude: Vec::new(),
+            generated: GeneratedCode::Skip,
         }
     }
 }
@@ -129,6 +145,7 @@ mod tests {
         assert_eq!(c.confidence_threshold, 0.7);
         assert_eq!((c.budget_per_pass, c.budget_per_day), (0.25, 3.00));
         assert!(c.exclude.is_empty());
+        assert_eq!(c.generated, GeneratedCode::Skip);
         assert_eq!(MAX_SHOWN, 3);
     }
 
@@ -141,6 +158,15 @@ mod tests {
         assert_eq!(c.budget_per_pass, 0.5);
         assert_eq!(c.exclude, ["gen/**"]);
         assert_eq!(c.confidence_threshold, 0.7);
+    }
+
+    #[test]
+    fn generated_code_is_skipped_or_reviewed() {
+        let (_d, p) = project(Some("[scry]\ngenerated = \"review\"\n"));
+        assert_eq!(scry_config(&p).unwrap().generated, GeneratedCode::Review);
+        let (_d, p) = project(Some("[scry]\ngenerated = \"maybe\"\n"));
+        let e = scry_config(&p).unwrap_err().to_string();
+        assert!(e.contains("maybe"), "{e}");
     }
 
     #[test]

@@ -14,19 +14,22 @@ use super::review_pass::{Halt, Pass};
 use super::scope::scope_of;
 use super::spent_so_far::SpentSoFar;
 use crate::domain::budget::Caps;
-use crate::domain::config::ScryConfig;
+use crate::domain::config::{GeneratedCode, ScryConfig};
 use crate::domain::finding::FindingId;
 use crate::domain::findings::Findings;
+use crate::domain::generated_units::GeneratedUnits;
 use crate::domain::log_text::{count, scope_text, section, usd};
 use crate::domain::scope::Scope;
 use crate::ports::finding_store::FindingStore;
+use crate::ports::settings::Settings;
 use crate::usecases::resolve_put_back::PutBackLook;
 
 /// Reviews the change the request names and verifies what the reviewer
 /// found:
 ///
 /// 1. reads `[scry]`; when scry is turned off, it skips;
-/// 2. works out what to review (the scope) and logs it;
+/// 2. works out what to review (the scope), setting apart the units spellbook wrote that
+///    nobody has edited since unless the run or `[scry] generated` asks for them, and logs it;
 /// 3. works out the spending limits, and reads the project's rules
 ///    (steering) and the files scry must not read (fences);
 /// 4. locks the finding store, so two reviews never run at once, and resolves the findings on
@@ -47,7 +50,14 @@ pub fn review_change(
     if !cfg.enabled {
         return Ok(ReviewOutcome::Skipped(SCRY_IS_OFF.into()));
     }
-    let scope = scope_of(project, deps.view, req.scope.clone(), req.all, &cfg)?;
+    let scope = scope_of(
+        project,
+        deps.view,
+        req.scope.clone(),
+        req.all,
+        &cfg,
+        &units_set_apart(req, &cfg, deps.settings),
+    )?;
     deps.log.put(&scope_text(&scope));
     let caps = caps_for(req, &cfg);
     let steering = deps.settings.steering()?;
@@ -68,6 +78,19 @@ pub fn review_change(
     (deps.progress)(&Progress::Stored);
     drop(store_lock);
     Ok(ReviewOutcome::Ran(report))
+}
+
+/// The units the pass sets apart as generated: those spellbook's records name, unless the
+/// request (`--generated`) or `[scry] generated = "review"` asks to review them, and then none.
+fn units_set_apart(
+    req: &ReviewRequest,
+    cfg: &ScryConfig,
+    settings: &dyn Settings,
+) -> GeneratedUnits {
+    match req.generated.unwrap_or(cfg.generated) {
+        GeneratedCode::Skip => settings.generated_units(),
+        GeneratedCode::Review => GeneratedUnits::default(),
+    }
 }
 
 /// Resolves the findings on code put back to `HEAD` in the files outside the scope, and logs

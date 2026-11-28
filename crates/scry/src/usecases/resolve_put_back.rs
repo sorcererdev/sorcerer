@@ -13,6 +13,7 @@ use sorcerer_core::{Error, Result};
 use crate::domain::config::ScryConfig;
 use crate::domain::finding::{FindingId, Status};
 use crate::domain::findings::Findings;
+use crate::domain::generated_units::GeneratedUnits;
 use crate::domain::placing::placed;
 use crate::domain::scope::ScopeRequest;
 use crate::ports::finding_store::FindingStore;
@@ -64,6 +65,7 @@ impl PutBackLook<'_> {
             ScopeRequest::Files(stale_files),
             false,
             self.cfg,
+            &GeneratedUnits::default(),
         )?;
         let mut resolved = Vec::new();
         self.store.update(&mut |findings| {

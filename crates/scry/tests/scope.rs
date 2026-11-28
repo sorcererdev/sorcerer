@@ -4,6 +4,7 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use scry::domain::config::ScryConfig;
+use scry::domain::generated_units::GeneratedUnits;
 use scry::domain::scope::{Base, Scope, ScopeRequest};
 use scry::usecases::review_change::scope::scope_of;
 use sorcerer_core::adapters::platform::paths::canonical;
@@ -16,7 +17,7 @@ fn scope(dir: &Path, why: ScopeRequest, all: bool) -> Scope {
 
 fn scope_with(dir: &Path, why: ScopeRequest, all: bool, cfg: &ScryConfig) -> Scope {
     let (p, v) = support::project_with_vendored_grammars(dir);
-    scope_of(&p, &v, why, all, cfg).unwrap()
+    scope_of(&p, &v, why, all, cfg, &GeneratedUnits::default()).unwrap()
 }
 
 fn names(s: &Scope) -> Vec<String> {
@@ -249,6 +250,7 @@ fn a_bad_since_rev_names_it() {
         ScopeRequest::Since("no-such-branch".into()),
         false,
         &ScryConfig::default(),
+        &GeneratedUnits::default(),
     )
     .expect_err("a bad rev is an error");
     assert!(err.to_string().contains("no-such-branch"), "{err}");

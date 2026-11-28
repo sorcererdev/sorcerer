@@ -26,6 +26,9 @@ pub(super) struct RunArgs {
     /// Every unit of each file in scope, not only the changed ones
     #[arg(long)]
     pub(super) all: bool,
+    /// Review units spellbook wrote and nobody has edited since, which a run skips by default
+    #[arg(long)]
+    pub(super) generated: bool,
     /// The files the branch changed since it left REV
     #[arg(long, value_name = "REV", conflicts_with = "files")]
     pub(super) since: Option<String>,

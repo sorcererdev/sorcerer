@@ -22,7 +22,7 @@ use super::{Console, RunArgs};
 use crate::adapters::markdown_run_log::{self, RESULT, StreamingLog};
 use crate::adapters::scry_toml::{STEERING_FILE, ScryToml};
 use crate::adapters::wiring::Wiring;
-use crate::domain::config::{ScryConfig, scry_config};
+use crate::domain::config::{GeneratedCode, ScryConfig, scry_config};
 use crate::domain::finding::{Finding, Status, status_word};
 use crate::domain::findings::Findings;
 use crate::domain::log_text::{block, bytes, count, section, usd};
@@ -176,7 +176,8 @@ fn steering_lines(steering: &Steering, source: Option<PathBuf>, root: &Path) -> 
 /// 2. the pass reviews the change the arguments name. If it was skipped
 ///    (no change, say), the reason is said and the exit code is 2;
 /// 3. the open findings in the change are printed, the most confident first;
-/// 4. the summary goes into the log, and its last line is said;
+/// 4. the summary goes into the log, and its last line is said (under `--json`, also as a
+///    last JSON line on stdout);
 /// 5. what failed or what a cap held back is said on stderr.
 fn run(
     args: &RunArgs,
@@ -214,8 +215,8 @@ fn run(
     log.put(&summary_text(
         &report, &stored, &shown, &cfg, &new_rows, code,
     ));
-    if !shown.is_empty() || report.looked_at > 0 || report.spent > 0.0 {
-        say_summary_line(out, log, output, &summary_line(shown.len(), &report))?;
+    if worth_a_summary(shown.len(), &report) {
+        say_summary_line(out, log, output, shown.len(), &report)?;
     }
     let held_back = held_back_text(&report, args.budget);
     if !held_back.is_empty() {
@@ -247,6 +248,7 @@ fn request_from(args: &RunArgs, cwd: &Path) -> ReviewRequest {
         scope,
         all: args.all,
         fresh: args.fresh,
+        generated: args.generated.then_some(GeneratedCode::Review),
         budget: args.budget,
         caps: None,
     }
@@ -286,16 +288,27 @@ fn exit_code(shown: usize, report: &ReviewReport) -> i32 {
     }
 }
 
-/// The summary line on stdout, or on stderr under `--json`, so stdout
-/// holds only JSON objects.
+/// Whether the run has anything to sum up: a finding shown, a unit looked at or left out as
+/// generated, or money spent. A run with none of these prints nothing.
+fn worth_a_summary(shown: usize, report: &ReviewReport) -> bool {
+    shown > 0 || report.looked_at > 0 || report.spent > 0.0 || !report.scope.as_generated.is_empty()
+}
+
+/// The summary line on stdout; under `--json`, on stderr, with the same
+/// counts as one JSON object on stdout, so stdout holds only JSON objects.
 fn say_summary_line(
     out: &mut dyn Write,
     log: &StreamingLog,
     output: Output,
-    line: &str,
+    shown: usize,
+    report: &ReviewReport,
 ) -> Result<()> {
+    let line = summary_line(shown, report);
     match output {
-        Output::Json => log.say(line)?,
+        Output::Json => {
+            log.say(&line)?;
+            writeln!(out, "{}", summary_json(shown, report))?;
+        }
         Output::Text => writeln!(out, "{line}")?,
     }
     Ok(())
@@ -303,14 +316,37 @@ fn say_summary_line(
 
 // The command's text and the run log's.
 
-/// The line said at the end of a run: `1 finding, 1 unit looked at, $0.04`.
+/// The line said at the end of a run: `1 finding, 1 unit looked at, $0.04`, or with units
+/// left out as generated, `1 finding, 12 units looked at, 130 as generated, $0.03`.
 fn summary_line(shown: usize, report: &ReviewReport) -> String {
     format!(
-        "{}, {} looked at, ${:.2}",
+        "{}, {} looked at, {}${:.2}",
         count(shown, "finding"),
         count(report.looked_at, "unit"),
+        as_generated_text(report),
         report.spent
     )
+}
+
+/// `130 as generated, ` when the pass left units out as generated; empty when it left none.
+fn as_generated_text(report: &ReviewReport) -> String {
+    match report.scope.as_generated.len() {
+        0 => String::new(),
+        n => format!("{n} as generated, "),
+    }
+}
+
+/// The summary under `--json`, the last line on stdout:
+/// `{"summary":{"findings":1,"looked_at":12,"as_generated":130,"spent":0.03}}`.
+fn summary_json(shown: usize, report: &ReviewReport) -> serde_json::Value {
+    serde_json::json!({
+        "summary": {
+            "findings": shown,
+            "looked_at": report.looked_at,
+            "as_generated": report.scope.as_generated.len(),
+            "spent": report.spent,
+        }
+    })
 }
 
 /// What the user is told on stderr after a run that was not whole: each
@@ -405,13 +441,14 @@ fn summary_text(
     code: i32,
 ) -> String {
     format!(
-        "{}{}{}{}\n{RESULT}{} shown, {} looked at, ${:.2}, exit {code}\n",
+        "{}{}{}{}\n{RESULT}{} shown, {} looked at, {}${:.2}, exit {code}\n",
         section("Summary"),
         touched_text(r, stored, shown, cfg),
         spent_text(r, new_rows),
         failures_and_caps_text(r),
         count(shown.len(), "finding"),
         count(r.looked_at, "unit"),
+        as_generated_text(r),
         r.spent
     )
 }

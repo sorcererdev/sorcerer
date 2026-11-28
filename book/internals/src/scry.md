@@ -33,7 +33,11 @@ Scry is in five layers (see [Architecture](architecture.md)); a dependency only 
 
 **Domain** (`src/domain/`), data and rules, no I/O:
 
-- `config.rs`: `ScryConfig`, `MAX_SHOWN`, `scry_config`.
+- `config.rs`: `ScryConfig`, `GeneratedCode` (`Skip`, the default, or `Review`: `[scry]
+  generated`), `MAX_SHOWN`, `scry_config`.
+- `generated_units.rs`: `GeneratedUnits` (`from_records`, `generation_of`) and `Generation`:
+  scry's own reader of spellbook's `generations.jsonl` (version 1, only `id`, `generator` and each
+  file's `path` and `units`), keyed by path, unit name and fingerprint.
 - `issue_type.rs`: `IssueType`, `Verify`, `ISSUE_TYPES`, `issue_type`.
 - `finding.rs`: `Finding`, `FindingId`, `Status`, `Place`, `Evidence`, `Scores`,
   `StoredVerdict`, `StoredCitation`, `Dismissal` (`Here`, `Everywhere`), `status_word`.
@@ -41,7 +45,8 @@ Scry is in five layers (see [Architecture](architecture.md)); a dependency only 
   `merge_into`, `renamed`.
 - `steering.rs`: `Steering`, `Rule`, `Include`, `RawSteering`, `parse_steering`,
   `STEERING_CAP`.
-- `scope.rs`: `ScopeRequest`, `Scope`, `ScopedUnit`, `ScopedFile`, `header_of`.
+- `scope.rs`: `ScopeRequest`, `Scope` (with `as_generated`), `ScopedUnit`, `GeneratedUnit`,
+  `ScopedFile`, `header_of`.
 - `review_prompt.rs`: `ReviewUnit`, `ReviewAsk`, `RawFinding`, `ReviewReply`, `OpenAnswer` (its `holds` a
   `Holds::Still` or `Holds::NoLonger`), `review_prompt`,
   `parse_review`, `batch_units`, `batch_by_lines`, `REVIEW_TIMEOUT`.
@@ -55,7 +60,8 @@ Scry is in five layers (see [Architecture](architecture.md)); a dependency only 
 
 **Ports** (`src/ports/`), the traits a use case talks through: `reviewer.rs` (`Reviewer`,
 `Reviewed`), `claim_checker.rs` (`ClaimChecker`; a closure is one), `finding_store.rs`
-(`FindingStore`, `Held`), `settings.rs` (`Settings`), `clock.rs` (`Clock`), `run_log.rs`
+(`FindingStore`, `Held`), `settings.rs` (`Settings`, whose `conjure_drops` and
+`generated_units` are empty by default and read by `ScryToml`), `clock.rs` (`Clock`), `run_log.rs`
 (`RunLog`, `Quiet`; a closure is one).
 
 **Adapters** (`src/adapters/`): `json_finding_store.rs` (`JsonFindingStore`, the store file at
@@ -225,7 +231,7 @@ through the same trait.
 
 ## The scope
 
-`usecases/review_change/scope.rs`. `scope_of(project, view, request, all, cfg)` turns a
+`usecases/review_change/scope.rs`. `scope_of(project, view, request, all, cfg, generated)` turns a
 `ScopeRequest` (`Files`, `Working`, `Since(rev)`; `domain/scope.rs`) into a `Scope`: the `base` compared against, the `ScopedUnit`s to
 review and the `ScopedFile`s the pass touched. The base is `HEAD`, or for `Since` the view's
 `merge_base(rev)` (a bad rev is that `Error::Git`, naming it), each a `Base::Revision`; with no commit yet it is
@@ -235,13 +241,14 @@ language has no units (`Languages::with_units_for_path`, read from the query tex
 or a config file's grammar is never loaded), `[scry] exclude` matches it, `Fences::allows` refuses it, or its text is `NotText`.
 
 The file reads top to bottom as these steps. `scope_of` builds a `Scoping` (the project, the
-view, the `Fences`, the `[scry] exclude` set, the base from `Scoping::base_revision`, and
-`all`), takes its `candidate_files` (each once; an absolute path outside the project is
+view, the `Fences`, the `[scry] exclude` set, the base from `Scoping::base_revision`, `all`
+and the `GeneratedUnits` to set apart), takes its `candidate_files` (each once; an absolute path outside the project is
 dropped by `relative_to_the_project`), starts from `Scope::empty` and folds in `look_at`'s answer about each
 file (`with_file`). `look_at` answers a `FileInScope`: `Skipped` with `reason_to_skip`'s reason (the
 first that holds, in the order above) or `not text` (`text_unless_binary`); `Deleted` from
-`no_longer_in_the_tree`; or `Present`, with `units_in_scope` turned into `scoped_units` (which calls it) and
-the file into a `scoped_file`.
+`no_longer_in_the_tree`; or `Present`, with the units in scope split by `set_apart_generated`
+into the ones to review, turned into `scoped_units`, and the `GeneratedUnit`s, and the file into
+a `scoped_file`.
 
 A file that is gone but was at the base is a `ScopedFile` with `deleted` and no units, so the
 pass can sweep its findings. A rename is a deletion and an addition (`changed_since` runs
@@ -251,6 +258,27 @@ base`), for the run log. For a file that exists, the units are `compare_units(vi
 base), view.units(file))`'s `Added` and `Changed`, or every unit with `all` or no commit; a
 base whose units do not read counts as none. `ScopedFile::diff` is `view.diff(file, base)`, or
 the file's text when that is empty; `units_now` names every unit now, for the gone sweep.
+
+### Units spellbook wrote
+
+`set_apart_generated` moves a unit in scope to `Scope::as_generated` when
+`GeneratedUnits::generation_of(file, unit)` finds a record with the same path (forward
+slashes), the same name and the same fingerprint; every other unit is reviewed. So the skip can
+only hide text spellbook itself produced: an edit changes the fingerprint, a unit someone added
+is in no record, and spellbook records only units it wrote whole (`units_written` in
+`crates/spellbook/src/domain/record.rs`, see the internals' Spellbook chapter). A record line
+that does not read, of another version, or from before spellbook kept `units`, names nothing.
+
+Which set is passed is `units_set_apart` in `run_review.rs`: `Settings::generated_units()`
+(`ScryToml` reads `.sorcerer/state/spellbook/generations.jsonl`; a missing file is an empty set)
+when `ReviewRequest::generated` (`Some(Review)` from `--generated`), else `[scry] generated`,
+is `Skip`; an empty `GeneratedUnits` when it is `Review`. The other callers of `scope_of`
+(`PutBackLook::resolve`, the server's `cannot_run`) pass an empty set, so they see every unit.
+A file whose units in scope were all set apart is still a `ScopedFile` (its findings are swept
+as usual) but sends nothing; a review call for a file with both kinds still carries the file's
+whole diff (`diff_of` in `ask.rs`), so the reviewer reads hand-written code beside the
+generated code. `scope_text` lists the set-apart units per file, grouped by generation
+(`as_generated_parts`).
 
 `header_of` is the innermost unit strictly enclosing this one (any
 kind, another name), and its definition line trimmed. `def_line` finds that line as the first
@@ -535,7 +563,11 @@ day's remaining"); then the store is read again and `Findings::shown_in_scope` (
 of a shown issue type whose place's file and unit are a scope unit, best confidence first, with no
 `MAX_SHOWN`. `print_findings` prints each through `finding_text` (the statement wrapped under itself), or `finding_json`
 one object a line. `exit_code` is 1 when a finding is shown, else 2 after a failure or a cap, else 0.
-The summary line (`summary_line`, said by `say_summary_line`: stdout, or stderr under `--json`) is skipped when nothing was shown, looked at or spent.
+The summary line (`summary_line`, said by `say_summary_line`: stdout, or stderr under `--json`,
+where `summary_json` also writes `{"summary": {"findings", "looked_at", "as_generated",
+"spent"}}` as the last line on stdout) is skipped when nothing was shown, looked at, set apart
+as generated or spent. `as_generated_text` adds `N as generated, ` to it and to the run log's
+result line when the scope set any unit apart.
 
 The store commands (`list`, `cost`, `dismiss`, `why`, `log`, a file each in `src/cli/`) need no Jev, so `run_command` does
 not require the wiring: `clock_of` asks it for the clock (the tests' `FixedClock` carries the

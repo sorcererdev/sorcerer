@@ -6,7 +6,8 @@
 //! it is excluded or fenced off, or it is not text), deleted since the
 //! base, or present: then its units in scope are every unit (with `--all`,
 //! or when there is no commit yet) or only the ones added or changed since
-//! the base.
+//! the base. Of those, the units spellbook wrote and nobody has edited
+//! since (the `GeneratedUnits` given) are set apart, not reviewed.
 //!
 //! Example: you changed `cancel` in `orders.py` and added `notes.txt`.
 //! With the working tree as the request, the base is `HEAD`; `notes.txt`
@@ -26,19 +27,25 @@ use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_core::{Error, Result};
 
 use crate::domain::config::ScryConfig;
-use crate::domain::scope::{Base, Scope, ScopeRequest, ScopedFile, ScopedUnit, header_of};
+use crate::domain::generated_units::GeneratedUnits;
+use crate::domain::scope::{
+    Base, GeneratedUnit, Scope, ScopeRequest, ScopedFile, ScopedUnit, header_of,
+};
 
 /// The scope of a pass for the request: the candidate files, each looked at
 /// in turn. With `all`, every unit of each file is in scope, not only the
-/// added and changed ones.
+/// added and changed ones. A unit still exactly as a generation in
+/// `generated` wrote it is set apart as generated; pass
+/// `GeneratedUnits::default()` to review every unit.
 pub fn scope_of(
     project: &Project,
     view: &dyn CodebaseView,
     request: ScopeRequest,
     all: bool,
     cfg: &ScryConfig,
+    generated: &GeneratedUnits,
 ) -> Result<Scope> {
-    let scoping = Scoping::new(project, view, &request, all, cfg)?;
+    let scoping = Scoping::new(project, view, &request, all, cfg, generated)?;
     let files = scoping.candidate_files(&request)?;
     let empty = Scope::empty(request, scoping.base.clone());
     files.into_iter().try_fold(empty, |scope, file| {
@@ -57,9 +64,10 @@ fn with_file(scope: Scope, file: FileInScope) -> Scope {
             files: [scope.files, vec![scoped]].concat(),
             ..scope
         },
-        FileInScope::Present(scoped, units) => Scope {
+        FileInScope::Present(scoped, units, as_generated) => Scope {
             files: [scope.files, vec![scoped]].concat(),
             units: [scope.units, units].concat(),
+            as_generated: [scope.as_generated, as_generated].concat(),
             ..scope
         },
     }
@@ -82,14 +90,17 @@ struct Scoping<'a> {
     base: Base,
     /// Every unit of a file is in scope, not only the added and changed ones.
     all: bool,
+    /// The units spellbook wrote, set apart while nobody has edited them.
+    generated: &'a GeneratedUnits,
 }
 
 /// Where one candidate file stands: skipped (and why), deleted since the
-/// base, or present with its units in scope.
+/// base, or present with its units to review and its units set apart as
+/// generated.
 enum FileInScope {
     Skipped(PathBuf, String),
     Deleted(ScopedFile),
-    Present(ScopedFile, Vec<ScopedUnit>),
+    Present(ScopedFile, Vec<ScopedUnit>, Vec<GeneratedUnit>),
 }
 
 impl<'a> Scoping<'a> {
@@ -99,6 +110,7 @@ impl<'a> Scoping<'a> {
         request: &ScopeRequest,
         all: bool,
         cfg: &ScryConfig,
+        generated: &'a GeneratedUnits,
     ) -> Result<Scoping<'a>> {
         Ok(Scoping {
             fences: Fences::for_project(project)?,
@@ -107,6 +119,7 @@ impl<'a> Scoping<'a> {
             project,
             view,
             all,
+            generated,
         })
     }
 
@@ -166,9 +179,10 @@ impl<'a> Scoping<'a> {
         };
         let units_now = self.view.units(&file)?;
         let against_base = self.compared_with_base(&file, &units_now);
-        let units = self.scoped_units(&file, &text, &units_now, against_base.in_scope);
+        let (to_review, as_generated) = self.set_apart_generated(&file, against_base.in_scope);
+        let units = self.scoped_units(&file, &text, &units_now, to_review);
         let scoped = self.scoped_file(file, text, units_now, against_base.same)?;
-        Ok(FileInScope::Present(scoped, units))
+        Ok(FileInScope::Present(scoped, units, as_generated))
     }
 
     /// Why the file is left out without being read, if it is; the first
@@ -251,6 +265,31 @@ impl<'a> Scoping<'a> {
                 })
                 .collect(),
         }
+    }
+
+    /// The file's units in scope, split into the ones to review and the ones
+    /// a generation wrote that are still exactly as written (same name, same
+    /// fingerprint). Any edit to what a unit says changes its fingerprint,
+    /// so it lands with the ones to review.
+    fn set_apart_generated(
+        &self,
+        file: &Path,
+        in_scope: Vec<Unit>,
+    ) -> (Vec<Unit>, Vec<GeneratedUnit>) {
+        in_scope.into_iter().fold(
+            (Vec::new(), Vec::new()),
+            |(mut to_review, mut as_generated), unit| {
+                match self.generated.generation_of(file, &unit) {
+                    Some(generation) => as_generated.push(GeneratedUnit {
+                        file: file.to_path_buf(),
+                        generation: generation.clone(),
+                        unit,
+                    }),
+                    None => to_review.push(unit),
+                }
+                (to_review, as_generated)
+            },
+        )
     }
 
     /// The file's units in scope as the scope holds them, each with the
