@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import type { Asker } from './newFlow';
+import { textBoxOptions } from './inputs';
 import type { PlanPreviews } from './planPreview';
 
 // vscodeAsker is the Asker of VS Code's own pickers: a QuickPick for the generator and for an
@@ -13,7 +14,7 @@ export function vscodeAsker(previews: PlanPreviews, root?: vscode.Uri): Asker {
       return picked?.generator;
     },
     pickChoice: (input, items) => Promise.resolve(vscode.window.showQuickPick(items, { title: 'spellbook: new', placeHolder: input.prompt })),
-    askText: (input, prompt) => Promise.resolve(vscode.window.showInputBox({ title: 'spellbook: new', prompt, placeHolder: input.name })),
+    askText: (input, prompt) => Promise.resolve(vscode.window.showInputBox(textBoxOptions(input, prompt))),
     showPlan: (plan, taken, settled) => previews.showPlan(plan, taken, settled, root),
     say: (level, text) => {
       if (level === 'error') void vscode.window.showErrorMessage(text);

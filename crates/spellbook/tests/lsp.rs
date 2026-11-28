@@ -365,6 +365,28 @@ fn the_generators_list_says_list() {
 }
 
 #[test]
+fn the_generators_list_carries_an_inputs_default_for_the_editors_box() {
+    let dir = bistro_project();
+    support::write_generator(
+        dir.path(),
+        "paged",
+        "name = \"Paged\"\nsummary = \"A list\"\nlanguage = \"python\"\n\n[inputs.page_size]\ntype = \"text\"\nprompt = \"How many rows a page shows\"\ndefault = \"50\"\n\n[inputs.title]\ntype = \"text\"\nprompt = \"The title\"\n\n[[edits]]\ncreate = \"src/bistro/paged.py\"\ntemplate = \"paged.py.dt\"\n",
+        &[("paged.py.dt", "x = 1\n")],
+    );
+    let s = served(dir.path());
+    let reply = s.command("spellbook.generators", json!([]));
+    let paged = reply
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|generator| generator["id"] == "paged")
+        .unwrap();
+    assert_eq!(paged["inputs"][0]["default"], "50");
+    assert!(paged["inputs"][1].get("default").is_none(), "{paged}");
+    s.stop();
+}
+
+#[test]
 fn choices_for_service_after_app() {
     let dir = bistro_project();
     let s = served(dir.path());

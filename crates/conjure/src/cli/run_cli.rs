@@ -49,6 +49,7 @@ pub fn main_with(
     let code = match Cli::try_parse_from(args) {
         Ok(cli) => match run_command(cli, cwd, env, wire, out, err) {
             Ok(code) => code,
+            Err(e) if sorcerer_core::error::reader_hung_up(&e) => 0,
             Err(e) => {
                 let _ = writeln!(err, "conjure: {e:#}");
                 2

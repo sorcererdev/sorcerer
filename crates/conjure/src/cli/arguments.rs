@@ -54,4 +54,8 @@ pub(super) struct RunArgs {
     /// Ask the stronger model, which may read the project first
     #[arg(long)]
     pub(super) try_harder: bool,
+    /// Print only a git-format patch on standard output (pipe it to `git apply`); the goal,
+    /// whether it parses and the cost go to standard error
+    #[arg(long)]
+    pub(super) patch: bool,
 }

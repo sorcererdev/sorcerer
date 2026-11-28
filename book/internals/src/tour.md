@@ -26,7 +26,8 @@ A `mod.rs` only declares and re-exports; the code is in files named for what it 
 `crates/sorcerer-core/src/` is in three layers (see [Architecture](architecture.md)):
 `domain/` is data and rules with no I/O, `ports/` the traits products talk through, and
 `adapters/` the disk, git and the network behind them. `cancel.rs` and `error.rs` sit at the
-root.
+root. `error.rs` also holds `reader_hung_up`, which each binary's `run_cli.rs` asks of a failed
+command: a closed pipe (`| head`) ends it with exit 0 and no message.
 
 | module | job |
 |---|---|

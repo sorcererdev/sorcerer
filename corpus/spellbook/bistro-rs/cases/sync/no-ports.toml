@@ -1,0 +1,4 @@
+# A service whose ports are gone: the enum for `port` finds nothing, and the stop names the glob and the generator that makes one.
+patch   = "no-ports.patch"
+command = "new use-port --set service=booking --set kind=commands --set unit=seat_walk_in"
+exit    = 2

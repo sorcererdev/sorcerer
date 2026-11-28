@@ -20,6 +20,7 @@ changed; scry exits 2 naming it, and you move it aside to start over. Scry spend
 scry                       # the units your working tree changed against HEAD
 scry src/orders.py …       # the changed units of these files (--all: every unit)
 scry --since main          # what your branch changed since it left main
+scry --since e413de8       # or since any commit: what changed after that one
 scry --json                # the findings as JSON, one object a line
 scry --fresh               # look again at units already looked at as they are now
 scry --budget 0.50         # spend at most this much on this run
@@ -221,7 +222,8 @@ A pass looks at the units a change adds or alters, compared with a base:
   reviews it at once through the server's `scry.review` command; the other scry keys are in
   [Editors](editor.md#keys).)
 - `--all`: every unit of each file in scope, not only the changed ones.
-- `--since <rev>`: the files your branch changed since it left `<rev>`. Scry compares against
+- `--since <rev>`: the files your branch changed since it left `<rev>`; `<rev>` is a branch or any
+  commit (`--since e413de8`, `--since HEAD~3`). Scry compares against
   the merge base, the commit where your branch and `<rev>` last agree, so changes made on
   `<rev>` after you branched are not yours and are not reviewed.
 

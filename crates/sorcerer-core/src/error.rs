@@ -64,3 +64,29 @@ impl Error {
         }
     }
 }
+
+/// Whether a command failed only because whoever reads its output stopped reading (a closed
+/// pipe, as in `spellbook show crud | head`). That is not a failure to report: the command
+/// ends quietly with exit 0.
+///
+/// Example: a write that fails with `BrokenPipe` is one; "no project at /tmp" is not.
+pub fn reader_hung_up(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::BrokenPipe)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_pipe_is_a_reader_that_hung_up() {
+        let closed = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+        assert!(reader_hung_up(&closed));
+        assert!(reader_hung_up(&closed.context("writing the table")));
+        assert!(!reader_hung_up(&anyhow::anyhow!("no project")));
+    }
+}

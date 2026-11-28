@@ -140,7 +140,11 @@ made against what the writer was shown and a disk that moved on meanwhile is see
 ## One change, end to end
 
 `conjure src/cart.py:12` becomes `Place::parse` and `project_relative` in `cli/run.rs`, a
-`ChangeRequest`, and `conjure_change`:
+`ChangeRequest`, and `conjure_change`. `print_change` then prints the result: `change_text` (each
+file as `--- path` / `+++ path` and its hunks, then whether it parses), or with `--patch`
+(`RunArgs.patch`) `patch_text` alone on stdout (`diff --git`, `new file mode` and `/dev/null` for
+a new file, `a/` and `b/` paths, built by `file_patch_text` from the same `hunks_text`) and
+`change_text` with `Diffs::Left` (a file is one `path: parses` line, no hunks) on stderr:
 
 1. **The site.** The language by `Languages::for_path`; `view.unit_or_broken_region_at` on the
    line (a selection's first line): the unit from `unit_at`, else, when the parser lost the unit,

@@ -15,7 +15,7 @@ use crate::ports::workspace::write_refused_text;
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::plan_generation::plan_generation;
 
-use super::format::{columns, count, file_row, notes_text};
+use super::format::{columns, count, file_row, input_hint_text, notes_text};
 
 /// What the person asked `new` for.
 pub(super) struct NewRequest {
@@ -36,7 +36,7 @@ pub(super) fn new(
 ) -> Result<i32> {
     let plan = match planned(wired, request) {
         Ok(plan) => plan,
-        Err(stop) => return print_stop(&stop, request, out, err),
+        Err(stop) => return print_stop(wired, &stop, request, out, err),
     };
     if request.only_plan {
         print_planned(&plan, request.json, out)?;
@@ -63,6 +63,7 @@ fn planned(wired: &Wired, request: &NewRequest) -> Result<Plan, PlanStop> {
 }
 
 fn print_stop(
+    wired: &Wired,
     stop: &PlanStop,
     request: &NewRequest,
     out: &mut dyn Write,
@@ -70,9 +71,9 @@ fn print_stop(
 ) -> Result<i32> {
     writeln!(err, "spellbook: {}", plan_stop_text(stop))?;
     if let PlanStop::Input(input_stop) = stop
-        && let Some(input) = input_stop.input()
+        && let Some(hint) = input_hint_text(input_stop, &wired.generators)
     {
-        writeln!(err, "  give it with --set {input}=VALUE")?;
+        writeln!(err, "{hint}")?;
     }
     if request.json {
         writeln!(out, "{}", stop_json(stop))?;

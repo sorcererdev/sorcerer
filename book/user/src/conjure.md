@@ -178,6 +178,7 @@ conjure src/cart.py:12            # one change at line 12 (the function the line
 conjure src/cart.py:12-20         # the change is about these lines
 conjure src/cart.py:12 --finding 3fa9c0   # for a scry finding (see `scry list`)
 conjure src/cart.py:12 --try-harder       # the stronger model, which may read the project first
+conjure src/cart.py:12 --patch | git apply   # only a git patch on stdout; the rest on stderr
 conjure doctor                    # whether conjure can run here
 conjure cost [--since DAY] [--json]   # what conjure spent, a local day a row: changes, try harder, retries, cost
 conjure log [N]                   # the last N changes the editor recorded (10 by default)
@@ -190,6 +191,7 @@ A run prints what it would change and writes nothing:
 ```
 goal: Fill CreateBooking.handle with the table, party and slot checks, then save the booking.
 --- src/bistro/booking/commands/create_booking.py
++++ src/bistro/booking/commands/create_booking.py
 @@ -47,4 +47,13 @@
 ...
 parses
@@ -202,6 +204,13 @@ grammar and says where it does not. A path the writer named but conjure refused 
 listed as `not written: <paths>` (below). The last line is the model, what the call cost and
 how long it took. When nothing needs doing, or what the writer wrote equals what is there, the
 first line is `no change · <goal>`.
+
+To apply a change, ask for a patch: with `--patch`, standard output holds only a git-format patch
+(`diff --git a/…`, `---`, `+++`, the hunks; a new file is `--- /dev/null` under `new file mode`),
+and the goal, whether each file parses (`src/cart.py: parses`), the `not written` line and the cost
+line go to standard error. So `conjure src/cart.py:12 --patch | git apply` applies it, and
+`… --patch > change.patch` keeps it to read first. The command still writes no file itself; git
+does. A change with nothing to patch prints nothing on standard output.
 
 The exit code is 0 when a change was conjured (or none was needed) and 2 when conjure could not
 run: the cursor is in no function (`put the cursor in a function to conjure`), the day's

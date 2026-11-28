@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { answerValue, choiceItems, type Generator, nextInput, promptText, retryInput, takenWithoutAsking } from '../../src/inputs';
+import { answerValue, choiceItems, type Generator, nextInput, promptText, retryInput, takenWithoutAsking, textBoxOptions } from '../../src/inputs';
 
 const command: Generator = {
   id: 'command', name: 'Command', summary: 'A command of a service',
@@ -49,4 +49,11 @@ test('a_plan_stop_naming_an_input_asks_it_once_more_only_once', () => {
   assert.equal(retryInput(command, stop, true), undefined);
   assert.equal(retryInput(command, { stop: 'x', input: 'nope' }, false), undefined);
   assert.equal(retryInput(command, { stop: 'x' }, false), undefined);
+});
+
+test('the input box starts with the input\'s default typed in, when it has one', () => {
+  const paged = { name: 'page_size', type: 'text', prompt: 'How many rows a page shows', default: '50' };
+  assert.equal(textBoxOptions(paged, promptText(paged)).value, '50');
+  assert.equal(textBoxOptions(command.inputs[2], promptText(command.inputs[2])).value, undefined);
+  assert.equal(textBoxOptions(paged, 'q').placeHolder, 'page_size');
 });

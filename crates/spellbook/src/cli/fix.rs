@@ -18,7 +18,7 @@ use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
 use crate::usecases::sync_regions::region_findings;
 
-use super::format::{columns, count, file_row, hunks_text, notes_text};
+use super::format::{columns, count, file_row, hunks_text, input_hint_text, notes_text};
 use super::new::hole_row;
 use super::sync::{SyncRequest, sync};
 
@@ -62,7 +62,7 @@ pub(super) fn fix(
         });
     let plan = match planned {
         Ok(plan) => plan,
-        Err(stop) => return print_stop(&stop, request.json, out, err),
+        Err(stop) => return print_stop(wired, &stop, request.json, out, err),
     };
     if request.only_plan {
         print_planned(&plan, request.json, out)?;
@@ -140,6 +140,7 @@ fn fix_index(wired: &Wired, rules: &[Rule], request: &FixRequest) -> Result<usiz
 }
 
 fn print_stop(
+    wired: &Wired,
     stop: &PlanStop,
     as_json: bool,
     out: &mut dyn Write,
@@ -157,8 +158,8 @@ fn print_stop(
     writeln!(err, "spellbook: {}", plan_stop_text(stop))?;
     match stop {
         PlanStop::Input(input_stop) => {
-            if let Some(input) = input_stop.input() {
-                writeln!(err, "  give it with --set {input}=VALUE")?;
+            if let Some(hint) = input_hint_text(input_stop, &wired.generators) {
+                writeln!(err, "{hint}")?;
             }
             Ok(2)
         }
