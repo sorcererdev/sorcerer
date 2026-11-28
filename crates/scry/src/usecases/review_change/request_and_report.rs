@@ -9,6 +9,7 @@ use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_models::ports::decider::Decider;
 
 use crate::domain::budget::Caps;
+use crate::domain::config::GeneratedCode;
 use crate::domain::finding::FindingId;
 use crate::domain::scope::{Scope, ScopeRequest};
 use crate::ports::claim_checker::ClaimChecker;
@@ -40,6 +41,9 @@ pub struct ReviewRequest {
     pub all: bool,
     /// Send units already reviewed at their fingerprint again.
     pub fresh: bool,
+    /// What this run does with units spellbook wrote and nobody has edited since, when it
+    /// says (`--generated` is `Some(Review)`); `None` does as `[scry] generated` says.
+    pub generated: Option<GeneratedCode>,
     /// The most this run may spend (the command line's `--budget`).
     pub budget: Option<f64>,
     /// The caps exactly (an editor's pass cap; tests). None: the command
@@ -54,6 +58,7 @@ impl ReviewRequest {
             scope,
             all: false,
             fresh: false,
+            generated: None,
             budget: None,
             caps: None,
         }

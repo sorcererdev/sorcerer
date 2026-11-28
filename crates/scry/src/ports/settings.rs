@@ -6,6 +6,7 @@ use sorcerer_core::Result;
 
 use crate::domain::config::ScryConfig;
 use crate::domain::conjure_drops::ConjureDrop;
+use crate::domain::generated_units::GeneratedUnits;
 use crate::domain::steering::Steering;
 
 pub trait Settings: Send + Sync {
@@ -19,5 +20,10 @@ pub trait Settings: Send + Sync {
     /// none when conjure's file is missing or of another version.
     fn conjure_drops(&self) -> Vec<ConjureDrop> {
         Vec::new()
+    }
+    /// The units spellbook's generation records name, which a pass sets apart while they are
+    /// still as written. None by default, and none when spellbook's file is missing.
+    fn generated_units(&self) -> GeneratedUnits {
+        GeneratedUnits::default()
     }
 }

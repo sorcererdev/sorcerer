@@ -33,6 +33,7 @@ use crate::adapters::scry_toml::ScryToml;
 use crate::adapters::wiring::Wiring;
 use crate::domain::budget::Caps;
 use crate::domain::config::ScryConfig;
+use crate::domain::generated_units::GeneratedUnits;
 use crate::domain::log_text::{count, section, usd};
 use crate::domain::scope::ScopeRequest;
 use crate::ports::settings::Settings;
@@ -409,6 +410,7 @@ impl<W: Wiring + 'static> Server<W> {
             ScopeRequest::Files(files.to_vec()),
             false,
             config,
+            &GeneratedUnits::default(),
         )
         .is_ok_and(|scope| !scope.units.is_empty());
         if to_review {
@@ -498,6 +500,7 @@ fn editor_request(files: Vec<PathBuf>, config: &ScryConfig) -> ReviewRequest {
         scope: ScopeRequest::Files(files),
         all: false,
         fresh: false,
+        generated: None,
         budget: None,
         caps: Some(Caps {
             pass: Some(config.budget_per_pass),

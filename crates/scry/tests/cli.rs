@@ -171,7 +171,9 @@ fn json_is_one_object_a_line() {
     let r = scry(dir.path(), &d, &["--json"]);
     assert_eq!(r.code, 1);
     let lines: Vec<&str> = r.out.lines().collect();
-    assert_eq!(lines.len(), 1, "{}", r.out);
+    assert_eq!(lines.len(), 2, "a finding, then the summary: {}", r.out);
+    let summary: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(summary["summary"]["findings"], 1, "{summary}");
     let v: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
     for k in [
         "id",
@@ -1519,7 +1521,8 @@ fn exit_codes_and_held_back_lines_are_as_before() {
     ));
     let summary = "1 finding, 1 unit looked at, $0.04";
     let failed = "scry: review failed for orders.py: no JSON in the review reply";
-    let json = r#"{"confidence":1.0,"evidence":[{"file":"orders.py","lines":[2,2]}],"file":"orders.py","id":"5034e6","issue_type":"bug","lines":[2,2],"rule":null,"statement":"cancel() passes now=True","status":"open","unit":"cancel","verdict":"right"}"#;
+    let json = r#"{"summary":{"as_generated":0,"findings":1,"looked_at":1,"spent":0.04}}"#;
+    let failed_json = r#"{"summary":{"as_generated":0,"findings":0,"looked_at":0,"spent":0.04}}"#;
     let row = |code: i32, last: &str, err: &[&str]| {
         (
             code,
@@ -1536,7 +1539,11 @@ fn exit_codes_and_held_back_lines_are_as_before() {
         ),
         (
             "a failure, --json",
-            row(2, "", &["0 findings, 0 units looked at, $0.04", failed]),
+            row(
+                2,
+                failed_json,
+                &["0 findings, 0 units looked at, $0.04", failed],
+            ),
         ),
         (
             "capped by --budget",

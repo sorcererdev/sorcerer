@@ -7,6 +7,7 @@ pub mod config;
 pub mod conjure_drops;
 pub mod finding;
 pub mod findings;
+pub mod generated_units;
 pub mod issue_type;
 pub mod judging;
 pub mod log_text;

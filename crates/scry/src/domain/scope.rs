@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use sorcerer_core::domain::fingerprint::Fingerprint;
 use sorcerer_core::domain::unit::Unit;
 
+use crate::domain::generated_units::Generation;
+
 /// Which files a pass looks at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScopeRequest {
@@ -25,6 +27,15 @@ pub struct ScopedUnit {
     pub file: PathBuf,
     pub unit: Unit,
     pub header: Option<String>,
+}
+
+/// A unit added or changed that the pass leaves out because spellbook wrote it and nobody has
+/// edited it since, with the generation that wrote it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeneratedUnit {
+    pub file: PathBuf,
+    pub unit: Unit,
+    pub generation: Generation,
 }
 
 /// A file in scope, whether or not any of its units are.
@@ -70,6 +81,8 @@ pub struct Scope {
     /// What the code is compared with.
     pub base: Base,
     pub units: Vec<ScopedUnit>,
+    /// The units left out as generated: spellbook wrote them and nobody has edited them since.
+    pub as_generated: Vec<GeneratedUnit>,
     pub files: Vec<ScopedFile>,
     /// The files considered and left out, each with why (for the run log).
     pub skipped: Vec<(PathBuf, String)>,
@@ -83,6 +96,7 @@ impl Scope {
             request,
             base,
             units: Vec::new(),
+            as_generated: Vec::new(),
             files: Vec::new(),
             skipped: Vec::new(),
         }

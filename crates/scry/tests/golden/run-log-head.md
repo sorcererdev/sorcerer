@@ -15,6 +15,7 @@ budget_per_pass = 0.25
 confidence_threshold = 0.7
 enabled = true
 exclude = []
+generated = "skip"
 issue_types = ["bug","assumption","convention"]
 review_model = "sonnet"
 ```

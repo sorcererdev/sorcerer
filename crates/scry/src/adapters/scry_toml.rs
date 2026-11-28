@@ -12,6 +12,7 @@ use sorcerer_core::adapters::json_store::{Snapshot, Store};
 
 use crate::domain::config::{ScryConfig, scry_config};
 use crate::domain::conjure_drops::{ConjureDrop, ConjureDropNotes};
+use crate::domain::generated_units::GeneratedUnits;
 use crate::domain::steering::{Include, Steering, parse_steering};
 use crate::ports::settings::Settings;
 
@@ -38,6 +39,9 @@ impl ScryToml {
 /// conjure's drop notes, relative to the project's state directory.
 const CONJURE_DROPS_FILE: &str = "conjure/drops.json";
 
+/// spellbook's generation records, relative to the project's state directory.
+const SPELLBOOK_GENERATIONS_FILE: &str = "spellbook/generations.jsonl";
+
 impl Settings for ScryToml {
     /// conjure's drop notes, read without creating anything.
     fn conjure_drops(&self) -> Vec<ConjureDrop> {
@@ -46,6 +50,14 @@ impl Settings for ScryToml {
             Ok(Snapshot::Current(notes)) => notes.drops(),
             _ => Vec::new(),
         }
+    }
+
+    /// spellbook's generation records, read without creating anything. A file that cannot be
+    /// read names no unit, so every unit is reviewed.
+    fn generated_units(&self) -> GeneratedUnits {
+        std::fs::read_to_string(self.project.state.join(SPELLBOOK_GENERATIONS_FILE))
+            .map(|text| GeneratedUnits::from_records(&text))
+            .unwrap_or_default()
     }
 
     fn scry_config(&self) -> Result<ScryConfig> {

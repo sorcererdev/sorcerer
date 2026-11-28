@@ -1378,7 +1378,7 @@ init --pack`, spellbook writes only its own state under `.sorcerer/state/spellbo
 
 | file | what it holds |
 |---|---|
-| `generations.jsonl` | one line per generation applied: its id, time, generator, inputs, files and holes, and for a fix `"fix": { "rule", "file", "line", "fingerprint", "index" }` and `"changed": [{ "path", "added", "removed", "region" }]` (`region` when an owned region rewrote the file; a `spellbook sync` is a line whose generator is `"sync"`; each line has `"version": 1`) |
+| `generations.jsonl` | one line per generation applied: its id, time, generator, inputs, files and holes (each file `{ "path", "lines", "status", "units" }`, where `units` is `[{ "name", "fingerprint" }]`, the units the generation wrote whole: every unit of a new file; in a changed file, a unit whose name is new to it and whose every line holding a letter or digit was added; none for a fix. scry leaves a unit out of review while its name and fingerprint are still these. A line from before spellbook kept units has no `units`), and for a fix `"fix": { "rule", "file", "line", "fingerprint", "index" }` and `"changed": [{ "path", "added", "removed", "region" }]` (`region` when an owned region rewrote the file; a `spellbook sync` is a line whose generator is `"sync"`; each line has `"version": 1`) |
 | `holes.json` | the open holes, `{"version": 1, "data": {"holes": [...]}}`, refreshed by `new` and `holes` |
 | `report.json` | the findings of the last check (a baselined one with `"existing": true`), `{"version": 1, "data": {"checked": …, "findings": [...]}}`: rewritten whole by `spellbook check`, a file at a time by the editor's server |
 

@@ -527,6 +527,7 @@ mod tests {
             request: ScopeRequest::Working,
             base: crate::domain::scope::Base::Revision("HEAD".into()),
             units: vec![unit("f")],
+            as_generated: vec![],
             files: vec![],
             skipped: vec![],
         };
