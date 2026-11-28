@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.0 — 2026-11-28
+
+- **scry skips code spellbook generated and nobody has edited since.** spellbook now records each
+  unit a generation wrote whole, with its fingerprint; scry leaves a unit out of the review while its
+  file, name and fingerprint still match, and counts it in the summary (`… 140 as generated`). Any
+  edit brings it back. `scry --generated` or `[scry] generated = "review"` reviews them all.
+  `scry --json` now ends with a `{"summary":{…}}` line.
+- **`conjure FILE:LINE --patch`** prints only a git-format patch on stdout (the goal, parse result
+  and cost go to stderr), so `conjure … --patch | git apply` works. The plain output gains its
+  `+++` line.
+- **An input with nothing to choose from** now names the glob that matched nothing and the
+  generator that can make one (`make one first: spellbook new port`), instead of asking for a
+  value no choice could satisfy.
+- **Editors show an input's default.** The language server sends each input's default; Neovim's
+  prompt and VS Code's input box start with it.
+- **A closed pipe** (`spellbook show crud | head`) ends every program quietly with exit 0.
+
 ## 0.6.0 — 2026-11-28
 
 - **Spellbook: list inputs, lookup tables, and templates that loop and branch.** An input of
