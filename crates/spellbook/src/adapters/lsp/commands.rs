@@ -6,9 +6,11 @@
 //!   version }`), the fix of that finding; a changed file comes with its `hunks`, `added` and
 //!   `removed` (and `region` when a region's block is what changes), and the plan with the
 //!   `fix` it is. The generator `sync` is the owned regions' refresh (`sync_on_save.rs`)
-//! - `spellbook.apply [plan id]`: replies with `changed`, `written`, `skipped`, `refused`,
-//!   `holes`, `first` (the first hole's file and line) and `stops`, the holes this plan wrote
-//!   in the order to walk them (each with the `generation` that left it); a plan's changed files are landed by the editor first (`landing.rs`)
+//! - `spellbook.apply [plan id]`: replies with `changed`, `saved_to_disk` (the changed files the
+//!   server wrote to disk; the rest of `changed` the editor landed, its buffers to save),
+//!   `written`, `skipped`, `refused`, `holes`, `first` (the first hole's file and line) and
+//!   `stops`, the holes this plan wrote in the order to walk them (each with the `generation`
+//!   that left it); the changed files open in the editor are landed by it first (`landing.rs`)
 //!
 //! A reply is JSON the plugin reads; a refusal the person must hear is `{ "stop": "<sentence>" }`
 //! in the reply. An error answers only a malformed or unknown command.
@@ -42,7 +44,7 @@ use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::choices_for::choices_for;
 use crate::usecases::list_generators::list_generators;
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
-use crate::usecases::plan_generation::plan_generation;
+use crate::usecases::plan_generation::{PlanDeps, plan_generation};
 use crate::usecases::planned_view::PlannedView;
 use crate::usecases::sync_regions::{NO_REGIONS, SYNC_GENERATOR, SyncMode};
 
@@ -161,10 +163,7 @@ impl Server {
                     versions: versions.into_iter().collect(),
                 }
             }),
-            None => planned_generation(wired, &name, &given).map(|plan| KeptPlan {
-                plan,
-                versions: BTreeMap::new(),
-            }),
+            None => self.planned_generation(wired, &name, &given),
         };
         Ok(match planned {
             Ok(kept) => {
@@ -204,10 +203,34 @@ impl Server {
         })
     }
 
+    /// A generator's plan, made over the files as the editor has them (an open file's unsaved
+    /// text), with the version of each open file it changes; or the stop to reply with.
+    fn planned_generation(
+        &self,
+        wired: &Wired,
+        name: &str,
+        given: &Given,
+    ) -> Result<KeptPlan, Value> {
+        let generator = generator_named(wired, name).map_err(|sentence| stop(&sentence))?;
+        let documents = self.editor_documents(wired);
+        let view = PlannedView::new(&wired.view, documents.texts.clone());
+        let deps = PlanDeps {
+            view: &view,
+            ..wired.plan_deps()
+        };
+        let plan =
+            plan_generation(&deps, &generator, given).map_err(|why| plan_stop_reply(&why))?;
+        Ok(KeptPlan {
+            versions: documents.versions_of(&plan),
+            plan,
+        })
+    }
+
     /// `[plan id]`: lands the plan's changed files, writes its new files, marks each hole and
-    /// opens the first one. A plan is applied once. The changed files are landed by the editor
-    /// as one undoable edit when it can apply edits, and the rest waits for its answer;
-    /// otherwise they are written to disk, and the person is told so once.
+    /// opens the first one. A plan is applied once. When the editor can apply edits, a fix's
+    /// changed files land as one undoable edit, and a generation's or a sync's only those the
+    /// editor has open (the others are written to disk); the rest waits for its answer. An
+    /// editor that cannot apply edits has them written to disk, and the person is told so once.
     fn apply(self: &Arc<Self>, wired: &Wired, arguments: &[Value], reply: Reply) {
         let id = match text_argument(arguments, 0) {
             Ok(id) => id,
@@ -223,27 +246,30 @@ impl Server {
         if kept.plan.generator == SYNC_GENERATOR {
             return self.apply_sync(wired, kept, reply);
         }
-        if self.client.can_apply_edits() {
+        if self.client.can_apply_edits() && kept.plan.fix.is_some() {
             return self.land_in_the_editor(kept, reply);
+        }
+        if self.client.can_apply_edits() {
+            return self.land_generation(wired, kept, reply);
         }
         self.client
             .say_once("cannot-edit", MessageType::INFO, CANNOT_EDIT);
         reply.send(Ok(self.applied(wired, kept.plan, ChangesLanded::NotYet)));
     }
 
-    /// A sync's apply, split as a save's sync is (`split_sync`): (1) the region files not open are
+    /// A sync's apply, split as a save's sync is (`split_landing`): (1) the region files not open are
     /// written to disk; (2) the open ones land as one edit, each tied to the version the plan
     /// read, and the reply waits for the editor's answer; (3) an open one with no version known
     /// is left for its finding. The reply's `changed` names every file synced; a refused edit is
     /// a stop naming the file (the files written to disk stay: each change is only its block).
     fn apply_sync(self: &Arc<Self>, wired: &Wired, kept: KeptPlan, reply: Reply) {
-        let split = self.split_sync(kept.plan, &kept.versions);
+        let split = self.split_landing(kept.plan, &kept.versions);
         let written = self
             .write_region_files(wired, split.on_disk)
             .map(|applied| applied.changed)
             .unwrap_or_default();
         if split.in_editor.files.is_empty() {
-            return reply.send(Ok(synced_reply(&written)));
+            return reply.send(Ok(synced_reply(&written, &written)));
         }
         self.send_edit(
             split.in_editor,
@@ -253,8 +279,8 @@ impl Server {
                     return reply.send(Ok(stop(&changed_since_text(&plan))));
                 }
                 let landed = server.record_landed_sync(plan);
-                let changed: Vec<String> = written.into_iter().chain(landed).collect();
-                reply.send(Ok(synced_reply(&changed)));
+                let changed: Vec<String> = written.iter().cloned().chain(landed).collect();
+                reply.send(Ok(synced_reply(&changed, &written)));
             },
         );
     }
@@ -318,10 +344,12 @@ fn changed_texts(plan: &Plan) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// What a sync's apply did, in the shape of any apply's reply: only files changed, no holes.
-fn synced_reply(changed: &[String]) -> Value {
+/// What a sync's apply did, in the shape of any apply's reply: only files changed (those
+/// written to disk among them), no holes.
+fn synced_reply(changed: &[String], saved_to_disk: &[String]) -> Value {
     json!({
         "changed": changed,
+        "saved_to_disk": saved_to_disk,
         "written": [],
         "skipped": [],
         "refused": Value::Null,
@@ -339,6 +367,7 @@ fn applied_reply(applied: &AppliedGeneration, stops: Vec<Value>) -> Value {
         .map(|(path, why)| json!({ "path": path, "why": write_refused_text(why) }));
     json!({
         "changed": applied.changed,
+        "saved_to_disk": applied.saved_to_disk,
         "written": applied.written,
         "skipped": applied.skipped,
         "refused": refused,
@@ -354,12 +383,6 @@ fn first_of(stops: &[Value]) -> Value {
         let line = stop["range"]["start"]["line"].as_u64().unwrap_or(0) + 1;
         json!({ "file": stop["file"], "line": line })
     })
-}
-
-/// A generator's plan, or the stop to reply with.
-fn planned_generation(wired: &Wired, name: &str, given: &Given) -> Result<Plan, Value> {
-    let generator = generator_named(wired, name).map_err(|sentence| stop(&sentence))?;
-    plan_generation(&wired.plan_deps(), &generator, given).map_err(|why| plan_stop_reply(&why))
 }
 
 /// A fix's plan, or the stop to reply with (the rules that do not load, a finding gone, a fix

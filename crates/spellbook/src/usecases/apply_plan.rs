@@ -1,6 +1,7 @@
 //! A plan applied: its changed files landed, its new files written, the generation recorded,
 //! the open holes kept.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use sorcerer_core::domain::token_fingerprint::TokenFingerprints;
@@ -35,6 +36,9 @@ pub struct ApplyDeps<'a> {
 pub struct AppliedGeneration {
     pub plan: Plan,
     pub changed: Vec<String>,
+    /// The changed files this apply wrote to disk itself; the others in `changed` the editor
+    /// landed, and they are its buffers to save.
+    pub saved_to_disk: Vec<String>,
     pub written: Vec<String>,
     pub skipped: Vec<String>,
     /// The file that stopped the writing, and why; the files after it were not written.
@@ -43,15 +47,31 @@ pub struct AppliedGeneration {
 
 /// Who lands a plan's changed files: this use case, through the workspace (the command line),
 /// or the editor, which applied them as one undoable edit before asking for the rest (the
-/// server).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// server), or the editor for some of them, the files it has open, and this use case for the
+/// others (a generation applied from the editor).
+///
+/// Example: a generation that changes `main.py` (open) and `routes.py` (not open) is applied with
+/// `ByTheEditorOnly(["main.py"])`: `routes.py` is written to disk here.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangesLanded {
     NotYet,
     ByTheEditor,
+    ByTheEditorOnly(BTreeSet<String>),
 }
 
-/// Applies a plan: (1) lands its changed files, each only if the disk still has the text the
-/// plan saw, stopping at the first refusal with nothing else written; (2) writes its new files in
+impl ChangesLanded {
+    /// Whether the editor landed the changed file at this path.
+    fn by_the_editor(&self, path: &str) -> bool {
+        match self {
+            ChangesLanded::NotYet => false,
+            ChangesLanded::ByTheEditor => true,
+            ChangesLanded::ByTheEditorOnly(paths) => paths.contains(path),
+        }
+    }
+}
+
+/// Applies a plan: (1) writes its changed files the editor did not land, each only if the disk
+/// still has the text the plan saw, stopping at the first refusal with nothing else written; (2) writes its new files in
 /// order, stopping at the first refusal (the files already written stay: each is a whole new file
 /// the person can delete); (3) appends the generation's record, with the units it wrote whole in
 /// each file (see `units_written_in`); (4) keeps the `timestamp` spellbook issued the plan as the
@@ -66,12 +86,13 @@ pub fn apply_plan(
     plan: Plan,
     landed: ChangesLanded,
 ) -> sorcerer_core::Result<AppliedGeneration> {
-    let changed = match land_changed_files(deps.workspace, &plan, landed) {
-        Ok(changed) => changed,
+    let (changed, saved_to_disk) = match land_changed_files(deps.workspace, &plan, &landed) {
+        Ok(landed) => landed,
         Err(refused) => {
             return Ok(AppliedGeneration {
                 plan,
                 changed: Vec::new(),
+                saved_to_disk: Vec::new(),
                 written: Vec::new(),
                 skipped: Vec::new(),
                 refused: Some(refused),
@@ -106,6 +127,7 @@ pub fn apply_plan(
     Ok(AppliedGeneration {
         plan,
         changed,
+        saved_to_disk,
         written,
         skipped,
         refused,
@@ -170,21 +192,28 @@ fn remembered_outside(saved: Vec<OpenHole>, written: &[String]) -> Vec<OpenHole>
         .collect()
 }
 
-/// The plan's changed files, landed unless the editor did; the first refusal stops them all.
+/// The plan's changed files, each written to disk unless the editor landed it; the first
+/// refusal stops them all. Returns every changed file, then those written here.
 fn land_changed_files(
     workspace: &dyn Workspace,
     plan: &Plan,
-    landed: ChangesLanded,
-) -> Result<Vec<String>, (String, WriteRefused)> {
+    landed: &ChangesLanded,
+) -> Result<(Vec<String>, Vec<String>), (String, WriteRefused)> {
     let changed = plan.changed_files();
-    if landed == ChangesLanded::NotYet {
-        for file in &changed {
-            workspace
-                .write_changed(Path::new(&file.path), &file.before, &file.text)
-                .map_err(|refused| (file.path.clone(), refused))?;
-        }
+    let to_disk: Vec<&PlannedFile> = changed
+        .iter()
+        .copied()
+        .filter(|file| !landed.by_the_editor(&file.path))
+        .collect();
+    for file in &to_disk {
+        workspace
+            .write_changed(Path::new(&file.path), &file.before, &file.text)
+            .map_err(|refused| (file.path.clone(), refused))?;
     }
-    Ok(changed.iter().map(|file| file.path.clone()).collect())
+    Ok((
+        changed.iter().map(|file| file.path.clone()).collect(),
+        to_disk.iter().map(|file| file.path.clone()).collect(),
+    ))
 }
 
 /// Writes the plan's new files in order until one is refused.

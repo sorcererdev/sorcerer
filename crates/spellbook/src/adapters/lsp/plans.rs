@@ -13,8 +13,8 @@ use crate::domain::plan::Plan;
 const KEPT: i64 = 10;
 
 /// A plan waiting for its apply, and the version of each open document it was planned against,
-/// by its path in the plan: a fix's document (the version the editor gave), or every open region
-/// file of a sync (the versions the editor last reported). The edit that lands the plan carries
+/// by its path in the plan: a fix's document (the version the editor gave), or every open file a
+/// sync or a generation reads (the versions the editor last reported). The edit that lands the plan carries
 /// them, so the editor refuses a buffer that moved on.
 pub(super) struct KeptPlan {
     pub(super) plan: Plan,

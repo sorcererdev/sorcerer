@@ -1955,3 +1955,97 @@ fn a_generators_plan_names_the_region_it_refreshes() {
     assert_eq!(region_rows, [(json!(COMMANDS_MOD), json!("modules"))]);
     s.stop();
 }
+
+// ---- Window slice 1, task 1: an apply lands every changed file where it builds ----
+
+const MAIN_PY: &str = "src/bistro/main.py";
+
+/// A generator that writes a new module and imports it in `main.py`: one new file, one changed.
+const TOUCH_TOML: &str = r#"name     = "Touch"
+language = "python"
+
+[inputs.thing]
+type   = "ident"
+prompt = "The thing"
+
+[[edits]]
+create = "src/bistro/{= thing|snake =}.py"
+text   = "THING = 1\n"
+
+[[edits]]
+insert = "src/bistro/main.py"
+at     = "end of imports"
+text   = "from bistro.{= thing|snake =} import THING"
+"#;
+
+fn bistro_with_touch() -> TempDir {
+    let dir = bistro_project();
+    support::write_generator(dir.path(), "touch", TOUCH_TOML, &[]);
+    dir
+}
+
+fn plan_touch(s: &Served) -> Value {
+    let plan = s.command("spellbook.plan", json!(["touch", { "thing": "lamp" }]));
+    assert_eq!(paths_with_status(&plan, "changed"), [MAIN_PY], "{plan}");
+    plan
+}
+
+/// The generations recorded so far.
+fn generations_recorded(root: &Path) -> usize {
+    std::fs::read_to_string(root.join(".sorcerer/state/spellbook/generations.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+#[test]
+fn apply_writes_changed_files_the_editor_has_not_open() {
+    let dir = bistro_with_touch();
+    let s = served_editing(dir.path());
+    let plan = plan_touch(&s);
+    let reply = s.command("spellbook.apply", json!([plan["id"]]));
+    assert_eq!(reply["changed"], json!([MAIN_PY]), "{reply}");
+    assert_eq!(reply["saved_to_disk"], json!([MAIN_PY]), "{reply}");
+    assert_eq!(reply["written"], json!(["src/bistro/lamp.py"]));
+    assert!(on_disk(dir.path(), MAIN_PY).contains("from bistro.lamp import THING"));
+    let edits: Vec<Message> = s
+        .all_within(QUIET)
+        .into_iter()
+        .filter(|m| matches!(m, Message::Request(r) if r.method == "workspace/applyEdit"))
+        .collect();
+    assert!(edits.is_empty(), "{edits:?}");
+    assert_eq!(generations_recorded(dir.path()), 1);
+    s.stop();
+}
+
+#[test]
+fn apply_lands_open_changed_files_in_the_editor() {
+    let dir = bistro_with_touch();
+    let s = served_editing(dir.path());
+    let before = on_disk(dir.path(), MAIN_PY);
+    s.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": s.uri(MAIN_PY), "languageId": "", "version": 3, "text": before
+        }}),
+    );
+    let plan = plan_touch(&s);
+    let id = apply_asked(&s, &plan);
+    let asked = edit_asked(&s);
+    let documents = asked.params["edit"]["documentChanges"].as_array().unwrap();
+    assert_eq!(
+        documents
+            .iter()
+            .map(|d| d["textDocument"].clone())
+            .collect::<Vec<_>>(),
+        [json!({ "uri": s.uri(MAIN_PY), "version": 3 })]
+    );
+    s.reply(asked.id, json!({ "applied": true }));
+    let reply = s.response(id).response_result.unwrap();
+    assert_eq!(reply["changed"], json!([MAIN_PY]), "{reply}");
+    assert_eq!(reply["saved_to_disk"], json!([]), "{reply}");
+    assert_eq!(reply["written"], json!(["src/bistro/lamp.py"]));
+    assert_eq!(on_disk(dir.path(), MAIN_PY), before);
+    assert_eq!(generations_recorded(dir.path()), 1);
+    s.stop();
+}

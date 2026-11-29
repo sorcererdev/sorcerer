@@ -906,6 +906,13 @@ What keeps a fix safe:
 A fix never calls a model, never edits a file it did not show, and never touches `main.py` unless a
 generator's edit says so.
 
+A generator applied from the editor (`:Spellbook new`, a plan's Apply) writes every file it
+changes that you do not have open straight to disk, so the project builds at once: a `crud` that
+adds a line to six `mod.rs` files you never opened leaves them saved, not as hidden unsaved
+buffers. A changed file you have open gets the change in its buffer, one edit you can undo; the
+apply's reply names the files written to disk (`saved_to_disk`), and the plugin saves an open
+buffer that had no unsaved edits of yours before the apply.
+
 In an editor, the language server (`spellbook lsp`) offers each fix as a quick fix on the finding's
 line, `spellbook: Use a port the service has` first (preferred) and `spellbook: Add a port and use
 it` after. Applied from the editor, the changed files land as one edit you can undo in each file

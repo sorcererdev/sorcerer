@@ -449,17 +449,26 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.generators` | none | `[GeneratorSummary]`, each input with its `name`, `type`, `prompt`, `optional` and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
-  | `spellbook.apply` | plan id | `{ changed, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
+  | `spellbook.apply` | plan id | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
+
+  `saved_to_disk` is the part of `changed` the server wrote to disk itself
+  (`AppliedGeneration::saved_to_disk`); the rest of `changed` the editor landed, and those are its
+  buffers to save. A sync's reply carries the files it wrote the same way.
 
   A hole's location is `file` everywhere (it is `HolePlace::file`, and `holes.json`'s key);
   `path` is a planned or written file.
-- `plans.rs`: `PlanCache`, the plans made and not applied (`KeptPlan { plan, version }`, the
-  version of a fix's document the editor gave), dropped after ten minutes by the clock; `take`
+- `plans.rs`: `PlanCache`, the plans made and not applied (`KeptPlan { plan, versions }`, the
+  version of each open document it was planned against: a fix's document, a sync's or a
+  generation's open files), dropped after ten minutes by the clock; `take`
   removes the plan, so a plan is applied once.
 - `code_actions.rs`: `Server::code_actions`, a finding's fixes as quick fixes (below).
-- `landing.rs`: `Server::land_in_the_editor`, a plan's changed files as one `workspace/applyEdit`
-  over `Server::send_edit` (`workspace_edit`, `text_edit`, `edit_label`), and `changed_since_text`
-  (below).
+- `landing.rs`: who lands which file and the edit that does it. `Server::editor_documents` gives
+  the project's files as the editor has them (`EditorDocuments`: each open file's text and
+  version, and the unsaved landings), which a generation's and a sync's plan are made over;
+  `Server::split_landing(plan, versions)` sorts a plan's files into a `LandingSplit { in_editor,
+  on_disk, left_stale }`; `Server::land_generation` and `Server::land_in_the_editor` (a fix) send
+  the edit over `Server::send_edit` (`workspace_edit`, `text_edit`, `edit_label`), and
+  `changed_since_text` (below).
 - `sync_on_save.rs`: `Server::sync_on_save`, `sync_planned` (a sync over the editor's unsaved
   landings) and `republish_region_files`; see "Regions in the editor".
 - `marks.rs` (`hole_mark(hole, row)`: the placeholder's span (the whole line when the row no longer holds it), Information, source `spellbook`, code `hole`, message
@@ -528,6 +537,21 @@ The server offers a fix; the editor runs it through the same `plan` and `apply` 
    `{ stop: changed_since_text }` and nothing is written. An editor that cannot apply edits gets
    the command line's path (`ChangesLanded::NotYet`, `write_changed`), said once with
    `spellbook: your editor cannot apply edits; changed files were written to disk`.
+
+**A generation applied from the editor** (`spellbook.apply` on a plan with no `fix`) lands each
+changed file where the build can see it. `commands.rs::Server::planned_generation` plans over
+`editor_documents` (an open file's unsaved text) and keeps the version of each open file the plan
+changes. `landing.rs::Server::land_generation` splits the plan with `split_landing`: (1) a changed
+file open but with no version kept (opened after the plan) stops the apply, nothing written; (2)
+with no changed file open, `Server::applied` runs `apply_plan(…, ChangesLanded::NotYet)`, the
+changed files written to disk with `write_changed`; (3) otherwise only the open ones go in the
+`workspace/applyEdit`, each tied to its version, and on the editor's yes `applied` runs
+`apply_plan(…, ChangesLanded::ByTheEditorOnly(paths))`: the files not open are written to disk, the
+new files written, and one generation recorded. Before this split every changed file went in the
+edit, and Neovim's handler loaded each file it had not open into a hidden, modified buffer: the
+crate on disk missed every `mod` line until the person found and saved them (friction #7). A fix
+still lands every changed file in the editor (`land_in_the_editor`): its own file carries the
+version the editor gave.
 
 The VS Code side is `editors/vscode/spellbook/`, the same contract in TypeScript.
 `src/newFlow.ts` (`newFlow`) is the story over two seams, a `Server` and an `Asker`: the four
@@ -616,7 +640,7 @@ fresh). `sync_on_save` (`adapters/lsp/sync_on_save.rs`) reads as its steps:
 4. `[spellbook] sync_on_save = false` (`spellbook_config`): `say_once` `spellbook: N region(s) out of
    date; run spellbook sync`, and the blocks are left for their findings, which the republishing of
    step 6 shows on open region files.
-5. `split_sync(plan, versions)` gives a `SyncSplit`: a file the editor has open with a version
+5. `split_landing(plan, versions)` (`landing.rs`) gives a `LandingSplit`: a file the editor has open with a version
    (and only for an editor that `can_apply_edits`) goes to `land_in_open_files`, one `send_edit`
    labelled `spellbook: sync region NAME` with each document tied to that version, so the editor
    refuses a buffer that moved on; the answer `applied` records the sync (`record_landed_sync`,
@@ -642,7 +666,7 @@ region NAME` and `region-not-set-up` `spellbook: Set up region NAME`, each a `sp
 sends the generator `sync` (`SYNC_GENERATOR`, `usecases/sync_regions.rs`) to `Server::planned_sync`,
 which picks `SyncMode` from the inputs and calls `sync_planned`, keeping the plan with its versions
 (`KeptPlan { plan, versions }`; a fix's plan keeps the fix's document version the same way). Its
-apply is `apply_sync`, the same `split_sync` as a save: the files not open are written to disk at
+apply is `apply_sync`, the same `split_landing` as a save: the files not open are written to disk at
 once, the open ones land as one edit tied to the versions the plan read, and the reply (`changed`,
 no holes) waits for the editor's answer; a refused edit is a stop naming the file.
 
