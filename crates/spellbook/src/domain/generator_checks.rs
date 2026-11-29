@@ -242,7 +242,8 @@ fn inserts_are_well_formed(generator: &Generator) -> Result<(), String> {
     Ok(())
 }
 
-/// Every `query:<name>` a list part suggests names a `[query.<name>]` of the generator.
+/// Every `query:<name>` a list part suggests, and every query its `must_exist` reads, names a
+/// `[query.<name>]` of the generator.
 ///
 /// Example: `suggest = ["query:tables"]` with no `[query.tables]` is refused with
 /// `[inputs.fields.parts.extra] suggest: `query:tables` names no [query.tables]`.
@@ -264,6 +265,14 @@ fn suggestions_name_queries(generator: &Generator) -> Result<(), String> {
             if let Some(query) = unknown {
                 return Err(format!(
                     "[inputs.{name}.parts.{part}] suggest: `query:{query}` names no [query.{query}]"
+                ));
+            }
+            if let Some(must) = &hints.must_exist
+                && !generator.queries.contains_key(&must.query)
+            {
+                return Err(format!(
+                    "[inputs.{name}.parts.{part}] must_exist: query = \"{}\" names no [query.{}]",
+                    must.query, must.query
                 ));
             }
         }

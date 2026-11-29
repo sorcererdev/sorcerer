@@ -75,8 +75,12 @@ fn resolve_up_to(
         .iter()
         .try_fold(Values::default(), |values, (name, input)| {
             let value = resolve_one(view, generator, given, &values, name, input)?;
+            let items = list_items(generator, name, input, &value)?;
+            if let Some(items) = &items {
+                targets_exist(view, generator, &values, name, input, items)?;
+            }
             let values = values.with_input(name, &value);
-            match list_items(generator, name, input, &value)? {
+            match items {
                 Some(items) => Ok(values.with_list(name, items)),
                 None => Ok(values),
             }
@@ -105,6 +109,55 @@ fn list_items(
             item: problem.item,
             why: problem.why,
         })
+}
+
+/// Every filled part a `must_exist` covers names a value its query finds, for the items whose
+/// other parts match its `when`; the first that does not stops, naming the generator that would
+/// make it. An empty part is not checked.
+///
+/// Example: `exercise:ref:exercises` with `must_exist = { query = "tables", made_by = "crud",
+/// when = { kind = "ref" } }` and no `exercises` among the tables stops with
+/// `` `exercises` does not exist yet: run `spellbook new crud` for it first ``.
+fn targets_exist(
+    view: &dyn CodebaseView,
+    generator: &Generator,
+    before: &Values,
+    name: &str,
+    input: &Input,
+    items: &[ListItem],
+) -> Result<(), InputStop> {
+    let InputKind::List { parts, .. } = &input.kind else {
+        return Ok(());
+    };
+    for (part, must) in parts
+        .iter()
+        .filter_map(|(part, hints)| Some((part, hints.must_exist.as_ref()?)))
+    {
+        let checked: Vec<&str> = items
+            .iter()
+            .filter(|item| {
+                must.when
+                    .iter()
+                    .all(|(other, wanted)| item.part(other) == Some(wanted.as_str()))
+            })
+            .filter_map(|item| item.part(part).filter(|value| !value.is_empty()))
+            .collect();
+        if checked.is_empty() {
+            continue;
+        }
+        let found = query_values(view, generator, before, &must.query)?;
+        if let Some(missing) = checked
+            .into_iter()
+            .find(|value| !found.iter().any(|f| f == value))
+        {
+            return Err(InputStop::DoesNotExist {
+                input: name.into(),
+                value: missing.into(),
+                made_by: must.made_by.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn resolve_one(
@@ -214,32 +267,63 @@ fn enum_choices(
         InputKind::Fixed { choices } => return Ok(choices.clone()),
         _ => return Ok(Vec::new()),
     };
+    let found = found_by_query(view, generator, before, one_of)?;
+    if found.values.is_empty() && allow_new == NewValues::Refused {
+        return Err(InputStop::NoChoices {
+            input: name.into(),
+            query: EmptyQuery {
+                glob: found.glob,
+                exclude: found.exclude,
+                known: before.inputs(),
+            },
+        });
+    }
+    Ok(found.values)
+}
+
+/// The values a generator's query finds now, its globs filled with the inputs resolved so far.
+pub fn query_values(
+    view: &dyn CodebaseView,
+    generator: &Generator,
+    before: &Values,
+    query: &str,
+) -> Result<Vec<String>, InputStop> {
+    found_by_query(view, generator, before, query).map(|found| found.values)
+}
+
+/// What a query found, with the globs it was filled into.
+struct Found {
+    glob: String,
+    exclude: Vec<String>,
+    values: Vec<String>,
+}
+
+fn found_by_query(
+    view: &dyn CodebaseView,
+    generator: &Generator,
+    before: &Values,
+    name: &str,
+) -> Result<Found, InputStop> {
     let query = generator
         .queries
-        .get(one_of)
-        .ok_or_else(|| InputStop::Template(format!("[query.{one_of}] is missing")))?;
+        .get(name)
+        .ok_or_else(|| InputStop::Template(format!("[query.{name}] is missing")))?;
     let glob = fill(&query.glob, &before.pairs())
-        .map_err(|why| InputStop::Template(format!("[query.{one_of}] glob: {why}")))?;
+        .map_err(|why| InputStop::Template(format!("[query.{name}] glob: {why}")))?;
     let exclude = query
         .exclude
         .iter()
         .map(|pattern| fill(pattern, &before.pairs()))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|why| InputStop::Template(format!("[query.{one_of}] exclude: {why}")))?;
+        .map_err(|why| InputStop::Template(format!("[query.{name}] exclude: {why}")))?;
     let files = view
         .glob("**")
         .map_err(|e| InputStop::Template(format!("the project's files: {e}")))?;
-    let choices = query_choices(&files, &glob, &exclude, query.value)
-        .map_err(|why| InputStop::Template(format!("[query.{one_of}] {why}")))?;
-    if choices.is_empty() && allow_new == NewValues::Refused {
-        return Err(InputStop::NoChoices {
-            input: name.into(),
-            query: EmptyQuery {
-                glob,
-                exclude,
-                known: before.inputs(),
-            },
-        });
-    }
-    Ok(choices)
+    let values = query_choices(&files, &glob, &exclude, query.value)
+        .map_err(|why| InputStop::Template(format!("[query.{name}] {why}")))?;
+    Ok(Found {
+        glob,
+        exclude,
+        values,
+    })
 }

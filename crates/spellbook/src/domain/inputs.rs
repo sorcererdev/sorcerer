@@ -301,6 +301,13 @@ pub enum InputStop {
         item: String,
         why: String,
     },
+    /// A list item's part names a value its `must_exist` query does not find: the value, and
+    /// the generator that would make it.
+    DoesNotExist {
+        input: String,
+        value: String,
+        made_by: String,
+    },
     /// A template over the inputs did not fill (a query's glob, a derived name).
     Template(String),
 }
@@ -313,7 +320,8 @@ impl InputStop {
             | InputStop::NotAChoice { input, .. }
             | InputStop::NoChoices { input, .. }
             | InputStop::NotAName { input, .. }
-            | InputStop::BadItem { input, .. } => Some(input),
+            | InputStop::BadItem { input, .. }
+            | InputStop::DoesNotExist { input, .. } => Some(input),
             InputStop::Template(_) => None,
         }
     }
@@ -350,6 +358,9 @@ pub fn input_stop_text(stop: &InputStop) -> String {
             format!("{input}: \"{given}\" is not a name (letters, digits, _, - and spaces)")
         }
         InputStop::BadItem { input, item, why } => bad_item_text(input, item, why),
+        InputStop::DoesNotExist { value, made_by, .. } => {
+            format!("`{value}` does not exist yet: run `spellbook new {made_by}` for it first")
+        }
         InputStop::Template(why) => why.clone(),
     }
 }

@@ -270,7 +270,11 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    else the default filled by `Values::default_of` (a template over the built-ins and the inputs
    before it; `generator_checks.rs::defaults_name_earlier_inputs` refuses one naming a later input
    at load, and `Input::default_uses` lists the inputs it reads), else empty when optional, else `InputStop::Missing` with the choices. A list
-   input's value is read into items (`list_items`, `InputStop::BadItem` on a typo). Then
+   input's value is read into items (`list_items`, `InputStop::BadItem` on a typo), and each part
+   with a `must_exist` (`MustExist { query, made_by, when }` on `ItemPartHints`) is checked by
+   `targets_exist`: a filled part of an item matching `when` must be among `query_values` (the same
+   query reading as an enum's, `found_by_query`), else `InputStop::DoesNotExist { input, value,
+   made_by }`. Then
    `Values::with_built_ins` adds the timestamp, `with_tables` the lookup tables, and
    `Values::with_derived` adds `[derive]` in order.
 3. `plan_edits` (`own_edits`), for each edit: fill the path and keep it (`relative_path`, then

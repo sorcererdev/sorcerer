@@ -199,6 +199,19 @@ pub struct ItemPartHints {
     pub label: Option<String>,
     pub help: Option<String>,
     pub suggest: Vec<Suggestion>,
+    /// `must_exist`: the part, when filled, must name a value a query finds.
+    pub must_exist: Option<MustExist>,
+}
+
+/// `must_exist = { query = "tables", made_by = "crud", when = { kind = "ref" } }`: a filled part
+/// must be one of the values `[query.tables]` finds, checked only for an item whose other parts
+/// have the values `when` gives (all items when it is left out); otherwise the plan stops,
+/// naming the generator that would make the missing value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MustExist {
+    pub query: String,
+    pub made_by: String,
+    pub when: BTreeMap<String, String>,
 }
 
 /// One suggestion for a part: a word as it is, or every value a query of the generator finds.
@@ -369,7 +382,8 @@ const INPUT_KEYS: &[&str] = &[
     "optional",
     "default",
 ];
-const PART_KEYS: &[&str] = &["label", "help", "suggest"];
+const PART_KEYS: &[&str] = &["label", "help", "suggest", "must_exist"];
+const MUST_EXIST_KEYS: &[&str] = &["query", "made_by", "when"];
 const QUERY_KEYS: &[&str] = &["glob", "exclude", "value"];
 const EDIT_KEYS: &[&str] = &[
     "create",
@@ -575,7 +589,18 @@ fn list_kind(keys: &Keys) -> Result<InputKind, String> {
             }
             Ok((part.clone(), part_hints(keys, part, table)?))
         })
-        .collect::<Result<_, String>>()?;
+        .collect::<Result<BTreeMap<String, ItemPartHints>, String>>()?;
+    let unknown_when = parts.iter().find_map(|(part, hints)| {
+        let when = &hints.must_exist.as_ref()?.when;
+        when.keys()
+            .find(|other| !pattern.has_part(other))
+            .map(|other| (part, other))
+    });
+    if let Some((part, other)) = unknown_when {
+        return Err(keys.at(&format!(
+            "parts.{part}.must_exist when names `{other}`, which is not a part of `{written}`"
+        )));
+    }
     Ok(InputKind::List {
         pattern,
         keys_of,
@@ -602,7 +627,25 @@ fn part_hints(input: &Keys, part: &str, table: &Table) -> Result<ItemPartHints, 
         label: keys.text("label")?,
         help: keys.text("help")?,
         suggest,
+        must_exist: must_exist(&keys)?,
     })
+}
+
+/// `must_exist = { query, made_by, when? }` of a part, when it has one.
+fn must_exist(part: &Keys) -> Result<Option<MustExist>, String> {
+    let Some(value) = part.table.get("must_exist") else {
+        return Ok(None);
+    };
+    let table = value.as_table().ok_or_else(|| {
+        part.at("must_exist is a table, `{ query = \"…\", made_by = \"…\", when = { part = \"value\" } }`")
+    })?;
+    let keys = Keys::new(&format!("{} must_exist", part.place), table);
+    keys.refuse_unknown(MUST_EXIST_KEYS)?;
+    Ok(Some(MustExist {
+        query: keys.required_text("query")?,
+        made_by: keys.required_text("made_by")?,
+        when: keys.text_table("when")?,
+    }))
 }
 
 /// An enum's values come from a project query (`one_of`) or from the generator (`choices`),

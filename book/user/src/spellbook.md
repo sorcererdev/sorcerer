@@ -331,12 +331,27 @@ and `query:<name>` for every value a `[query.<name>]` of the generator finds. Su
 offered, never enforced (`keys_of` is what enforces); a part that is not in `item` is refused when
 the generator loads.
 
+`must_exist = { query = "<name>", made_by = "<generator>", when = { <part> = "<value>" } }` makes a
+filled part name something the project has: the part must be one of the values `[query.<name>]`
+finds, or the plan stops before anything is written, naming the generator that would make it.
+`when` (optional) limits the check to items whose other part has that value; an empty part is
+never checked.
+
 ```toml
 [inputs.fields.parts.extra]
-label   = "Extra"
-help    = "unique, or for a ref the table it points to"
-suggest = ["unique", "query:features"]
+label      = "Extra"
+help       = "unique, or for a ref the table it points to"
+suggest    = ["unique", "query:tables"]
+must_exist = { query = "tables", made_by = "crud", when = { kind = "ref" } }
 ```
+
+```
+$ spellbook new crud --set model=workout --set fields="name:text:unique,exercise:ref:exercises"
+spellbook: `exercises` does not exist yet: run `spellbook new crud` for it first
+```
+
+Here `name:text:unique` is not checked (its kind is not `ref`), and the plan stops on `exercises`
+until a crud has made that table.
 
 **Lookup tables** live in `.sorcerer/spellbook/tables.toml`, beside `generators/`: a table of
 rows, each row a table of text cells. Spellbook knows nothing of the columns; they are yours (or

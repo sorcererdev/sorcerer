@@ -1033,3 +1033,58 @@ fn use_is_skipped_when_its_path_exists() {
         .collect();
     assert_eq!(paths, [("src/f/workouts/routes.py", "Changed".to_string())]);
 }
+
+// ---- Window slice 1, task 5: a list part may require an existing target ----
+
+/// `listing` whose `target` part, for a `ref`, must name a model of the booking service.
+fn listing_with_must_exist() -> tempfile::TempDir {
+    let dir = bistro_with_listing();
+    let toml = LISTING_TOML.replacen(
+        "prompt  = \"The fields, name:kind (price:int,notes:text?)\"\n",
+        "prompt  = \"The fields, name:kind (price:int,notes:text?)\"\n\n\
+         [inputs.fields.parts.target]\n\
+         must_exist = { query = \"tables\", made_by = \"crud\", when = { kind = \"ref\" } }\n\n\
+         [query.tables]\n\
+         glob    = \"src/bistro/booking/models/*.py\"\n\
+         exclude = [\"src/bistro/booking/models/__init__.py\"]\n\
+         value   = \"stem\"\n",
+        1,
+    );
+    write_generator(
+        dir.path(),
+        "listing",
+        &toml,
+        &[("listing.py.dt", LISTING_PY)],
+    );
+    dir
+}
+
+fn plan_listing(
+    fields: &str,
+) -> Result<spellbook::domain::plan::Plan, spellbook::domain::plan::PlanStop> {
+    let dir = listing_with_must_exist();
+    PlanRig::new(dir.path()).plan("listing", &[("model", "set"), ("fields", fields)])
+}
+
+#[test]
+fn reference_to_a_missing_table_stops_the_plan() {
+    use spellbook::domain::plan::PlanStop;
+
+    match plan_listing("name:text,exercise:ref:exercises") {
+        Err(PlanStop::Input(stop)) => assert_eq!(
+            input_stop_text(&stop),
+            "`exercises` does not exist yet: run `spellbook new crud` for it first"
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn reference_to_an_existing_table_plans() {
+    assert!(plan_listing("name:text,booking:ref:booking").is_ok());
+}
+
+#[test]
+fn must_exist_skips_items_its_when_does_not_match() {
+    assert!(plan_listing("name:text:unique,count:int").is_ok());
+}
