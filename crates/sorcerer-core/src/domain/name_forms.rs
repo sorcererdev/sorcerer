@@ -3,7 +3,7 @@
 
 /// The filters a template may apply to a value, in the order the error message lists them.
 pub const FILTERS: &[&str] = &[
-    "snake", "pascal", "camel", "kebab", "upper", "sentence", "words",
+    "snake", "pascal", "camel", "kebab", "upper", "sentence", "words", "title", "plural",
 ];
 
 /// The words of a name, lowercase, whatever case style it was written in. Underscores, dashes
@@ -21,8 +21,10 @@ pub fn words_of(name: &str) -> Vec<String> {
 
 /// The value written as the filter says: `snake` gives `cancel_table`, `pascal` `CancelTable`,
 /// `camel` `cancelTable`, `kebab` `cancel-table`, `upper` `CANCEL_TABLE`, `sentence`
-/// `Cancel table` and `words` `cancel table`. A filter not in [`FILTERS`] is an error that lists
-/// the known ones.
+/// `Cancel table`, `words` `cancel table` and `title` `Cancel Table`. `plural` makes the last
+/// word plural and gives snake form (`category` gives `categories`, `weigh_in` `weigh_ins`), so a
+/// case filter can follow it (`{= model|plural|pascal =}`). A filter not in [`FILTERS`] is an
+/// error that lists the known ones.
 pub fn apply_filter(filter: &str, value: &str) -> Result<String, String> {
     let words = words_of(value);
     match filter {
@@ -33,8 +35,44 @@ pub fn apply_filter(filter: &str, value: &str) -> Result<String, String> {
         "upper" => Ok(words.join("_").to_uppercase()),
         "sentence" => Ok(capitalised(&words.join(" "))),
         "words" => Ok(words.join(" ")),
+        "title" => Ok(words
+            .iter()
+            .map(|word| capitalised(word))
+            .collect::<Vec<_>>()
+            .join(" ")),
+        "plural" => Ok(with_last_word_plural(words).join("_")),
         _ => Err(unknown_filter_text(filter)),
     }
+}
+
+/// The words with the last one made plural.
+fn with_last_word_plural(mut words: Vec<String>) -> Vec<String> {
+    if let Some(last) = words.pop() {
+        words.push(plural_of(&last));
+    }
+    words
+}
+
+/// One English word made plural by the simple rule: after `s`, `x`, `z`, `ch` or `sh` add `es`;
+/// a consonant then `y` becomes `ies`; else add `s`. There is no table of irregular words: a
+/// default made with it is always editable.
+///
+/// Example: `box` gives `boxes`, `category` `categories`, `day` `days`, `task` `tasks`.
+fn plural_of(word: &str) -> String {
+    let consonant_then_y = word
+        .strip_suffix('y')
+        .and_then(|stem| stem.chars().last())
+        .is_some_and(|before| !"aeiou".contains(before));
+    if consonant_then_y {
+        return format!("{}ies", &word[..word.len() - 1]);
+    }
+    if ["s", "x", "z", "ch", "sh"]
+        .iter()
+        .any(|ending| word.ends_with(ending))
+    {
+        return format!("{word}es");
+    }
+    format!("{word}s")
 }
 
 /// Splits one separator-free piece at its case changes: before a capital that follows a small
@@ -125,10 +163,31 @@ mod tests {
 
     #[test]
     fn an_unknown_filter_lists_the_known_ones() {
-        let error = apply_filter("title", "x").unwrap_err();
+        let error = apply_filter("shout", "x").unwrap_err();
         assert!(
-            error.contains("title") && error.contains("snake, pascal"),
+            error.contains("shout") && error.contains("snake, pascal"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn title_capitalises_each_word() {
+        assert_eq!(apply_filter("title", "sisyphus"), Ok("Sisyphus".into()));
+        assert_eq!(apply_filter("title", "weigh_in"), Ok("Weigh In".into()));
+    }
+
+    #[test]
+    fn plural_makes_the_last_word_plural() {
+        for (one, many) in [
+            ("task", "tasks"),
+            ("box", "boxes"),
+            ("match", "matches"),
+            ("category", "categories"),
+            ("day", "days"),
+            ("weigh_in", "weigh_ins"),
+            ("bodyweight", "bodyweights"),
+        ] {
+            assert_eq!(apply_filter("plural", one), Ok(many.into()), "{one}");
+        }
     }
 }

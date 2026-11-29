@@ -202,7 +202,13 @@ code already` and exits 3.
 - `{= name =}` is an input's or a derived name's value, as it was typed.
 - `{= name|filter =}` writes it in a case style: `snake` (`cancel_table`), `pascal`
   (`CancelTable`), `camel` (`cancelTable`), `kebab` (`cancel-table`), `upper` (`CANCEL_TABLE`),
-  `sentence` (`Cancel table`), `words` (`cancel table`). Filters apply left to right.
+  `sentence` (`Cancel table`), `words` (`cancel table`), `title` (`Cancel Table`: each word
+  capitalised, joined by a space, so `{= project|title =}` in a folder `my_app` is `My App`).
+  `plural` makes the last word plural and writes snake form: `task` gives `tasks`, `box` `boxes`,
+  `match` `matches`, `category` `categories`, `day` `days`, `weigh_in` `weigh_ins`. It follows a
+  simple rule (after `s x z ch sh` add `es`, a consonant then `y` becomes `ies`, else add `s`) with
+  no list of irregular words, so a default made with it is one you can edit. Filters apply left to
+  right: `{= model|plural|pascal =}` is `WeighIns`.
 - `{= ? name: kind | instruction =}` is a hole. The same hole may appear in several places (and
   several files); it is one hole, with one kind and one instruction. The instruction is plain
   text: no quotes, backslashes, braces or new lines, since the placeholder puts it inside a string.
