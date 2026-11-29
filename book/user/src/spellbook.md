@@ -96,7 +96,7 @@ class {= Command =}:
 |---|---|
 | `name`, `summary`, `description`, `examples` | shown by `spellbook list` and `spellbook show` |
 | `language` | the language the generator is for; it must be one of the project's languages (every language sorcerer ships counts, so a generator runs in an empty project, see [Starting from nothing](#starting-from-nothing-or-from-a-pack)) |
-| `[inputs.X]` | `type`: `ident` (a name in any case style: `cancel_table`, `CancelTable` and `cancel-table` are the same name), `enum` (its values are `one_of` a query over the project's files, or a fixed list, `choices = ["command", "query"]`, whose `default` must be one of them; not both), `text`, or `list` (items in one line of text, read by its `item` pattern, a part checked against a table by `keys_of`, see [Loops, branches and lists](#loops-branches-and-lists)); `prompt`; `optional`; `default`. Inputs are asked in the order the file writes them |
+| `[inputs.X]` | `type`: `ident` (a name in any case style: `cancel_table`, `CancelTable` and `cancel-table` are the same name), `enum` (its values are `one_of` a query over the project's files, or a fixed list, `choices = ["command", "query"]`, whose `default` must be one of them; not both), `text`, or `list` (items in one line of text, read by its `item` pattern, a part checked against a table by `keys_of`, see [Loops, branches and lists](#loops-branches-and-lists)); `prompt`; `optional`; `default`, what the input is when nobody gives it, a template over the built-ins and the inputs before it (below). Inputs are asked in the order the file writes them |
 | `[query.X]` | `glob`, a template over the inputs before the one that uses it; `exclude`, an optional list of such templates, paths the query leaves out (`["src/{= app =}/ports/mod.rs"]`); and `value`: `"parent folder"`, `"stem"` or `"path"` of each match. In the glob `*` stays inside one folder and `**` crosses folders; a glob may name folders as well as files |
 | `[derive]` | names computed from the inputs, in order; each may use the ones before it |
 | `[[edits]]` | `create` (the path, a template), then one of `template` (a file under `templates/`), `text` (written as it is) or `copy` (a file under the generator's `files/`, copied byte for byte, below), and `on_exists`: `"error"` (the default: the plan stops, nothing is written) or `"skip"`. Or `insert`: lines put in a file that is there (below) |
@@ -197,6 +197,37 @@ A plan shows a changed file as `~ path (+3 −1)`, and `--plan` prints its diff.
 insert is in place already and that writes nothing new says `nothing to do: every edit is in the
 code already` and exits 3.
 
+### Defaults
+
+An input's `default` is a template, filled when nobody gives the input. It may use the built-ins
+(`project`, `timestamp`) and the inputs written before it in the file; naming a later input or a
+derived name is refused when the generator loads (`[inputs.app] default: `command` is not an input
+before app …`).
+
+```toml
+[inputs.app]
+type    = "ident"
+prompt  = "The Rust package name"
+default = "{= project =}"          # the project folder's name: `sisyphus`
+
+[inputs.title]
+type    = "text"
+prompt  = "The title on every page"
+default = "{= app|title =}"        # `Sisyphus`
+
+[inputs.plural]
+type    = "ident"
+prompt  = "The table's name"
+default = "{= model|plural =}"     # `task` gives `tasks`
+```
+
+`project` is the project's root folder's name read as words, in snake form: `sisyphus`, `my-app`
+and `my app` give `my_app`. A folder whose words do not make a name (`2048`, which starts with a
+digit) gives an empty `project`, and an input whose default fills to nothing is asked for as if it
+had no default. A value you give always wins over the default. In the editors' input boxes a
+default that reads only the built-ins comes typed in; one that reads an earlier input is filled by
+the plan when you leave the input empty.
+
 ### Templates
 
 - `{= name =}` is an input's or a derived name's value, as it was typed.
@@ -212,6 +243,8 @@ code already` and exits 3.
 - `{= ? name: kind | instruction =}` is a hole. The same hole may appear in several places (and
   several files); it is one hole, with one kind and one instruction. The instruction is plain
   text: no quotes, backslashes, braces or new lines, since the placeholder puts it inside a string.
+- `{= project =}` is built in: the project folder's name as a snake-case name (see
+  [Defaults](#defaults)).
 - `{= timestamp =}` is built in: the time the plan was made, in UTC, as `YYYYMMDDHHMMSS`
   (`20261122120000`), the way migration tools name their files. It only ever goes up in a project:
   when the clock has not moved past the last timestamp a generation was applied with, the next is

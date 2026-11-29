@@ -701,3 +701,40 @@ fn double_braces_are_text_unless_they_hold_a_generators_name() {
     let project = vendored_project(dir.path());
     assert!(generator_named(&project, "command").unwrap().is_ok());
 }
+
+#[test]
+fn default_naming_a_later_input_is_refused_at_load() {
+    let why = toml_problem(
+        "prompt = \"The app (the folder under src/ with main.py)\"",
+        "prompt = \"The app (the folder under src/ with main.py)\"\ndefault = \"{= command =}\"",
+    );
+    assert!(why.contains("(generator.toml)"), "{why}");
+    assert!(
+        why.contains("[inputs.app] default: `command` is not an input before app"),
+        "{why}"
+    );
+}
+
+#[test]
+fn default_may_name_the_built_ins_and_earlier_inputs() {
+    let dir = bistro_project();
+    let toml = COMMAND_TOML.replacen(
+        "prompt = \"The command, a verb phrase (cancel_booking, close_table)\"",
+        "prompt = \"The command, a verb phrase (cancel_booking, close_table)\"\ndefault = \"{= project =}_{= service =}_{= timestamp =}\"",
+        1,
+    );
+    write_generator(
+        dir.path(),
+        "command",
+        &toml,
+        &[
+            ("command.py.dt", COMMAND_PY),
+            ("command__test.py.dt", COMMAND_TEST_PY),
+        ],
+    );
+    let project = vendored_project(dir.path());
+    let generator_dir = dir.path().join(".sorcerer/spellbook/generators/command");
+    let generator = load_generator(&generator_dir, &project.languages).unwrap();
+    let command = &generator.inputs[2].1;
+    assert_eq!(command.default_uses(), ["service"]);
+}

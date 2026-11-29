@@ -62,6 +62,7 @@ impl PlanRig {
     pub fn deps(&self) -> PlanDeps<'_> {
         PlanDeps {
             view: &self.view,
+            project_root: &self.project.root,
             grammars: &self.grammars,
             anchors: &self.anchors,
             generators: &self.generators,

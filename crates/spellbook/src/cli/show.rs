@@ -66,13 +66,14 @@ fn header_text(generator: &Generator) -> String {
 }
 
 fn input_rows(wired: &Wired, generator: &Generator) -> Vec<Vec<String>> {
+    let built_ins = Given::default().with_project_folder(&wired.project.root);
     generator
         .inputs
         .iter()
         .map(|(name, input)| {
             let now = match &input.kind {
                 InputKind::Enum { .. } | InputKind::Fixed { .. } => {
-                    match choices_for(&wired.view, generator, &Given::default(), name) {
+                    match choices_for(&wired.view, generator, &built_ins, name) {
                         Ok(choices) => format!("choices now: {}", choices.join(", ")),
                         Err(stop) => format!("({})", input_stop_text(&stop)),
                     }

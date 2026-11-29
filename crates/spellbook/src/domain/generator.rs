@@ -21,9 +21,11 @@
 use std::collections::BTreeMap;
 
 use regex::Regex;
+use sorcerer_core::domain::templates::{Piece, pieces};
 use toml::{Table, Value};
 
 use crate::domain::generator_problems::{unknown_key_text, unknown_value_text};
+use crate::domain::inputs::{PROJECT, TIMESTAMP};
 use crate::domain::list_items::ItemPattern;
 use crate::domain::tables::Tables;
 
@@ -80,7 +82,35 @@ pub struct Input {
     pub kind: InputKind,
     pub prompt: String,
     pub optional: bool,
+    /// What the input is when nobody gives it: a template over the built-ins (`project`,
+    /// `timestamp`) and the inputs before it, such as `"{= model|plural =}"`.
     pub default: Option<String>,
+}
+
+impl Input {
+    /// The inputs its default reads, in the order the default names them, each once; the
+    /// built-ins are left out. An editor fills the default again when one of them changes.
+    ///
+    /// Example: `default = "{= project =}_{= model|plural =}"` reads `["model"]`.
+    pub fn default_uses(&self) -> Vec<String> {
+        let Some(Ok(pieces)) = self.default.as_deref().map(pieces) else {
+            return Vec::new();
+        };
+        pieces
+            .into_iter()
+            .filter_map(|piece| match piece {
+                Piece::Value { name, .. } if ![PROJECT, TIMESTAMP].contains(&name) => {
+                    Some(name.to_string())
+                }
+                _ => None,
+            })
+            .fold(Vec::new(), |mut names, name| {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+                names
+            })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -800,3 +800,91 @@ fn a_hole_inside_if_is_listed_only_when_rendered() {
     assert_eq!(query.holes[0].places[0].line, 2);
     assert!(names(&branching_plan("command")).is_empty());
 }
+
+// ---- Window slice 1, task 3: templated defaults and the `project` built-in ----
+
+const NAMED_TOML: &str = r#"name     = "Named"
+language = "python"
+
+[inputs.app]
+type    = "ident"
+prompt  = "The app"
+default = "{= project =}"
+
+[inputs.title]
+type    = "text"
+prompt  = "The title"
+default = "{= project|title =}"
+
+[inputs.model]
+type   = "ident"
+prompt = "The model"
+
+[inputs.plural]
+type    = "ident"
+prompt  = "The plural"
+default = "{= model|plural =}"
+
+[[edits]]
+create = "src/{= app =}/{= plural =}.py"
+text   = ""
+"#;
+
+/// bistro with the `named` generator, in a project folder of this name.
+fn named_project_in(folder: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let outer = tempfile::tempdir().unwrap();
+    let root = outer.path().join(folder);
+    std::fs::create_dir_all(&root).unwrap();
+    copy_tree(&bistro_base(), &root);
+    write_generator(&root, "named", NAMED_TOML, &[]);
+    (outer, root)
+}
+
+fn named_inputs(
+    folder: &str,
+    inputs: &[(&str, &str)],
+) -> std::collections::BTreeMap<String, String> {
+    let (_outer, root) = named_project_in(folder);
+    PlanRig::new(&root).plan("named", inputs).unwrap().inputs
+}
+
+#[test]
+fn default_from_the_project_folder() {
+    let inputs = named_inputs("sisyphus", &[("model", "task")]);
+    assert_eq!(inputs["app"], "sisyphus");
+    assert_eq!(inputs["title"], "Sisyphus");
+}
+
+#[test]
+fn default_from_an_earlier_input() {
+    let inputs = named_inputs("sisyphus", &[("model", "task")]);
+    assert_eq!(inputs["plural"], "tasks");
+}
+
+#[test]
+fn a_given_value_beats_the_default() {
+    let inputs = named_inputs(
+        "sisyphus",
+        &[("app", "todo"), ("model", "person"), ("plural", "people")],
+    );
+    assert_eq!(inputs["app"], "todo");
+    assert_eq!(inputs["plural"], "people");
+}
+
+#[test]
+fn project_folder_of_several_words_is_their_snake_form() {
+    let inputs = named_inputs("my app 2", &[("model", "task")]);
+    assert_eq!(inputs["app"], "my_app_2");
+    assert_eq!(inputs["title"], "My App 2");
+}
+
+#[test]
+fn project_folder_that_is_not_a_name() {
+    use spellbook::domain::plan::PlanStop;
+
+    let (_outer, root) = named_project_in("2048");
+    match PlanRig::new(&root).plan("named", &[("model", "task")]) {
+        Err(PlanStop::Input(stop)) => assert_eq!(input_stop_text(&stop), "app: the app"),
+        other => panic!("{other:?}"),
+    }
+}

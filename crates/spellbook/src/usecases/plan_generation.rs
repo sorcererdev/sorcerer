@@ -36,6 +36,8 @@ use crate::usecases::sync_regions::refresh_regions;
 /// What planning reads: the project's files, its grammars and anchors, its fences and the clock.
 pub struct PlanDeps<'a> {
     pub view: &'a dyn CodebaseView,
+    /// The project's root folder, whose name is the built-in `project`.
+    pub project_root: &'a Path,
     pub grammars: &'a dyn Grammars,
     pub anchors: &'a dyn Anchors,
     /// Where a `[[uses]]` finds the generator it plans.
@@ -72,7 +74,8 @@ pub fn plan_generation(
 }
 
 /// Plans a generation's edits, regions left alone: the inputs resolved (the built-in
-/// `timestamp` issued unless given, see [`PlanDeps::timestamp_to_issue`]), each edit's path and text rendered (placeholders
+/// `timestamp` issued unless given, see [`PlanDeps::timestamp_to_issue`], and `project` read
+/// from the root folder), each edit's path and text rendered (placeholders
 /// from the language of the file's own path), each path kept inside the project and off the
 /// fences, an existing file skipped or the plan stopped as the edit says, each insert placed by
 /// its phrase (or left out when its `unless` holds), every `[[uses]]` planned after it, and every
@@ -85,8 +88,9 @@ pub fn plan_generation(
 /// `handle` with placeholders in the code.
 pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Result<Plan, PlanStop> {
     let issued_timestamp = (!given.has_timestamp()).then(|| deps.timestamp_to_issue());
-    let given =
-        issued_timestamp.map_or_else(|| given.clone(), |issued| given.with_timestamp(issued));
+    let given = issued_timestamp
+        .map_or_else(|| given.clone(), |issued| given.with_timestamp(issued))
+        .with_project_folder(deps.project_root);
     let values = match resolve_inputs(deps.view, generator, &given) {
         Resolved::Ready(values) => values,
         Resolved::Stop(stop) => return Err(PlanStop::Input(stop)),
@@ -214,6 +218,7 @@ fn with_used(
     let view = PlannedView::new(deps.view, planned);
     let over_the_plan = PlanDeps {
         view: &view,
+        project_root: deps.project_root,
         grammars: deps.grammars,
         anchors: deps.anchors,
         generators: deps.generators,

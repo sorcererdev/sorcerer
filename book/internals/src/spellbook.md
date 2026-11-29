@@ -58,9 +58,13 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 - `holes_table.rs`: `holes_table(language)` reads `[holes]` strictly from `Language.rest`;
   `placeholder(language, kind, name, instruction)` fills a kind's template with core's `fill`.
 - `inputs.rs`: `Given` (what was typed; `with_timestamp(timestamp)` adds the built-in
-  `TIMESTAMP` unless given, `has_timestamp` says whether it was), `Values` (inputs, then the built-in timestamp
-  (`with_built_ins`, not counted among the recorded inputs, left out when the generator declares
-  its own `timestamp` input), then derived names, in order, as `fill` takes them; `with_derived`),
+  `TIMESTAMP` unless given, `has_timestamp` says whether it was; `with_project_folder(root)` adds
+  the built-in `PROJECT`, `project_name_of(root)`: the root folder's words in snake form, empty when
+  they do not start with a letter), `Values` (inputs, then the built-ins `project` and `timestamp`
+  (`with_built_ins` over `built_ins_of`, not counted among the recorded inputs, each left out when
+  the generator declares an input of that name), then derived names, in order, as `fill` takes
+  them; `with_derived`; `default_of` fills an input's `default` over the built-ins and the inputs
+  so far, an empty result counting as no default),
   `InputStop` and `input_stop_text` (`InputStop::NoChoices { input, query: EmptyQuery { glob,
   exclude, known } }` is an enum whose filled glob matched nothing, with its filled excludes and
   the inputs resolved before it: `port: nothing matches src/features/progress/ports/*.rs`;
@@ -255,9 +259,12 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    body's `check_body`).
 2. `plan_edits` adds the built-in timestamp, `PlanDeps::timestamp_to_issue` (the clock's second,
    or one past the last one kept when the clock has not moved past it), and keeps it as the
-   plan's `issued_timestamp` (`Given::with_timestamp`; `--set timestamp=…` wins and is not kept). `resolve_inputs` takes the inputs in the generator's order: a given value (an enum's
+   plan's `issued_timestamp` (`Given::with_timestamp`; `--set timestamp=…` wins and is not kept),
+   and the built-in `project` from `PlanDeps::project_root` (`Given::with_project_folder`). `resolve_inputs` takes the inputs in the generator's order: a given value (an enum's
    checked against `choices_for`, an ident's against `is_a_name`), else an enum's only choice,
-   else the default, else empty when optional, else `InputStop::Missing` with the choices. A list
+   else the default filled by `Values::default_of` (a template over the built-ins and the inputs
+   before it; `generator_checks.rs::defaults_name_earlier_inputs` refuses one naming a later input
+   at load, and `Input::default_uses` lists the inputs it reads), else empty when optional, else `InputStop::Missing` with the choices. A list
    input's value is read into items (`list_items`, `InputStop::BadItem` on a typo). Then
    `Values::with_built_ins` adds the timestamp, `with_tables` the lookup tables, and
    `Values::with_derived` adds `[derive]` in order.

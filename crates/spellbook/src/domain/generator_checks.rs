@@ -14,7 +14,7 @@ use crate::domain::anchor::Anchor;
 use crate::domain::generator::{Edit, EditBody, FILES_DIR, Generator, HoleSource, InputKind};
 use crate::domain::generator_problems::function_style_text;
 use crate::domain::holes_table::{holes_table, missing_kind_text};
-use crate::domain::inputs::TIMESTAMP;
+use crate::domain::inputs::{PROJECT, TIMESTAMP};
 use crate::domain::tables::TABLES_FILE;
 use crate::domain::template_checks::{BodyNames, check_body};
 
@@ -36,6 +36,7 @@ const GENERATOR_FILE: &str = "generator.toml";
 pub fn check_generator(generator: &Generator, languages: &Languages) -> Result<(), CheckProblem> {
     in_generator_file(language_is_known(generator, languages))?;
     in_generator_file(enums_name_queries_over_earlier_inputs(generator))?;
+    in_generator_file(defaults_name_earlier_inputs(generator))?;
     in_generator_file(edit_templates_exist(generator))?;
     in_generator_file(names_and_values_are_plain(generator))?;
     in_generator_file(inserts_are_well_formed(generator))?;
@@ -85,6 +86,36 @@ fn enums_name_queries_over_earlier_inputs(generator: &Generator) -> Result<(), S
                     ));
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// A default is filled before the inputs after it are known, so it may name only the built-ins
+/// and the inputs before its own.
+///
+/// Example: `[inputs.app] default = "{= command =}"` with `command` declared after `app` is
+/// refused with `[inputs.app] default: `command` is not an input before app (a default may use
+/// project, timestamp and the inputs before it)`.
+fn defaults_name_earlier_inputs(generator: &Generator) -> Result<(), String> {
+    for (position, (name, input)) in generator.inputs.iter().enumerate() {
+        let Some(default) = &input.default else {
+            continue;
+        };
+        let place = format!("[inputs.{name}] default");
+        let earlier: Vec<&str> = generator.inputs[..position]
+            .iter()
+            .map(|(earlier, _)| earlier.as_str())
+            .chain([PROJECT, TIMESTAMP])
+            .collect();
+        if let Some(used) = value_names(default, &place)?
+            .into_iter()
+            .find(|used| !earlier.contains(used))
+        {
+            return Err(format!(
+                "{place}: `{used}` is not an input before {name} (a default may use project, \
+                 timestamp and the inputs before it)"
+            ));
         }
     }
     Ok(())
@@ -361,13 +392,14 @@ fn two_ways_text(name: &str, first_file: &str) -> String {
     )
 }
 
-/// The names a template may use: the inputs, the built-in `timestamp` and the derived names.
+/// The names a template may use: the inputs, the built-ins `project` and `timestamp`, and the
+/// derived names.
 fn known_names(generator: &Generator) -> Vec<&str> {
     generator
         .inputs
         .iter()
         .map(|(name, _)| name.as_str())
-        .chain([TIMESTAMP])
+        .chain([PROJECT, TIMESTAMP])
         .chain(generator.derive.iter().map(|(name, _)| name.as_str()))
         .collect()
 }

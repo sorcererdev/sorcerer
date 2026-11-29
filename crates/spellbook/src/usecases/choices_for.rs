@@ -14,10 +14,11 @@ pub enum Resolved {
     Stop(InputStop),
 }
 
-/// Resolves the generator's inputs in its order, then the built-in `timestamp` (when it was
-/// given: the plan sets it from its clock), then its derived names. Each input is the value
-/// given (an enum's checked against its choices, an ident's against what a name is); when none
-/// is given, an enum with one choice takes it, then the input's `default`, then empty for an
+/// Resolves the generator's inputs in its order, then the built-ins `project` and `timestamp`
+/// (when given: the plan sets them from the project's folder and its clock), then its derived
+/// names. Each input is the value given (an enum's checked against its choices, an ident's
+/// against what a name is); when none is given, an enum with one choice takes it, then the
+/// input's `default` (a template over the built-ins and the inputs before it), then empty for an
 /// optional one; otherwise the generation stops asking for it, with its choices.
 ///
 /// Example: in bistro, with `service=booking` and `command=cancel_table` given, `app` is
@@ -114,7 +115,10 @@ fn resolve_one(
     let choices = enum_choices(view, generator, before, name, input)?;
     match given.get(name) {
         Some(value) => checked(name, value, input, choices),
-        None => untold(name, input, choices),
+        None => {
+            let default = before.default_of(generator, given, name, input.default.as_deref())?;
+            untold(name, input, default, choices)
+        }
     }
 }
 
@@ -143,13 +147,18 @@ fn checked(
     }
 }
 
-/// No value given: one choice, the default, empty when optional, else the question.
-fn untold(name: &str, input: &Input, choices: Vec<String>) -> Result<String, InputStop> {
+/// No value given: one choice, the filled default, empty when optional, else the question.
+fn untold(
+    name: &str,
+    input: &Input,
+    default: Option<String>,
+    choices: Vec<String>,
+) -> Result<String, InputStop> {
     if let [only] = choices.as_slice() {
         return Ok(only.clone());
     }
-    if let Some(default) = &input.default {
-        return Ok(default.clone());
+    if let Some(default) = default {
+        return Ok(default);
     }
     if input.optional {
         return Ok(String::new());

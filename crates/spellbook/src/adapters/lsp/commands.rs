@@ -121,7 +121,7 @@ impl Server {
     /// The generators for the picker; a broken one is left out and logged.
     fn generators(&self, wired: &Wired) -> Value {
         let mut summaries = Vec::new();
-        for loaded in list_generators(&wired.generators) {
+        for loaded in list_generators(&wired.generators, &wired.project.root) {
             match loaded {
                 Ok(summary) => summaries.push(summary),
                 Err(problem) => self
@@ -135,7 +135,7 @@ impl Server {
     /// `[generator, inputs so far, input]`: the values the input may take now.
     fn choices(&self, wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
         let name = text_argument(arguments, 0)?;
-        let given = given_argument(arguments, 1);
+        let given = given_argument(arguments, 1).with_project_folder(&wired.project.root);
         let input = text_argument(arguments, 2)?;
         let generator = match generator_named(wired, &name) {
             Ok(generator) => generator,
