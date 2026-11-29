@@ -15,8 +15,13 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 - `config.rs`: `SpellbookConfig { enabled, exclude, sync_on_save }` (`sync_on_save` is read by the server's sync on save, `adapters/lsp/sync_on_save.rs`), `spellbook_config`, `PRODUCT`, `SPELLBOOK_IS_OFF`; `enabled` is read by `cli/run_cli.rs::run_command` and
   the server (`republish`, `wired_for_commands`).
 - `generator.rs`: the types (`Generator`, `Input`/`InputKind`, `Query`/`QueryValue`,
-  `Edit::{Create, Insert}`/`EditBody::{Template, Text, Copy}`/`OnExists`/`OnMissing`, `HoleSource`, `Use`;
-  `InputKind::List { pattern, keys_of }`, read by `list_kind`) and `read_generator(id, text, templates)`, which
+  `Edit::{Create, Insert}`/`EditBody::{Template, Text, Copy}`/`OnExists`/`OnMissing`, `HoleSource`,
+  `Use { generator, with, unless_exists, order: UseOrder }`;
+  `InputKind::Enum { one_of, allow_new: NewValues }`; `InputKind::List { pattern, keys_of, parts }`,
+  read by `list_kind`, `parts` the `[inputs.X.parts.Y]` hints as `ItemPartHints { label, help,
+  suggest: Vec<Suggestion> }` read by `part_hints`; `Input { label, help, prompt, … }` with
+  `label_text`/`help_text` (each falling back to `prompt`), `is_new(value, choices)` (no choice of the
+  same snake form, `same_name`) and `default_uses`) and `read_generator(id, text, templates)`, which
   reads `generator.toml` key by key with errors naming the place (`[inputs.app] type: …`).
   `edit_body` takes exactly one of `template`, `text` or `copy` (`copied_file`: a path under
   `FILES_DIR`, kept as its path there; `copy` is create-only). `Generator.files` (the bytes of
@@ -276,9 +281,14 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    the generator's language. A placeholder hole in a file no language covers stops the plan.
    Every new file a language covers is parsed (`parse_errors_of`), but a binary copy never is; an error line is
    `PlanStop::DoesNotParse` naming the template. Then the holes are gathered (`HoleBook`), the
-   `[notes] after` filled, and each `[[uses]]` planned by `with_used` (which hands the used
-   generator this one's timestamp and appends its notes once each, `PlanSoFar::with_notes`); then
-   the id is made. Nothing is written. In an empty project this is the same: every shipped
+   `[notes] after` filled, and the `[[uses]]` planned by `with_uses` in three steps: the uses with
+   `first = true` (`UseOrder::BeforeOwnEdits`) from an empty `PlanSoFar`, then the own edits
+   (`own_edits`) over `PlanSoFar::view_over` (the project as those uses leave it, so an insert finds
+   a file a use creates), then the other uses. Each use goes through `with_used`, which skips it when
+   its `unless_exists` path is on disk or under a planned file (`already_there`), hands the used
+   generator this one's timestamp, merges its files (`PlanSoFar::with_files_of`: a file planned new
+   and changed again stays new with the later text) and appends its notes once each
+   (`PlanSoFar::with_notes`; the generator's own notes come first); then the id is made. Nothing is written. In an empty project this is the same: every shipped
    language is in `Project.languages`, so `check_generator`'s language check passes with no file
    of the language there.
 4. `apply_plan` writes each new file's `PlannedFile::bytes()` through `Workspace::write_new` (`DiskWorkspace`

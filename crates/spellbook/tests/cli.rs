@@ -842,8 +842,8 @@ fn project_with_no_adapters_yet() -> tempfile::TempDir {
         root,
         "usecase",
         "name = \"Usecase\"\nlanguage = \"python\"\n\
-         [inputs.service]\ntype = \"ident\"\n\
-         [inputs.port]\ntype = \"enum\"\none_of = \"ports\"\n\
+         [inputs.service]\ntype = \"ident\"\nprompt = \"The name\"\n\
+         [inputs.port]\ntype = \"enum\"\none_of = \"ports\"\nprompt = \"The port\"\n\
          [query.ports]\nglob = \"src/bistro/{= service =}/adapters/*.py\"\n\
          exclude = [\"src/bistro/{= service =}/adapters/__init__.py\"]\nvalue = \"stem\"\n\
          [[edits]]\ncreate = \"src/bistro/{= service =}/uses_{= port =}.py\"\ntext = \"\"\n",
@@ -852,7 +852,7 @@ fn project_with_no_adapters_yet() -> tempfile::TempDir {
     write_generator(
         root,
         "package",
-        "name = \"Package\"\nlanguage = \"python\"\n[inputs.service]\ntype = \"ident\"\n\
+        "name = \"Package\"\nlanguage = \"python\"\n[inputs.service]\ntype = \"ident\"\nprompt = \"The name\"\n\
          [derive]\ndir = \"src/bistro/{= service|snake =}/adapters\"\n\
          [[edits]]\ncreate = \"{= dir =}/__init__.py\"\ntext = \"\"\n",
         &[],
@@ -861,7 +861,7 @@ fn project_with_no_adapters_yet() -> tempfile::TempDir {
         root,
         "adapter",
         "name = \"Adapter\"\nlanguage = \"python\"\n\
-         [inputs.service]\ntype = \"ident\"\n[inputs.adapter]\ntype = \"ident\"\n\
+         [inputs.service]\ntype = \"ident\"\nprompt = \"The name\"\n[inputs.adapter]\ntype = \"ident\"\nprompt = \"The name\"\n\
          [derive]\ndir = \"src/bistro/{= service|snake =}/adapters\"\n\
          [[edits]]\ncreate = \"{= dir =}/{= adapter|snake =}.py\"\ntext = \"\"\n",
         &[],
@@ -869,7 +869,7 @@ fn project_with_no_adapters_yet() -> tempfile::TempDir {
     write_generator(
         root,
         "page",
-        "name = \"Page\"\nlanguage = \"python\"\n[inputs.page]\ntype = \"ident\"\n\
+        "name = \"Page\"\nlanguage = \"python\"\n[inputs.page]\ntype = \"ident\"\nprompt = \"The name\"\n\
          [[edits]]\ncreate = \"src/bistro/booking/adapters/{= page =}.html\"\ntext = \"\"\n",
         &[],
     );

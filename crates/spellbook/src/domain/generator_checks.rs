@@ -11,7 +11,9 @@ use sorcerer_core::domain::template_blocks::{Node, holes_in, parse_body};
 use sorcerer_core::domain::templates::{Piece, fill, pieces};
 
 use crate::domain::anchor::Anchor;
-use crate::domain::generator::{Edit, EditBody, FILES_DIR, Generator, HoleSource, InputKind};
+use crate::domain::generator::{
+    Edit, EditBody, FILES_DIR, Generator, HoleSource, InputKind, Suggestion,
+};
 use crate::domain::generator_problems::function_style_text;
 use crate::domain::holes_table::{holes_table, missing_kind_text};
 use crate::domain::inputs::{PROJECT, TIMESTAMP};
@@ -41,6 +43,7 @@ pub fn check_generator(generator: &Generator, languages: &Languages) -> Result<(
     in_generator_file(names_and_values_are_plain(generator))?;
     in_generator_file(inserts_are_well_formed(generator))?;
     in_generator_file(keys_of_name_tables(generator))?;
+    in_generator_file(suggestions_name_queries(generator))?;
     tables_are_not_named_like_inputs(generator)?;
     templates_are_well_formed(generator)?;
     holes_agree(generator, languages)
@@ -66,7 +69,7 @@ fn language_is_known(generator: &Generator, languages: &Languages) -> Result<(),
 
 fn enums_name_queries_over_earlier_inputs(generator: &Generator) -> Result<(), String> {
     for (position, (name, input)) in generator.inputs.iter().enumerate() {
-        let InputKind::Enum { one_of } = &input.kind else {
+        let InputKind::Enum { one_of, .. } = &input.kind else {
             continue;
         };
         let query = generator.queries.get(one_of).ok_or_else(|| {
@@ -158,7 +161,15 @@ fn names_and_values_are_plain(generator: &Generator) -> Result<(), String> {
         .notes_after
         .iter()
         .map(|note| ("[notes] after".to_string(), note.clone()));
-    for (place, template) in paths.chain(derives).chain(holes).chain(notes) {
+    let uses = generator
+        .uses
+        .iter()
+        .enumerate()
+        .filter_map(|(number, used)| {
+            let place = format!("[[uses]] {} unless.exists", number + 1);
+            used.unless_exists.clone().map(|path| (place, path))
+        });
+    for (place, template) in paths.chain(derives).chain(holes).chain(notes).chain(uses) {
         for used in value_names(&template, &place)? {
             refuse_unknown_name(used, &known, &place)?;
         }
@@ -226,6 +237,35 @@ fn inserts_are_well_formed(generator: &Generator) -> Result<(), String> {
         if let EditBody::Text(text) = body {
             body_is_well_formed(generator, text, &known)
                 .map_err(|why| format!("{}: {why}", place("text")))?;
+        }
+    }
+    Ok(())
+}
+
+/// Every `query:<name>` a list part suggests names a `[query.<name>]` of the generator.
+///
+/// Example: `suggest = ["query:tables"]` with no `[query.tables]` is refused with
+/// `[inputs.fields.parts.extra] suggest: `query:tables` names no [query.tables]`.
+fn suggestions_name_queries(generator: &Generator) -> Result<(), String> {
+    for (name, input) in &generator.inputs {
+        let InputKind::List { parts, .. } = &input.kind else {
+            continue;
+        };
+        for (part, hints) in parts {
+            let unknown = hints
+                .suggest
+                .iter()
+                .find_map(|suggestion| match suggestion {
+                    Suggestion::Query(query) if !generator.queries.contains_key(query) => {
+                        Some(query)
+                    }
+                    _ => None,
+                });
+            if let Some(query) = unknown {
+                return Err(format!(
+                    "[inputs.{name}.parts.{part}] suggest: `query:{query}` names no [query.{query}]"
+                ));
+            }
         }
     }
     Ok(())

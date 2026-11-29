@@ -99,7 +99,7 @@ fn write_new_refuses_a_link_out() {
     write_generator(
         dir.path(),
         "tiny",
-        "name = \"Tiny\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\n[[edits]]\ncreate = \"src/link/{= name =}.py\"\ntext = \"x = 1\\n\"\n",
+        "name = \"Tiny\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n[[edits]]\ncreate = \"src/link/{= name =}.py\"\ntext = \"x = 1\\n\"\n",
         &[],
     );
     let rig = PlanRig::new(dir.path());
@@ -118,7 +118,7 @@ fn folders_are_created() {
     write_generator(
         dir.path(),
         "tiny",
-        "name = \"Tiny\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\n[[edits]]\ncreate = \"src/new/deep/{= name =}.py\"\ntext = \"x = 1\\n\"\n",
+        "name = \"Tiny\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n[[edits]]\ncreate = \"src/new/deep/{= name =}.py\"\ntext = \"x = 1\\n\"\n",
         &[],
     );
     let rig = PlanRig::new(dir.path());
@@ -200,7 +200,7 @@ fn an_insert_records_the_function_it_added_not_the_one_it_grew() {
     write_generator(
         dir.path(),
         "grow",
-        "name = \"Grow\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\n\
+        "name = \"Grow\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n\
          [[edits]]\ninsert = \"src/grow.py\"\nat = \"end of parameters in keep\"\ntext = \"{= name =}=None\"\n\
          [[edits]]\ninsert = \"src/grow.py\"\nat = \"end of file\"\ntext = \"\\n\\ndef {= name =}():\\n    return 2\"\n",
         &[],
@@ -233,7 +233,7 @@ fn a_function_an_earlier_generation_wrote_stays_recorded_when_an_insert_grows_it
     write_generator(
         dir.path(),
         "grow",
-        "name = \"Grow\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\n\
+        "name = \"Grow\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n\
          [[edits]]\ninsert = \"src/made.py\"\nat = \"end of parameters in made\"\ntext = \"{= name =}=None\"\n",
         &[],
     );

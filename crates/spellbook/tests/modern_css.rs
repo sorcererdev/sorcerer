@@ -26,7 +26,7 @@ fn a_plan_creating_a_stylesheet_with_container_queries_is_accepted() {
     write_generator(
         dir.path(),
         "sheet",
-        "name = \"Sheet\"\nlanguage = \"css\"\n\n[inputs.name]\ntype = \"ident\"\n\n[[edits]]\ncreate = \"{= name =}.css\"\ntemplate = \"sheet.css.dt\"\n",
+        "name = \"Sheet\"\nlanguage = \"css\"\n\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n\n[[edits]]\ncreate = \"{= name =}.css\"\ntemplate = \"sheet.css.dt\"\n",
         &[("sheet.css.dt", MODERN_STYLESHEET)],
     );
     let rig = PlanRig::new(dir.path());

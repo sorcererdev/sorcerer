@@ -254,7 +254,9 @@ impl BodyNames<'_> {
             .iter()
             .find(|(input, _)| input == name)
             .and_then(|(_, input)| match &input.kind {
-                InputKind::List { pattern, keys_of } => Some((pattern, keys_of)),
+                InputKind::List {
+                    pattern, keys_of, ..
+                } => Some((pattern, keys_of)),
                 _ => None,
             })
     }

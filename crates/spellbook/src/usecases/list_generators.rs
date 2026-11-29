@@ -24,7 +24,10 @@ pub struct InputSummary {
     /// `ident`, `enum` or `text`.
     #[serde(rename = "type")]
     pub kind: String,
+    /// The question an editor's box asks: the input's `help`, else its `prompt`.
     pub prompt: String,
+    /// The short name to show beside the input: its `label`, else its `prompt`.
+    pub label: String,
     pub optional: bool,
     /// What an empty answer gives, when the generator says (`default = "50"`); the editors
     /// offer it in the box they ask in. A default that reads only the built-ins comes filled
@@ -60,7 +63,8 @@ fn summary_of(generator: &Generator, built_ins: &Given) -> GeneratorSummary {
             .map(|(name, input)| InputSummary {
                 name: name.clone(),
                 kind: input.kind.word().into(),
-                prompt: input.prompt.clone(),
+                prompt: input.help_text().to_string(),
+                label: input.label_text().to_string(),
                 optional: input.optional,
                 default: default_from_built_ins(generator, built_ins, name, input),
             })

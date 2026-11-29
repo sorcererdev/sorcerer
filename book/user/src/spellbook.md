@@ -96,12 +96,12 @@ class {= Command =}:
 |---|---|
 | `name`, `summary`, `description`, `examples` | shown by `spellbook list` and `spellbook show` |
 | `language` | the language the generator is for; it must be one of the project's languages (every language sorcerer ships counts, so a generator runs in an empty project, see [Starting from nothing](#starting-from-nothing-or-from-a-pack)) |
-| `[inputs.X]` | `type`: `ident` (a name in any case style: `cancel_table`, `CancelTable` and `cancel-table` are the same name), `enum` (its values are `one_of` a query over the project's files, or a fixed list, `choices = ["command", "query"]`, whose `default` must be one of them; not both), `text`, or `list` (items in one line of text, read by its `item` pattern, a part checked against a table by `keys_of`, see [Loops, branches and lists](#loops-branches-and-lists)); `prompt`; `optional`; `default`, what the input is when nobody gives it, a template over the built-ins and the inputs before it (below). Inputs are asked in the order the file writes them |
+| `[inputs.X]` | `type`: `ident` (a name in any case style: `cancel_table`, `CancelTable` and `cancel-table` are the same name), `enum` (its values are `one_of` a query over the project's files, or a fixed list, `choices = ["command", "query"]`, whose `default` must be one of them; not both), `text`, or `list` (items in one line of text, read by its `item` pattern, a part checked against a table by `keys_of`, each part described by `[inputs.X.parts.Y]`, see [Loops, branches and lists](#loops-branches-and-lists)); `label`, a short name the editors show beside the input (`Feature`), and `help`, one plain sentence shown while it is focused (`prompt`, the older one-string question, stands in for either; an input needs `label` or `prompt`); `allow_new = true` on an enum with `one_of`: a name the query does not find is taken as a new value (below); `optional`; `default`, what the input is when nobody gives it, a template over the built-ins and the inputs before it (below). Inputs are asked in the order the file writes them |
 | `[query.X]` | `glob`, a template over the inputs before the one that uses it; `exclude`, an optional list of such templates, paths the query leaves out (`["src/{= app =}/ports/mod.rs"]`); and `value`: `"parent folder"`, `"stem"` or `"path"` of each match. In the glob `*` stays inside one folder and `**` crosses folders; a glob may name folders as well as files |
 | `[derive]` | names computed from the inputs, in order; each may use the ones before it |
 | `[[edits]]` | `create` (the path, a template), then one of `template` (a file under `templates/`), `text` (written as it is) or `copy` (a file under the generator's `files/`, copied byte for byte, below), and `on_exists`: `"error"` (the default: the plan stops, nothing is written) or `"skip"`. Or `insert`: lines put in a file that is there (below) |
 | `[holes.X]` | `source = "derived"` and `value`: a hole filled from the inputs |
-| `[[uses]]` | another generator planned into the same plan after this one's edits: `generator` (its id) and `with` (its inputs, templates over this generator's values). Its files, changes and holes join the plan, and it sees the files planned before it (`add-port` uses `port`, then `use-port`, which finds the port `port` just planned). A used generator that is missing, a `with` input it does not take, a chain deeper than four or a cycle is refused when the generator loads |
+| `[[uses]]` | another generator planned into the same plan after this one's edits: `generator` (its id) and `with` (its inputs, templates over this generator's values). Its files, changes and holes join the plan, and it sees the files planned before it (`add-port` uses `port`, then `use-port`, which finds the port `port` just planned). `unless = { exists = "<path>" }` (a template) skips it when that path is on disk or planned already (a folder is there when a file under it is); `first = true` plans it before this generator's own edits, so they may insert into the files it creates (below). A used generator that is missing, a `with` input it does not take, a chain deeper than four or a cycle is refused when the generator loads |
 | `[notes]` | `after = ["…", …]`: lines printed once the plan lands (and in `--json` as the plan's `notes`), each a template like a path: what to run next, a file to fill in. A `[[uses]]` chain prints every generator's notes in order, each line once |
 | `context` | olifant's key (files a filler reads); kept for a later milestone |
 
@@ -196,6 +196,34 @@ language](adding-a-language.md#what-anchors-and-fixes-read)). Spellbook names no
 A plan shows a changed file as `~ path (+3 −1)`, and `--plan` prints its diff. A plan whose every
 insert is in place already and that writes nothing new says `nothing to do: every edit is in the
 code already` and exits 3.
+
+### New values and the generators a plan needs first
+
+An enum from a query may take a name the project does not have yet with `allow_new = true`; the
+plan then makes it, through a `[[uses]]` that only runs when the thing is missing:
+
+```toml
+[inputs.feature]
+type      = "enum"
+one_of    = "features"
+allow_new = true
+label     = "Feature"
+help      = "The feature it belongs to; a new name makes the feature"
+
+[[uses]]
+generator = "feature"
+with      = { feature = "{= feature =}" }
+unless    = { exists = "src/features/{= feature|snake =}" }
+first     = true
+```
+
+`spellbook new crud --set feature=projects …` in a project with only `accounts` plans the `feature`
+generator first (the folder is not there), then crud's own edits, which may insert into the files
+the feature just planned: one apply, and the project has the feature. A value is compared with the
+choices in snake form, so `Workouts` is the existing `workouts`, not a new feature; a value that is
+not a name (`My Feature!`) is refused with `feature: "My Feature!" is not a name …`. Without
+`allow_new`, a value the query does not find is refused as before (`feature: "projects" is not one
+of: accounts`).
 
 ### Defaults
 
@@ -296,6 +324,19 @@ An empty item (`a:text,,b:int`), an item with too few or too many parts, and a p
 name say so the same way. An `optional = true` list may be left out: it has no items. Passed
 through `[[uses]]` (`with = { fields = "{= fields =}" }`) the list arrives as you typed it, and the
 used generator reads it again with its own pattern.
+
+**Each part** may be described for the editors' row editor by `[inputs.X.parts.Y]`: `label` (the
+column's name), `help` (a sentence shown while the part is focused) and `suggest`, words to offer
+and `query:<name>` for every value a `[query.<name>]` of the generator finds. Suggestions are
+offered, never enforced (`keys_of` is what enforces); a part that is not in `item` is refused when
+the generator loads.
+
+```toml
+[inputs.fields.parts.extra]
+label   = "Extra"
+help    = "unique, or for a ref the table it points to"
+suggest = ["unique", "query:features"]
+```
 
 **Lookup tables** live in `.sorcerer/spellbook/tables.toml`, beside `generators/`: a table of
 rows, each row a table of text cells. Spellbook knows nothing of the columns; they are yours (or

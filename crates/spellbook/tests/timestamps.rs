@@ -12,7 +12,7 @@ fn migrations_project() -> (tempfile::TempDir, PlanRig) {
     write_generator(
         dir.path(),
         "migration",
-        "name = \"Migration\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\n\
+        "name = \"Migration\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n\
          [[edits]]\ncreate = \"migrations/{= timestamp =}_{= name =}.txt\"\ntext = \"{= name =}\"\n",
         &[],
     );

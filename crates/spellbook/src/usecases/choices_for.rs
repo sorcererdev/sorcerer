@@ -3,7 +3,7 @@
 use sorcerer_core::domain::templates::fill;
 use sorcerer_core::ports::view::CodebaseView;
 
-use crate::domain::generator::{Generator, Input, InputKind};
+use crate::domain::generator::{Generator, Input, InputKind, NewValues, same_name};
 use crate::domain::inputs::{EmptyQuery, Given, InputStop, Values, is_a_name, query_choices};
 use crate::domain::list_items::ListItem;
 
@@ -91,7 +91,10 @@ fn list_items(
     input: &Input,
     value: &str,
 ) -> Result<Option<Vec<ListItem>>, InputStop> {
-    let InputKind::List { pattern, keys_of } = &input.kind else {
+    let InputKind::List {
+        pattern, keys_of, ..
+    } = &input.kind
+    else {
         return Ok(None);
     };
     pattern
@@ -122,7 +125,9 @@ fn resolve_one(
     }
 }
 
-/// A value given: an enum's must be a choice, an ident's a name.
+/// A value given: an enum's must be a choice, an ident's a name. An enum with `allow_new` also
+/// takes a name none of its choices is; a value that is a choice written another way
+/// (`Workouts` for `workouts`) is that choice.
 fn checked(
     name: &str,
     value: &str,
@@ -130,6 +135,10 @@ fn checked(
     choices: Vec<String>,
 ) -> Result<String, InputStop> {
     match &input.kind {
+        InputKind::Enum {
+            allow_new: NewValues::Allowed,
+            ..
+        } => new_or_existing(name, value, input, &choices),
         InputKind::Enum { .. } | InputKind::Fixed { .. }
             if !choices.iter().any(|choice| choice == value) =>
         {
@@ -144,6 +153,28 @@ fn checked(
             given: value.into(),
         }),
         _ => Ok(value.to_string()),
+    }
+}
+
+/// A value for an enum that takes new names: the choice it names (compared in snake form), else
+/// the value itself when it is a name.
+fn new_or_existing(
+    name: &str,
+    value: &str,
+    input: &Input,
+    choices: &[String],
+) -> Result<String, InputStop> {
+    if !input.is_new(value, choices) {
+        let existing = choices.iter().find(|choice| same_name(choice, value));
+        return Ok(existing.map_or_else(|| value.to_string(), Clone::clone));
+    }
+    if is_a_name(value) {
+        Ok(value.to_string())
+    } else {
+        Err(InputStop::NotAName {
+            input: name.into(),
+            given: value.into(),
+        })
     }
 }
 
@@ -165,7 +196,7 @@ fn untold(
     }
     Err(InputStop::Missing {
         input: name.into(),
-        prompt: input.prompt.clone(),
+        prompt: input.help_text().to_string(),
         choices,
     })
 }
@@ -178,8 +209,8 @@ fn enum_choices(
     name: &str,
     input: &Input,
 ) -> Result<Vec<String>, InputStop> {
-    let one_of = match &input.kind {
-        InputKind::Enum { one_of } => one_of,
+    let (one_of, allow_new) = match &input.kind {
+        InputKind::Enum { one_of, allow_new } => (one_of, *allow_new),
         InputKind::Fixed { choices } => return Ok(choices.clone()),
         _ => return Ok(Vec::new()),
     };
@@ -200,7 +231,7 @@ fn enum_choices(
         .map_err(|e| InputStop::Template(format!("the project's files: {e}")))?;
     let choices = query_choices(&files, &glob, &exclude, query.value)
         .map_err(|why| InputStop::Template(format!("[query.{one_of}] {why}")))?;
-    if choices.is_empty() {
+    if choices.is_empty() && allow_new == NewValues::Refused {
         return Err(InputStop::NoChoices {
             input: name.into(),
             query: EmptyQuery {

@@ -233,7 +233,7 @@ fn the_command_template_renders_three_placeholder_holes() {
 /// A generator `tiny` with one ident input and one edit.
 fn write_tiny(root: &std::path::Path, create: &str, body: &str, templates: &[(&str, &str)]) {
     let toml = format!(
-        "name = \"Tiny\"\nlanguage = \"python\"\n\n[inputs.name]\ntype = \"ident\"\n\n[[edits]]\ncreate = \"{create}\"\n{body}\n"
+        "name = \"Tiny\"\nlanguage = \"python\"\n\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n\n[[edits]]\ncreate = \"{create}\"\n{body}\n"
     );
     write_generator(root, "tiny", &toml, templates);
 }
@@ -719,11 +719,13 @@ fn a_list_passes_through_uses() {
 language = "python"
 
 [inputs.model]
-type = "ident"
+type   = "ident"
+prompt = "The model"
 
 [inputs.fields]
-type = "list"
-item = "{name}:{kind}"
+type   = "list"
+item   = "{name}:{kind}"
+prompt = "The fields"
 
 [[uses]]
 generator = "listing"
@@ -757,6 +759,7 @@ language = "python"
 [inputs.kind]
 type    = "enum"
 choices = ["query", "command"]
+prompt  = "query or command"
 
 [[edits]]
 create   = "src/bistro/branch.py"
@@ -887,4 +890,146 @@ fn project_folder_that_is_not_a_name() {
         Err(PlanStop::Input(stop)) => assert_eq!(input_stop_text(&stop), "app: the app"),
         other => panic!("{other:?}"),
     }
+}
+
+// ---- Window slice 1, task 4: allow_new and conditional, first uses ----
+
+const FEATURE_TOML: &str = r#"name     = "Feature"
+language = "python"
+
+[inputs.feature]
+type   = "ident"
+prompt = "The feature"
+
+[[edits]]
+create = "src/f/{= feature|snake =}/routes.py"
+text   = "import os\n"
+"#;
+
+const CRUD_TOML: &str = r#"name     = "Crud"
+language = "python"
+
+[inputs.feature]
+type      = "enum"
+one_of    = "features"
+allow_new = true
+label     = "Feature"
+help      = "The feature it belongs to; a new name makes the feature"
+
+[inputs.model]
+type   = "ident"
+prompt = "The model"
+
+[query.features]
+glob  = "src/f/*/routes.py"
+value = "parent folder"
+
+[[uses]]
+generator = "feature"
+with      = { feature = "{= feature =}" }
+unless    = { exists = "src/f/{= feature|snake =}" }
+first     = true
+
+[[edits]]
+insert = "src/f/{= feature|snake =}/routes.py"
+at     = "end of imports"
+text   = "import {= model|snake =}"
+"#;
+
+/// bistro with the `feature` and `crud` generators (crud's TOML as given) and a `workouts`
+/// feature on disk.
+fn bistro_with_crud(crud_toml: &str) -> tempfile::TempDir {
+    let dir = bistro_project();
+    write_generator(dir.path(), "feature", FEATURE_TOML, &[]);
+    write_generator(dir.path(), "crud", crud_toml, &[]);
+    write_file(dir.path(), "src/f/workouts/routes.py", "import os\n");
+    dir
+}
+
+fn crud_feature(crud_toml: &str, feature: &str) -> Resolved {
+    let dir = bistro_with_crud(crud_toml);
+    let (project, view) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "crud").unwrap().unwrap();
+    resolve_inputs(
+        &view,
+        &generator,
+        &given(&[("feature", feature), ("model", "set")]),
+    )
+}
+
+#[test]
+fn allow_new_accepts_a_new_name() {
+    let values = ready(crud_feature(CRUD_TOML, "projects"));
+    assert_eq!(values.get("feature"), Some("projects"));
+}
+
+#[test]
+fn allow_new_refuses_a_value_that_is_not_a_name() {
+    let stop = stopped(crud_feature(CRUD_TOML, "My Feature!"));
+    assert_eq!(
+        input_stop_text(&stop),
+        "feature: \"My Feature!\" is not a name (letters, digits, _, - and spaces)"
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn allow_new_sees_workouts_and_Workouts_as_one() {
+    let values = ready(crud_feature(CRUD_TOML, "Workouts"));
+    assert_eq!(values.get("feature"), Some("workouts"));
+    let dir = bistro_with_crud(CRUD_TOML);
+    let (project, _) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "crud").unwrap().unwrap();
+    let feature = &generator.inputs[0].1;
+    let choices = vec!["workouts".to_string()];
+    assert!(!feature.is_new("Workouts", &choices));
+    assert!(!feature.is_new("workouts", &choices));
+    assert!(feature.is_new("projects", &choices));
+}
+
+#[test]
+fn without_allow_new_a_new_name_is_refused() {
+    let strict = CRUD_TOML.replace("allow_new = true\n", "");
+    let stop = stopped(crud_feature(&strict, "projects"));
+    assert_eq!(
+        input_stop_text(&stop),
+        "feature: \"projects\" is not one of: workouts"
+    );
+}
+
+#[test]
+fn first_use_creates_the_folder_the_own_edits_insert_into() {
+    let dir = bistro_with_crud(CRUD_TOML);
+    let plan = PlanRig::new(dir.path())
+        .plan("crud", &[("feature", "x"), ("model", "set")])
+        .unwrap();
+    let files: Vec<(&str, &str)> = plan
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.text.as_str()))
+        .filter(|(path, _)| path.starts_with("src/f/"))
+        .collect();
+    assert_eq!(files, [("src/f/x/routes.py", "import os\nimport set\n")]);
+    assert_eq!(
+        plan.new_files()
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["src/f/x/routes.py"]
+    );
+}
+
+#[test]
+fn use_is_skipped_when_its_path_exists() {
+    let dir = bistro_with_crud(CRUD_TOML);
+    let plan = PlanRig::new(dir.path())
+        .plan("crud", &[("feature", "workouts"), ("model", "set")])
+        .unwrap();
+    let paths: Vec<(&str, String)> = plan
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), format!("{:?}", file.status)))
+        .filter(|(path, _)| path.starts_with("src/f/"))
+        .collect();
+    assert_eq!(paths, [("src/f/workouts/routes.py", "Changed".to_string())]);
 }
