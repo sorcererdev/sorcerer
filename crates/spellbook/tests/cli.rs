@@ -308,6 +308,60 @@ fn show_lists_inputs_and_choices() {
     assert!(out.contains("examples:\n  spellbook new command"), "{out}");
 }
 
+/// The words of the output line that starts with this word.
+fn line_starting(out: &str, first: &str) -> Vec<String> {
+    out.lines()
+        .map(|line| {
+            line.split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        })
+        .find(|words| words.first().map(String::as_str) == Some(first))
+        .unwrap_or_else(|| panic!("no line starting {first} in:\n{out}"))
+}
+
+#[test]
+fn show_form_prints_labels_controls_and_values() {
+    let dir = bistro_with_shape();
+    let (code, out, err) = run(
+        dir.path(),
+        &[
+            "show",
+            "shape",
+            "--form",
+            "--set",
+            "model=task",
+            "--set",
+            "fields=title:text",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        line_starting(&out, "Plural")[..3],
+        ["Plural", "text", "tasks"]
+    );
+    // an input with only a prompt is labelled by it
+    assert_eq!(
+        line_starting(&out, "The")[..4],
+        ["The", "look", "menu", "plain"]
+    );
+    assert_eq!(
+        line_starting(&out, "Fields")[..3],
+        ["Fields", "rows", "title:text"]
+    );
+    assert!(
+        line_starting(&out, "Feature")
+            .join(" ")
+            .contains("menu (empty) accounts, billing, or a new name"),
+        "{out}"
+    );
+    assert!(out.contains("help:\n"), "{out}");
+    assert!(
+        out.contains("feature: the feature it belongs to (accounts, billing)"),
+        "{out}"
+    );
+}
+
 fn bistro_with_a_sqlite_command() -> tempfile::TempDir {
     let dir = bistro_project();
     use_corpus_rules(dir.path(), "bistro");

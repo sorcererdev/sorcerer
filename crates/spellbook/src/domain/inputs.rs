@@ -414,21 +414,55 @@ pub fn query_choices(
     exclude: &[String],
     value: QueryValue,
 ) -> Result<Vec<String>, String> {
-    let matcher = matcher_of(glob)?;
-    let excluded = exclude
-        .iter()
-        .map(|pattern| matcher_of(pattern))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut found: Vec<String> = files
-        .iter()
-        .flat_map(|file| file.ancestors().filter(|path| !path.as_os_str().is_empty()))
-        .filter(|path| matcher.is_match(path))
-        .filter(|path| !excluded.iter().any(|skip| skip.is_match(path)))
+    let mut found: Vec<String> = query_matches(files, glob, exclude)?
+        .into_iter()
         .map(|path| value_of(path, value))
         .collect();
     found.sort();
     found.dedup();
     Ok(found)
+}
+
+/// The choice of a query whose match holds the path `here`: the folder a value is read from
+/// (the parent folder for `parent folder`, the match itself otherwise) is `here` or lies above
+/// it. `None` when no match holds it.
+///
+/// Example: with `src/f/*/routes.py` read as the parent folder, `here = src/f/billing/models.py`
+/// is held by the match `src/f/billing/routes.py`, so the choice is `billing`.
+pub fn query_choice_holding(
+    files: &[PathBuf],
+    glob: &str,
+    exclude: &[String],
+    value: QueryValue,
+    here: &Path,
+) -> Result<Option<String>, String> {
+    let holder = |path: &Path| match value {
+        QueryValue::ParentFolder => path.parent().map(Path::to_path_buf),
+        QueryValue::Stem | QueryValue::Path => Some(path.to_path_buf()),
+    };
+    Ok(query_matches(files, glob, exclude)?
+        .into_iter()
+        .find(|path| holder(path).is_some_and(|folder| here.starts_with(folder)))
+        .map(|path| value_of(path, value)))
+}
+
+/// Every file, and every folder above one, matching the glob and none of the `exclude` globs.
+fn query_matches<'f>(
+    files: &'f [PathBuf],
+    glob: &str,
+    exclude: &[String],
+) -> Result<Vec<&'f Path>, String> {
+    let matcher = matcher_of(glob)?;
+    let excluded = exclude
+        .iter()
+        .map(|pattern| matcher_of(pattern))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(files
+        .iter()
+        .flat_map(|file| file.ancestors().filter(|path| !path.as_os_str().is_empty()))
+        .filter(|path| matcher.is_match(path))
+        .filter(|path| !excluded.iter().any(|skip| skip.is_match(path)))
+        .collect())
 }
 
 /// A matcher for a glob over project paths, where `*` stays inside one folder.

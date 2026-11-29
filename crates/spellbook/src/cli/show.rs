@@ -1,4 +1,6 @@
-//! `spellbook show <generator>`: everything about one generator, with its inputs' choices now.
+//! `spellbook show <generator>`: everything about one generator, with its inputs' choices now;
+//! with `--form`, the form an editor's generator window draws for it (`describe_form`), as
+//! aligned text: a pack author's look at the form without an editor.
 
 use std::io::Write;
 
@@ -6,43 +8,49 @@ use anyhow::Result;
 use sorcerer_core::domain::template_blocks::{Node, holes_in, parse_body};
 
 use crate::adapters::wiring::Wired;
+use crate::cli::arguments::ShowArgs;
 use crate::domain::generator::{Edit, EditBody, Generator, InputKind, OnExists, OnMissing};
 use crate::domain::inputs::{Given, input_stop_text};
 use crate::ports::generators::Generators;
 use crate::usecases::choices_for::choices_for;
+use crate::usecases::describe_form::{
+    Control, FormDescription, FormInput, FormPart, PartControl, describe_form,
+};
 
 use super::format::columns;
 
 /// Prints the generator's description, its inputs (with the choices the project offers now),
-/// the files it creates, its holes and its examples.
+/// the files it creates, its holes and its examples; or its form (see [`show_form`]).
 pub(super) fn show(
     wired: &Wired,
-    id: &str,
+    args: ShowArgs,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<i32> {
-    let generator = match wired.generators.named(id) {
-        Some(Ok(generator)) => generator,
-        Some(Err(problem)) => {
-            writeln!(err, "spellbook: {problem}")?;
-            return Ok(2);
-        }
-        None => {
-            writeln!(
-                err,
-                "spellbook: no generator named {id} (spellbook list shows them)"
-            )?;
+    let generator = match generator_or_why(wired, &args.generator) {
+        Ok(generator) => generator,
+        Err(sentence) => {
+            writeln!(err, "spellbook: {sentence}")?;
             return Ok(2);
         }
     };
-    write!(out, "{}", header_text(&generator))?;
+    if args.form {
+        show_form(wired, &generator, &args.set, out, err)
+    } else {
+        show_generator(wired, &generator, out)
+    }
+}
+
+/// The generator's description, inputs, files, holes and examples.
+fn show_generator(wired: &Wired, generator: &Generator, out: &mut dyn Write) -> Result<i32> {
+    write!(out, "{}", header_text(generator))?;
     write!(
         out,
         "inputs:\n{}",
-        columns("  ", &input_rows(wired, &generator))
+        columns("  ", &input_rows(wired, generator))
     )?;
-    write!(out, "creates:\n{}", columns("  ", &edit_rows(&generator)))?;
-    write!(out, "holes:\n{}", columns("  ", &hole_rows(&generator)))?;
+    write!(out, "creates:\n{}", columns("  ", &edit_rows(generator)))?;
+    write!(out, "holes:\n{}", columns("  ", &hole_rows(generator)))?;
     if !generator.examples.is_empty() {
         writeln!(out, "examples:")?;
         for example in &generator.examples {
@@ -50,6 +58,143 @@ pub(super) fn show(
         }
     }
     Ok(0)
+}
+
+/// Prints the form an editor draws for the generator with these inputs given (`name=value`):
+/// a row per input (label, control, value, and its choices or what its default follows), each
+/// input's help, then the problems the plan would stop with.
+///
+/// Example: `spellbook show crud --form --set model=task` shows `Plural  text  tasks  follows
+/// model`.
+fn show_form(
+    wired: &Wired,
+    generator: &Generator,
+    set: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<i32> {
+    let Ok(given) = Given::from_pairs(set) else {
+        writeln!(err, "spellbook: give each input as --set NAME=VALUE")?;
+        return Ok(2);
+    };
+    let given = given.with_project_folder(&wired.project.root);
+    let form = describe_form(&wired.view, generator, &given, None);
+    write!(out, "{}", form_text(generator, &form))?;
+    Ok(0)
+}
+
+/// The generator by its id, or the sentence saying why there is none.
+fn generator_or_why(wired: &Wired, id: &str) -> std::result::Result<Generator, String> {
+    match wired.generators.named(id) {
+        Some(Ok(generator)) => Ok(generator),
+        Some(Err(problem)) => Err(problem.to_string()),
+        None => Err(format!(
+            "no generator named {id} (spellbook list shows them)"
+        )),
+    }
+}
+
+/// The form as text.
+///
+/// Example:
+///
+/// ```text
+/// shape (python): Shape, the form
+///   Feature  menu  (empty)  accounts, billing, or a new name
+///   Plural   text  tasks    follows model
+/// help:
+///   Feature  The feature it belongs to
+/// problems:
+///   feature: the feature it belongs to (accounts, billing)
+/// ```
+fn form_text(generator: &Generator, form: &FormDescription) -> String {
+    let rows: Vec<Vec<String>> = form.inputs.iter().map(form_row).collect();
+    let help: Vec<Vec<String>> = form
+        .inputs
+        .iter()
+        .map(|input| vec![input.label.clone(), input.help.clone()])
+        .collect();
+    let problems: String = form
+        .inputs
+        .iter()
+        .filter_map(|input| input.problem.as_ref())
+        .map(|problem| format!("  {problem}\n"))
+        .collect();
+    let mut text = format!(
+        "{} ({}): {}, the form\n{}help:\n{}",
+        generator.id,
+        generator.language,
+        generator.name,
+        columns("  ", &rows),
+        columns("  ", &help)
+    );
+    if !problems.is_empty() {
+        text.push_str(&format!("problems:\n{problems}"));
+    }
+    text
+}
+
+/// One input as a row: its label, its control, its value (`(empty)` for none), then what it may
+/// be.
+fn form_row(input: &FormInput) -> Vec<String> {
+    let (control, detail) = match &input.control {
+        Control::Text => ("text", default_text(input)),
+        Control::Menu {
+            choices,
+            allow_new,
+            new,
+        } => ("menu", menu_text(choices, *allow_new, *new)),
+        Control::Rows { parts, .. } => ("rows", parts_text(parts)),
+    };
+    let value = if input.value.is_empty() {
+        "(empty)".to_string()
+    } else {
+        input.value.clone()
+    };
+    vec![input.label.clone(), control.to_string(), value, detail]
+}
+
+/// `follows model` for a default that reads other inputs; nothing otherwise.
+fn default_text(input: &FormInput) -> String {
+    if input.default_uses.is_empty() {
+        String::new()
+    } else {
+        format!("follows {}", input.default_uses.join(", "))
+    }
+}
+
+/// `accounts, billing, or a new name`, after `new · will be created ·` for a new value.
+fn menu_text(choices: &[String], allow_new: bool, new: bool) -> String {
+    let listed = match (choices.is_empty(), allow_new) {
+        (true, true) => "a new name".to_string(),
+        (false, true) => format!("{}, or a new name", choices.join(", ")),
+        _ => choices.join(", "),
+    };
+    if new {
+        format!("new \u{b7} will be created \u{b7} {listed}")
+    } else {
+        listed
+    }
+}
+
+/// A list's parts: `name, kind (int, ref, text), extra? (unique, accounts)`.
+fn parts_text(parts: &[FormPart]) -> String {
+    parts
+        .iter()
+        .map(|part| {
+            let mark = if part.required { "" } else { "?" };
+            let offered = match &part.control {
+                PartControl::Menu { choices } => choices.clone(),
+                PartControl::Text { suggest } => suggest.clone(),
+            };
+            if offered.is_empty() {
+                format!("{}{mark}", part.name)
+            } else {
+                format!("{}{mark} ({})", part.name, offered.join(", "))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn header_text(generator: &Generator) -> String {

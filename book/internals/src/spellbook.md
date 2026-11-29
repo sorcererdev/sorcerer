@@ -202,6 +202,7 @@ choose by the text; its default is `resolve`), `report_store.rs`, `pack_source.r
 the project's `.sorcerer/`, which the `Workspace` port fences off).
 
 `usecases/`: `list_generators.rs` (`GeneratorSummary`, also the editor's picker reply),
+`describe_form.rs` (`describe_form`, `FormDescription`: the form `spellbook.form` replies with),
 `choices_for.rs` (`resolve_inputs`, `choices_for`), `plan_generation.rs` (`PlanDeps`, which
 carries `anchors`, `regions` and `timestamps`, and whose `timestamp_to_issue` is
 `Timestamp::next(timestamps.last(), clock.now())`; `plan_generation` = `plan_edits` then `refresh_regions`; `plan_edits`'s `Insert` places an insert edit and its `with_used` plans each
@@ -459,7 +460,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 - `server_config.rs`: `ServerConfig { open, cache, trust, clock }` (`live(env)`; tests give the
   vendored grammars and a clock they move; there is no `wire`, spellbook has no writer).
   `server_state.rs`: `Server` (`publish`, `republish`, `closed`, `trusted`) and `NOT_TRUSTED`.
-- `commands.rs`: the four commands, all through `workspace/executeCommand`, which the product
+- `commands.rs`: the five commands, all through `workspace/executeCommand`, which the product
   takes through `Product::request_later` so an apply can answer once the editor has landed its
   changes (`Server::execute(params, reply)`). Each opens the project
   afresh (config edits need no restart), refuses an untrusted one with a `{ "stop": … }` reply,
@@ -469,8 +470,35 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   |---|---|---|
   | `spellbook.generators` | none | `[GeneratorSummary]`, each input with its `name`, `type`, `prompt`, `optional` and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
+  | `spellbook.form` | generator, inputs given or edited, `here` (the current file relative to the root, or null) | `FormDescription` (`usecases/describe_form.rs`), below; `{ stop }` only for a generator that does not load |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
   | `spellbook.apply` | plan id | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
+
+  `spellbook.form`'s reply is `{ inputs: [FormInput] }`, one per input in the generator's order,
+  never stopping at a problem. Each `FormInput` has `name`; `label` (`Input::label_text`) and
+  `help` (`help_text`); `control` and the fields that go with it (`Control`, a serde enum tagged
+  `control` and flattened into the input); `value` (the given value checked as the plan would,
+  else what the plan would take: the filled default, the only choice, or for a query enum with no
+  default the choice whose match holds `here`, `query_choice_holding_here`; else the text given,
+  else `""`); `default_uses` (`Input::default_uses`); `optional`; and `problem`, the `InputStop`
+  sentence the plan would stop with for this input (`input_stop_text`), or null. By control:
+  `"text"` (an ident or a text) has nothing more; `"menu"` (an enum) has `choices` (the query's
+  values now, or the fixed list), `allow_new` and `new` (`Input::is_new` of the value); `"rows"`
+  (a list) has `parts` (each `FormPart { name, label, help, control: "menu" with choices (the
+  `keys_of` table's keys) or "text" with suggest (words, and a `query:<name>`'s values now, each
+  once), required }`), `flag: "optional"` (the toggle that writes `?` after an item) and `items`
+  (the value read so far by `ItemPattern::items_read_so_far`: each `{ parts: { part: text },
+  optional }`, up to the first item that does not follow the pattern, whose problem is the
+  input's). A list's `must_exist` problem (`targets_exist`) shows the same way. Example (a half
+  typed row): `{ "name": "fields", "label": "Fields", "help": "The columns, name:kind",
+  "control": "rows", "parts": [ … ], "flag": "optional", "items": [{ "parts": { "name":
+  "title", "kind": "text", "extra": "" }, "optional": false }], "value": "title:text,done:te",
+  "default_uses": [], "optional": false, "problem": "`fields`: `done:te`: `te` is not a kind (one
+  of: int, ref, text)" }`. The editor sends as given only the inputs the person edited, so a
+  default keeps following the inputs it reads until it is typed over; `describe_form` walks the
+  inputs with a fold, each `FormContext::described` over the values before it (`resolve_one`,
+  `enum_choices`, `list_read`, `control_of`). `cli/show.rs::show_form` (`spellbook show
+  <generator> --form`) prints the same description as columns (`form_text`, `form_row`).
 
   `saved_to_disk` is the part of `changed` the server wrote to disk itself
   (`AppliedGeneration::saved_to_disk`); the rest of `changed` the editor landed, and those are its
@@ -780,7 +808,7 @@ test sources (core's `tests/support/test_grammars.rs`, included by path: vendore
 every kind left by its new and fix cases; sync cases where it has `comment`; fix cases).
 `rules.rs` covers the corpora's rules (path patterns on real paths, queries the grammars accept) and
 the loader; `check.rs` the use cases on a copy of each base (a planted break, the allows, the report); `lsp.rs` drives the server over an in-memory connection with a small editor (the handshake, the
-four commands, the marks on open, save and close, trust); `generators.rs` covers `[holes]` and the
+five commands, the marks on open, save and close, trust); `generators.rs` covers `[holes]` and the
 loader's sentences; `plan.rs` inputs, rendering and planning; `apply.rs` writing, the records and the
 open holes (a link out of the project made with core's `link_to`); `cli.rs` each command through
 `main_with` with a wiring that uses the vendored grammars and a fixed clock (the fix session of the

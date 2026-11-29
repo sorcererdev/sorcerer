@@ -101,7 +101,7 @@ fn run_command(
         Cmd::Trust { revoke } => trust::trust(&project, env, revoke, out),
         Cmd::Doctor => doctor::doctor(&project, env, out),
         Cmd::List => list::list(&wire(project)?, out),
-        Cmd::Show { generator } => show::show(&wire(project)?, &generator, out, err),
+        Cmd::Show(args) => show::show(&wire(project)?, args, out, err),
         Cmd::New {
             generator,
             set,

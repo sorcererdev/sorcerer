@@ -1,7 +1,11 @@
-//! The four commands the editor's pickers run, and the capabilities that announce them.
+//! The five commands the editor's pickers and its generator window run, and the capabilities
+//! that announce them.
 //!
 //! - `spellbook.generators []`
 //! - `spellbook.choices [generator, inputs, input]`
+//! - `spellbook.form [generator, inputs, here?]`: the generator's form (`describe_form.rs`):
+//!   each input's control, label, help, choices, value now and problem; `here` is the editor's
+//!   current file relative to the root (or null), whose feature an enum preselects
 //! - `spellbook.plan [generator, inputs, fix?]`: with `fix` (`{ file, line, rule, index,
 //!   version }`), the fix of that finding; a changed file comes with its `hunks`, `added` and
 //!   `removed` (and `region` when a region's block is what changes), and the plan with the
@@ -17,7 +21,7 @@
 
 use std::collections::BTreeMap;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lsp_server::{ErrorCode, ResponseError};
@@ -42,6 +46,7 @@ use crate::ports::generators::Generators;
 use crate::ports::workspace::{WriteRefused, write_refused_text};
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::choices_for::choices_for;
+use crate::usecases::describe_form::describe_form;
 use crate::usecases::list_generators::list_generators;
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
 use crate::usecases::plan_generation::{PlanDeps, plan_generation};
@@ -52,6 +57,10 @@ pub(super) const GENERATORS: &str = "spellbook.generators";
 pub(super) const CHOICES: &str = "spellbook.choices";
 pub(super) const PLAN: &str = "spellbook.plan";
 pub(super) const APPLY: &str = "spellbook.apply";
+pub(super) const FORM: &str = "spellbook.form";
+
+/// Every command the server runs, as the capabilities announce them.
+const COMMANDS: [&str; 5] = [GENERATORS, CHOICES, FORM, PLAN, APPLY];
 
 /// What a sync asked to set a region up without naming it is told.
 const INIT_NAMES_NO_REGION: &str =
@@ -60,14 +69,12 @@ const INIT_NAMES_NO_REGION: &str =
 /// What an apply of an unknown, expired or already applied plan is told.
 const PLAN_GONE: &str = "that plan is gone (plans last ten minutes); make it again";
 
-/// The four commands, and code actions (a finding's fixes).
+/// The five commands, and code actions (a finding's fixes).
 pub(super) fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
         execute_command_provider: Some(ExecuteCommandOptions {
-            commands: [GENERATORS, CHOICES, PLAN, APPLY]
-                .map(String::from)
-                .to_vec(),
+            commands: COMMANDS.map(String::from).to_vec(),
             ..ExecuteCommandOptions::default()
         }),
         ..ServerCapabilities::default()
@@ -85,7 +92,7 @@ impl Server {
             Err(e) => return reply.send(Err(invalid(e))),
         };
         let command = params.command.as_str();
-        if ![GENERATORS, CHOICES, PLAN, APPLY].contains(&command) {
+        if !COMMANDS.contains(&command) {
             return reply.send(Err(invalid(format!("no command {command}"))));
         }
         let wired = match self.wired_for_commands() {
@@ -96,6 +103,7 @@ impl Server {
         match command {
             GENERATORS => reply.send(Ok(self.generators(&wired))),
             CHOICES => reply.send(self.choices(&wired, arguments)),
+            FORM => reply.send(form(&wired, arguments)),
             PLAN => reply.send(self.plan(&wired, arguments)),
             _ => self.apply(&wired, arguments, reply),
         }
@@ -398,6 +406,25 @@ fn planned_fix(wired: &Wired, fix: &FixArgument, given: &Given) -> Result<Plan, 
         index: fix.index,
     };
     plan_fix(&checking.fix_deps(), &at, given).map_err(|why| plan_stop_reply(&why))
+}
+
+/// `[generator, inputs so far, here?]`: the generator's form. The inputs are those the person
+/// gave or edited; an input left out gets the value the plan would take, so a default follows
+/// the inputs it reads until the person edits it.
+fn form(wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
+    let name = text_argument(arguments, 0)?;
+    let given = given_argument(arguments, 1).with_project_folder(&wired.project.root);
+    let here = arguments.get(2).and_then(Value::as_str).map(PathBuf::from);
+    let generator = match generator_named(wired, &name) {
+        Ok(generator) => generator,
+        Err(sentence) => return Ok(stop(&sentence)),
+    };
+    Ok(json!(describe_form(
+        &wired.view,
+        &generator,
+        &given,
+        here.as_deref()
+    )))
 }
 
 fn generator_named(

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -27,8 +27,9 @@ pub(super) enum Cmd {
     },
     /// The project's generators and the inputs each asks for
     List,
-    /// One generator: its inputs and their choices now, its files, its holes, its examples
-    Show { generator: String },
+    /// One generator: its inputs and their choices now, its files, its holes, its examples;
+    /// --form shows the form an editor draws for it instead
+    Show(ShowArgs),
     /// Write every file of a generator after showing them; --plan only shows them
     New {
         generator: String,
@@ -130,4 +131,16 @@ pub(super) enum Cmd {
         #[arg(long)]
         revoke: bool,
     },
+}
+
+/// `spellbook show <generator> [--form [--set INPUT=VALUE]…]`.
+#[derive(Args, Debug)]
+pub struct ShowArgs {
+    pub generator: String,
+    /// The form an editor's generator window draws: each input's label, control and value
+    #[arg(long)]
+    pub form: bool,
+    /// An input's value for the form (repeat it for each input)
+    #[arg(long = "set", value_name = "INPUT=VALUE", requires = "form")]
+    pub set: Vec<String>,
 }

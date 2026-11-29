@@ -225,6 +225,35 @@ not a name (`My Feature!`) is refused with `feature: "My Feature!" is not a name
 `allow_new`, a value the query does not find is refused as before (`feature: "projects" is not one
 of: accounts`).
 
+### The form an editor draws
+
+An editor's generator window draws a form from the generator alone: the control comes from each
+input's type, never from a pack key. An `ident` or `text` is a text box, an `enum` a menu (with
+`allow_new`, a menu that also takes a new name, shown `new · will be created`), a `list` a row
+editor with one column per part (a menu for a part `keys_of` ties to a table, text with the part's
+suggestions otherwise) and a toggle for the `?` that marks an item optional. Each input shows its
+`label`, and its `help` while focused. `spellbook show <generator> --form` prints the same form in
+the terminal, so you can see what your labels, help, defaults and suggestions look like without an
+editor:
+
+```
+$ spellbook show crud --form --set model=task --set feature=projects --set fields="title:text,due_on:date"
+crud (rust): CRUD, the form
+  Feature   menu  projects                new · will be created · accounts, or a new name
+  Model     text  task
+  Plural    text  tasks                   follows model
+  Fields    rows  title:text,due_on:date  name, kind (bool, date, int, text), extra? (unique, accounts)
+help:
+  Feature   The feature it belongs to; a new name makes the feature
+  …
+problems:
+  …
+```
+
+A value shows `(empty)` when nothing gives it; `follows model` marks a default that reads another
+input (it changes with that input until you type over it). The problems are the sentences the plan
+would stop with, one per input, so a half-filled form is shown as it stands.
+
 ### Defaults
 
 An input's `default` is a template, filled when nobody gives the input. It may use the built-ins
@@ -623,6 +652,8 @@ lines of it. Fill it and it is gone. `spellbook holes FILE…` looks only at tho
 spellbook init --pack REPO[@REV]   copy a pack's .sorcerer/ into the project and record it in .sorcerer/pack.toml
 spellbook list                     the generators, a row each (a broken one is a row with its problem)
 spellbook show <generator>         its inputs and their choices now (a list: its item pattern), the files it creates, its holes, its examples
+spellbook show <generator> --form [--set INPUT=VALUE]…
+                                   the form an editor's generator window draws for it (below)
 spellbook check [FILE…] [--json]   run the rules over the project (or the named files), and check its regions
 spellbook rules FILE [--json]       the rules that look at a file: id, severity, message, why (what conjure tells its writer)
 spellbook sync [--init NAME] [--check] [--plan] [--json]

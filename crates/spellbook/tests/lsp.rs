@@ -273,15 +273,16 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 4] = [
+const COMMANDS: [&str; 5] = [
     "spellbook.generators",
     "spellbook.choices",
+    "spellbook.form",
     "spellbook.plan",
     "spellbook.apply",
 ];
 
 #[test]
-fn the_handshake_announces_the_four_commands_code_actions_and_full_text_sync() {
+fn the_handshake_announces_the_five_commands_code_actions_and_full_text_sync() {
     let dir = bistro_project();
     let s = served(dir.path());
     let caps = s.handshake.borrow()["capabilities"].clone();
@@ -2047,5 +2048,159 @@ fn apply_lands_open_changed_files_in_the_editor() {
     assert_eq!(reply["written"], json!(["src/bistro/lamp.py"]));
     assert_eq!(on_disk(dir.path(), MAIN_PY), before);
     assert_eq!(generations_recorded(dir.path()), 1);
+    s.stop();
+}
+
+// ---- Window slice 1, task 6: spellbook.form ----
+
+fn form(s: &Served, given: Value, here: Value) -> Value {
+    s.command("spellbook.form", json!(["shape", given, here]))
+}
+
+fn form_input<'f>(form: &'f Value, name: &str) -> &'f Value {
+    form["inputs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{form}"))
+        .iter()
+        .find(|input| input["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} in {form}"))
+}
+
+#[test]
+fn form_describes_controls_from_input_types() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = form(&s, json!({}), Value::Null);
+    let names: Vec<&str> = reply["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["feature", "model", "plural", "style", "fields"]);
+    let feature = form_input(&reply, "feature");
+    assert_eq!(feature["control"], "menu");
+    assert_eq!(feature["label"], "Feature");
+    assert_eq!(feature["help"], "The feature it belongs to");
+    assert_eq!(feature["choices"], json!(["accounts", "billing"]));
+    assert_eq!(feature["allow_new"], true);
+    assert_eq!(form_input(&reply, "model")["control"], "text");
+    let style = form_input(&reply, "style");
+    assert_eq!(style["control"], "menu");
+    assert_eq!(style["choices"], json!(["plain", "fancy"]));
+    assert_eq!(style["allow_new"], false);
+    assert_eq!(style["value"], "plain");
+    assert_eq!(
+        (style["label"].clone(), style["help"].clone()),
+        (json!("The look"), json!("The look"))
+    );
+    let fields = form_input(&reply, "fields");
+    assert_eq!(fields["control"], "rows");
+    assert_eq!(fields["flag"], "optional");
+    assert_eq!(
+        fields["parts"],
+        json!([
+            { "name": "name", "label": "Name", "help": null, "control": "text", "required": true },
+            { "name": "kind", "label": "Kind", "help": null, "control": "menu",
+              "choices": ["int", "ref", "text"], "required": true },
+            { "name": "extra", "label": "Extra",
+              "help": "unique, or for a ref the table it points to", "control": "text",
+              "suggest": ["unique", "accounts", "billing"], "required": false }
+        ])
+    );
+    s.stop();
+}
+
+#[test]
+fn form_fills_defaults_from_earlier_inputs() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let plural = form_input(&form(&s, json!({ "model": "task" }), Value::Null), "plural").clone();
+    assert_eq!(plural["value"], "tasks");
+    assert_eq!(plural["default_uses"], json!(["model"]));
+    assert_eq!(plural["problem"], Value::Null);
+    s.stop();
+}
+
+#[test]
+fn form_keeps_a_given_value_over_a_default() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = form(
+        &s,
+        json!({ "model": "person", "plural": "people" }),
+        Value::Null,
+    );
+    assert_eq!(form_input(&reply, "plural")["value"], "people");
+    let reply = form(
+        &s,
+        json!({ "model": "child", "plural": "people" }),
+        Value::Null,
+    );
+    assert_eq!(form_input(&reply, "plural")["value"], "people");
+    s.stop();
+}
+
+#[test]
+fn form_marks_a_new_feature() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let feature = form_input(
+        &form(&s, json!({ "feature": "projects" }), Value::Null),
+        "feature",
+    )
+    .clone();
+    assert_eq!(feature["value"], "projects");
+    assert_eq!(feature["new"], true);
+    assert_eq!(feature["problem"], Value::Null);
+    let feature = form_input(
+        &form(&s, json!({ "feature": "Accounts" }), Value::Null),
+        "feature",
+    )
+    .clone();
+    assert_eq!(feature["new"], false);
+    s.stop();
+}
+
+#[test]
+fn form_preselects_the_feature_under_here() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let here = form_input(
+        &form(&s, json!({}), json!("src/f/billing/models.py")),
+        "feature",
+    )
+    .clone();
+    assert_eq!(here["value"], "billing");
+    assert_eq!(here["problem"], Value::Null);
+    let nowhere = form_input(&form(&s, json!({}), Value::Null), "feature").clone();
+    assert_eq!(nowhere["value"], "");
+    assert_eq!(
+        nowhere["problem"],
+        "feature: the feature it belongs to (accounts, billing)"
+    );
+    s.stop();
+}
+
+#[test]
+fn form_reports_a_half_typed_item_as_a_problem() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = form(
+        &s,
+        json!({ "model": "task", "fields": "title:text,name:te" }),
+        Value::Null,
+    );
+    assert_eq!(reply["inputs"].as_array().unwrap().len(), 5, "{reply}");
+    let fields = form_input(&reply, "fields");
+    assert_eq!(fields["value"], "title:text,name:te");
+    assert_eq!(
+        fields["items"],
+        json!([{ "parts": { "name": "title", "kind": "text", "extra": "" }, "optional": false }])
+    );
+    assert_eq!(
+        fields["problem"],
+        "`fields`: `name:te`: `te` is not a kind (one of: int, ref, text)"
+    );
     s.stop();
 }

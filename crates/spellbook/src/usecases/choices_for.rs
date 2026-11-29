@@ -1,10 +1,14 @@
 //! Inputs resolved in the generator's order, and the choices an enum input has now.
 
+use std::path::{Path, PathBuf};
+
 use sorcerer_core::domain::templates::fill;
 use sorcerer_core::ports::view::CodebaseView;
 
-use crate::domain::generator::{Generator, Input, InputKind, NewValues, same_name};
-use crate::domain::inputs::{EmptyQuery, Given, InputStop, Values, is_a_name, query_choices};
+use crate::domain::generator::{Generator, Input, InputKind, NewValues, QueryValue, same_name};
+use crate::domain::inputs::{
+    EmptyQuery, Given, InputStop, Values, is_a_name, query_choice_holding, query_choices,
+};
 use crate::domain::list_items::ListItem;
 
 /// Every input had, then the derived names; or why not.
@@ -89,7 +93,7 @@ fn resolve_up_to(
 
 /// A list input's value read into its items by its pattern; `None` for another kind. An item
 /// that does not follow the pattern stops, naming the input, the item and why.
-fn list_items(
+pub(crate) fn list_items(
     generator: &Generator,
     name: &str,
     input: &Input,
@@ -118,7 +122,7 @@ fn list_items(
 /// Example: `exercise:ref:exercises` with `must_exist = { query = "tables", made_by = "crud",
 /// when = { kind = "ref" } }` and no `exercises` among the tables stops with
 /// `` `exercises` does not exist yet: run `spellbook new crud` for it first ``.
-fn targets_exist(
+pub(crate) fn targets_exist(
     view: &dyn CodebaseView,
     generator: &Generator,
     before: &Values,
@@ -160,7 +164,9 @@ fn targets_exist(
     Ok(())
 }
 
-fn resolve_one(
+/// One input resolved after the ones before it: the value given, checked, else what the input is
+/// when nobody gives it (see [`resolve_inputs`]).
+pub(crate) fn resolve_one(
     view: &dyn CodebaseView,
     generator: &Generator,
     given: &Given,
@@ -254,8 +260,9 @@ fn untold(
     })
 }
 
-/// An enum's choices now (a fixed list as written); none for another kind. A query that finds nothing stops.
-fn enum_choices(
+/// An enum's choices now (a fixed list as written); none for another kind. A query that finds
+/// nothing stops, unless the enum takes new names.
+pub(crate) fn enum_choices(
     view: &dyn CodebaseView,
     generator: &Generator,
     before: &Values,
@@ -291,11 +298,30 @@ pub fn query_values(
     found_by_query(view, generator, before, query).map(|found| found.values)
 }
 
-/// What a query found, with the globs it was filled into.
+/// The choice of a generator's query whose match holds the path `here` (relative to the
+/// root), its globs filled with the inputs resolved so far; `None` when no match holds it.
+///
+/// Example: for `src/f/*/routes.py` read as the parent folder, `src/f/billing/models.py` is
+/// under the choice `billing`.
+pub fn query_choice_holding_here(
+    view: &dyn CodebaseView,
+    generator: &Generator,
+    before: &Values,
+    query: &str,
+    here: &Path,
+) -> Result<Option<String>, InputStop> {
+    let found = found_by_query(view, generator, before, query)?;
+    query_choice_holding(&found.files, &found.glob, &found.exclude, found.value, here)
+        .map_err(|why| InputStop::Template(format!("[query.{query}] {why}")))
+}
+
+/// What a query found, with the globs it was filled into and the files it looked at.
 struct Found {
     glob: String,
     exclude: Vec<String>,
     values: Vec<String>,
+    files: Vec<PathBuf>,
+    value: QueryValue,
 }
 
 fn found_by_query(
@@ -325,5 +351,7 @@ fn found_by_query(
         glob,
         exclude,
         values,
+        files,
+        value: query.value,
     })
 }
