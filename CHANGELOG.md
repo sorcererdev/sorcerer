@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.9.0 — 2026-11-29
+
+- **Breaking for packs: every input needs a `label` or a `prompt`.** A pack with a prompt-less
+  input no longer loads; add `label = "…"` (two or three words) and `help = "…"` (one sentence).
+- **An apply leaves the project building.** `spellbook.apply` writes changed files the editor does
+  not have open straight to disk and lands only the open ones as an edit, like a sync. Neovim then
+  saves the buffers it changed that had no unsaved edits before; a buffer that did stays dirty and
+  the end line names it. A closed file that changed on disk since the plan refuses the whole apply
+  before anything lands.
+- **The spellbook window in Neovim.** `:Spellbook new` opens one window with the generators, a form
+  (menus, text, a row editor for lists) and a live preview of the plan; Enter applies. Under 110
+  columns, or with `spellbook.window = false`, the prompt chain is used.
+- **`spellbook.form` and `spellbook show <generator> --form`** describe a generator's form: each
+  input's label, help, control, choices, filled default, and the problem the plan would stop with.
+- **Templated defaults.** `default = "{= model|plural =}"` fills from earlier inputs; the new
+  `project` built-in is the project folder's name in snake form (empty when it is not a name). A
+  default may name only built-ins and earlier inputs, checked at load.
+- **`title` and `plural` filters:** `weigh_in|title` is `Weigh In`, `category|plural` is `categories`.
+- **`allow_new = true` on an enum input** accepts a new name (compared in snake form, so `Workouts`
+  is the existing `workouts`). **`[[uses]]` take `unless = { exists = "…" }` and `first = true`**,
+  so a crud can make its missing feature in the same apply; a folder counts as existing when the
+  plan creates a file in it.
+- **List parts take `label`, `help`, `suggest` and `must_exist`.** A reference to a table that does
+  not exist stops with ``` `people` does not exist yet: run `spellbook new crud` for it first ```.
+- **A missing input stops with "<label> is missing".**
+
 ## 0.8.0 — 2026-11-28
 
 - **`{= timestamp =}` only goes up in a project.** Two generations applied in the same second
