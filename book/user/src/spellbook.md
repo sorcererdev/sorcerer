@@ -251,8 +251,9 @@ problems:
 ```
 
 A value shows `(empty)` when nothing gives it; `follows model` marks a default that reads another
-input (it changes with that input until you type over it). The problems are one sentence per input
-(`Feature is missing` for an empty required input, else the sentence the plan would stop with), so a half-filled form is shown as it stands.
+input (it changes with that input until you type over it). The problems are one sentence per input,
+the sentence the plan would stop with (`Feature is missing` for an empty required input), so a
+half-filled form is shown as it stands.
 
 ### Defaults
 
@@ -281,7 +282,8 @@ default = "{= model|plural =}"     # `task` gives `tasks`
 `project` is the project's root folder's name read as words, in snake form: `sisyphus`, `my-app`
 and `my app` give `my_app`. A folder whose words do not make a name (`2048`, which starts with a
 digit) gives an empty `project`, and an input whose default fills to nothing is asked for as if it
-had no default. A value you give always wins over the default. In the editors' input boxes a
+had no default. A filled default is checked as a given value is: an enum's must be one of its
+choices (or a name, with `allow_new`). A value you give always wins over the default. In the editors' input boxes a
 default that reads only the built-ins comes typed in; one that reads an earlier input is filled by
 the plan when you leave the input empty.
 
@@ -362,8 +364,8 @@ the generator loads.
 
 `must_exist = { query = "<name>", made_by = "<generator>", when = { <part> = "<value>" } }` makes a
 filled part name something the project has: the part must be one of the values `[query.<name>]`
-finds, or the plan stops before anything is written, naming the generator that would make it.
-`when` (optional) limits the check to items whose other part has that value; an empty part is
+finds (compared as names, so `Exercises` names `exercises`), or the plan stops before anything
+is written, naming the generator that would make it. `when` (optional) limits the check to items whose other part has that value; an empty part is
 never checked.
 
 ```toml
@@ -551,13 +553,15 @@ holes:
 (filled from the inputs: purpose "Cancel table.", failure "NotFound", value "None")
 ```
 
-`app` and `service` were not asked: each query found one choice. An input that is not given and
-that the project does not decide stops with its prompt and its choices, and exits 2:
+`app` and `service` were not asked: each query found one choice. An input that is not given (or is
+given empty, `--set service=`) and that the project does not decide stops with its label (its
+prompt when it has none) and its choices, and exits 2. An optional input given empty stays empty,
+over its default or its only choice:
 
 ```
 $ spellbook new command --set command=cancel_table
-spellbook: service: the service it belongs to (booking, kitchen)
-  give it with --set service=VALUE
+spellbook: The service it belongs to is missing
+  give it with --set service=VALUE (booking, kitchen)
 ```
 
 An enum whose search finds no file at all stops with the glob it looked for, and says how to get
@@ -1364,19 +1368,24 @@ dd remove · Space optional · C-o full review · Esc close`.
   its first part, `i` on a part edits it (a part with a table's keys picks one, a part with
   suggestions offers them, then free text), `dd` removes the row and `<Space>` toggles its `?`
   (`[x]`: optional). The rows are the input's comma text, `title:text,notes:text?`, the same value
-  `--set fields="…"` gives. `<Tab>` and `<S-Tab>` move between the inputs.
+  `--set fields="…"` gives. While the text holds an item cut mid-type (`name:te`), the rows are
+  the items before it; a row edit keeps that item and the ones after it at the end of the text. `<Tab>` and `<S-Tab>` move between the inputs.
 - **The plan**, right, made again 250 ms after each change, in the plan float's lines (`+ path (N
   lines)`, `~ path (+3 −1)`, the holes to fill). While an input has a problem (a required input
   empty, a row cut mid-type such as `name:te`) or the plan stops, the preview shows that sentence
-  instead, and `<CR>` says it rather than applying. Nothing pops up while you type.
+  instead, and `<CR>` says it rather than applying. Nothing pops up while you type. A `<CR>`
+  pressed before the plan of your latest change has come waits for it; a change you make while it
+  waits drops that `<CR>`, so nothing is applied that you have not seen.
 
 An input you have not edited follows its default: `plural` shows `follows model` and changes as
 you type the model. Once you type over it, your text stays, whatever the model becomes. The
-`input=value` words of `:Spellbook new` count as typed. An input you empty goes back to its
-default. The plan is made with every value the form shows, including the ones spellbook filled in
+`input=value` words of `:Spellbook new` count as typed. An input you empty (or set to `(none)`)
+is sent empty: an optional one stays empty, over its default or its only choice, and a required
+one shows `Label is missing`. The plan is made with every value the form shows, including the ones spellbook filled in
 itself: a feature preselected because the file you were in lies under it, a default.
 
-`<CR>` applies (step 4 below) and closes the window. `<C-o>` closes it and opens the plan in the
+`<CR>` applies (step 4 below) and closes the window; the generator moves to the top of the list
+once the apply is done (an apply spellbook stops does not move it). `<C-o>` closes it and opens the plan in the
 full review float (every new file's text, every hunk), to apply from there with `<CR>`. `<Esc>` or
 `q` closes it, as does `:q` in any of its floats.
 
@@ -1391,7 +1400,8 @@ snacks shows them):
    its test`.
 2. **Answer its inputs**, in order. An input you gave as `name=value` is not asked. An enum
    (`app`, `service`) offers what the project holds now (a `choices` list offers its values), and an enum with one choice takes it
-   without asking; an `ident`, `text` or `list` input is typed (a list as one line, its prompt
+   without asking; an enum with `allow_new` offers `new…` last, which asks a name, and asks the
+   name straight away when the project has no choice yet (it never takes its one choice silently); an `ident`, `text` or `list` input is typed (a list as one line, its prompt
    giving the item syntax). An input with a `default` is asked with it already typed in the
    prompt, so you see what an empty answer keeps (`How many rows a page shows: 50`). An optional input offers `(skip)`, or an empty answer.
 3. **Read the plan** in a float: each file as `+ path (N lines)`, `= path (exists, skipped)` or,

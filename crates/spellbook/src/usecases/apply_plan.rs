@@ -71,8 +71,8 @@ impl ChangesLanded {
 }
 
 /// Applies a plan: (1) writes its changed files the editor did not land, each only if the disk
-/// still has the text the plan saw, stopping at the first refusal with nothing else written; (2) writes its new files in
-/// order, stopping at the first refusal (the files already written stay: each is a whole new file
+/// still has the text the plan saw; all are checked before the first is written, so one
+/// refusal writes nothing at all; (2) writes its new files in order, stopping at the first refusal (the files already written stay: each is a whole new file
 /// the person can delete); (3) appends the generation's record, with the units it wrote whole in
 /// each file (see `units_written_in`); (4) keeps the `timestamp` spellbook issued the plan as the
 /// project's last, so the next plan's is later; (5) adds the placeholder places in the changed
@@ -86,7 +86,10 @@ pub fn apply_plan(
     plan: Plan,
     landed: ChangesLanded,
 ) -> sorcerer_core::Result<AppliedGeneration> {
-    let (changed, saved_to_disk) = match land_changed_files(deps.workspace, &plan, &landed) {
+    let ChangedFiles {
+        all: changed,
+        saved_to_disk,
+    } = match land_changed_files(deps.workspace, &plan, &landed) {
         Ok(landed) => landed,
         Err(refused) => {
             return Ok(AppliedGeneration {
@@ -192,28 +195,67 @@ fn remembered_outside(saved: Vec<OpenHole>, written: &[String]) -> Vec<OpenHole>
         .collect()
 }
 
-/// The plan's changed files, each written to disk unless the editor landed it; the first
-/// refusal stops them all. Returns every changed file, then those written here.
+/// The plan's changed files, every one and those this apply wrote to disk itself (the others
+/// the editor landed).
+struct ChangedFiles {
+    all: Vec<String>,
+    saved_to_disk: Vec<String>,
+}
+
+/// The plan's changed files, each written to disk unless the editor landed it. Every one to
+/// write is checked before the first is written, so a refusal leaves them all as they were.
 fn land_changed_files(
     workspace: &dyn Workspace,
     plan: &Plan,
     landed: &ChangesLanded,
-) -> Result<(Vec<String>, Vec<String>), (String, WriteRefused)> {
-    let changed = plan.changed_files();
-    let to_disk: Vec<&PlannedFile> = changed
-        .iter()
-        .copied()
-        .filter(|file| !landed.by_the_editor(&file.path))
-        .collect();
+) -> Result<ChangedFiles, (String, WriteRefused)> {
+    if let Some(refused) = first_changed_file_refused(workspace, plan, landed) {
+        return Err(refused);
+    }
+    let to_disk = changed_files_to_disk(plan, landed);
     for file in &to_disk {
         workspace
             .write_changed(Path::new(&file.path), &file.before, &file.text)
             .map_err(|refused| (file.path.clone(), refused))?;
     }
-    Ok((
-        changed.iter().map(|file| file.path.clone()).collect(),
-        to_disk.iter().map(|file| file.path.clone()).collect(),
-    ))
+    Ok(ChangedFiles {
+        all: plan
+            .changed_files()
+            .iter()
+            .map(|file| file.path.clone())
+            .collect(),
+        saved_to_disk: to_disk.iter().map(|file| file.path.clone()).collect(),
+    })
+}
+
+/// The first of the plan's changed files this apply would write to disk that cannot be
+/// written now, with why: most often one edited on disk after the plan. `None` when every one
+/// can be written. Nothing is written.
+///
+/// Example: a crud plan changes `app.rs` (the editor lands it) and six `mod.rs` files; a
+/// formatter rewrote the third `mod.rs` since the plan, so this returns that file and
+/// `WriteRefused::Changed`, and the editor is never asked to land `app.rs`.
+pub fn first_changed_file_refused(
+    workspace: &dyn Workspace,
+    plan: &Plan,
+    landed: &ChangesLanded,
+) -> Option<(String, WriteRefused)> {
+    changed_files_to_disk(plan, landed)
+        .into_iter()
+        .find_map(|file| {
+            workspace
+                .still_holds(Path::new(&file.path), &file.before)
+                .err()
+                .map(|refused| (file.path.clone(), refused))
+        })
+}
+
+/// The plan's changed files the editor did not land, in the plan's order.
+fn changed_files_to_disk<'p>(plan: &'p Plan, landed: &ChangesLanded) -> Vec<&'p PlannedFile> {
+    plan.changed_files()
+        .into_iter()
+        .filter(|file| !landed.by_the_editor(&file.path))
+        .collect()
 }
 
 /// Writes the plan's new files in order until one is refused.

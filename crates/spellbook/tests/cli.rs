@@ -171,7 +171,7 @@ fn new_json_parses_and_names_the_holes() {
 }
 
 #[test]
-fn a_missing_input_exits_2_with_prompt_and_choices() {
+fn a_missing_input_exits_2_with_label_and_choices() {
     let dir = bistro_project();
     write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
     let (code, out, err) = run(
@@ -181,7 +181,7 @@ fn a_missing_input_exits_2_with_prompt_and_choices() {
     assert_eq!(code, 2);
     assert_eq!(
         err,
-        "spellbook: service: the service it belongs to (booking, kitchen)\n  give it with --set service=VALUE\n"
+        "spellbook: The service it belongs to is missing\n  give it with --set service=VALUE (booking, kitchen)\n"
     );
     assert!(out.is_empty());
     let (code, out, _) = run(

@@ -13,9 +13,9 @@ use sorcerer_core::domain::templates::fill;
 use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::anchor::{Anchor, Resolution, resolution_text};
-use crate::domain::change::{apply_changes, change_at};
+use crate::domain::change::{TextChange, apply_changes, change_at};
 use crate::domain::generator::{Edit, EditBody, Generator, OnExists, OnMissing, Use, UseOrder};
-use crate::domain::holes::{Hole, HoleAt, HoleBook};
+use crate::domain::holes::{Hole, HoleAt, HoleBook, HolePlace};
 use crate::domain::holes_table::placeholder;
 use crate::domain::inputs::{Given, TIMESTAMP, Values};
 use crate::domain::plan::{
@@ -192,6 +192,11 @@ impl PlanSoFar {
     /// The plan so far with a later plan's files and holes, made over it: a new file appended, a
     /// file planned already and changed again kept as one file (new with the later text, or one
     /// change from the disk's text), a file the later plan only skips or leaves alone ignored.
+    /// The holes planned already in a file changed again move with the lines the later plan
+    /// put above them.
+    ///
+    /// Example: a first use creates `routes.py` with a hole on line 3, and the own edits insert
+    /// one import after line 1; the hole is on line 4.
     fn with_files_of(self, later: Vec<PlannedFile>, holes: Vec<Hole>) -> PlanSoFar {
         let PlanSoFar {
             mut files,
@@ -201,6 +206,7 @@ impl PlanSoFar {
         for file in later {
             match files.iter().position(|known| known.path == file.path) {
                 Some(at) if file.status == FileStatus::Changed => {
+                    all_holes = holes_moved_by(all_holes, &file.path, &file.changes);
                     let known = &files[at];
                     files[at] = match known.status {
                         FileStatus::New => PlannedFile::new_file(file.path, file.text),
@@ -231,6 +237,47 @@ impl PlanSoFar {
         }
         self
     }
+}
+
+/// The holes with each place in the file at `path` moved by the lines `changes` (made to that
+/// file's text as planned so far) add or remove above it. A place inside a replaced range stays.
+///
+/// Example: a place on line 3 and one change inserting 2 lines before row 1 (line 2): line 5.
+fn holes_moved_by(holes: Vec<Hole>, path: &str, changes: &[TextChange]) -> Vec<Hole> {
+    let moved = |line: u32| {
+        let row = line.saturating_sub(1) as usize;
+        let shift: i64 = changes
+            .iter()
+            .filter(|change| change.to_row <= row)
+            .map(|change| rows_of(&change.new) - (change.to_row - change.from_row) as i64)
+            .sum();
+        u32::try_from(i64::from(line) + shift).unwrap_or(line)
+    };
+    holes
+        .into_iter()
+        .map(|hole| Hole {
+            places: hole
+                .places
+                .into_iter()
+                .map(|place| {
+                    if place.file == path {
+                        HolePlace {
+                            line: moved(place.line),
+                            ..place
+                        }
+                    } else {
+                        place
+                    }
+                })
+                .collect(),
+            ..hole
+        })
+        .collect()
+}
+
+/// How many lines a change's new text holds.
+fn rows_of(text: &str) -> i64 {
+    text.split_inclusive('\n').count() as i64
 }
 
 /// The generator's own edits planned, their holes counted, its notes filled.

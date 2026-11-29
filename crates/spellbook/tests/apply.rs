@@ -92,6 +92,32 @@ fn a_file_that_appeared_after_the_plan_is_refused() {
 }
 
 #[test]
+fn a_changed_file_edited_after_the_plan_stops_every_changed_file_before_the_first_is_written() {
+    let dir = bistro_project();
+    write_file(dir.path(), "src/bistro/one.py", "import os\n\nONE = 1\n");
+    write_file(dir.path(), "src/bistro/two.py", "import os\n\nTWO = 2\n");
+    write_generator(
+        dir.path(),
+        "both",
+        "name = \"Both\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n[[edits]]\ninsert = \"src/bistro/one.py\"\nat = \"end of imports\"\ntext = \"import {= name =}\"\n[[edits]]\ninsert = \"src/bistro/two.py\"\nat = \"end of imports\"\ntext = \"import {= name =}\"\n",
+        &[],
+    );
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("both", &[("name", "sys")]).unwrap();
+    write_file(dir.path(), "src/bistro/two.py", "import os\n\nTWO = 3\n");
+    let applied = rig.apply(plan);
+    assert_eq!(
+        applied.refused,
+        Some(("src/bistro/two.py".to_string(), WriteRefused::Changed))
+    );
+    assert_eq!(
+        read(dir.path(), "src/bistro/one.py"),
+        "import os\n\nONE = 1\n"
+    );
+    assert!(rig.apply_rig().generations.all().unwrap().is_empty());
+}
+
+#[test]
 fn write_new_refuses_a_link_out() {
     let dir = bistro_project();
     let outside = tempfile::tempdir().unwrap();

@@ -2,6 +2,7 @@
 //! and the ones still to ask. Used by `check --json`, the editor's code actions and `fix`.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::Serialize;
 use sorcerer_core::ports::view::CodebaseView;
@@ -32,10 +33,13 @@ pub struct FixOffer {
 }
 
 /// The rule's fixes for a finding in `file` whose node's text is `node_text`, best first. A fix
-/// whose generator does not load is left out (the generator's own problem says why).
+/// whose generator does not load is left out (the generator's own problem says why). The
+/// project's root folder gives the built-in `project` a default may read, so an input whose
+/// default reads it is not asked.
 pub fn fixes_for(
     view: &dyn CodebaseView,
     generators: &dyn Generators,
+    project_root: &Path,
     rule: &Rule,
     file: &str,
     node_text: &str,
@@ -54,7 +58,7 @@ pub fn fixes_for(
                 index: at + 1,
                 label: fix_label(fix, &generator.name, &builtins).ok()?,
                 generator: fix.generator.clone(),
-                missing: missing_inputs(view, &generator, &given),
+                missing: missing_inputs(view, &generator, &given.with_project_folder(project_root)),
                 inputs: given.0,
             })
         })

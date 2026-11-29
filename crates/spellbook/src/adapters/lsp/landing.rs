@@ -15,6 +15,7 @@ use lsp_types::{
     DocumentChanges, OneOf, OptionalVersionedTextDocumentIdentifier, Position, Range,
     TextDocumentEdit, TextEdit, WorkspaceEdit,
 };
+use serde_json::Value;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_lsp::{Reply, uri_of};
@@ -27,7 +28,8 @@ use super::{Server, lock};
 use crate::adapters::wiring::Wired;
 use crate::domain::change::TextChange;
 use crate::domain::plan::{Plan, PlannedFile};
-use crate::usecases::apply_plan::ChangesLanded;
+use crate::ports::workspace::{WriteRefused, write_refused_text};
+use crate::usecases::apply_plan::{ChangesLanded, first_changed_file_refused};
 use crate::usecases::sync_regions::SYNC_GENERATOR;
 
 /// What an editor that cannot apply edits is told, once: the changed files went to the disk.
@@ -67,47 +69,59 @@ pub(super) struct LandingSplit {
 
 impl Server {
     /// A generation's apply: (1) a changed file open in the editor with no version known stops
-    /// it, nothing written; (2) with no changed file open, the whole plan is applied here, its
-    /// changed files written to disk; (3) otherwise the open ones land as one edit, each tied to
-    /// the version the plan read, and once the editor says yes the rest of the plan is applied
-    /// here (the files not open written to disk, the new files written) as one generation.
+    /// it, nothing written; (2) a changed file not open that the disk no longer holds as the
+    /// plan saw it stops it too, before the editor is asked for anything; (3) with no changed
+    /// file open, the whole plan is applied here, its changed files written to disk; (4)
+    /// otherwise the open ones land as one edit, each tied to the version the plan read, and
+    /// once the editor says yes the rest of the plan is applied here (the files not open
+    /// written to disk, the new files written) as one generation.
     ///
     /// Example: a crud whose plan changes six `mod.rs` files, none open, and `app.rs`, open at
-    /// version 3, sends an edit of `app.rs` only; the reply's `saved_to_disk` names the six.
+    /// version 3, sends an edit of `app.rs` only; the reply's `saved_to_disk` names the six. Had
+    /// a formatter rewritten one `mod.rs` since the plan, the reply would be a stop naming it,
+    /// and `app.rs` would be left as it was.
     pub(super) fn land_generation(self: &Arc<Self>, wired: &Wired, kept: KeptPlan, reply: Reply) {
         let split = self.split_landing(kept.plan.clone(), &kept.versions);
         if let Some(file) = split.left_stale.changed_files().first() {
             return reply.send(Ok(stop(&version_unknown_text(&file.path))));
         }
+        let on_disk = &split.on_disk;
+        if let Some(refused) =
+            first_changed_file_refused(&wired.workspace, on_disk, &ChangesLanded::NotYet)
+        {
+            return reply.send(Ok(stop(&refused_on_disk_text(&refused))));
+        }
         if split.in_editor.changed_files().is_empty() {
             return reply.send(Ok(self.applied(wired, kept.plan, ChangesLanded::NotYet)));
         }
-        let landed_by_editor: BTreeSet<String> = split
-            .in_editor
-            .changed_files()
-            .iter()
-            .map(|file| file.path.clone())
-            .collect();
+        let landed = ChangesLanded::ByTheEditorOnly(paths_the_editor_lands(&split));
         let whole = kept.plan;
         self.send_edit(
             split.in_editor,
             kept.versions,
             move |server, sent, applied| {
-                let said = if !applied {
-                    stop(&changed_since_text(&sent))
-                } else {
-                    match server.wired_for_commands() {
-                        Ok(wired) => server.applied(
-                            &wired,
-                            whole,
-                            ChangesLanded::ByTheEditorOnly(landed_by_editor),
-                        ),
-                        Err(sentence) => stop(&sentence),
-                    }
-                };
-                reply.send(Ok(said));
+                reply.send(Ok(server.generation_landed(sent, applied, whole, landed)));
             },
         );
+    }
+
+    /// What a generation's apply says once the editor answered the edit of its open files
+    /// (`sent`): a no is a stop naming the file; a yes applies the `whole` plan here, the
+    /// `landed` files left to the editor.
+    fn generation_landed(
+        &self,
+        sent: Plan,
+        applied: bool,
+        whole: Plan,
+        landed: ChangesLanded,
+    ) -> Value {
+        if !applied {
+            return stop(&changed_since_text(&sent));
+        }
+        match self.wired_for_commands() {
+            Ok(wired) => self.applied(&wired, whole, landed),
+            Err(sentence) => stop(&sentence),
+        }
     }
 
     /// Sends the plan's changes as one edit labelled with the fix (or the generator) and answers
@@ -350,6 +364,33 @@ pub(super) fn region_names(plan: &Plan) -> Vec<String> {
         }
     }
     names
+}
+
+/// The changed files the editor lands: those it has open with the version the plan read.
+fn paths_the_editor_lands(split: &LandingSplit) -> BTreeSet<String> {
+    split
+        .in_editor
+        .changed_files()
+        .iter()
+        .map(|file| file.path.clone())
+        .collect()
+}
+
+/// What an apply stopped before anything landed is told: the file not open that cannot be
+/// written, and why.
+///
+/// Example: `mod.rs changed since the plan; nothing was applied: plan it again`.
+fn refused_on_disk_text((path, refused): &(String, WriteRefused)) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match refused {
+        WriteRefused::Changed => {
+            format!("{name} changed since the plan; nothing was applied: plan it again")
+        }
+        other => format!(
+            "{name} cannot be written: {}; nothing was applied",
+            write_refused_text(other)
+        ),
+    }
 }
 
 /// What a generation's apply is told when a file it changes is open in the editor but the plan

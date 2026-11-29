@@ -41,12 +41,18 @@ fn the_finding_offers_use_port_asking_only_the_port() {
     let offers = fixes_for(
         &wired.view,
         &wired.generators,
+        &wired.project.root,
         rule,
         MODULE,
         "import sqlite3",
     );
     assert_eq!(offers.len(), 2);
     assert_eq!(offers[1].label, "Add a port and use it");
+    eprintln!(
+        "ROOT {:?} {:?}",
+        wired.project.root,
+        spellbook::domain::inputs::project_name_of(&wired.project.root)
+    );
     assert_eq!(offers[1].generator, "add-port");
     assert_eq!(offers[1].missing, vec!["port".to_string()]);
     assert_eq!(offers[0].label, "Use a port the service has");
@@ -54,6 +60,35 @@ fn the_finding_offers_use_port_asking_only_the_port() {
     assert_eq!(offers[0].inputs["unit"], "close_table");
     assert_eq!(offers[0].inputs["kind"], "commands");
     assert_eq!(offers[0].missing, vec!["port".to_string()]);
+}
+
+#[test]
+fn an_input_whose_default_reads_the_project_is_not_asked() {
+    // a project folder whose name is a name (a temporary folder's is not)
+    let fixed = bistro_with_the_fix();
+    let outer = tempfile::tempdir().unwrap();
+    let root = outer.path().join("sisyphus");
+    std::fs::create_dir_all(&root).unwrap();
+    copy_tree(fixed.path(), &root);
+    let toml = root.join(".sorcerer/spellbook/generators/add-port/generator.toml");
+    let text = std::fs::read_to_string(&toml).unwrap().replace(
+        "prompt = \"The new port (clock, email_sender)\"",
+        "prompt = \"The new port (clock, email_sender)\"\ndefault = \"{= project =}\"",
+    );
+    std::fs::write(&toml, text).unwrap();
+    let wired = wired_at(&root);
+    let rules = load_rules(&wired.project).unwrap();
+    let rule = rules.iter().find(|r| r.id == "commands-use-ports").unwrap();
+    let offers = fixes_for(
+        &wired.view,
+        &wired.generators,
+        &wired.project.root,
+        rule,
+        MODULE,
+        "import sqlite3",
+    );
+    assert_eq!(offers[1].generator, "add-port");
+    assert!(offers[1].missing.is_empty(), "{:?}", offers[1].missing);
 }
 
 #[test]

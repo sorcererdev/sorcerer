@@ -190,7 +190,8 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 the loaded language of a path, or none; `covers` and `comment_marks` (core's `CommentMarks`: a
 comment's start and, where comments close, its end), which `CachedGrammars` answers from the
 language's data without loading a grammar), `workspace.rs` (`Workspace::write_new(path, bytes)`,
-`Workspace::write_changed(path, before, after)`, `WriteRefused` with `Changed`),
+`Workspace::still_holds(path, before)`, `Workspace::write_changed(path, before, after)`,
+`WriteRefused` with `Changed`),
 `generation_store.rs`, `holes_store.rs`, `clock.rs`, `issued_timestamps.rs` (`IssuedTimestamps`:
 `last`, the last `timestamp` an applied plan was issued, `None` when nothing readable is kept;
 `keep`), `rule_runner.rs` (`RuleRunner::findings_in`,
@@ -270,7 +271,9 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    checked against `choices_for`, an ident's against `is_a_name`), else an enum's only choice,
    else the default filled by `Values::default_of` (a template over the built-ins and the inputs
    before it; `generator_checks.rs::defaults_name_earlier_inputs` refuses one naming a later input
-   at load, and `Input::default_uses` lists the inputs it reads), else empty when optional, else `InputStop::Missing` with the choices. A list
+   at load, and `Input::default_uses` lists the inputs it reads), else empty when optional, else `InputStop::Missing { input, label, choices }`. A value given empty (`given_empty`) is
+empty for an optional input, over its default or its only choice, and `Missing` for a required
+one. A list
    input's value is read into items (`list_items`, `InputStop::BadItem` on a typo), and each part
    with a `must_exist` (`MustExist { query, made_by, when }` on `ItemPartHints`) is checked by
    `targets_exist`: a filled part of an item matching `when` must be among `query_values` (the same
@@ -292,7 +295,8 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    a file a use creates), then the other uses. Each use goes through `with_used`, which skips it when
    its `unless_exists` path is on disk or under a planned file (`already_there`), hands the used
    generator this one's timestamp, merges its files (`PlanSoFar::with_files_of`: a file planned new
-   and changed again stays new with the later text) and appends its notes once each
+   and changed again stays new with the later text, and the holes planned already in it move with
+   the lines the later plan put above them, `holes_moved_by`) and appends its notes once each
    (`PlanSoFar::with_notes`; the generator's own notes come first); then the id is made. Nothing is written. In an empty project this is the same: every shipped
    language is in `Project.languages`, so `check_generator`'s language check passes with no file
    of the language there.
@@ -331,8 +335,10 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    file's `changes` are always against the text on disk.
 6. The replaced file must still parse.
 
-`apply_plan` then lands changed files first through `Workspace::write_changed` (refused, with
-nothing written, when the disk no longer has `before`), writes the new files, appends the record
+`apply_plan` then lands changed files first: `land_changed_files` checks every one with
+`Workspace::still_holds` (`first_changed_file_refused`) before it writes the first through
+`Workspace::write_changed`, so a file whose disk no longer has `before` refuses them all, nothing
+written. Then it writes the new files, appends the record
 and the holes. The server lands changed files itself as one `WorkspaceEdit` and calls
 `apply_plan` with `ChangesLanded::ByTheEditor` ([A fix in the editor](#a-fix-in-the-editor)).
 
@@ -468,7 +474,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 
   | command | arguments | reply |
   |---|---|---|
-  | `spellbook.generators` | none | `[GeneratorSummary]`, each input with its `name`, `type`, `prompt`, `optional` and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
+  | `spellbook.generators` | none | `[GeneratorSummary]`, each input with its `name`, `type`, `prompt`, `label`, `optional`, `allow_new: true` for an enum that takes new names (left out otherwise; the prompt chain offers `new…`) and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
   | `spellbook.form` | generator, inputs given or edited, `here` (the current file relative to the root, or null) | `FormDescription` (`usecases/describe_form.rs`), below; `{ stop }` only for a generator that does not load |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
@@ -481,8 +487,8 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   else what the plan would take: the filled default, the only choice, or for a query enum with no
   default the choice whose match holds `here`, `query_choice_holding_here`; else the text given,
   else `""`); `default_uses` (`Input::default_uses`); `optional`; and `problem`, the `InputStop`
-  sentence the plan would stop with for this input (`input_stop_text`), or null; an empty required
-  input is the plain `Feature is missing` (its label, `problem_text`), not the help sentence the plan asks with. By control:
+  sentence the plan would stop with for this input (`input_stop_text`, so the form and the plan
+  say the same), or null; an empty required input is `Feature is missing` (its label). By control:
   `"text"` (an ident or a text) has nothing more; `"menu"` (an enum) has `choices` (the query's
   values now, or the fixed list), `allow_new` and `new` (`Input::is_new` of the value); `"rows"`
   (a list) has `parts` (each `FormPart { name, label, help, control: "menu" with choices (the
@@ -592,8 +598,11 @@ The server offers a fix; the editor runs it through the same `plan` and `apply` 
 changed file where the build can see it. `commands.rs::Server::planned_generation` plans over
 `editor_documents` (an open file's unsaved text) and keeps the version of each open file the plan
 changes. `landing.rs::Server::land_generation` splits the plan with `split_landing`: (1) a changed
-file open but with no version kept (opened after the plan) stops the apply, nothing written; (2)
-with no changed file open, `Server::applied` runs `apply_plan(…, ChangesLanded::NotYet)`, the
+file open but with no version kept (opened after the plan) stops the apply, nothing written; a
+changed file not open that the disk no longer holds as the plan saw it stops it too, before the
+editor is asked for anything (`first_changed_file_refused` over `split.on_disk`,
+`refused_on_disk_text`), so a refusal cannot follow the editor's yes and leave a half-applied
+generation; (2) with no changed file open, `Server::applied` runs `apply_plan(…, ChangesLanded::NotYet)`, the
 changed files written to disk with `write_changed`; (3) otherwise only the open ones go in the
 `workspace/applyEdit`, each tied to its version, and on the editor's yes `applied` runs
 `apply_plan(…, ChangesLanded::ByTheEditorOnly(paths))`: the files not open are written to disk, the

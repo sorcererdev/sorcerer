@@ -122,7 +122,7 @@ pub fn describe_form(
     given: &Given,
     here: Option<&Path>,
 ) -> FormDescription {
-    let walked = generator.inputs.iter().fold(
+    let (_, inputs) = generator.inputs.iter().fold(
         (Values::default(), Vec::new()),
         |(before, mut inputs), (name, input)| {
             let form = FormContext {
@@ -136,7 +136,7 @@ pub fn describe_form(
             (after, inputs)
         },
     );
-    FormDescription { inputs: walked.1 }
+    FormDescription { inputs }
 }
 
 /// What one input is described over: the project, the generator and the inputs before it.
@@ -183,15 +183,11 @@ impl FormContext<'_> {
         };
         let listed = self.list_read(name, input, &value);
         let choices_now = choices.as_ref().map(Vec::as_slice).unwrap_or_default();
-        let problem = [
+        let problem = first_problem([
             choices.as_ref().err(),
             resolved.as_ref().err(),
             listed.problem.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        .next()
-        .map(|stop| problem_text(input, stop));
+        ]);
         Described {
             input: FormInput {
                 name: name.to_string(),
@@ -370,12 +366,8 @@ fn sentence_case(name: &str) -> String {
     apply_filter("sentence", name).unwrap_or_else(|_| name.to_string())
 }
 
-/// The sentence a form shows as an input's problem. An empty required input is `Feature is
-/// missing` (its label), not the help sentence the plan asks with; any other stop is its usual
-/// sentence.
-fn problem_text(input: &Input, stop: &InputStop) -> String {
-    match stop {
-        InputStop::Missing { .. } => format!("{} is missing", input.label_text()),
-        other => input_stop_text(other),
-    }
+/// The sentence of the first stop met describing an input: its choices, then its value, then
+/// its list items. `None` when none stopped.
+fn first_problem(stops: [Option<&InputStop>; 3]) -> Option<String> {
+    stops.into_iter().flatten().next().map(input_stop_text)
 }

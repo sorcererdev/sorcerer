@@ -11,7 +11,7 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::template_blocks::{Bindings, Datum};
 use sorcerer_core::domain::templates::fill;
 
-use crate::domain::generator::{Generator, QueryValue};
+use crate::domain::generator::{Generator, Input, QueryValue};
 use crate::domain::list_items::ListItem;
 use crate::domain::tables::Tables;
 use crate::domain::timestamp::Timestamp;
@@ -229,9 +229,9 @@ impl Values {
         generator: &Generator,
         given: &Given,
         name: &str,
-        default: Option<&str>,
+        input: &Input,
     ) -> Result<Option<String>, InputStop> {
-        let Some(template) = default else {
+        let Some(template) = input.default.as_deref() else {
             return Ok(None);
         };
         let built_ins = built_ins_of(generator, given);
@@ -279,10 +279,11 @@ pub struct EmptyQuery {
 /// Why the inputs could not all be had.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputStop {
-    /// Nobody gave it, and the project does not decide it.
+    /// Nobody gave it (or it was given empty), and the project does not decide it: the
+    /// input's label, and its choices when it is an enum.
     Missing {
         input: String,
-        prompt: String,
+        label: String,
         choices: Vec<String>,
     },
     /// The value given is not one the project offers.
@@ -337,15 +338,13 @@ impl InputStop {
 
 /// The stop as one sentence.
 ///
-/// Example: `service: the service it belongs to (booking, kitchen)`; for an enum whose query
-/// finds nothing, `port: nothing matches src/features/progress/ports/*.rs`.
+/// It is also the problem a form shows beside the input, so the window and the plan say the same.
+///
+/// Example: `Service is missing` (the input's label); for an enum whose query finds nothing,
+/// `port: nothing matches src/features/progress/ports/*.rs`.
 pub fn input_stop_text(stop: &InputStop) -> String {
     match stop {
-        InputStop::Missing {
-            input,
-            prompt,
-            choices,
-        } => missing_text(input, prompt, choices),
+        InputStop::Missing { label, .. } => format!("{label} is missing"),
         InputStop::NotAChoice {
             input,
             given,
@@ -372,23 +371,6 @@ fn bad_item_text(input: &str, item: &str, why: &str) -> String {
         format!("`{input}`: {why}")
     } else {
         format!("`{input}`: `{item}`: {why}")
-    }
-}
-
-fn missing_text(input: &str, prompt: &str, choices: &[String]) -> String {
-    let prompt = lowercase_first(if prompt.is_empty() { "a value" } else { prompt });
-    if choices.is_empty() {
-        format!("{input}: {prompt}")
-    } else {
-        format!("{input}: {prompt} ({})", choices.join(", "))
-    }
-}
-
-fn lowercase_first(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_lowercase().chain(chars).collect(),
-        None => String::new(),
     }
 }
 

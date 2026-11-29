@@ -388,6 +388,22 @@ fn the_generators_list_carries_an_inputs_default_for_the_editors_box() {
 }
 
 #[test]
+fn the_generators_list_says_which_enum_takes_new_names() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.generators", json!([]));
+    let shape = reply
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|generator| generator["id"] == "shape")
+        .unwrap();
+    assert_eq!(shape["inputs"][0]["allow_new"], true, "{shape}");
+    assert!(shape["inputs"][3].get("allow_new").is_none(), "{shape}");
+    s.stop();
+}
+
+#[test]
 fn choices_for_service_after_app() {
     let dir = bistro_project();
     let s = served(dir.path());
@@ -2048,6 +2064,73 @@ fn apply_lands_open_changed_files_in_the_editor() {
     assert_eq!(reply["written"], json!(["src/bistro/lamp.py"]));
     assert_eq!(on_disk(dir.path(), MAIN_PY), before);
     assert_eq!(generations_recorded(dir.path()), 1);
+    s.stop();
+}
+
+/// Touch, and an import in a second module too: two changed files.
+const TOUCH_TWO_TOML: &str = r#"name     = "Touch two"
+language = "python"
+
+[inputs.thing]
+type   = "ident"
+prompt = "The thing"
+
+[[edits]]
+create = "src/bistro/{= thing|snake =}.py"
+text   = "THING = 1\n"
+
+[[edits]]
+insert = "src/bistro/main.py"
+at     = "end of imports"
+text   = "from bistro.{= thing|snake =} import THING"
+
+[[edits]]
+insert = "src/bistro/extra.py"
+at     = "end of imports"
+text   = "from bistro.{= thing|snake =} import THING"
+"#;
+
+#[test]
+fn a_closed_file_changed_on_disk_stops_the_apply_before_the_editor_lands_anything() {
+    let dir = bistro_project();
+    support::write_generator(dir.path(), "touch_two", TOUCH_TWO_TOML, &[]);
+    std::fs::write(
+        dir.path().join("src/bistro/extra.py"),
+        "import os\n\nX = 1\n",
+    )
+    .unwrap();
+    let s = served_editing(dir.path());
+    let before = on_disk(dir.path(), MAIN_PY);
+    s.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": s.uri(MAIN_PY), "languageId": "", "version": 3, "text": before
+        }}),
+    );
+    let plan = s.command("spellbook.plan", json!(["touch_two", { "thing": "lamp" }]));
+    assert_eq!(
+        paths_with_status(&plan, "changed"),
+        [MAIN_PY, "src/bistro/extra.py"],
+        "{plan}"
+    );
+    std::fs::write(
+        dir.path().join("src/bistro/extra.py"),
+        "import os\n\nX = 2\n",
+    )
+    .unwrap();
+    let reply = s.command("spellbook.apply", json!([plan["id"]]));
+    assert_eq!(
+        reply,
+        json!({ "stop": "extra.py changed since the plan; nothing was applied: plan it again" })
+    );
+    let edits: Vec<Message> = s
+        .all_within(QUIET)
+        .into_iter()
+        .filter(|m| matches!(m, Message::Request(r) if r.method == "workspace/applyEdit"))
+        .collect();
+    assert!(edits.is_empty(), "{edits:?}");
+    assert!(!dir.path().join("src/bistro/lamp.py").exists());
+    assert_eq!(generations_recorded(dir.path()), 0);
     s.stop();
 }
 

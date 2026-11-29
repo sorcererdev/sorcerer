@@ -104,6 +104,7 @@ fn offers_for(wired: &Wired, checking: &Checking, finding: &Finding) -> Vec<FixO
     fixes_for(
         &wired.view,
         &wired.generators,
+        &wired.project.root,
         rule,
         &finding.file,
         &finding.node_text,

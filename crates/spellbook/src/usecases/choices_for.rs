@@ -117,7 +117,8 @@ pub(crate) fn list_items(
 
 /// Every filled part a `must_exist` covers names a value its query finds, for the items whose
 /// other parts match its `when`; the first that does not stops, naming the generator that would
-/// make it. An empty part is not checked.
+/// make it. An empty part is not checked. Names are compared in snake form, so `Exercises`
+/// names the table `exercises`.
 ///
 /// Example: `exercise:ref:exercises` with `must_exist = { query = "tables", made_by = "crud",
 /// when = { kind = "ref" } }` and no `exercises` among the tables stops with
@@ -152,7 +153,7 @@ pub(crate) fn targets_exist(
         let found = query_values(view, generator, before, &must.query)?;
         if let Some(missing) = checked
             .into_iter()
-            .find(|value| !found.iter().any(|f| f == value))
+            .find(|value| !found.iter().any(|f| same_name(f, value)))
         {
             return Err(InputStop::DoesNotExist {
                 input: name.into(),
@@ -176,11 +177,22 @@ pub(crate) fn resolve_one(
 ) -> Result<String, InputStop> {
     let choices = enum_choices(view, generator, before, name, input)?;
     match given.get(name) {
+        Some("") => given_empty(name, input, choices),
         Some(value) => checked(name, value, input, choices),
         None => {
-            let default = before.default_of(generator, given, name, input.default.as_deref())?;
+            let default = before.default_of(generator, given, name, input)?;
             untold(name, input, default, choices)
         }
+    }
+}
+
+/// A value given empty: empty for an optional input, even over its default or its only choice
+/// (the person chose nothing); missing for a required one.
+fn given_empty(name: &str, input: &Input, choices: Vec<String>) -> Result<String, InputStop> {
+    if input.optional {
+        Ok(String::new())
+    } else {
+        Err(missing(name, input, choices))
     }
 }
 
@@ -237,7 +249,8 @@ fn new_or_existing(
     }
 }
 
-/// No value given: one choice, the filled default, empty when optional, else the question.
+/// No value given: one choice, the filled default (checked as a given value is), empty when
+/// optional, else the question.
 fn untold(
     name: &str,
     input: &Input,
@@ -248,16 +261,21 @@ fn untold(
         return Ok(only.clone());
     }
     if let Some(default) = default {
-        return Ok(default);
+        return checked(name, &default, input, choices);
     }
     if input.optional {
         return Ok(String::new());
     }
-    Err(InputStop::Missing {
+    Err(missing(name, input, choices))
+}
+
+/// The stop for an input nobody gave a value: its name, label and choices.
+fn missing(name: &str, input: &Input, choices: Vec<String>) -> InputStop {
+    InputStop::Missing {
         input: name.into(),
-        prompt: input.help_text().to_string(),
+        label: input.label_text().to_string(),
         choices,
-    })
+    }
 }
 
 /// An enum's choices now (a fixed list as written); none for another kind. A query that finds

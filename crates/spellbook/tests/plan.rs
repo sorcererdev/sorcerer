@@ -92,7 +92,7 @@ fn a_given_value_not_among_the_choices_lists_them() {
 }
 
 #[test]
-fn a_missing_input_stops_with_its_prompt_and_choices() {
+fn a_missing_input_stops_with_its_label_and_choices() {
     let dir = bistro_project();
     write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
     let (generator, view) = command_in(dir.path());
@@ -103,19 +103,20 @@ fn a_missing_input_stops_with_its_prompt_and_choices() {
     ));
     assert_eq!(
         input_stop_text(&stop),
-        "service: the service it belongs to (booking, kitchen)"
+        "The service it belongs to is missing"
     );
     assert_eq!(stop.input(), Some("service"));
+    assert_eq!(stop.choices(), ["booking", "kitchen"]);
 }
 
 #[test]
-fn a_missing_ident_stops_with_its_prompt() {
+fn a_missing_ident_stops_with_its_label() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let stop = stopped(resolve_inputs(&view, &generator, &Given::default()));
     assert_eq!(
         input_stop_text(&stop),
-        "command: the command, a verb phrase (cancel_booking, close_table)"
+        "The command, a verb phrase (cancel_booking, close_table) is missing"
     );
 }
 
@@ -887,7 +888,7 @@ fn project_folder_that_is_not_a_name() {
 
     let (_outer, root) = named_project_in("2048");
     match PlanRig::new(&root).plan("named", &[("model", "task")]) {
-        Err(PlanStop::Input(stop)) => assert_eq!(input_stop_text(&stop), "app: the app"),
+        Err(PlanStop::Input(stop)) => assert_eq!(input_stop_text(&stop), "The app is missing"),
         other => panic!("{other:?}"),
     }
 }
@@ -988,6 +989,87 @@ fn allow_new_sees_workouts_and_Workouts_as_one() {
 }
 
 #[test]
+fn allow_new_given_empty_is_missing() {
+    let stop = stopped(crud_feature(CRUD_TOML, ""));
+    assert_eq!(input_stop_text(&stop), "Feature is missing");
+}
+
+#[test]
+fn a_required_input_given_empty_is_missing_even_with_a_default() {
+    use spellbook::domain::plan::PlanStop;
+
+    let (_outer, root) = named_project_in("sisyphus");
+    match PlanRig::new(&root).plan("named", &[("app", ""), ("model", "task")]) {
+        Err(PlanStop::Input(stop)) => assert_eq!(input_stop_text(&stop), "The app is missing"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_optional_input_given_empty_stays_empty_over_its_default() {
+    let optional = NAMED_TOML.replace(
+        "prompt  = \"The title\"\n",
+        "prompt  = \"The title\"\noptional = true\n",
+    );
+    let (_outer, root) = named_project_in("sisyphus");
+    write_generator(&root, "named", &optional, &[]);
+    let inputs = PlanRig::new(&root)
+        .plan("named", &[("title", ""), ("model", "task")])
+        .unwrap()
+        .inputs;
+    assert_eq!(inputs["title"], "");
+}
+
+#[test]
+fn a_query_enum_default_is_checked_against_the_choices() {
+    let dir = bistro_project();
+    write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
+    write_generator(
+        dir.path(),
+        "command",
+        &COMMAND_TOML.replace(
+            "prompt = \"The service it belongs to\"",
+            "prompt = \"The service it belongs to\"\ndefault = \"cellar\"",
+        ),
+        &[],
+    );
+    let (generator, view) = command_in(dir.path());
+    match stopped(resolve_inputs(
+        &view,
+        &generator,
+        &given(&[("command", "x")]),
+    )) {
+        InputStop::NotAChoice { given, choices, .. } => {
+            assert_eq!(given, "cellar");
+            assert_eq!(choices, ["booking", "kitchen"]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_optional_enum_given_empty_stays_empty_over_its_default() {
+    let dir = bistro_project();
+    write_generator(
+        dir.path(),
+        "kinded",
+        &KINDED_TOML.replace(
+            "default = \"command\"\n",
+            "default = \"command\"\noptional = true\n",
+        ),
+        &[],
+    );
+    let (project, view) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "kinded").unwrap().unwrap();
+    let values = ready(resolve_inputs(
+        &view,
+        &generator,
+        &given(&[("thing", "x"), ("kind", "")]),
+    ));
+    assert_eq!(values.get("kind"), Some(""));
+}
+
+#[test]
 fn without_allow_new_a_new_name_is_refused() {
     let strict = CRUD_TOML.replace("allow_new = true\n", "");
     let stop = stopped(crud_feature(&strict, "projects"));
@@ -1017,6 +1099,36 @@ fn first_use_creates_the_folder_the_own_edits_insert_into() {
             .collect::<Vec<_>>(),
         ["src/f/x/routes.py"]
     );
+}
+
+#[test]
+fn a_hole_a_first_use_leaves_moves_down_with_the_lines_the_own_edits_insert_above_it() {
+    let dir = bistro_project();
+    write_generator(
+        dir.path(),
+        "feature",
+        "name = \"Feature\"\nlanguage = \"python\"\n[inputs.feature]\ntype = \"ident\"\nprompt = \"The feature\"\n[[edits]]\ncreate = \"src/f/{= feature|snake =}/routes.py\"\ntemplate = \"routes.py.dt\"\n",
+        &[(
+            "routes.py.dt",
+            "import os\n\nVALUE = {= ? value: ident | the value =}\n",
+        )],
+    );
+    write_generator(dir.path(), "crud", CRUD_TOML, &[]);
+    let plan = PlanRig::new(dir.path())
+        .plan("crud", &[("feature", "projects"), ("model", "set")])
+        .unwrap();
+    let routes = plan
+        .files
+        .iter()
+        .find(|file| file.path == "src/f/projects/routes.py")
+        .unwrap();
+    assert_eq!(routes.text, "import os\nimport set\n\nVALUE = todo_value\n");
+    let places: Vec<u32> = plan.holes[0]
+        .places
+        .iter()
+        .map(|place| place.line)
+        .collect();
+    assert_eq!(places, [4]);
 }
 
 #[test]
@@ -1082,6 +1194,11 @@ fn reference_to_a_missing_table_stops_the_plan() {
 #[test]
 fn reference_to_an_existing_table_plans() {
     assert!(plan_listing("name:text,booking:ref:booking").is_ok());
+}
+
+#[test]
+fn reference_to_an_existing_table_in_another_case_plans() {
+    assert!(plan_listing("name:text,booking:ref:Booking").is_ok());
 }
 
 #[test]

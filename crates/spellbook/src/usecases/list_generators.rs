@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::domain::generator::{Generator, Input};
+use crate::domain::generator::{Generator, Input, InputKind, NewValues};
 use crate::domain::generator_problems::GeneratorProblem;
 use crate::domain::inputs::{Given, Values};
 use crate::ports::generators::Generators;
@@ -36,6 +36,10 @@ pub struct InputSummary {
     /// there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    /// Whether an enum takes a name none of its choices is (`allow_new = true`), so an editor
+    /// offers to type a new one. Left out of the JSON when it does not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub allow_new: bool,
 }
 
 /// Every generator of the project, by name, each summarised or the problem that stopped it. The
@@ -67,6 +71,13 @@ fn summary_of(generator: &Generator, built_ins: &Given) -> GeneratorSummary {
                 label: input.label_text().to_string(),
                 optional: input.optional,
                 default: default_from_built_ins(generator, built_ins, name, input),
+                allow_new: matches!(
+                    input.kind,
+                    InputKind::Enum {
+                        allow_new: NewValues::Allowed,
+                        ..
+                    }
+                ),
             })
             .collect(),
     }
@@ -83,7 +94,7 @@ fn default_from_built_ins(
         return None;
     }
     Values::default()
-        .default_of(generator, built_ins, name, input.default.as_deref())
+        .default_of(generator, built_ins, name, input)
         .ok()
         .flatten()
 }
