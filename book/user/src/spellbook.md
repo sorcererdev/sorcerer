@@ -251,8 +251,8 @@ problems:
 ```
 
 A value shows `(empty)` when nothing gives it; `follows model` marks a default that reads another
-input (it changes with that input until you type over it). The problems are the sentences the plan
-would stop with, one per input, so a half-filled form is shown as it stands.
+input (it changes with that input until you type over it). The problems are one sentence per input
+(`Feature is missing` for an empty required input, else the sentence the plan would stop with), so a half-filled form is shown as it stands.
 
 ### Defaults
 

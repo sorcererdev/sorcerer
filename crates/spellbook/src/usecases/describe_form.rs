@@ -191,7 +191,7 @@ impl FormContext<'_> {
         .into_iter()
         .flatten()
         .next()
-        .map(input_stop_text);
+        .map(|stop| problem_text(input, stop));
         Described {
             input: FormInput {
                 name: name.to_string(),
@@ -368,4 +368,14 @@ fn form_item(item: &ListItem) -> FormItem {
 /// A part's name as a label: `due_on` is `Due on`.
 fn sentence_case(name: &str) -> String {
     apply_filter("sentence", name).unwrap_or_else(|_| name.to_string())
+}
+
+/// The sentence a form shows as an input's problem. An empty required input is `Feature is
+/// missing` (its label), not the help sentence the plan asks with; any other stop is its usual
+/// sentence.
+fn problem_text(input: &Input, stop: &InputStop) -> String {
+    match stop {
+        InputStop::Missing { .. } => format!("{} is missing", input.label_text()),
+        other => input_stop_text(other),
+    }
 }

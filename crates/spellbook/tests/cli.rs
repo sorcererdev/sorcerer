@@ -356,10 +356,7 @@ fn show_form_prints_labels_controls_and_values() {
         "{out}"
     );
     assert!(out.contains("help:\n"), "{out}");
-    assert!(
-        out.contains("feature: the feature it belongs to (accounts, billing)"),
-        "{out}"
-    );
+    assert!(out.contains("problems:\n  Feature is missing\n"), "{out}");
 }
 
 fn bistro_with_a_sqlite_command() -> tempfile::TempDir {

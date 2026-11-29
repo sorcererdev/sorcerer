@@ -210,7 +210,7 @@ carries `anchors`, `regions` and `timestamps`, and whose `timestamp_to_issue` is
 `refresh_regions`, `region_findings`, `instances`, `not_set_up_text`; the private `Keeper` does the
 work), `planned_view.rs` (`PlannedView`: a `CodebaseView` that answers
 `exists`, `text` and `glob` with the plan so far laid over the project and passes every other
-question on), `fixes_for.rs`
+question on; a folder `exists` when a planned file lies under it, by whole path segments), `fixes_for.rs`
 (`FixOffer`, `fixes_for`, `region_fix_offer`), `plan_fix.rs` (`FixDeps`, `FindingAt`, `plan_fix`), `apply_plan.rs`
 (`ApplyDeps`, which carries `grammars` to find units with and `timestamps` to keep the plan's
 `issued_timestamp` in, `apply_plan(deps, plan, ChangesLanded)`, `AppliedGeneration` with `changed`;
@@ -481,7 +481,8 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   else what the plan would take: the filled default, the only choice, or for a query enum with no
   default the choice whose match holds `here`, `query_choice_holding_here`; else the text given,
   else `""`); `default_uses` (`Input::default_uses`); `optional`; and `problem`, the `InputStop`
-  sentence the plan would stop with for this input (`input_stop_text`), or null. By control:
+  sentence the plan would stop with for this input (`input_stop_text`), or null; an empty required
+  input is the plain `Feature is missing` (its label, `problem_text`), not the help sentence the plan asks with. By control:
   `"text"` (an ident or a text) has nothing more; `"menu"` (an enum) has `choices` (the query's
   values now, or the fixed list), `allow_new` and `new` (`Input::is_new` of the value); `"rows"`
   (a list) has `parts` (each `FormPart { name, label, help, control: "menu" with choices (the

@@ -28,6 +28,18 @@ impl<'v> PlannedView<'v> {
         PlannedView { project, planned }
     }
 
+    /// Whether `folder` holds a planned file, by whole path segments: `src/f/x` holds
+    /// `src/f/x/a.rs` but not `src/f/xy/a.rs`.
+    fn planned_folder_holds_file(&self, folder: &Path) -> bool {
+        let folder = forward_slashes(folder);
+        let folder = folder.trim_end_matches('/');
+        self.planned.keys().any(|planned| {
+            planned
+                .strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
+
     fn planned_text(&self, path: &Path) -> Option<&String> {
         self.planned.get(&forward_slashes(path))
     }
@@ -42,7 +54,9 @@ impl CodebaseView for PlannedView<'_> {
     }
 
     fn exists(&self, path: &Path) -> bool {
-        self.planned_text(path).is_some() || self.project.exists(path)
+        self.planned_text(path).is_some()
+            || self.planned_folder_holds_file(path)
+            || self.project.exists(path)
     }
 
     fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>> {

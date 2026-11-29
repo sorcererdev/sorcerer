@@ -105,7 +105,7 @@ fn generator_or_why(wired: &Wired, id: &str) -> std::result::Result<Generator, S
 /// help:
 ///   Feature  The feature it belongs to
 /// problems:
-///   feature: the feature it belongs to (accounts, billing)
+///   Feature is missing
 /// ```
 fn form_text(generator: &Generator, form: &FormDescription) -> String {
     let rows: Vec<Vec<String>> = form.inputs.iter().map(form_row).collect();

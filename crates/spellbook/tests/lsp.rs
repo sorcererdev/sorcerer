@@ -2175,10 +2175,7 @@ fn form_preselects_the_feature_under_here() {
     assert_eq!(here["problem"], Value::Null);
     let nowhere = form_input(&form(&s, json!({}), Value::Null), "feature").clone();
     assert_eq!(nowhere["value"], "");
-    assert_eq!(
-        nowhere["problem"],
-        "feature: the feature it belongs to (accounts, billing)"
-    );
+    assert_eq!(nowhere["problem"], "Feature is missing");
     s.stop();
 }
 

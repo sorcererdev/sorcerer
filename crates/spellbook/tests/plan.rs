@@ -1088,3 +1088,84 @@ fn reference_to_an_existing_table_plans() {
 fn must_exist_skips_items_its_when_does_not_match() {
     assert!(plan_listing("name:text:unique,count:int").is_ok());
 }
+
+// ---- a folder the plan creates counts as existing ----
+
+const NESTED_CRUD_TOML: &str = r#"name     = "Crud"
+language = "python"
+
+[inputs.feature]
+type   = "ident"
+prompt = "The feature"
+
+[inputs.model]
+type   = "ident"
+prompt = "The model"
+
+[[uses]]
+generator = "feature"
+with      = { feature = "{= feature =}" }
+first     = true
+
+[[uses]]
+generator = "model"
+with      = { feature = "{= feature =}", model = "{= model =}" }
+"#;
+
+const NESTED_MODEL_TOML: &str = r#"name     = "Model"
+language = "python"
+
+[inputs.feature]
+type   = "ident"
+prompt = "The feature"
+
+[inputs.model]
+type   = "ident"
+prompt = "The model"
+
+[[uses]]
+generator = "feature"
+with      = { feature = "{= feature =}" }
+unless    = { exists = "src/f/{= feature|snake =}" }
+first     = true
+
+[[edits]]
+create = "src/f/{= feature|snake =}/{= model|snake =}.py"
+text   = "x = 1\n"
+"#;
+
+#[test]
+fn a_folder_only_the_plan_creates_counts_as_existing_in_a_nested_use() {
+    use spellbook::domain::plan::plan_stop_text;
+
+    let dir = bistro_project();
+    write_generator(dir.path(), "feature", FEATURE_TOML, &[]);
+    write_generator(dir.path(), "model", NESTED_MODEL_TOML, &[]);
+    write_generator(dir.path(), "crud", NESTED_CRUD_TOML, &[]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan("crud", &[("feature", "projects"), ("model", "task")])
+        .unwrap_or_else(|stop| panic!("{}", plan_stop_text(&stop)));
+    let paths: Vec<&str> = plan.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["src/f/projects/routes.py", "src/f/projects/task.py"]
+    );
+}
+
+#[test]
+fn a_planned_folder_matches_whole_path_segments_only() {
+    use sorcerer_core::ports::view::CodebaseView;
+    use spellbook::usecases::planned_view::PlannedView;
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    let dir = bistro_project();
+    let rig = PlanRig::new(dir.path());
+    let planned = BTreeMap::from([("src/f/xy/a.rs".to_string(), String::new())]);
+    let view = PlannedView::new(&rig.view, planned);
+    assert!(view.exists(Path::new("src/f/xy")));
+    assert!(view.exists(Path::new("src/f")));
+    assert!(!view.exists(Path::new("src/f/x")));
+    assert!(!view.exists(Path::new("src/f/xy/a")));
+}
