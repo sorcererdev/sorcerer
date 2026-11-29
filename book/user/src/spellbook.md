@@ -1329,10 +1329,63 @@ display back (`conjure.sign` for the star).
 | `spellbook.cmd` | `{ "spellbook", "lsp" }` | the program, when it is not on your PATH |
 | `spellbook.conjure_holes` | `false` | after `:Spellbook new`, run conjure on the first hole (needs conjure on too) |
 | `spellbook.hole_keys` | `{ next = "<Tab>", prev = "<S-Tab>" }` | after `:Spellbook new`, the keys between the opened file's holes (insert and select mode, that buffer only); `false` = no session |
+| `spellbook.window` | `true` | `:Spellbook new` opens the spellbook window on a screen of 110 columns or more; `false` asks with Neovim's pickers, one input at a time |
 | `fixes_first` | `true` | the code-action menu lists each server's quick fixes together, its preferred one first and the servers with a preferred fix before the others, then the rest (conjure's rewrites, other servers' refactors) in the servers' order, so another server's fix (Ruff's `Organize imports`) never sits between spellbook's two; `false` leaves Neovim's order (the servers' answers as they come) |
 
-`:Spellbook new [generator] [input=value…]` takes five steps, with Neovim's own pickers
-(`vim.ui.select`, `vim.ui.input`, so a picker plugin such as telescope or snacks shows them):
+### The spellbook window
+
+`:Spellbook new [generator] [input=value…]` (`<leader>mg`) opens one window: three floats side
+by side and a key line under them, `Enter apply · Tab next · S-Tab previous · i edit · a add row ·
+dd remove · Space optional · C-o full review · Esc close`.
+
+```
+╭ generators ─────────╮╭ CRUD ──────────────────────────────╮╭ preview ───────────────────────╮
+│> cr                 ││Feature  projects ▾  new · will be …││+ src/features/projects/mod.rs  │
+│▸ crud     A whole … ││Model    task                       ││+ migrations/…_create_tasks.sql │
+│                     ││Plural   tasks  follows model       ││~ src/app.rs (+3 −0)            │
+│                     ││Fields   Name    Kind  Extra  ?     ││1 hole to fill                  │
+│                     ││         title   text         [ ]   ││                                │
+│                     ││         notes   text         [x]   ││                                │
+│                     ││         + add row (a)              ││                                │
+╰─────────────────────╯╰────────────────────────────────────╯╰────────────────────────────────╯
+```
+
+- **Generators**, left: the project's generators, the ones you applied lately in this project
+  first. That memory (`stdpath("state")/sorcerer/recent.json`) is a sort order only: a generator
+  the project no longer has is not listed. Type on the `>` line to narrow the list by id, name or
+  summary (`<C-n>`/`<C-p>` or the arrows move the `▸`); `<CR>` picks. Naming the generator skips
+  this pane.
+- **The form**, middle: what `spellbook.form` describes ([The form an editor
+  draws](#the-form-an-editor-draws)), one line per input, its label left and its value right, and
+  the focused input's help under the form (with its problem, when it has one). A text value is
+  typed in place: `i` after it, `c` over it, `<Esc>` or `<CR>` keeps it. A menu (`i`) opens
+  `vim.ui.select`; with `allow_new` its last item is `new…`, which asks a name, and a new value
+  shows `new · will be created`. A list is a row editor: a column per part, `a` adds a row and asks
+  its first part, `i` on a part edits it (a part with a table's keys picks one, a part with
+  suggestions offers them, then free text), `dd` removes the row and `<Space>` toggles its `?`
+  (`[x]`: optional). The rows are the input's comma text, `title:text,notes:text?`, the same value
+  `--set fields="…"` gives. `<Tab>` and `<S-Tab>` move between the inputs.
+- **The plan**, right, made again 250 ms after each change, in the plan float's lines (`+ path (N
+  lines)`, `~ path (+3 −1)`, the holes to fill). While an input has a problem (a required input
+  empty, a row cut mid-type such as `name:te`) or the plan stops, the preview shows that sentence
+  instead, and `<CR>` says it rather than applying. Nothing pops up while you type.
+
+An input you have not edited follows its default: `plural` shows `follows model` and changes as
+you type the model. Once you type over it, your text stays, whatever the model becomes. The
+`input=value` words of `:Spellbook new` count as typed. An input you empty goes back to its
+default. The plan is made with every value the form shows, including the ones spellbook filled in
+itself: a feature preselected because the file you were in lies under it, a default.
+
+`<CR>` applies (step 4 below) and closes the window. `<C-o>` closes it and opens the plan in the
+full review float (every new file's text, every hunk), to apply from there with `<CR>`. `<Esc>` or
+`q` closes it, as does `:q` in any of its floats.
+
+### Without the window
+
+On a screen under 110 columns, with `spellbook.window = false`, or with a spellbook older than 0.9
+(which has no `spellbook.form`), `:Spellbook new [generator] [input=value…]` takes five steps, with
+Neovim's own pickers (`vim.ui.select`, `vim.ui.input`, so a picker plugin such as telescope or
+snacks shows them):
 
 1. **Pick the generator** (skipped when you named it): `Command — A command of a service, with
    its test`.
@@ -1348,9 +1401,14 @@ display back (`conjure.sign` for the star).
    placeholder underlined (`SorcererHolePlaceholder`). Nothing is written yet. `<CR>` applies; `q` or `<Esc>` cancels. If the
    plan stops on an input (say a `service` that is not there), you are asked that input once
    more with the choices.
-4. **Apply.** The server writes the new files, never over one that is there, opens the first
-   file at its first hole, and puts a **hole mark** on each hole's placeholder (just the
-   placeholder, not the line): an Information diagnostic from source `spellbook`, code `hole`,
+4. **Apply** (the window's `<CR>` too). The server writes the new files, never over one that is
+   there, and every changed file you do not have open. A changed file you have open gets the edit
+   in its buffer (one `u` takes it back), and the plugin saves that buffer when it had no unsaved
+   edits before, so the project builds at once. A buffer with edits of yours is left modified and
+   named: `spellbook: wrote 26 files · changed 10 files · app.rs has unsaved edits: save it to
+   build`. Then the server opens the first file at its first hole, and puts a **hole mark** on
+   each hole's placeholder (just the placeholder, not the line): an Information diagnostic from
+   source `spellbook`, code `hole`,
    saying `handle (block): its first case, from the test file beside it`. The diagnostics list
    is the hole list, and `]d` walks it.
 5. **Fill the holes, like snippet placeholders.** You land on the first placeholder selected
