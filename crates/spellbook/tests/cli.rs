@@ -171,7 +171,7 @@ fn new_json_parses_and_names_the_holes() {
 }
 
 #[test]
-fn a_missing_input_exits_2_with_prompt_and_choices() {
+fn a_missing_input_exits_2_with_label_and_choices() {
     let dir = bistro_project();
     write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
     let (code, out, err) = run(
@@ -181,7 +181,7 @@ fn a_missing_input_exits_2_with_prompt_and_choices() {
     assert_eq!(code, 2);
     assert_eq!(
         err,
-        "spellbook: service: the service it belongs to (booking, kitchen)\n  give it with --set service=VALUE\n"
+        "spellbook: The service it belongs to is missing\n  give it with --set service=VALUE (booking, kitchen)\n"
     );
     assert!(out.is_empty());
     let (code, out, _) = run(
@@ -306,6 +306,57 @@ fn show_lists_inputs_and_choices() {
         "{out}"
     );
     assert!(out.contains("examples:\n  spellbook new command"), "{out}");
+}
+
+/// The words of the output line that starts with this word.
+fn line_starting(out: &str, first: &str) -> Vec<String> {
+    out.lines()
+        .map(|line| {
+            line.split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        })
+        .find(|words| words.first().map(String::as_str) == Some(first))
+        .unwrap_or_else(|| panic!("no line starting {first} in:\n{out}"))
+}
+
+#[test]
+fn show_form_prints_labels_controls_and_values() {
+    let dir = bistro_with_shape();
+    let (code, out, err) = run(
+        dir.path(),
+        &[
+            "show",
+            "shape",
+            "--form",
+            "--set",
+            "model=task",
+            "--set",
+            "fields=title:text",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        line_starting(&out, "Plural")[..3],
+        ["Plural", "text", "tasks"]
+    );
+    // an input with only a prompt is labelled by it
+    assert_eq!(
+        line_starting(&out, "The")[..4],
+        ["The", "look", "menu", "plain"]
+    );
+    assert_eq!(
+        line_starting(&out, "Fields")[..3],
+        ["Fields", "rows", "title:text"]
+    );
+    assert!(
+        line_starting(&out, "Feature")
+            .join(" ")
+            .contains("menu (empty) accounts, billing, or a new name"),
+        "{out}"
+    );
+    assert!(out.contains("help:\n"), "{out}");
+    assert!(out.contains("problems:\n  Feature is missing\n"), "{out}");
 }
 
 fn bistro_with_a_sqlite_command() -> tempfile::TempDir {
@@ -842,8 +893,8 @@ fn project_with_no_adapters_yet() -> tempfile::TempDir {
         root,
         "usecase",
         "name = \"Usecase\"\nlanguage = \"python\"\n\
-         [inputs.service]\ntype = \"ident\"\n\
-         [inputs.port]\ntype = \"enum\"\none_of = \"ports\"\n\
+         [inputs.service]\ntype = \"ident\"\nprompt = \"The name\"\n\
+         [inputs.port]\ntype = \"enum\"\none_of = \"ports\"\nprompt = \"The port\"\n\
          [query.ports]\nglob = \"src/bistro/{= service =}/adapters/*.py\"\n\
          exclude = [\"src/bistro/{= service =}/adapters/__init__.py\"]\nvalue = \"stem\"\n\
          [[edits]]\ncreate = \"src/bistro/{= service =}/uses_{= port =}.py\"\ntext = \"\"\n",
@@ -852,7 +903,7 @@ fn project_with_no_adapters_yet() -> tempfile::TempDir {
     write_generator(
         root,
         "package",
-        "name = \"Package\"\nlanguage = \"python\"\n[inputs.service]\ntype = \"ident\"\n\
+        "name = \"Package\"\nlanguage = \"python\"\n[inputs.service]\ntype = \"ident\"\nprompt = \"The name\"\n\
          [derive]\ndir = \"src/bistro/{= service|snake =}/adapters\"\n\
          [[edits]]\ncreate = \"{= dir =}/__init__.py\"\ntext = \"\"\n",
         &[],
@@ -861,7 +912,7 @@ fn project_with_no_adapters_yet() -> tempfile::TempDir {
         root,
         "adapter",
         "name = \"Adapter\"\nlanguage = \"python\"\n\
-         [inputs.service]\ntype = \"ident\"\n[inputs.adapter]\ntype = \"ident\"\n\
+         [inputs.service]\ntype = \"ident\"\nprompt = \"The name\"\n[inputs.adapter]\ntype = \"ident\"\nprompt = \"The name\"\n\
          [derive]\ndir = \"src/bistro/{= service|snake =}/adapters\"\n\
          [[edits]]\ncreate = \"{= dir =}/{= adapter|snake =}.py\"\ntext = \"\"\n",
         &[],
@@ -869,7 +920,7 @@ fn project_with_no_adapters_yet() -> tempfile::TempDir {
     write_generator(
         root,
         "page",
-        "name = \"Page\"\nlanguage = \"python\"\n[inputs.page]\ntype = \"ident\"\n\
+        "name = \"Page\"\nlanguage = \"python\"\n[inputs.page]\ntype = \"ident\"\nprompt = \"The name\"\n\
          [[edits]]\ncreate = \"src/bistro/booking/adapters/{= page =}.html\"\ntext = \"\"\n",
         &[],
     );

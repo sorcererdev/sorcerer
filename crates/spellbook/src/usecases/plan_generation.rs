@@ -13,9 +13,9 @@ use sorcerer_core::domain::templates::fill;
 use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::anchor::{Anchor, Resolution, resolution_text};
-use crate::domain::change::{apply_changes, change_at};
-use crate::domain::generator::{Edit, EditBody, Generator, OnExists, OnMissing};
-use crate::domain::holes::{Hole, HoleAt, HoleBook};
+use crate::domain::change::{TextChange, apply_changes, change_at};
+use crate::domain::generator::{Edit, EditBody, Generator, OnExists, OnMissing, Use, UseOrder};
+use crate::domain::holes::{Hole, HoleAt, HoleBook, HolePlace};
 use crate::domain::holes_table::placeholder;
 use crate::domain::inputs::{Given, TIMESTAMP, Values};
 use crate::domain::plan::{
@@ -36,6 +36,8 @@ use crate::usecases::sync_regions::refresh_regions;
 /// What planning reads: the project's files, its grammars and anchors, its fences and the clock.
 pub struct PlanDeps<'a> {
     pub view: &'a dyn CodebaseView,
+    /// The project's root folder, whose name is the built-in `project`.
+    pub project_root: &'a Path,
     pub grammars: &'a dyn Grammars,
     pub anchors: &'a dyn Anchors,
     /// Where a `[[uses]]` finds the generator it plans.
@@ -48,7 +50,25 @@ pub struct PlanDeps<'a> {
     pub regions: &'a DeclaredRegions,
 }
 
-impl PlanDeps<'_> {
+impl<'a> PlanDeps<'a> {
+    /// These deps reading the project through `view` (the project as a plan so far leaves it).
+    fn over<'v>(&self, view: &'v PlannedView<'_>) -> PlanDeps<'v>
+    where
+        'a: 'v,
+    {
+        PlanDeps {
+            view,
+            project_root: self.project_root,
+            grammars: self.grammars,
+            anchors: self.anchors,
+            generators: self.generators,
+            fences: self.fences,
+            clock: self.clock,
+            timestamps: self.timestamps,
+            regions: self.regions,
+        }
+    }
+
     /// The `timestamp` a plan made now gets: the clock's time, or one second past the last one
     /// issued when the clock has not moved past it (see [`Timestamp::next`]).
     pub fn timestamp_to_issue(&self) -> Timestamp {
@@ -72,7 +92,8 @@ pub fn plan_generation(
 }
 
 /// Plans a generation's edits, regions left alone: the inputs resolved (the built-in
-/// `timestamp` issued unless given, see [`PlanDeps::timestamp_to_issue`]), each edit's path and text rendered (placeholders
+/// `timestamp` issued unless given, see [`PlanDeps::timestamp_to_issue`], and `project` read
+/// from the root folder), each edit's path and text rendered (placeholders
 /// from the language of the file's own path), each path kept inside the project and off the
 /// fences, an existing file skipped or the plan stopped as the edit says, each insert placed by
 /// its phrase (or left out when its `unless` holds), every `[[uses]]` planned after it, and every
@@ -85,17 +106,14 @@ pub fn plan_generation(
 /// `handle` with placeholders in the code.
 pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Result<Plan, PlanStop> {
     let issued_timestamp = (!given.has_timestamp()).then(|| deps.timestamp_to_issue());
-    let given =
-        issued_timestamp.map_or_else(|| given.clone(), |issued| given.with_timestamp(issued));
+    let given = issued_timestamp
+        .map_or_else(|| given.clone(), |issued| given.with_timestamp(issued))
+        .with_project_folder(deps.project_root);
     let values = match resolve_inputs(deps.view, generator, &given) {
         Resolved::Ready(values) => values,
         Resolved::Stop(stop) => return Err(PlanStop::Input(stop)),
     };
-    let own = own_edits(deps, generator, &values)?;
-    let planned = generator
-        .uses
-        .iter()
-        .try_fold(own, |so_far, used| with_used(deps, &values, so_far, used))?;
+    let planned = with_uses(deps, generator, &values)?;
     let nothing_new = planned
         .files
         .iter()
@@ -116,7 +134,43 @@ pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Resu
     })
 }
 
-/// What a plan holds while its `[[uses]]` are planned after the generator's own edits.
+/// The generator's own edits and its `[[uses]]`, in order: (1) the uses with `first = true`, so
+/// the own edits may insert into the files they create; (2) the own edits, over the project as
+/// those uses leave it; (3) the other uses, over the project as everything before leaves it. The
+/// generator's notes come before those of its uses.
+///
+/// Example: a `crud` whose `feature` use is first plans `src/features/projects/routes.rs`, then
+/// inserts its routes into that planned file.
+fn with_uses(
+    deps: &PlanDeps,
+    generator: &Generator,
+    values: &Values,
+) -> Result<PlanSoFar, PlanStop> {
+    let uses_in = |order: UseOrder| {
+        generator
+            .uses
+            .iter()
+            .filter(move |used| used.order == order)
+    };
+    let before = uses_in(UseOrder::BeforeOwnEdits)
+        .try_fold(PlanSoFar::default(), |so_far, used| {
+            with_used(deps, values, so_far, used)
+        })?;
+    let view = before.view_over(deps.view);
+    let own = own_edits(&deps.over(&view), generator, values)?;
+    let notes_of_uses = before.notes.clone();
+    let with_own = PlanSoFar {
+        notes: own.notes,
+        ..before.with_files_of(own.files, own.holes)
+    }
+    .with_notes(notes_of_uses);
+    uses_in(UseOrder::AfterOwnEdits).try_fold(with_own, |so_far, used| {
+        with_used(deps, values, so_far, used)
+    })
+}
+
+/// What a plan holds while its `[[uses]]` and the generator's own edits are planned.
+#[derive(Default)]
 struct PlanSoFar {
     files: Vec<PlannedFile>,
     holes: Vec<Hole>,
@@ -124,6 +178,56 @@ struct PlanSoFar {
 }
 
 impl PlanSoFar {
+    /// The project as the plan so far leaves it: its new and changed files laid over `project`.
+    fn view_over<'v>(&self, project: &'v dyn CodebaseView) -> PlannedView<'v> {
+        let planned = self
+            .files
+            .iter()
+            .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
+            .map(|file| (file.path.clone(), file.text.clone()))
+            .collect();
+        PlannedView::new(project, planned)
+    }
+
+    /// The plan so far with a later plan's files and holes, made over it: a new file appended, a
+    /// file planned already and changed again kept as one file (new with the later text, or one
+    /// change from the disk's text), a file the later plan only skips or leaves alone ignored.
+    /// The holes planned already in a file changed again move with the lines the later plan
+    /// put above them.
+    ///
+    /// Example: a first use creates `routes.py` with a hole on line 3, and the own edits insert
+    /// one import after line 1; the hole is on line 4.
+    fn with_files_of(self, later: Vec<PlannedFile>, holes: Vec<Hole>) -> PlanSoFar {
+        let PlanSoFar {
+            mut files,
+            holes: mut all_holes,
+            notes,
+        } = self;
+        for file in later {
+            match files.iter().position(|known| known.path == file.path) {
+                Some(at) if file.status == FileStatus::Changed => {
+                    all_holes = holes_moved_by(all_holes, &file.path, &file.changes);
+                    let known = &files[at];
+                    files[at] = match known.status {
+                        FileStatus::New => PlannedFile::new_file(file.path, file.text),
+                        FileStatus::Changed => {
+                            PlannedFile::changed(file.path, known.before.clone(), file.text)
+                        }
+                        FileStatus::Skipped | FileStatus::Unchanged => file,
+                    };
+                }
+                Some(_) => {}
+                None => files.push(file),
+            }
+        }
+        all_holes.extend(holes);
+        PlanSoFar {
+            files,
+            holes: all_holes,
+            notes,
+        }
+    }
+
     /// These notes and then `more`, each line once, in the order first seen.
     fn with_notes(mut self, more: Vec<String>) -> PlanSoFar {
         for note in more {
@@ -133,6 +237,47 @@ impl PlanSoFar {
         }
         self
     }
+}
+
+/// The holes with each place in the file at `path` moved by the lines `changes` (made to that
+/// file's text as planned so far) add or remove above it. A place inside a replaced range stays.
+///
+/// Example: a place on line 3 and one change inserting 2 lines before row 1 (line 2): line 5.
+fn holes_moved_by(holes: Vec<Hole>, path: &str, changes: &[TextChange]) -> Vec<Hole> {
+    let moved = |line: u32| {
+        let row = line.saturating_sub(1) as usize;
+        let shift: i64 = changes
+            .iter()
+            .filter(|change| change.to_row <= row)
+            .map(|change| rows_of(&change.new) - (change.to_row - change.from_row) as i64)
+            .sum();
+        u32::try_from(i64::from(line) + shift).unwrap_or(line)
+    };
+    holes
+        .into_iter()
+        .map(|hole| Hole {
+            places: hole
+                .places
+                .into_iter()
+                .map(|place| {
+                    if place.file == path {
+                        HolePlace {
+                            line: moved(place.line),
+                            ..place
+                        }
+                    } else {
+                        place
+                    }
+                })
+                .collect(),
+            ..hole
+        })
+        .collect()
+}
+
+/// How many lines a change's new text holds.
+fn rows_of(text: &str) -> i64 {
+    text.split_inclusive('\n').count() as i64
 }
 
 /// The generator's own edits planned, their holes counted, its notes filled.
@@ -169,17 +314,20 @@ fn own_edits(
     Ok(none_yet.with_notes(notes))
 }
 
-/// The plan so far with one `[[uses]]` planned after it, over a view of the project with the
-/// plan so far laid on it: the used plan's new files appended, a file it changes again kept as
-/// one change from the disk's text, its holes and notes appended. The used generator gets this
-/// generator's `timestamp`, so a chain names its files with one time. A used generator with
-/// nothing to do adds nothing.
+/// The plan so far with one `[[uses]]` planned over it, over a view of the project with the
+/// plan so far laid on it: skipped when its `unless` path exists (on disk, or among the files
+/// planned so far); else the used plan's files merged in (see [`PlanSoFar::with_files_of`]),
+/// its holes and notes appended. The used generator gets this generator's `timestamp`, so a
+/// chain names its files with one time. A used generator with nothing to do adds nothing.
 fn with_used(
     deps: &PlanDeps,
     values: &Values,
     so_far: PlanSoFar,
-    used: &crate::domain::generator::Use,
+    used: &Use,
 ) -> Result<PlanSoFar, PlanStop> {
+    if already_there(deps, values, &so_far, used)? {
+        return Ok(so_far);
+    }
     let generator = match deps.generators.named(&used.generator) {
         Some(Ok(generator)) => generator,
         Some(Err(problem)) => return Err(PlanStop::Generator(problem.to_string())),
@@ -201,61 +349,40 @@ fn with_used(
         Some(timestamp) => given.with_timestamp_text(timestamp),
         None => given,
     };
-    let PlanSoFar {
-        mut files,
-        mut holes,
-        notes,
-    } = so_far;
-    let planned = files
-        .iter()
-        .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
-        .map(|file| (file.path.clone(), file.text.clone()))
-        .collect();
-    let view = PlannedView::new(deps.view, planned);
-    let over_the_plan = PlanDeps {
-        view: &view,
-        grammars: deps.grammars,
-        anchors: deps.anchors,
-        generators: deps.generators,
-        fences: deps.fences,
-        clock: deps.clock,
-        timestamps: deps.timestamps,
-        regions: deps.regions,
-    };
-    let plan = match plan_edits(&over_the_plan, &generator, &given) {
+    let view = so_far.view_over(deps.view);
+    let plan = match plan_edits(&deps.over(&view), &generator, &given) {
         Ok(plan) => plan,
-        Err(PlanStop::NothingToDo(_)) => {
-            return Ok(PlanSoFar {
-                files,
-                holes,
-                notes,
-            });
-        }
+        Err(PlanStop::NothingToDo(_)) => return Ok(so_far),
         Err(stop) => return Err(stop),
     };
-    for file in plan.files {
-        match files.iter().position(|known| known.path == file.path) {
-            Some(at) if file.status == FileStatus::Changed => {
-                let known = &files[at];
-                files[at] = match known.status {
-                    FileStatus::New => PlannedFile::new_file(file.path, file.text),
-                    FileStatus::Changed => {
-                        PlannedFile::changed(file.path, known.before.clone(), file.text)
-                    }
-                    FileStatus::Skipped | FileStatus::Unchanged => file,
-                };
-            }
-            Some(_) => {}
-            None => files.push(file),
-        }
-    }
-    holes.extend(plan.holes);
-    let so_far = PlanSoFar {
-        files,
-        holes,
-        notes,
+    Ok(so_far
+        .with_files_of(plan.files, plan.holes)
+        .with_notes(plan.notes))
+}
+
+/// Whether a use's `unless` path is there already: on disk, or written or changed by the plan
+/// so far (a folder is there when a planned file lies under it).
+///
+/// Example: `unless = { exists = "src/features/{= feature|snake =}" }` with `feature = Projects`
+/// holds when `src/features/projects/mod.rs` is on disk or planned.
+fn already_there(
+    deps: &PlanDeps,
+    values: &Values,
+    so_far: &PlanSoFar,
+    used: &Use,
+) -> Result<bool, PlanStop> {
+    let Some(template) = &used.unless_exists else {
+        return Ok(false);
     };
-    Ok(so_far.with_notes(plan.notes))
+    let path = fill(template, &values.pairs()).map_err(PlanStop::Template)?;
+    let path = path.trim_end_matches('/');
+    let under = format!("{path}/");
+    let planned = so_far
+        .files
+        .iter()
+        .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
+        .any(|file| file.path == path || file.path.starts_with(&under));
+    Ok(planned || deps.view.exists(Path::new(path)))
 }
 
 /// One planned file and the holes it holds.

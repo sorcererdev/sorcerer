@@ -21,9 +21,12 @@
 use std::collections::BTreeMap;
 
 use regex::Regex;
+use sorcerer_core::domain::name_forms::words_of;
+use sorcerer_core::domain::templates::{Piece, pieces};
 use toml::{Table, Value};
 
 use crate::domain::generator_problems::{unknown_key_text, unknown_value_text};
+use crate::domain::inputs::{PROJECT, TIMESTAMP};
 use crate::domain::list_items::ItemPattern;
 use crate::domain::tables::Tables;
 
@@ -67,28 +70,102 @@ pub struct Generator {
 /// generator's values.
 ///
 /// Example: `{ generator = "port", with = { port = "{= port =}" } }` plans the `port` generator
-/// with this generator's `port`.
+/// with this generator's `port`. With `unless = { exists = "src/features/{= feature|snake =}" }`
+/// and `first = true`, a `crud` plans the `feature` generator only when that folder is not there
+/// yet, and before its own edits, so they may insert into the files it creates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Use {
     pub generator: String,
     pub with: BTreeMap<String, String>,
+    /// A path, a template over this generator's values: the use is skipped when it exists on
+    /// disk or an earlier edit of the plan creates it (a folder exists when a file under it does).
+    pub unless_exists: Option<String>,
+    /// Planned after the generator's own edits, or before them (`first = true`).
+    pub order: UseOrder,
+}
+
+/// When a `[[uses]]` is planned: after the generator's own edits (the default), or before them
+/// (`first = true`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UseOrder {
+    AfterOwnEdits,
+    BeforeOwnEdits,
 }
 
 /// One input a person gives (or the project gives, when an enum has one choice).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
     pub kind: InputKind,
+    /// The one-string question of older generators; it stands in for `label` and `help` when
+    /// they are not given.
     pub prompt: String,
+    /// A short name the editors show beside the input (`Feature`).
+    pub label: Option<String>,
+    /// One plain sentence the editors show while the input is focused.
+    pub help: Option<String>,
     pub optional: bool,
+    /// What the input is when nobody gives it: a template over the built-ins (`project`,
+    /// `timestamp`) and the inputs before it, such as `"{= model|plural =}"`.
     pub default: Option<String>,
+}
+
+impl Input {
+    /// The short name to show beside the input: its `label`, else its `prompt`.
+    ///
+    /// Example: an input with only `prompt = "The service it belongs to"` shows that sentence.
+    pub fn label_text(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.prompt)
+    }
+
+    /// The sentence to show while the input is focused: its `help`, else its `prompt`.
+    pub fn help_text(&self) -> &str {
+        self.help.as_deref().unwrap_or(&self.prompt)
+    }
+
+    /// Whether a value is a new one rather than one of the choices: no choice has the same
+    /// snake form, so `Workouts` and `workouts` are the same value. An empty value is not new.
+    ///
+    /// Example: with the choices `["accounts", "workouts"]`, `Workouts` is not new and
+    /// `projects` is.
+    pub fn is_new(&self, value: &str, choices: &[String]) -> bool {
+        !value.is_empty() && !choices.iter().any(|choice| same_name(choice, value))
+    }
+
+    /// The inputs its default reads, in the order the default names them, each once; the
+    /// built-ins are left out. An editor fills the default again when one of them changes.
+    ///
+    /// Example: `default = "{= project =}_{= model|plural =}"` reads `["model"]`.
+    pub fn default_uses(&self) -> Vec<String> {
+        let Some(Ok(pieces)) = self.default.as_deref().map(pieces) else {
+            return Vec::new();
+        };
+        pieces
+            .into_iter()
+            .filter_map(|piece| match piece {
+                Piece::Value { name, .. } if ![PROJECT, TIMESTAMP].contains(&name) => {
+                    Some(name.to_string())
+                }
+                _ => None,
+            })
+            .fold(Vec::new(), |mut names, name| {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+                names
+            })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputKind {
     /// A name in any case style (`cancel_table`, `CancelTable`), kept as its words.
     Ident,
-    /// One of the values a query reads from the project.
-    Enum { one_of: String },
+    /// One of the values a query reads from the project; with `allow_new`, also a name the
+    /// project does not have yet (a feature the plan's `[[uses]]` will create).
+    Enum {
+        one_of: String,
+        allow_new: NewValues,
+    },
     /// One of the values the generator itself lists (`choices = ["command", "query"]`).
     Fixed { choices: Vec<String> },
     /// Any text.
@@ -100,7 +177,54 @@ pub enum InputKind {
     List {
         pattern: ItemPattern,
         keys_of: BTreeMap<String, String>,
+        /// `[inputs.X.parts.Y]`: what the editors show for each part, by part name.
+        parts: BTreeMap<String, ItemPartHints>,
     },
+}
+
+/// Whether an enum from a query takes a value the query does not find (`allow_new = true`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewValues {
+    Refused,
+    Allowed,
+}
+
+/// `[inputs.X.parts.Y]`: how the editors present one part of a list's item. Suggestions are
+/// offered, never enforced (`keys_of` is what enforces).
+///
+/// Example: `label = "Extra"`, `help = "unique, or for a ref the table it points to"`,
+/// `suggest = ["unique", "query:features"]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemPartHints {
+    pub label: Option<String>,
+    pub help: Option<String>,
+    pub suggest: Vec<Suggestion>,
+    /// `must_exist`: the part, when filled, must name a value a query finds.
+    pub must_exist: Option<MustExist>,
+}
+
+/// `must_exist = { query = "tables", made_by = "crud", when = { kind = "ref" } }`: a filled part
+/// must be one of the values `[query.tables]` finds, checked only for an item whose other parts
+/// have the values `when` gives (all items when it is left out); otherwise the plan stops,
+/// naming the generator that would make the missing value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MustExist {
+    pub query: String,
+    pub made_by: String,
+    pub when: BTreeMap<String, String>,
+}
+
+/// One suggestion for a part: a word as it is, or every value a query of the generator finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Suggestion {
+    Word(String),
+    /// `query:<name>`: the values of `[query.<name>]`.
+    Query(String),
+}
+
+/// Whether two values are one name written two ways: the same snake form.
+pub fn same_name(a: &str, b: &str) -> bool {
+    words_of(a) == words_of(b)
 }
 
 impl InputKind {
@@ -243,10 +367,23 @@ const TOP_KEYS: &[&str] = &[
     "notes",
 ];
 const NOTES_KEYS: &[&str] = &["after"];
-const USE_KEYS: &[&str] = &["generator", "with"];
+const USE_KEYS: &[&str] = &["generator", "with", "unless", "first"];
 const INPUT_KEYS: &[&str] = &[
-    "type", "one_of", "choices", "item", "keys_of", "prompt", "optional", "default",
+    "type",
+    "one_of",
+    "choices",
+    "allow_new",
+    "item",
+    "keys_of",
+    "parts",
+    "label",
+    "help",
+    "prompt",
+    "optional",
+    "default",
 ];
+const PART_KEYS: &[&str] = &["label", "help", "suggest", "must_exist"];
+const MUST_EXIST_KEYS: &[&str] = &["query", "made_by", "when"];
 const QUERY_KEYS: &[&str] = &["glob", "exclude", "value"];
 const EDIT_KEYS: &[&str] = &[
     "create",
@@ -353,6 +490,12 @@ fn uses(top: &Keys) -> Result<Vec<Use>, String> {
             Ok(Use {
                 generator: keys.required_text("generator")?,
                 with,
+                unless_exists: keys.inner_text("unless", "exists")?,
+                order: if keys.flag("first")? {
+                    UseOrder::BeforeOwnEdits
+                } else {
+                    UseOrder::AfterOwnEdits
+                },
             })
         })
         .collect()
@@ -375,6 +518,11 @@ fn input(name: &str, table: &Table) -> Result<Input, String> {
         }
     };
     refuse_keys_of_other_types(&keys, &kind)?;
+    let (label, prompt) = (keys.text("label")?, keys.text("prompt")?);
+    if label.is_none() && prompt.is_none() {
+        return Err(keys
+            .at("give label (a short name to show, \"Feature\") or prompt (the question to ask)"));
+    }
     let default = keys.text("default")?;
     if let (InputKind::Fixed { choices }, Some(value)) = (&kind, &default)
         && !choices.contains(value)
@@ -386,7 +534,9 @@ fn input(name: &str, table: &Table) -> Result<Input, String> {
     }
     Ok(Input {
         kind,
-        prompt: keys.text("prompt")?.unwrap_or_default(),
+        prompt: prompt.unwrap_or_default(),
+        label,
+        help: keys.text("help")?,
         optional: keys.flag("optional")?,
         default,
     })
@@ -396,11 +546,14 @@ fn input(name: &str, table: &Table) -> Result<Input, String> {
 fn refuse_keys_of_other_types(keys: &Keys, kind: &InputKind) -> Result<(), String> {
     let is_enum = matches!(kind, InputKind::Enum { .. } | InputKind::Fixed { .. });
     let is_list = matches!(kind, InputKind::List { .. });
+    let is_query_enum = matches!(kind, InputKind::Enum { .. });
     let others = [
         ("one_of", "enum", is_enum),
         ("choices", "enum", is_enum),
+        ("allow_new", "enum with one_of", is_query_enum),
         ("item", "list", is_list),
         ("keys_of", "list", is_list),
+        ("parts", "list", is_list),
     ];
     match others
         .iter()
@@ -425,7 +578,74 @@ fn list_kind(keys: &Keys) -> Result<InputKind, String> {
             "keys_of names `{part}`, which is not a part of `{written}`"
         )));
     }
-    Ok(InputKind::List { pattern, keys_of })
+    let parts = keys
+        .tables("parts")?
+        .into_iter()
+        .map(|(part, table)| {
+            if !pattern.has_part(part) {
+                return Err(keys.at(&format!(
+                    "parts names `{part}`, which is not a part of `{written}`"
+                )));
+            }
+            Ok((part.clone(), part_hints(keys, part, table)?))
+        })
+        .collect::<Result<BTreeMap<String, ItemPartHints>, String>>()?;
+    let unknown_when = parts.iter().find_map(|(part, hints)| {
+        let when = &hints.must_exist.as_ref()?.when;
+        when.keys()
+            .find(|other| !pattern.has_part(other))
+            .map(|other| (part, other))
+    });
+    if let Some((part, other)) = unknown_when {
+        return Err(keys.at(&format!(
+            "parts.{part}.must_exist when names `{other}`, which is not a part of `{written}`"
+        )));
+    }
+    Ok(InputKind::List {
+        pattern,
+        keys_of,
+        parts,
+    })
+}
+
+/// `[inputs.X.parts.Y]`: a part's label, help and suggestions (`query:<name>` names a query).
+fn part_hints(input: &Keys, part: &str, table: &Table) -> Result<ItemPartHints, String> {
+    let keys = Keys::new(
+        &format!("{}.parts.{part}]", input.place.trim_end_matches(']')),
+        table,
+    );
+    keys.refuse_unknown(PART_KEYS)?;
+    let suggest = keys
+        .texts("suggest")?
+        .into_iter()
+        .map(|word| match word.strip_prefix("query:") {
+            Some(query) => Suggestion::Query(query.to_string()),
+            None => Suggestion::Word(word),
+        })
+        .collect();
+    Ok(ItemPartHints {
+        label: keys.text("label")?,
+        help: keys.text("help")?,
+        suggest,
+        must_exist: must_exist(&keys)?,
+    })
+}
+
+/// `must_exist = { query, made_by, when? }` of a part, when it has one.
+fn must_exist(part: &Keys) -> Result<Option<MustExist>, String> {
+    let Some(value) = part.table.get("must_exist") else {
+        return Ok(None);
+    };
+    let table = value.as_table().ok_or_else(|| {
+        part.at("must_exist is a table, `{ query = \"…\", made_by = \"…\", when = { part = \"value\" } }`")
+    })?;
+    let keys = Keys::new(&format!("{} must_exist", part.place), table);
+    keys.refuse_unknown(MUST_EXIST_KEYS)?;
+    Ok(Some(MustExist {
+        query: keys.required_text("query")?,
+        made_by: keys.required_text("made_by")?,
+        when: keys.text_table("when")?,
+    }))
 }
 
 /// An enum's values come from a project query (`one_of`) or from the generator (`choices`),
@@ -444,6 +664,11 @@ fn enum_kind(keys: &Keys, table: &Table) -> Result<InputKind, String> {
         }
         _ => Ok(InputKind::Enum {
             one_of: keys.required_text("one_of")?,
+            allow_new: if keys.flag("allow_new")? {
+                NewValues::Allowed
+            } else {
+                NewValues::Refused
+            },
         }),
     }
 }

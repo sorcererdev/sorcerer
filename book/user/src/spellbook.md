@@ -96,12 +96,12 @@ class {= Command =}:
 |---|---|
 | `name`, `summary`, `description`, `examples` | shown by `spellbook list` and `spellbook show` |
 | `language` | the language the generator is for; it must be one of the project's languages (every language sorcerer ships counts, so a generator runs in an empty project, see [Starting from nothing](#starting-from-nothing-or-from-a-pack)) |
-| `[inputs.X]` | `type`: `ident` (a name in any case style: `cancel_table`, `CancelTable` and `cancel-table` are the same name), `enum` (its values are `one_of` a query over the project's files, or a fixed list, `choices = ["command", "query"]`, whose `default` must be one of them; not both), `text`, or `list` (items in one line of text, read by its `item` pattern, a part checked against a table by `keys_of`, see [Loops, branches and lists](#loops-branches-and-lists)); `prompt`; `optional`; `default`. Inputs are asked in the order the file writes them |
+| `[inputs.X]` | `type`: `ident` (a name in any case style: `cancel_table`, `CancelTable` and `cancel-table` are the same name), `enum` (its values are `one_of` a query over the project's files, or a fixed list, `choices = ["command", "query"]`, whose `default` must be one of them; not both), `text`, or `list` (items in one line of text, read by its `item` pattern, a part checked against a table by `keys_of`, each part described by `[inputs.X.parts.Y]`, see [Loops, branches and lists](#loops-branches-and-lists)); `label`, a short name the editors show beside the input (`Feature`), and `help`, one plain sentence shown while it is focused (`prompt`, the older one-string question, stands in for either; an input needs `label` or `prompt`); `allow_new = true` on an enum with `one_of`: a name the query does not find is taken as a new value (below); `optional`; `default`, what the input is when nobody gives it, a template over the built-ins and the inputs before it (below). Inputs are asked in the order the file writes them |
 | `[query.X]` | `glob`, a template over the inputs before the one that uses it; `exclude`, an optional list of such templates, paths the query leaves out (`["src/{= app =}/ports/mod.rs"]`); and `value`: `"parent folder"`, `"stem"` or `"path"` of each match. In the glob `*` stays inside one folder and `**` crosses folders; a glob may name folders as well as files |
 | `[derive]` | names computed from the inputs, in order; each may use the ones before it |
 | `[[edits]]` | `create` (the path, a template), then one of `template` (a file under `templates/`), `text` (written as it is) or `copy` (a file under the generator's `files/`, copied byte for byte, below), and `on_exists`: `"error"` (the default: the plan stops, nothing is written) or `"skip"`. Or `insert`: lines put in a file that is there (below) |
 | `[holes.X]` | `source = "derived"` and `value`: a hole filled from the inputs |
-| `[[uses]]` | another generator planned into the same plan after this one's edits: `generator` (its id) and `with` (its inputs, templates over this generator's values). Its files, changes and holes join the plan, and it sees the files planned before it (`add-port` uses `port`, then `use-port`, which finds the port `port` just planned). A used generator that is missing, a `with` input it does not take, a chain deeper than four or a cycle is refused when the generator loads |
+| `[[uses]]` | another generator planned into the same plan after this one's edits: `generator` (its id) and `with` (its inputs, templates over this generator's values). Its files, changes and holes join the plan, and it sees the files planned before it (`add-port` uses `port`, then `use-port`, which finds the port `port` just planned). `unless = { exists = "<path>" }` (a template) skips it when that path is on disk or planned already (a folder is there when a file under it is); `first = true` plans it before this generator's own edits, so they may insert into the files it creates (below). A used generator that is missing, a `with` input it does not take, a chain deeper than four or a cycle is refused when the generator loads |
 | `[notes]` | `after = ["…", …]`: lines printed once the plan lands (and in `--json` as the plan's `notes`), each a template like a path: what to run next, a file to fill in. A `[[uses]]` chain prints every generator's notes in order, each line once |
 | `context` | olifant's key (files a filler reads); kept for a later milestone |
 
@@ -197,15 +197,113 @@ A plan shows a changed file as `~ path (+3 −1)`, and `--plan` prints its diff.
 insert is in place already and that writes nothing new says `nothing to do: every edit is in the
 code already` and exits 3.
 
+### New values and the generators a plan needs first
+
+An enum from a query may take a name the project does not have yet with `allow_new = true`; the
+plan then makes it, through a `[[uses]]` that only runs when the thing is missing:
+
+```toml
+[inputs.feature]
+type      = "enum"
+one_of    = "features"
+allow_new = true
+label     = "Feature"
+help      = "The feature it belongs to; a new name makes the feature"
+
+[[uses]]
+generator = "feature"
+with      = { feature = "{= feature =}" }
+unless    = { exists = "src/features/{= feature|snake =}" }
+first     = true
+```
+
+`spellbook new crud --set feature=projects …` in a project with only `accounts` plans the `feature`
+generator first (the folder is not there), then crud's own edits, which may insert into the files
+the feature just planned: one apply, and the project has the feature. A value is compared with the
+choices in snake form, so `Workouts` is the existing `workouts`, not a new feature; a value that is
+not a name (`My Feature!`) is refused with `feature: "My Feature!" is not a name …`. Without
+`allow_new`, a value the query does not find is refused as before (`feature: "projects" is not one
+of: accounts`).
+
+### The form an editor draws
+
+An editor's generator window draws a form from the generator alone: the control comes from each
+input's type, never from a pack key. An `ident` or `text` is a text box, an `enum` a menu (with
+`allow_new`, a menu that also takes a new name, shown `new · will be created`), a `list` a row
+editor with one column per part (a menu for a part `keys_of` ties to a table, text with the part's
+suggestions otherwise) and a toggle for the `?` that marks an item optional. Each input shows its
+`label`, and its `help` while focused. `spellbook show <generator> --form` prints the same form in
+the terminal, so you can see what your labels, help, defaults and suggestions look like without an
+editor:
+
+```
+$ spellbook show crud --form --set model=task --set feature=projects --set fields="title:text,due_on:date"
+crud (rust): CRUD, the form
+  Feature   menu  projects                new · will be created · accounts, or a new name
+  Model     text  task
+  Plural    text  tasks                   follows model
+  Fields    rows  title:text,due_on:date  name, kind (bool, date, int, text), extra? (unique, accounts)
+help:
+  Feature   The feature it belongs to; a new name makes the feature
+  …
+problems:
+  …
+```
+
+A value shows `(empty)` when nothing gives it; `follows model` marks a default that reads another
+input (it changes with that input until you type over it). The problems are one sentence per input,
+the sentence the plan would stop with (`Feature is missing` for an empty required input), so a
+half-filled form is shown as it stands.
+
+### Defaults
+
+An input's `default` is a template, filled when nobody gives the input. It may use the built-ins
+(`project`, `timestamp`) and the inputs written before it in the file; naming a later input or a
+derived name is refused when the generator loads (`[inputs.app] default: `command` is not an input
+before app …`).
+
+```toml
+[inputs.app]
+type    = "ident"
+prompt  = "The Rust package name"
+default = "{= project =}"          # the project folder's name: `sisyphus`
+
+[inputs.title]
+type    = "text"
+prompt  = "The title on every page"
+default = "{= app|title =}"        # `Sisyphus`
+
+[inputs.plural]
+type    = "ident"
+prompt  = "The table's name"
+default = "{= model|plural =}"     # `task` gives `tasks`
+```
+
+`project` is the project's root folder's name read as words, in snake form: `sisyphus`, `my-app`
+and `my app` give `my_app`. A folder whose words do not make a name (`2048`, which starts with a
+digit) gives an empty `project`, and an input whose default fills to nothing is asked for as if it
+had no default. A filled default is checked as a given value is: an enum's must be one of its
+choices (or a name, with `allow_new`). A value you give always wins over the default. In the editors' input boxes a
+default that reads only the built-ins comes typed in; one that reads an earlier input is filled by
+the plan when you leave the input empty.
+
 ### Templates
 
 - `{= name =}` is an input's or a derived name's value, as it was typed.
 - `{= name|filter =}` writes it in a case style: `snake` (`cancel_table`), `pascal`
   (`CancelTable`), `camel` (`cancelTable`), `kebab` (`cancel-table`), `upper` (`CANCEL_TABLE`),
-  `sentence` (`Cancel table`), `words` (`cancel table`). Filters apply left to right.
+  `sentence` (`Cancel table`), `words` (`cancel table`), `title` (`Cancel Table`: each word
+  capitalised, joined by a space, so `{= project|title =}` in a folder `my_app` is `My App`).
+  `plural` makes the last word plural and writes snake form: `task` gives `tasks`, `box` `boxes`,
+  `match` `matches`, `category` `categories`, `day` `days`, `weigh_in` `weigh_ins`. It follows a
+  simple rule (after `s x z ch sh` add `es`, a consonant then `y` becomes `ies`, else add `s`) with
+  no list of irregular words, so a default made with it is one you can edit. Filters apply left to
+  right: `{= model|plural|pascal =}` is `WeighIns`.
 - `{= ? name: kind | instruction =}` is a hole. The same hole may appear in several places (and
   several files); it is one hole, with one kind and one instruction. The instruction is plain
   text: no quotes, backslashes, braces or new lines, since the placeholder puts it inside a string.
+- `{= project =}` is built in: the project folder's name as a snake-case name (see
+  [Defaults](#defaults)).
 - `{= timestamp =}` is built in: the time the plan was made, in UTC, as `YYYYMMDDHHMMSS`
   (`20261122120000`), the way migration tools name their files. It only ever goes up in a project:
   when the clock has not moved past the last timestamp a generation was applied with, the next is
@@ -257,6 +355,34 @@ An empty item (`a:text,,b:int`), an item with too few or too many parts, and a p
 name say so the same way. An `optional = true` list may be left out: it has no items. Passed
 through `[[uses]]` (`with = { fields = "{= fields =}" }`) the list arrives as you typed it, and the
 used generator reads it again with its own pattern.
+
+**Each part** may be described for the editors' row editor by `[inputs.X.parts.Y]`: `label` (the
+column's name), `help` (a sentence shown while the part is focused) and `suggest`, words to offer
+and `query:<name>` for every value a `[query.<name>]` of the generator finds. Suggestions are
+offered, never enforced (`keys_of` is what enforces); a part that is not in `item` is refused when
+the generator loads.
+
+`must_exist = { query = "<name>", made_by = "<generator>", when = { <part> = "<value>" } }` makes a
+filled part name something the project has: the part must be one of the values `[query.<name>]`
+finds (compared as names, so `Exercises` names `exercises`), or the plan stops before anything
+is written, naming the generator that would make it. `when` (optional) limits the check to items whose other part has that value; an empty part is
+never checked.
+
+```toml
+[inputs.fields.parts.extra]
+label      = "Extra"
+help       = "unique, or for a ref the table it points to"
+suggest    = ["unique", "query:tables"]
+must_exist = { query = "tables", made_by = "crud", when = { kind = "ref" } }
+```
+
+```
+$ spellbook new crud --set model=workout --set fields="name:text:unique,exercise:ref:exercises"
+spellbook: `exercises` does not exist yet: run `spellbook new crud` for it first
+```
+
+Here `name:text:unique` is not checked (its kind is not `ref`), and the plan stops on `exercises`
+until a crud has made that table.
 
 **Lookup tables** live in `.sorcerer/spellbook/tables.toml`, beside `generators/`: a table of
 rows, each row a table of text cells. Spellbook knows nothing of the columns; they are yours (or
@@ -427,13 +553,15 @@ holes:
 (filled from the inputs: purpose "Cancel table.", failure "NotFound", value "None")
 ```
 
-`app` and `service` were not asked: each query found one choice. An input that is not given and
-that the project does not decide stops with its prompt and its choices, and exits 2:
+`app` and `service` were not asked: each query found one choice. An input that is not given (or is
+given empty, `--set service=`) and that the project does not decide stops with its label (its
+prompt when it has none) and its choices, and exits 2. An optional input given empty stays empty,
+over its default or its only choice:
 
 ```
 $ spellbook new command --set command=cancel_table
-spellbook: service: the service it belongs to (booking, kitchen)
-  give it with --set service=VALUE
+spellbook: The service it belongs to is missing
+  give it with --set service=VALUE (booking, kitchen)
 ```
 
 An enum whose search finds no file at all stops with the glob it looked for, and says how to get
@@ -528,6 +656,8 @@ lines of it. Fill it and it is gone. `spellbook holes FILE…` looks only at tho
 spellbook init --pack REPO[@REV]   copy a pack's .sorcerer/ into the project and record it in .sorcerer/pack.toml
 spellbook list                     the generators, a row each (a broken one is a row with its problem)
 spellbook show <generator>         its inputs and their choices now (a list: its item pattern), the files it creates, its holes, its examples
+spellbook show <generator> --form [--set INPUT=VALUE]…
+                                   the form an editor's generator window draws for it (below)
 spellbook check [FILE…] [--json]   run the rules over the project (or the named files), and check its regions
 spellbook rules FILE [--json]       the rules that look at a file: id, severity, message, why (what conjure tells its writer)
 spellbook sync [--init NAME] [--check] [--plan] [--json]
@@ -906,6 +1036,13 @@ What keeps a fix safe:
 A fix never calls a model, never edits a file it did not show, and never touches `main.py` unless a
 generator's edit says so.
 
+A generator applied from the editor (`:Spellbook new`, a plan's Apply) writes every file it
+changes that you do not have open straight to disk, so the project builds at once: a `crud` that
+adds a line to six `mod.rs` files you never opened leaves them saved, not as hidden unsaved
+buffers. A changed file you have open gets the change in its buffer, one edit you can undo; the
+apply's reply names the files written to disk (`saved_to_disk`), and the plugin saves an open
+buffer that had no unsaved edits of yours before the apply.
+
 In an editor, the language server (`spellbook lsp`) offers each fix as a quick fix on the finding's
 line, `spellbook: Use a port the service has` first (preferred) and `spellbook: Add a port and use
 it` after. Applied from the editor, the changed files land as one edit you can undo in each file
@@ -1196,16 +1333,75 @@ display back (`conjure.sign` for the star).
 | `spellbook.cmd` | `{ "spellbook", "lsp" }` | the program, when it is not on your PATH |
 | `spellbook.conjure_holes` | `false` | after `:Spellbook new`, run conjure on the first hole (needs conjure on too) |
 | `spellbook.hole_keys` | `{ next = "<Tab>", prev = "<S-Tab>" }` | after `:Spellbook new`, the keys between the opened file's holes (insert and select mode, that buffer only); `false` = no session |
+| `spellbook.window` | `true` | `:Spellbook new` opens the spellbook window on a screen of 110 columns or more; `false` asks with Neovim's pickers, one input at a time |
 | `fixes_first` | `true` | the code-action menu lists each server's quick fixes together, its preferred one first and the servers with a preferred fix before the others, then the rest (conjure's rewrites, other servers' refactors) in the servers' order, so another server's fix (Ruff's `Organize imports`) never sits between spellbook's two; `false` leaves Neovim's order (the servers' answers as they come) |
 
-`:Spellbook new [generator] [input=value…]` takes five steps, with Neovim's own pickers
-(`vim.ui.select`, `vim.ui.input`, so a picker plugin such as telescope or snacks shows them):
+### The spellbook window
+
+`:Spellbook new [generator] [input=value…]` (`<leader>mg`) opens one window: three floats side
+by side and a key line under them, `Enter apply · Tab next · S-Tab previous · i edit · a add row ·
+dd remove · Space optional · C-o full review · Esc close`.
+
+```
+╭ generators ─────────╮╭ CRUD ──────────────────────────────╮╭ preview ───────────────────────╮
+│> cr                 ││Feature  projects ▾  new · will be …││+ src/features/projects/mod.rs  │
+│▸ crud     A whole … ││Model    task                       ││+ migrations/…_create_tasks.sql │
+│                     ││Plural   tasks  follows model       ││~ src/app.rs (+3 −0)            │
+│                     ││Fields   Name    Kind  Extra  ?     ││1 hole to fill                  │
+│                     ││         title   text         [ ]   ││                                │
+│                     ││         notes   text         [x]   ││                                │
+│                     ││         + add row (a)              ││                                │
+╰─────────────────────╯╰────────────────────────────────────╯╰────────────────────────────────╯
+```
+
+- **Generators**, left: the project's generators, the ones you applied lately in this project
+  first. That memory (`stdpath("state")/sorcerer/recent.json`) is a sort order only: a generator
+  the project no longer has is not listed. Type on the `>` line to narrow the list by id, name or
+  summary (`<C-n>`/`<C-p>` or the arrows move the `▸`); `<CR>` picks. Naming the generator skips
+  this pane.
+- **The form**, middle: what `spellbook.form` describes ([The form an editor
+  draws](#the-form-an-editor-draws)), one line per input, its label left and its value right, and
+  the focused input's help under the form (with its problem, when it has one). A text value is
+  typed in place: `i` after it, `c` over it, `<Esc>` or `<CR>` keeps it. A menu (`i`) opens
+  `vim.ui.select`; with `allow_new` its last item is `new…`, which asks a name, and a new value
+  shows `new · will be created`. A list is a row editor: a column per part, `a` adds a row and asks
+  its first part, `i` on a part edits it (a part with a table's keys picks one, a part with
+  suggestions offers them, then free text), `dd` removes the row and `<Space>` toggles its `?`
+  (`[x]`: optional). The rows are the input's comma text, `title:text,notes:text?`, the same value
+  `--set fields="…"` gives. While the text holds an item cut mid-type (`name:te`), the rows are
+  the items before it; a row edit keeps that item and the ones after it at the end of the text. `<Tab>` and `<S-Tab>` move between the inputs.
+- **The plan**, right, made again 250 ms after each change, in the plan float's lines (`+ path (N
+  lines)`, `~ path (+3 −1)`, the holes to fill). While an input has a problem (a required input
+  empty, a row cut mid-type such as `name:te`) or the plan stops, the preview shows that sentence
+  instead, and `<CR>` says it rather than applying. Nothing pops up while you type. A `<CR>`
+  pressed before the plan of your latest change has come waits for it; a change you make while it
+  waits drops that `<CR>`, so nothing is applied that you have not seen.
+
+An input you have not edited follows its default: `plural` shows `follows model` and changes as
+you type the model. Once you type over it, your text stays, whatever the model becomes. The
+`input=value` words of `:Spellbook new` count as typed. An input you empty (or set to `(none)`)
+is sent empty: an optional one stays empty, over its default or its only choice, and a required
+one shows `Label is missing`. The plan is made with every value the form shows, including the ones spellbook filled in
+itself: a feature preselected because the file you were in lies under it, a default.
+
+`<CR>` applies (step 4 below) and closes the window; the generator moves to the top of the list
+once the apply is done (an apply spellbook stops does not move it). `<C-o>` closes it and opens the plan in the
+full review float (every new file's text, every hunk), to apply from there with `<CR>`. `<Esc>` or
+`q` closes it, as does `:q` in any of its floats.
+
+### Without the window
+
+On a screen under 110 columns, with `spellbook.window = false`, or with a spellbook older than 0.9
+(which has no `spellbook.form`), `:Spellbook new [generator] [input=value…]` takes five steps, with
+Neovim's own pickers (`vim.ui.select`, `vim.ui.input`, so a picker plugin such as telescope or
+snacks shows them):
 
 1. **Pick the generator** (skipped when you named it): `Command — A command of a service, with
    its test`.
 2. **Answer its inputs**, in order. An input you gave as `name=value` is not asked. An enum
    (`app`, `service`) offers what the project holds now (a `choices` list offers its values), and an enum with one choice takes it
-   without asking; an `ident`, `text` or `list` input is typed (a list as one line, its prompt
+   without asking; an enum with `allow_new` offers `new…` last, which asks a name, and asks the
+   name straight away when the project has no choice yet (it never takes its one choice silently); an `ident`, `text` or `list` input is typed (a list as one line, its prompt
    giving the item syntax). An input with a `default` is asked with it already typed in the
    prompt, so you see what an empty answer keeps (`How many rows a page shows: 50`). An optional input offers `(skip)`, or an empty answer.
 3. **Read the plan** in a float: each file as `+ path (N lines)`, `= path (exists, skipped)` or,
@@ -1215,9 +1411,14 @@ display back (`conjure.sign` for the star).
    placeholder underlined (`SorcererHolePlaceholder`). Nothing is written yet. `<CR>` applies; `q` or `<Esc>` cancels. If the
    plan stops on an input (say a `service` that is not there), you are asked that input once
    more with the choices.
-4. **Apply.** The server writes the new files, never over one that is there, opens the first
-   file at its first hole, and puts a **hole mark** on each hole's placeholder (just the
-   placeholder, not the line): an Information diagnostic from source `spellbook`, code `hole`,
+4. **Apply** (the window's `<CR>` too). The server writes the new files, never over one that is
+   there, and every changed file you do not have open. A changed file you have open gets the edit
+   in its buffer (one `u` takes it back), and the plugin saves that buffer when it had no unsaved
+   edits before, so the project builds at once. A buffer with edits of yours is left modified and
+   named: `spellbook: wrote 26 files · changed 10 files · app.rs has unsaved edits: save it to
+   build`. Then the server opens the first file at its first hole, and puts a **hole mark** on
+   each hole's placeholder (just the placeholder, not the line): an Information diagnostic from
+   source `spellbook`, code `hole`,
    saying `handle (block): its first case, from the test file beside it`. The diagnostics list
    is the hole list, and `]d` walks it.
 5. **Fill the holes, like snippet placeholders.** You land on the first placeholder selected

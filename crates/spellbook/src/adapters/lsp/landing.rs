@@ -1,8 +1,13 @@
 //! A plan's changed files landed by the editor: one `workspace/applyEdit` the person can undo
 //! (one step per document), each document tied to the version the plan was made against. Only
 //! when the editor says it applied the edit are the new files written and the plan recorded.
+//!
+//! Who lands which file (`split_landing`): the editor lands only the files it has open; the
+//! server writes the others to disk, so a file the person never opened is not left as an unsaved
+//! buffer the build cannot see. A sync and a generation are split this way; a fix lands every
+//! changed file in the editor, tied to the version of the file it fixes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -10,22 +15,115 @@ use lsp_types::{
     DocumentChanges, OneOf, OptionalVersionedTextDocumentIdentifier, Position, Range,
     TextDocumentEdit, TextEdit, WorkspaceEdit,
 };
+use serde_json::Value;
+use sorcerer_core::domain::paths::forward_slashes;
+use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_lsp::{Reply, uri_of};
 
 use super::commands::stop;
 use super::plans::KeptPlan;
+use super::project_paths::project_relative;
 use super::server_state::Landing;
 use super::{Server, lock};
+use crate::adapters::wiring::Wired;
 use crate::domain::change::TextChange;
 use crate::domain::plan::{Plan, PlannedFile};
-use crate::usecases::apply_plan::ChangesLanded;
+use crate::ports::workspace::{WriteRefused, write_refused_text};
+use crate::usecases::apply_plan::{ChangesLanded, first_changed_file_refused};
 use crate::usecases::sync_regions::SYNC_GENERATOR;
 
 /// What an editor that cannot apply edits is told, once: the changed files went to the disk.
 pub(super) const CANNOT_EDIT: &str =
     "spellbook: your editor cannot apply edits; changed files were written to disk";
 
+/// The project's files as the editor has them, by their path in a plan: the text of each file
+/// it has open (unsaved changes included) or that a fix or a sync landed in and the person has
+/// not saved, and the version of each open one. A plan made over these texts can be landed in
+/// the open buffers tied to those versions.
+pub(super) struct EditorDocuments {
+    pub(super) texts: BTreeMap<String, String>,
+    versions: BTreeMap<String, i32>,
+}
+
+impl EditorDocuments {
+    /// The version of each of the plan's files the editor has open, by its path.
+    pub(super) fn versions_of(&self, plan: &Plan) -> BTreeMap<String, i32> {
+        plan.files
+            .iter()
+            .filter_map(|file| {
+                self.versions
+                    .get(&file.path)
+                    .map(|version| (file.path.clone(), *version))
+            })
+            .collect()
+    }
+}
+
+/// A plan's files by who lands them: the editor (open, with the version the plan read), the
+/// disk (not open, and every new file), or nobody (open, but with no version known).
+pub(super) struct LandingSplit {
+    pub(super) in_editor: Plan,
+    pub(super) on_disk: Plan,
+    pub(super) left_stale: Plan,
+}
+
 impl Server {
+    /// A generation's apply: (1) a changed file open in the editor with no version known stops
+    /// it, nothing written; (2) a changed file not open that the disk no longer holds as the
+    /// plan saw it stops it too, before the editor is asked for anything; (3) with no changed
+    /// file open, the whole plan is applied here, its changed files written to disk; (4)
+    /// otherwise the open ones land as one edit, each tied to the version the plan read, and
+    /// once the editor says yes the rest of the plan is applied here (the files not open
+    /// written to disk, the new files written) as one generation.
+    ///
+    /// Example: a crud whose plan changes six `mod.rs` files, none open, and `app.rs`, open at
+    /// version 3, sends an edit of `app.rs` only; the reply's `saved_to_disk` names the six. Had
+    /// a formatter rewritten one `mod.rs` since the plan, the reply would be a stop naming it,
+    /// and `app.rs` would be left as it was.
+    pub(super) fn land_generation(self: &Arc<Self>, wired: &Wired, kept: KeptPlan, reply: Reply) {
+        let split = self.split_landing(kept.plan.clone(), &kept.versions);
+        if let Some(file) = split.left_stale.changed_files().first() {
+            return reply.send(Ok(stop(&version_unknown_text(&file.path))));
+        }
+        let on_disk = &split.on_disk;
+        if let Some(refused) =
+            first_changed_file_refused(&wired.workspace, on_disk, &ChangesLanded::NotYet)
+        {
+            return reply.send(Ok(stop(&refused_on_disk_text(&refused))));
+        }
+        if split.in_editor.changed_files().is_empty() {
+            return reply.send(Ok(self.applied(wired, kept.plan, ChangesLanded::NotYet)));
+        }
+        let landed = ChangesLanded::ByTheEditorOnly(paths_the_editor_lands(&split));
+        let whole = kept.plan;
+        self.send_edit(
+            split.in_editor,
+            kept.versions,
+            move |server, sent, applied| {
+                reply.send(Ok(server.generation_landed(sent, applied, whole, landed)));
+            },
+        );
+    }
+
+    /// What a generation's apply says once the editor answered the edit of its open files
+    /// (`sent`): a no is a stop naming the file; a yes applies the `whole` plan here, the
+    /// `landed` files left to the editor.
+    fn generation_landed(
+        &self,
+        sent: Plan,
+        applied: bool,
+        whole: Plan,
+        landed: ChangesLanded,
+    ) -> Value {
+        if !applied {
+            return stop(&changed_since_text(&sent));
+        }
+        match self.wired_for_commands() {
+            Ok(wired) => self.applied(&wired, whole, landed),
+            Err(sentence) => stop(&sentence),
+        }
+    }
+
     /// Sends the plan's changes as one edit labelled with the fix (or the generator) and answers
     /// the apply when the editor answers: applied, the new files are written, the plan recorded,
     /// the marks published and the first hole opened; refused (the document moved on), nothing
@@ -70,6 +168,68 @@ impl Server {
 }
 
 impl Server {
+    /// The project's files as the editor has them now (see [`EditorDocuments`]).
+    pub(super) fn editor_documents(&self, wired: &Wired) -> EditorDocuments {
+        let open = self.open_documents(wired);
+        let mut texts = self.landing_texts();
+        texts.extend(
+            open.iter()
+                .map(|(file, (_, text))| (file.clone(), text.clone())),
+        );
+        EditorDocuments {
+            texts,
+            versions: open
+                .into_iter()
+                .map(|(file, (version, _))| (file, version))
+                .collect(),
+        }
+    }
+
+    /// The project's files the editor has open and the disk still holds, by their path in a
+    /// plan: the version and text it last reported. A buffer whose file was deleted is left out,
+    /// so the deleted file is not listed by a region.
+    fn open_documents(&self, wired: &Wired) -> BTreeMap<String, (i32, String)> {
+        self.client
+            .open_paths()
+            .into_iter()
+            .filter_map(|path| {
+                let document = self.client.text_of(&path)?;
+                let file = project_relative(&wired.project, &path)?;
+                wired
+                    .view
+                    .exists(&file)
+                    .then(|| (forward_slashes(&file), document))
+            })
+            .collect()
+    }
+
+    /// Who lands each file of a plan: the editor lands a file it has open whose version the plan
+    /// read (so the person can undo, and the editor refuses a buffer that moved on); a file not
+    /// open, and every new file, is written to disk; an open file with no version is not
+    /// touched. An editor that cannot apply edits has every file written to disk.
+    pub(super) fn split_landing(
+        &self,
+        plan: Plan,
+        versions: &BTreeMap<String, i32>,
+    ) -> LandingSplit {
+        let editor_lands = self.client.can_apply_edits();
+        let mut split = LandingSplit {
+            in_editor: with_files(&plan, Vec::new()),
+            on_disk: with_files(&plan, Vec::new()),
+            left_stale: with_files(&plan, Vec::new()),
+        };
+        for file in plan.files {
+            let open = editor_lands && self.client.is_open(&self.root.join(&file.path));
+            let lander = match (open, versions.contains_key(&file.path)) {
+                (false, _) => &mut split.on_disk,
+                (true, true) => &mut split.in_editor,
+                (true, false) => &mut split.left_stale,
+            };
+            lander.files.push(file);
+        }
+        split
+    }
+
     /// Keeps the text the plan leaves in each changed file, so a file the editor opens to land
     /// the edit is marked from it, not from the disk.
     fn remember_landing(&self, plan: &Plan) {
@@ -101,6 +261,14 @@ impl Server {
         for path in open {
             self.republish(&path);
         }
+    }
+}
+
+/// The plan with only these of its files.
+fn with_files(plan: &Plan, files: Vec<PlannedFile>) -> Plan {
+    Plan {
+        files,
+        ..plan.clone()
     }
 }
 
@@ -196,6 +364,42 @@ pub(super) fn region_names(plan: &Plan) -> Vec<String> {
         }
     }
     names
+}
+
+/// The changed files the editor lands: those it has open with the version the plan read.
+fn paths_the_editor_lands(split: &LandingSplit) -> BTreeSet<String> {
+    split
+        .in_editor
+        .changed_files()
+        .iter()
+        .map(|file| file.path.clone())
+        .collect()
+}
+
+/// What an apply stopped before anything landed is told: the file not open that cannot be
+/// written, and why.
+///
+/// Example: `mod.rs changed since the plan; nothing was applied: plan it again`.
+fn refused_on_disk_text((path, refused): &(String, WriteRefused)) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match refused {
+        WriteRefused::Changed => {
+            format!("{name} changed since the plan; nothing was applied: plan it again")
+        }
+        other => format!(
+            "{name} cannot be written: {}; nothing was applied",
+            write_refused_text(other)
+        ),
+    }
+}
+
+/// What a generation's apply is told when a file it changes is open in the editor but the plan
+/// did not read its version (it was opened after the plan was made).
+///
+/// Example: `app.rs is open but the plan did not read it; nothing was applied: plan it again`.
+fn version_unknown_text(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    format!("{name} is open but the plan did not read it; nothing was applied: plan it again")
 }
 
 /// What a refused edit is told: the file (the fix's, else the first changed one) changed since

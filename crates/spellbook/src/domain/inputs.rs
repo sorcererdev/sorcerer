@@ -11,7 +11,7 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::template_blocks::{Bindings, Datum};
 use sorcerer_core::domain::templates::fill;
 
-use crate::domain::generator::{Generator, QueryValue};
+use crate::domain::generator::{Generator, Input, QueryValue};
 use crate::domain::list_items::ListItem;
 use crate::domain::tables::Tables;
 use crate::domain::timestamp::Timestamp;
@@ -56,10 +56,22 @@ impl Given {
 
     /// These inputs with `timestamp` set to this text, unless it was given already.
     pub fn with_timestamp_text(&self, timestamp: &str) -> Given {
+        self.with_unless_given(TIMESTAMP, timestamp)
+    }
+
+    /// These inputs with the built-in `project` read from the project's root folder, unless it
+    /// was given already (see [`project_name_of`]).
+    ///
+    /// Example: with the root `/home/ada/my-app`, `project` is `my_app`.
+    pub fn with_project_folder(&self, root: &Path) -> Given {
+        self.with_unless_given(PROJECT, &project_name_of(root))
+    }
+
+    fn with_unless_given(&self, name: &str, value: &str) -> Given {
         let mut given = self.0.clone();
         given
-            .entry(TIMESTAMP.to_string())
-            .or_insert_with(|| timestamp.to_string());
+            .entry(name.to_string())
+            .or_insert_with(|| value.to_string());
         Given(given)
     }
 }
@@ -69,6 +81,49 @@ impl Given {
 /// always later than the last one a generation in the project was applied with (see
 /// [`Timestamp::next`]). A generator that declares its own `timestamp` input has that instead.
 pub const TIMESTAMP: &str = "timestamp";
+
+/// The built-in input that names the project: its root folder's name read as words, in snake
+/// form (`sisyphus`; `my-app` and `my app` give `my_app`), and empty when those words do not make
+/// a name (`2048`, which starts with a digit), so an input whose default is `{= project =}` asks
+/// for its value instead. A generator that declares its own `project` input has that instead.
+pub const PROJECT: &str = "project";
+
+/// The value of the built-in `project` for a project whose root is this folder: its words in
+/// snake form when they start with a letter, else empty.
+///
+/// Example: `/home/ada/sisyphus` gives `sisyphus`, `/tmp/My App 2` gives `my_app_2`, `/tmp/2048`
+/// gives an empty text.
+pub fn project_name_of(root: &Path) -> String {
+    let folder = root
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = words_of(&folder).join("_");
+    let starts_with_a_letter = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+    if starts_with_a_letter && is_a_name(&name) {
+        name
+    } else {
+        String::new()
+    }
+}
+
+/// The built-in values a generator does not declare as inputs, from what was given: `project`
+/// always (empty when it was not given), `timestamp` when it was given. A default and every
+/// template may use them.
+fn built_ins_of(generator: &Generator, given: &Given) -> Vec<(String, String)> {
+    let declared = |name: &str| generator.inputs.iter().any(|(input, _)| input == name);
+    let project = (!declared(PROJECT)).then(|| {
+        (
+            PROJECT.to_string(),
+            given.get(PROJECT).unwrap_or_default().to_string(),
+        )
+    });
+    let timestamp = given
+        .get(TIMESTAMP)
+        .filter(|_| !declared(TIMESTAMP))
+        .map(|timestamp| (TIMESTAMP.to_string(), timestamp.to_string()));
+    project.into_iter().chain(timestamp).collect()
+}
 
 /// The inputs resolved, then the derived names, in order: what a template may use. An ident is
 /// kept as it was typed; a filter gives its other forms, so `CancelTable` and `cancel_table`
@@ -155,19 +210,39 @@ impl Values {
             .map(|(_, value)| value.as_str())
     }
 
-    /// These values and the built-in `timestamp` from what was given, unless the generator
-    /// declares an input of that name (then it is among the inputs already). It is not an input:
-    /// a generation's record leaves it out, as it does the derived names.
+    /// These values and the built-ins `project` and `timestamp` from what was given, each unless
+    /// the generator declares an input of that name (then it is among the inputs already). They
+    /// are not inputs: a generation's record leaves them out, as it does the derived names.
     pub fn with_built_ins(self, generator: &Generator, given: &Given) -> Values {
-        let declared = generator.inputs.iter().any(|(name, _)| name == TIMESTAMP);
-        match given.get(TIMESTAMP) {
-            Some(timestamp) if !declared => {
-                let mut entries = self.entries;
-                entries.push((TIMESTAMP.to_string(), timestamp.to_string()));
-                Values { entries, ..self }
-            }
-            _ => self,
-        }
+        let mut entries = self.entries;
+        entries.extend(built_ins_of(generator, given));
+        Values { entries, ..self }
+    }
+
+    /// An input's `default` filled over the built-ins and the inputs resolved so far; `None`
+    /// when the input has no default or it fills to an empty text (the built-in `project` of a
+    /// folder that is not a name), so the input is asked for as if it had none.
+    ///
+    /// Example: with `model = task` resolved, `default = "{= model|plural =}"` gives `tasks`.
+    pub fn default_of(
+        &self,
+        generator: &Generator,
+        given: &Given,
+        name: &str,
+        input: &Input,
+    ) -> Result<Option<String>, InputStop> {
+        let Some(template) = input.default.as_deref() else {
+            return Ok(None);
+        };
+        let built_ins = built_ins_of(generator, given);
+        let pairs: Vec<(&str, &str)> = built_ins
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .chain(self.pairs())
+            .collect();
+        let filled = fill(template, &pairs)
+            .map_err(|why| InputStop::Template(format!("[inputs.{name}] default: {why}")))?;
+        Ok((!filled.is_empty()).then_some(filled))
     }
 
     /// These values and the generator's `[derive]` names, each filled with everything before it.
@@ -204,10 +279,11 @@ pub struct EmptyQuery {
 /// Why the inputs could not all be had.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputStop {
-    /// Nobody gave it, and the project does not decide it.
+    /// Nobody gave it (or it was given empty), and the project does not decide it: the
+    /// input's label, and its choices when it is an enum.
     Missing {
         input: String,
-        prompt: String,
+        label: String,
         choices: Vec<String>,
     },
     /// The value given is not one the project offers.
@@ -226,6 +302,13 @@ pub enum InputStop {
         item: String,
         why: String,
     },
+    /// A list item's part names a value its `must_exist` query does not find: the value, and
+    /// the generator that would make it.
+    DoesNotExist {
+        input: String,
+        value: String,
+        made_by: String,
+    },
     /// A template over the inputs did not fill (a query's glob, a derived name).
     Template(String),
 }
@@ -238,7 +321,8 @@ impl InputStop {
             | InputStop::NotAChoice { input, .. }
             | InputStop::NoChoices { input, .. }
             | InputStop::NotAName { input, .. }
-            | InputStop::BadItem { input, .. } => Some(input),
+            | InputStop::BadItem { input, .. }
+            | InputStop::DoesNotExist { input, .. } => Some(input),
             InputStop::Template(_) => None,
         }
     }
@@ -254,15 +338,13 @@ impl InputStop {
 
 /// The stop as one sentence.
 ///
-/// Example: `service: the service it belongs to (booking, kitchen)`; for an enum whose query
-/// finds nothing, `port: nothing matches src/features/progress/ports/*.rs`.
+/// It is also the problem a form shows beside the input, so the window and the plan say the same.
+///
+/// Example: `Service is missing` (the input's label); for an enum whose query finds nothing,
+/// `port: nothing matches src/features/progress/ports/*.rs`.
 pub fn input_stop_text(stop: &InputStop) -> String {
     match stop {
-        InputStop::Missing {
-            input,
-            prompt,
-            choices,
-        } => missing_text(input, prompt, choices),
+        InputStop::Missing { label, .. } => format!("{label} is missing"),
         InputStop::NotAChoice {
             input,
             given,
@@ -275,6 +357,9 @@ pub fn input_stop_text(stop: &InputStop) -> String {
             format!("{input}: \"{given}\" is not a name (letters, digits, _, - and spaces)")
         }
         InputStop::BadItem { input, item, why } => bad_item_text(input, item, why),
+        InputStop::DoesNotExist { value, made_by, .. } => {
+            format!("`{value}` does not exist yet: run `spellbook new {made_by}` for it first")
+        }
         InputStop::Template(why) => why.clone(),
     }
 }
@@ -286,23 +371,6 @@ fn bad_item_text(input: &str, item: &str, why: &str) -> String {
         format!("`{input}`: {why}")
     } else {
         format!("`{input}`: `{item}`: {why}")
-    }
-}
-
-fn missing_text(input: &str, prompt: &str, choices: &[String]) -> String {
-    let prompt = lowercase_first(if prompt.is_empty() { "a value" } else { prompt });
-    if choices.is_empty() {
-        format!("{input}: {prompt}")
-    } else {
-        format!("{input}: {prompt} ({})", choices.join(", "))
-    }
-}
-
-fn lowercase_first(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_lowercase().chain(chars).collect(),
-        None => String::new(),
     }
 }
 
@@ -328,21 +396,55 @@ pub fn query_choices(
     exclude: &[String],
     value: QueryValue,
 ) -> Result<Vec<String>, String> {
-    let matcher = matcher_of(glob)?;
-    let excluded = exclude
-        .iter()
-        .map(|pattern| matcher_of(pattern))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut found: Vec<String> = files
-        .iter()
-        .flat_map(|file| file.ancestors().filter(|path| !path.as_os_str().is_empty()))
-        .filter(|path| matcher.is_match(path))
-        .filter(|path| !excluded.iter().any(|skip| skip.is_match(path)))
+    let mut found: Vec<String> = query_matches(files, glob, exclude)?
+        .into_iter()
         .map(|path| value_of(path, value))
         .collect();
     found.sort();
     found.dedup();
     Ok(found)
+}
+
+/// The choice of a query whose match holds the path `here`: the folder a value is read from
+/// (the parent folder for `parent folder`, the match itself otherwise) is `here` or lies above
+/// it. `None` when no match holds it.
+///
+/// Example: with `src/f/*/routes.py` read as the parent folder, `here = src/f/billing/models.py`
+/// is held by the match `src/f/billing/routes.py`, so the choice is `billing`.
+pub fn query_choice_holding(
+    files: &[PathBuf],
+    glob: &str,
+    exclude: &[String],
+    value: QueryValue,
+    here: &Path,
+) -> Result<Option<String>, String> {
+    let holder = |path: &Path| match value {
+        QueryValue::ParentFolder => path.parent().map(Path::to_path_buf),
+        QueryValue::Stem | QueryValue::Path => Some(path.to_path_buf()),
+    };
+    Ok(query_matches(files, glob, exclude)?
+        .into_iter()
+        .find(|path| holder(path).is_some_and(|folder| here.starts_with(folder)))
+        .map(|path| value_of(path, value)))
+}
+
+/// Every file, and every folder above one, matching the glob and none of the `exclude` globs.
+fn query_matches<'f>(
+    files: &'f [PathBuf],
+    glob: &str,
+    exclude: &[String],
+) -> Result<Vec<&'f Path>, String> {
+    let matcher = matcher_of(glob)?;
+    let excluded = exclude
+        .iter()
+        .map(|pattern| matcher_of(pattern))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(files
+        .iter()
+        .flat_map(|file| file.ancestors().filter(|path| !path.as_os_str().is_empty()))
+        .filter(|path| matcher.is_match(path))
+        .filter(|path| !excluded.iter().any(|skip| skip.is_match(path)))
+        .collect())
 }
 
 /// A matcher for a glob over project paths, where `*` stays inside one folder.

@@ -219,7 +219,9 @@ fn values_of(deps: &PlanDeps, generator: &Generator, inputs: &Given) -> Result<V
     match resolve_inputs(
         deps.view,
         generator,
-        &inputs.with_timestamp(deps.timestamp_to_issue()),
+        &inputs
+            .with_timestamp(deps.timestamp_to_issue())
+            .with_project_folder(deps.project_root),
     ) {
         Resolved::Ready(values) => Ok(values),
         Resolved::Stop(stop) => Err(PlanStop::Input(stop)),

@@ -229,9 +229,9 @@ mod tests {
 
     #[test]
     fn an_unknown_filter_names_the_known_ones() {
-        let error = fill("{= c|title =}", &[("c", "x")]).unwrap_err();
+        let error = fill("{= c|shout =}", &[("c", "x")]).unwrap_err();
         assert!(
-            error.contains("title") && error.contains("snake"),
+            error.contains("shout") && error.contains("snake"),
             "{error}"
         );
     }

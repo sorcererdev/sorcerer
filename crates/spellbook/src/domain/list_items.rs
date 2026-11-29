@@ -34,6 +34,14 @@ pub struct ListItem {
     pub optional: bool,
 }
 
+/// The items of a typed value read up to the first that does not follow the pattern.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemsReadSoFar {
+    pub items: Vec<ListItem>,
+    /// The first item that does not follow the pattern, and why; the items after it are not read.
+    pub problem: Option<ItemProblem>,
+}
+
 /// Why an item did not read: the item as written and the reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemProblem {
@@ -102,19 +110,41 @@ impl ItemPattern {
         keys_of: &BTreeMap<String, String>,
         tables: &Tables,
     ) -> Result<Vec<ListItem>, ItemProblem> {
-        if text.trim().is_empty() {
-            return Ok(Vec::new());
+        let read = self.items_read_so_far(text, keys_of, tables);
+        match read.problem {
+            Some(problem) => Err(problem),
+            None => Ok(read.items),
         }
-        text.split(',')
-            .map(str::trim)
-            .map(|written| {
-                self.item(written, keys_of, tables)
-                    .map_err(|why| ItemProblem {
+    }
+
+    /// Reads a typed value as [`ItemPattern::items`] does, but keeps the items read before the
+    /// first one that does not follow the pattern, with that item's problem: what an editor shows
+    /// while the person is still typing.
+    ///
+    /// Example: `title:text,name:te` gives the item `title` and the problem of `name:te`.
+    pub fn items_read_so_far(
+        &self,
+        text: &str,
+        keys_of: &BTreeMap<String, String>,
+        tables: &Tables,
+    ) -> ItemsReadSoFar {
+        let mut read = ItemsReadSoFar::default();
+        if text.trim().is_empty() {
+            return read;
+        }
+        for written in text.split(',').map(str::trim) {
+            match self.item(written, keys_of, tables) {
+                Ok(item) => read.items.push(item),
+                Err(why) => {
+                    read.problem = Some(ItemProblem {
                         item: written.to_string(),
                         why,
-                    })
-            })
-            .collect()
+                    });
+                    break;
+                }
+            }
+        }
+        read
     }
 
     fn item(

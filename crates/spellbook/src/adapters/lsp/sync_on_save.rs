@@ -2,7 +2,7 @@
 //! written, a file deleted) is followed by the sync, a region file the editor has open changed
 //! through one edit the person can undo (tied to the version the editor last reported), any
 //! other written to disk, each said in a line. A sync applied from the editor's plan
-//! (`spellbook.apply`) follows the same split (`split_sync`).
+//! (`spellbook.apply`) follows the same split (`split_landing` in `landing.rs`).
 //! `[spellbook] sync_on_save = false` leaves the blocks for the `region-stale` finding.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use lsp_types::MessageType;
 use sorcerer_core::domain::paths::forward_slashes;
-use sorcerer_core::ports::view::CodebaseView;
 
 use super::project_paths::project_relative;
 use super::{Server, lock};
@@ -31,14 +30,6 @@ pub(super) struct EditorSync {
     pub(super) versions: BTreeMap<String, i32>,
     /// See [`crate::usecases::sync_regions::SyncPlan::declares_no_regions`].
     pub(super) declares_no_regions: bool,
-}
-
-/// A sync's files by who lands them: the editor (open, with the version the plan read), the
-/// disk (not open), or nobody (open, but with no version known: left for its finding).
-pub(super) struct SyncSplit {
-    pub(super) in_editor: Plan,
-    pub(super) on_disk: Plan,
-    pub(super) left_stale: Plan,
 }
 
 impl Server {
@@ -68,7 +59,7 @@ impl Server {
         if !sync_on_save_wanted(&wired) {
             return self.say_out_of_date(sync.plan.files.len());
         }
-        let split = self.split_sync(sync.plan, &sync.versions);
+        let split = self.split_landing(sync.plan, &sync.versions);
         self.say_left_stale(&split.left_stale);
         self.say_written(self.write_region_files(&wired, split.on_disk));
         self.land_in_open_files(split.in_editor, sync.versions);
@@ -83,14 +74,8 @@ impl Server {
         wired: &Wired,
         mode: &SyncMode,
     ) -> Result<EditorSync, PlanStop> {
-        let documents = self.open_documents(wired);
-        let mut texts = self.landing_texts();
-        texts.extend(
-            documents
-                .iter()
-                .map(|(file, (_, text))| (file.clone(), text.clone())),
-        );
-        let view = PlannedView::new(&wired.view, texts);
+        let documents = self.editor_documents(wired);
+        let view = PlannedView::new(&wired.view, documents.texts.clone());
         let deps = PlanDeps {
             view: &view,
             ..wired.plan_deps()
@@ -98,38 +83,12 @@ impl Server {
         let planned = plan_sync(&deps, mode)?;
         let declares_no_regions = planned.declares_no_regions();
         let plan = planned.plan;
-        let versions = plan
-            .files
-            .iter()
-            .filter_map(|file| {
-                documents
-                    .get(&file.path)
-                    .map(|(v, _)| (file.path.clone(), *v))
-            })
-            .collect();
+        let versions = documents.versions_of(&plan);
         Ok(EditorSync {
             plan,
             versions,
             declares_no_regions,
         })
-    }
-
-    /// The project's files the editor has open and the disk still holds, by their path in a
-    /// plan: the version and text it last reported. A buffer whose file was deleted is left out,
-    /// so the deleted file is not listed by a region.
-    fn open_documents(&self, wired: &Wired) -> BTreeMap<String, (i32, String)> {
-        self.client
-            .open_paths()
-            .into_iter()
-            .filter_map(|path| {
-                let document = self.client.text_of(&path)?;
-                let file = project_relative(&wired.project, &path)?;
-                wired
-                    .view
-                    .exists(&file)
-                    .then(|| (forward_slashes(&file), document))
-            })
-            .collect()
     }
 
     /// Publishes again the marks of every open file a region keeps, other than `saved`: a file
@@ -157,29 +116,6 @@ impl Server {
         for path in open {
             self.republish(&path);
         }
-    }
-
-    /// Who lands each file of a sync: the editor lands a file it has open whose version the plan
-    /// read (so the person can undo, and the editor refuses a buffer that moved on); a file not
-    /// open is written to disk; an open file with no version is not touched. An editor that
-    /// cannot apply edits has every file written to disk.
-    pub(super) fn split_sync(&self, plan: Plan, versions: &BTreeMap<String, i32>) -> SyncSplit {
-        let editor_lands = self.client.can_apply_edits();
-        let mut split = SyncSplit {
-            in_editor: with_files(&plan, Vec::new()),
-            on_disk: with_files(&plan, Vec::new()),
-            left_stale: with_files(&plan, Vec::new()),
-        };
-        for file in plan.files {
-            let open = editor_lands && self.client.is_open(&self.root.join(&file.path));
-            let lander = match (open, versions.contains_key(&file.path)) {
-                (false, _) => &mut split.on_disk,
-                (true, true) => &mut split.in_editor,
-                (true, false) => &mut split.left_stale,
-            };
-            lander.files.push(file);
-        }
-        split
     }
 
     /// Writes the region files the editor does not have open, each only onto the text the plan
@@ -294,14 +230,6 @@ impl Server {
 /// default).
 fn sync_on_save_wanted(wired: &Wired) -> bool {
     spellbook_config(&wired.project).is_ok_and(|config| config.sync_on_save)
-}
-
-/// The plan with only these of its files.
-fn with_files(plan: &Plan, files: Vec<PlannedFile>) -> Plan {
-    Plan {
-        files,
-        ..plan.clone()
-    }
 }
 
 /// `spellbook: synced region modules in src/booking/commands/mod.rs (+1 −0)`.

@@ -92,7 +92,7 @@ fn a_given_value_not_among_the_choices_lists_them() {
 }
 
 #[test]
-fn a_missing_input_stops_with_its_prompt_and_choices() {
+fn a_missing_input_stops_with_its_label_and_choices() {
     let dir = bistro_project();
     write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
     let (generator, view) = command_in(dir.path());
@@ -103,19 +103,20 @@ fn a_missing_input_stops_with_its_prompt_and_choices() {
     ));
     assert_eq!(
         input_stop_text(&stop),
-        "service: the service it belongs to (booking, kitchen)"
+        "The service it belongs to is missing"
     );
     assert_eq!(stop.input(), Some("service"));
+    assert_eq!(stop.choices(), ["booking", "kitchen"]);
 }
 
 #[test]
-fn a_missing_ident_stops_with_its_prompt() {
+fn a_missing_ident_stops_with_its_label() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let stop = stopped(resolve_inputs(&view, &generator, &Given::default()));
     assert_eq!(
         input_stop_text(&stop),
-        "command: the command, a verb phrase (cancel_booking, close_table)"
+        "The command, a verb phrase (cancel_booking, close_table) is missing"
     );
 }
 
@@ -233,7 +234,7 @@ fn the_command_template_renders_three_placeholder_holes() {
 /// A generator `tiny` with one ident input and one edit.
 fn write_tiny(root: &std::path::Path, create: &str, body: &str, templates: &[(&str, &str)]) {
     let toml = format!(
-        "name = \"Tiny\"\nlanguage = \"python\"\n\n[inputs.name]\ntype = \"ident\"\n\n[[edits]]\ncreate = \"{create}\"\n{body}\n"
+        "name = \"Tiny\"\nlanguage = \"python\"\n\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n\n[[edits]]\ncreate = \"{create}\"\n{body}\n"
     );
     write_generator(root, "tiny", &toml, templates);
 }
@@ -719,11 +720,13 @@ fn a_list_passes_through_uses() {
 language = "python"
 
 [inputs.model]
-type = "ident"
+type   = "ident"
+prompt = "The model"
 
 [inputs.fields]
-type = "list"
-item = "{name}:{kind}"
+type   = "list"
+item   = "{name}:{kind}"
+prompt = "The fields"
 
 [[uses]]
 generator = "listing"
@@ -757,6 +760,7 @@ language = "python"
 [inputs.kind]
 type    = "enum"
 choices = ["query", "command"]
+prompt  = "query or command"
 
 [[edits]]
 create   = "src/bistro/branch.py"
@@ -799,4 +803,486 @@ fn a_hole_inside_if_is_listed_only_when_rendered() {
     assert_eq!(names(&query), ["answer"]);
     assert_eq!(query.holes[0].places[0].line, 2);
     assert!(names(&branching_plan("command")).is_empty());
+}
+
+// ---- Window slice 1, task 3: templated defaults and the `project` built-in ----
+
+const NAMED_TOML: &str = r#"name     = "Named"
+language = "python"
+
+[inputs.app]
+type    = "ident"
+prompt  = "The app"
+default = "{= project =}"
+
+[inputs.title]
+type    = "text"
+prompt  = "The title"
+default = "{= project|title =}"
+
+[inputs.model]
+type   = "ident"
+prompt = "The model"
+
+[inputs.plural]
+type    = "ident"
+prompt  = "The plural"
+default = "{= model|plural =}"
+
+[[edits]]
+create = "src/{= app =}/{= plural =}.py"
+text   = ""
+"#;
+
+/// bistro with the `named` generator, in a project folder of this name.
+fn named_project_in(folder: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let outer = tempfile::tempdir().unwrap();
+    let root = outer.path().join(folder);
+    std::fs::create_dir_all(&root).unwrap();
+    copy_tree(&bistro_base(), &root);
+    write_generator(&root, "named", NAMED_TOML, &[]);
+    (outer, root)
+}
+
+fn named_inputs(
+    folder: &str,
+    inputs: &[(&str, &str)],
+) -> std::collections::BTreeMap<String, String> {
+    let (_outer, root) = named_project_in(folder);
+    PlanRig::new(&root).plan("named", inputs).unwrap().inputs
+}
+
+#[test]
+fn default_from_the_project_folder() {
+    let inputs = named_inputs("sisyphus", &[("model", "task")]);
+    assert_eq!(inputs["app"], "sisyphus");
+    assert_eq!(inputs["title"], "Sisyphus");
+}
+
+#[test]
+fn default_from_an_earlier_input() {
+    let inputs = named_inputs("sisyphus", &[("model", "task")]);
+    assert_eq!(inputs["plural"], "tasks");
+}
+
+#[test]
+fn a_given_value_beats_the_default() {
+    let inputs = named_inputs(
+        "sisyphus",
+        &[("app", "todo"), ("model", "person"), ("plural", "people")],
+    );
+    assert_eq!(inputs["app"], "todo");
+    assert_eq!(inputs["plural"], "people");
+}
+
+#[test]
+fn project_folder_of_several_words_is_their_snake_form() {
+    let inputs = named_inputs("my app 2", &[("model", "task")]);
+    assert_eq!(inputs["app"], "my_app_2");
+    assert_eq!(inputs["title"], "My App 2");
+}
+
+#[test]
+fn project_folder_that_is_not_a_name() {
+    use spellbook::domain::plan::PlanStop;
+
+    let (_outer, root) = named_project_in("2048");
+    match PlanRig::new(&root).plan("named", &[("model", "task")]) {
+        Err(PlanStop::Input(stop)) => assert_eq!(input_stop_text(&stop), "The app is missing"),
+        other => panic!("{other:?}"),
+    }
+}
+
+// ---- Window slice 1, task 4: allow_new and conditional, first uses ----
+
+const FEATURE_TOML: &str = r#"name     = "Feature"
+language = "python"
+
+[inputs.feature]
+type   = "ident"
+prompt = "The feature"
+
+[[edits]]
+create = "src/f/{= feature|snake =}/routes.py"
+text   = "import os\n"
+"#;
+
+const CRUD_TOML: &str = r#"name     = "Crud"
+language = "python"
+
+[inputs.feature]
+type      = "enum"
+one_of    = "features"
+allow_new = true
+label     = "Feature"
+help      = "The feature it belongs to; a new name makes the feature"
+
+[inputs.model]
+type   = "ident"
+prompt = "The model"
+
+[query.features]
+glob  = "src/f/*/routes.py"
+value = "parent folder"
+
+[[uses]]
+generator = "feature"
+with      = { feature = "{= feature =}" }
+unless    = { exists = "src/f/{= feature|snake =}" }
+first     = true
+
+[[edits]]
+insert = "src/f/{= feature|snake =}/routes.py"
+at     = "end of imports"
+text   = "import {= model|snake =}"
+"#;
+
+/// bistro with the `feature` and `crud` generators (crud's TOML as given) and a `workouts`
+/// feature on disk.
+fn bistro_with_crud(crud_toml: &str) -> tempfile::TempDir {
+    let dir = bistro_project();
+    write_generator(dir.path(), "feature", FEATURE_TOML, &[]);
+    write_generator(dir.path(), "crud", crud_toml, &[]);
+    write_file(dir.path(), "src/f/workouts/routes.py", "import os\n");
+    dir
+}
+
+fn crud_feature(crud_toml: &str, feature: &str) -> Resolved {
+    let dir = bistro_with_crud(crud_toml);
+    let (project, view) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "crud").unwrap().unwrap();
+    resolve_inputs(
+        &view,
+        &generator,
+        &given(&[("feature", feature), ("model", "set")]),
+    )
+}
+
+#[test]
+fn allow_new_accepts_a_new_name() {
+    let values = ready(crud_feature(CRUD_TOML, "projects"));
+    assert_eq!(values.get("feature"), Some("projects"));
+}
+
+#[test]
+fn allow_new_refuses_a_value_that_is_not_a_name() {
+    let stop = stopped(crud_feature(CRUD_TOML, "My Feature!"));
+    assert_eq!(
+        input_stop_text(&stop),
+        "feature: \"My Feature!\" is not a name (letters, digits, _, - and spaces)"
+    );
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn allow_new_sees_workouts_and_Workouts_as_one() {
+    let values = ready(crud_feature(CRUD_TOML, "Workouts"));
+    assert_eq!(values.get("feature"), Some("workouts"));
+    let dir = bistro_with_crud(CRUD_TOML);
+    let (project, _) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "crud").unwrap().unwrap();
+    let feature = &generator.inputs[0].1;
+    let choices = vec!["workouts".to_string()];
+    assert!(!feature.is_new("Workouts", &choices));
+    assert!(!feature.is_new("workouts", &choices));
+    assert!(feature.is_new("projects", &choices));
+}
+
+#[test]
+fn allow_new_given_empty_is_missing() {
+    let stop = stopped(crud_feature(CRUD_TOML, ""));
+    assert_eq!(input_stop_text(&stop), "Feature is missing");
+}
+
+#[test]
+fn a_required_input_given_empty_is_missing_even_with_a_default() {
+    use spellbook::domain::plan::PlanStop;
+
+    let (_outer, root) = named_project_in("sisyphus");
+    match PlanRig::new(&root).plan("named", &[("app", ""), ("model", "task")]) {
+        Err(PlanStop::Input(stop)) => assert_eq!(input_stop_text(&stop), "The app is missing"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_optional_input_given_empty_stays_empty_over_its_default() {
+    let optional = NAMED_TOML.replace(
+        "prompt  = \"The title\"\n",
+        "prompt  = \"The title\"\noptional = true\n",
+    );
+    let (_outer, root) = named_project_in("sisyphus");
+    write_generator(&root, "named", &optional, &[]);
+    let inputs = PlanRig::new(&root)
+        .plan("named", &[("title", ""), ("model", "task")])
+        .unwrap()
+        .inputs;
+    assert_eq!(inputs["title"], "");
+}
+
+#[test]
+fn a_query_enum_default_is_checked_against_the_choices() {
+    let dir = bistro_project();
+    write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
+    write_generator(
+        dir.path(),
+        "command",
+        &COMMAND_TOML.replace(
+            "prompt = \"The service it belongs to\"",
+            "prompt = \"The service it belongs to\"\ndefault = \"cellar\"",
+        ),
+        &[],
+    );
+    let (generator, view) = command_in(dir.path());
+    match stopped(resolve_inputs(
+        &view,
+        &generator,
+        &given(&[("command", "x")]),
+    )) {
+        InputStop::NotAChoice { given, choices, .. } => {
+            assert_eq!(given, "cellar");
+            assert_eq!(choices, ["booking", "kitchen"]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_optional_enum_given_empty_stays_empty_over_its_default() {
+    let dir = bistro_project();
+    write_generator(
+        dir.path(),
+        "kinded",
+        &KINDED_TOML.replace(
+            "default = \"command\"\n",
+            "default = \"command\"\noptional = true\n",
+        ),
+        &[],
+    );
+    let (project, view) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "kinded").unwrap().unwrap();
+    let values = ready(resolve_inputs(
+        &view,
+        &generator,
+        &given(&[("thing", "x"), ("kind", "")]),
+    ));
+    assert_eq!(values.get("kind"), Some(""));
+}
+
+#[test]
+fn without_allow_new_a_new_name_is_refused() {
+    let strict = CRUD_TOML.replace("allow_new = true\n", "");
+    let stop = stopped(crud_feature(&strict, "projects"));
+    assert_eq!(
+        input_stop_text(&stop),
+        "feature: \"projects\" is not one of: workouts"
+    );
+}
+
+#[test]
+fn first_use_creates_the_folder_the_own_edits_insert_into() {
+    let dir = bistro_with_crud(CRUD_TOML);
+    let plan = PlanRig::new(dir.path())
+        .plan("crud", &[("feature", "x"), ("model", "set")])
+        .unwrap();
+    let files: Vec<(&str, &str)> = plan
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.text.as_str()))
+        .filter(|(path, _)| path.starts_with("src/f/"))
+        .collect();
+    assert_eq!(files, [("src/f/x/routes.py", "import os\nimport set\n")]);
+    assert_eq!(
+        plan.new_files()
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["src/f/x/routes.py"]
+    );
+}
+
+#[test]
+fn a_hole_a_first_use_leaves_moves_down_with_the_lines_the_own_edits_insert_above_it() {
+    let dir = bistro_project();
+    write_generator(
+        dir.path(),
+        "feature",
+        "name = \"Feature\"\nlanguage = \"python\"\n[inputs.feature]\ntype = \"ident\"\nprompt = \"The feature\"\n[[edits]]\ncreate = \"src/f/{= feature|snake =}/routes.py\"\ntemplate = \"routes.py.dt\"\n",
+        &[(
+            "routes.py.dt",
+            "import os\n\nVALUE = {= ? value: ident | the value =}\n",
+        )],
+    );
+    write_generator(dir.path(), "crud", CRUD_TOML, &[]);
+    let plan = PlanRig::new(dir.path())
+        .plan("crud", &[("feature", "projects"), ("model", "set")])
+        .unwrap();
+    let routes = plan
+        .files
+        .iter()
+        .find(|file| file.path == "src/f/projects/routes.py")
+        .unwrap();
+    assert_eq!(routes.text, "import os\nimport set\n\nVALUE = todo_value\n");
+    let places: Vec<u32> = plan.holes[0]
+        .places
+        .iter()
+        .map(|place| place.line)
+        .collect();
+    assert_eq!(places, [4]);
+}
+
+#[test]
+fn use_is_skipped_when_its_path_exists() {
+    let dir = bistro_with_crud(CRUD_TOML);
+    let plan = PlanRig::new(dir.path())
+        .plan("crud", &[("feature", "workouts"), ("model", "set")])
+        .unwrap();
+    let paths: Vec<(&str, String)> = plan
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), format!("{:?}", file.status)))
+        .filter(|(path, _)| path.starts_with("src/f/"))
+        .collect();
+    assert_eq!(paths, [("src/f/workouts/routes.py", "Changed".to_string())]);
+}
+
+// ---- Window slice 1, task 5: a list part may require an existing target ----
+
+/// `listing` whose `target` part, for a `ref`, must name a model of the booking service.
+fn listing_with_must_exist() -> tempfile::TempDir {
+    let dir = bistro_with_listing();
+    let toml = LISTING_TOML.replacen(
+        "prompt  = \"The fields, name:kind (price:int,notes:text?)\"\n",
+        "prompt  = \"The fields, name:kind (price:int,notes:text?)\"\n\n\
+         [inputs.fields.parts.target]\n\
+         must_exist = { query = \"tables\", made_by = \"crud\", when = { kind = \"ref\" } }\n\n\
+         [query.tables]\n\
+         glob    = \"src/bistro/booking/models/*.py\"\n\
+         exclude = [\"src/bistro/booking/models/__init__.py\"]\n\
+         value   = \"stem\"\n",
+        1,
+    );
+    write_generator(
+        dir.path(),
+        "listing",
+        &toml,
+        &[("listing.py.dt", LISTING_PY)],
+    );
+    dir
+}
+
+fn plan_listing(
+    fields: &str,
+) -> Result<spellbook::domain::plan::Plan, spellbook::domain::plan::PlanStop> {
+    let dir = listing_with_must_exist();
+    PlanRig::new(dir.path()).plan("listing", &[("model", "set"), ("fields", fields)])
+}
+
+#[test]
+fn reference_to_a_missing_table_stops_the_plan() {
+    use spellbook::domain::plan::PlanStop;
+
+    match plan_listing("name:text,exercise:ref:exercises") {
+        Err(PlanStop::Input(stop)) => assert_eq!(
+            input_stop_text(&stop),
+            "`exercises` does not exist yet: run `spellbook new crud` for it first"
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn reference_to_an_existing_table_plans() {
+    assert!(plan_listing("name:text,booking:ref:booking").is_ok());
+}
+
+#[test]
+fn reference_to_an_existing_table_in_another_case_plans() {
+    assert!(plan_listing("name:text,booking:ref:Booking").is_ok());
+}
+
+#[test]
+fn must_exist_skips_items_its_when_does_not_match() {
+    assert!(plan_listing("name:text:unique,count:int").is_ok());
+}
+
+// ---- a folder the plan creates counts as existing ----
+
+const NESTED_CRUD_TOML: &str = r#"name     = "Crud"
+language = "python"
+
+[inputs.feature]
+type   = "ident"
+prompt = "The feature"
+
+[inputs.model]
+type   = "ident"
+prompt = "The model"
+
+[[uses]]
+generator = "feature"
+with      = { feature = "{= feature =}" }
+first     = true
+
+[[uses]]
+generator = "model"
+with      = { feature = "{= feature =}", model = "{= model =}" }
+"#;
+
+const NESTED_MODEL_TOML: &str = r#"name     = "Model"
+language = "python"
+
+[inputs.feature]
+type   = "ident"
+prompt = "The feature"
+
+[inputs.model]
+type   = "ident"
+prompt = "The model"
+
+[[uses]]
+generator = "feature"
+with      = { feature = "{= feature =}" }
+unless    = { exists = "src/f/{= feature|snake =}" }
+first     = true
+
+[[edits]]
+create = "src/f/{= feature|snake =}/{= model|snake =}.py"
+text   = "x = 1\n"
+"#;
+
+#[test]
+fn a_folder_only_the_plan_creates_counts_as_existing_in_a_nested_use() {
+    use spellbook::domain::plan::plan_stop_text;
+
+    let dir = bistro_project();
+    write_generator(dir.path(), "feature", FEATURE_TOML, &[]);
+    write_generator(dir.path(), "model", NESTED_MODEL_TOML, &[]);
+    write_generator(dir.path(), "crud", NESTED_CRUD_TOML, &[]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan("crud", &[("feature", "projects"), ("model", "task")])
+        .unwrap_or_else(|stop| panic!("{}", plan_stop_text(&stop)));
+    let paths: Vec<&str> = plan.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["src/f/projects/routes.py", "src/f/projects/task.py"]
+    );
+}
+
+#[test]
+fn a_planned_folder_matches_whole_path_segments_only() {
+    use sorcerer_core::ports::view::CodebaseView;
+    use spellbook::usecases::planned_view::PlannedView;
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    let dir = bistro_project();
+    let rig = PlanRig::new(dir.path());
+    let planned = BTreeMap::from([("src/f/xy/a.rs".to_string(), String::new())]);
+    let view = PlannedView::new(&rig.view, planned);
+    assert!(view.exists(Path::new("src/f/xy")));
+    assert!(view.exists(Path::new("src/f")));
+    assert!(!view.exists(Path::new("src/f/x")));
+    assert!(!view.exists(Path::new("src/f/xy/a")));
 }

@@ -37,15 +37,19 @@ impl Workspace for DiskWorkspace {
             .map_err(|e| WriteRefused::Disk(e.to_string()))
     }
 
-    fn write_changed(&self, path: &Path, before: &str, after: &str) -> Result<(), WriteRefused> {
+    fn still_holds(&self, path: &Path, before: &str) -> Result<(), WriteRefused> {
         let full = self.root.join(path);
         if !self.fences.allows(&full) {
             return Err(WriteRefused::Fenced);
         }
         match std::fs::read_to_string(&full) {
-            Ok(now) if now == before => {}
-            _ => return Err(WriteRefused::Changed),
+            Ok(now) if now == before => Ok(()),
+            _ => Err(WriteRefused::Changed),
         }
-        std::fs::write(&full, after).map_err(|e| WriteRefused::Disk(e.to_string()))
+    }
+
+    fn write_changed(&self, path: &Path, before: &str, after: &str) -> Result<(), WriteRefused> {
+        self.still_holds(path, before)?;
+        std::fs::write(self.root.join(path), after).map_err(|e| WriteRefused::Disk(e.to_string()))
     }
 }

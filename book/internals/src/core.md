@@ -368,7 +368,9 @@ file rather than typing a line into the region.
 `domain/name_forms.rs`: `words_of(name)` splits a name written in any case style
 (`cancel_table`, `CancelTable`, `cancel-table`, `cancelTable`, `Cancel table`) into the same
 lowercase words, and `apply_filter(filter, value)` writes them again as `snake`, `pascal`,
-`camel`, `kebab`, `upper`, `sentence` or `words` (`FILTERS`).
+`camel`, `kebab`, `upper`, `sentence`, `words` or `title` (`FILTERS`); `plural` makes the last
+word plural by the rule in `plural_of` (no irregulars table) and writes snake form, so a case filter
+can follow it.
 
 ## The codebase view
 

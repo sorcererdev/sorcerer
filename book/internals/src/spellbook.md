@@ -15,8 +15,13 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 - `config.rs`: `SpellbookConfig { enabled, exclude, sync_on_save }` (`sync_on_save` is read by the server's sync on save, `adapters/lsp/sync_on_save.rs`), `spellbook_config`, `PRODUCT`, `SPELLBOOK_IS_OFF`; `enabled` is read by `cli/run_cli.rs::run_command` and
   the server (`republish`, `wired_for_commands`).
 - `generator.rs`: the types (`Generator`, `Input`/`InputKind`, `Query`/`QueryValue`,
-  `Edit::{Create, Insert}`/`EditBody::{Template, Text, Copy}`/`OnExists`/`OnMissing`, `HoleSource`, `Use`;
-  `InputKind::List { pattern, keys_of }`, read by `list_kind`) and `read_generator(id, text, templates)`, which
+  `Edit::{Create, Insert}`/`EditBody::{Template, Text, Copy}`/`OnExists`/`OnMissing`, `HoleSource`,
+  `Use { generator, with, unless_exists, order: UseOrder }`;
+  `InputKind::Enum { one_of, allow_new: NewValues }`; `InputKind::List { pattern, keys_of, parts }`,
+  read by `list_kind`, `parts` the `[inputs.X.parts.Y]` hints as `ItemPartHints { label, help,
+  suggest: Vec<Suggestion> }` read by `part_hints`; `Input { label, help, prompt, … }` with
+  `label_text`/`help_text` (each falling back to `prompt`), `is_new(value, choices)` (no choice of the
+  same snake form, `same_name`) and `default_uses`) and `read_generator(id, text, templates)`, which
   reads `generator.toml` key by key with errors naming the place (`[inputs.app] type: …`).
   `edit_body` takes exactly one of `template`, `text` or `copy` (`copied_file`: a path under
   `FILES_DIR`, kept as its path there; `copy` is create-only). `Generator.files` (the bytes of
@@ -58,9 +63,13 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 - `holes_table.rs`: `holes_table(language)` reads `[holes]` strictly from `Language.rest`;
   `placeholder(language, kind, name, instruction)` fills a kind's template with core's `fill`.
 - `inputs.rs`: `Given` (what was typed; `with_timestamp(timestamp)` adds the built-in
-  `TIMESTAMP` unless given, `has_timestamp` says whether it was), `Values` (inputs, then the built-in timestamp
-  (`with_built_ins`, not counted among the recorded inputs, left out when the generator declares
-  its own `timestamp` input), then derived names, in order, as `fill` takes them; `with_derived`),
+  `TIMESTAMP` unless given, `has_timestamp` says whether it was; `with_project_folder(root)` adds
+  the built-in `PROJECT`, `project_name_of(root)`: the root folder's words in snake form, empty when
+  they do not start with a letter), `Values` (inputs, then the built-ins `project` and `timestamp`
+  (`with_built_ins` over `built_ins_of`, not counted among the recorded inputs, each left out when
+  the generator declares an input of that name), then derived names, in order, as `fill` takes
+  them; `with_derived`; `default_of` fills an input's `default` over the built-ins and the inputs
+  so far, an empty result counting as no default),
   `InputStop` and `input_stop_text` (`InputStop::NoChoices { input, query: EmptyQuery { glob,
   exclude, known } }` is an enum whose filled glob matched nothing, with its filled excludes and
   the inputs resolved before it: `port: nothing matches src/features/progress/ports/*.rs`;
@@ -181,7 +190,8 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 the loaded language of a path, or none; `covers` and `comment_marks` (core's `CommentMarks`: a
 comment's start and, where comments close, its end), which `CachedGrammars` answers from the
 language's data without loading a grammar), `workspace.rs` (`Workspace::write_new(path, bytes)`,
-`Workspace::write_changed(path, before, after)`, `WriteRefused` with `Changed`),
+`Workspace::still_holds(path, before)`, `Workspace::write_changed(path, before, after)`,
+`WriteRefused` with `Changed`),
 `generation_store.rs`, `holes_store.rs`, `clock.rs`, `issued_timestamps.rs` (`IssuedTimestamps`:
 `last`, the last `timestamp` an applied plan was issued, `None` when nothing readable is kept;
 `keep`), `rule_runner.rs` (`RuleRunner::findings_in`,
@@ -193,6 +203,7 @@ choose by the text; its default is `resolve`), `report_store.rs`, `pack_source.r
 the project's `.sorcerer/`, which the `Workspace` port fences off).
 
 `usecases/`: `list_generators.rs` (`GeneratorSummary`, also the editor's picker reply),
+`describe_form.rs` (`describe_form`, `FormDescription`: the form `spellbook.form` replies with),
 `choices_for.rs` (`resolve_inputs`, `choices_for`), `plan_generation.rs` (`PlanDeps`, which
 carries `anchors`, `regions` and `timestamps`, and whose `timestamp_to_issue` is
 `Timestamp::next(timestamps.last(), clock.now())`; `plan_generation` = `plan_edits` then `refresh_regions`; `plan_edits`'s `Insert` places an insert edit and its `with_used` plans each
@@ -200,7 +211,7 @@ carries `anchors`, `regions` and `timestamps`, and whose `timestamp_to_issue` is
 `refresh_regions`, `region_findings`, `instances`, `not_set_up_text`; the private `Keeper` does the
 work), `planned_view.rs` (`PlannedView`: a `CodebaseView` that answers
 `exists`, `text` and `glob` with the plan so far laid over the project and passes every other
-question on), `fixes_for.rs`
+question on; a folder `exists` when a planned file lies under it, by whole path segments), `fixes_for.rs`
 (`FixOffer`, `fixes_for`, `region_fix_offer`), `plan_fix.rs` (`FixDeps`, `FindingAt`, `plan_fix`), `apply_plan.rs`
 (`ApplyDeps`, which carries `grammars` to find units with and `timestamps` to keep the plan's
 `issued_timestamp` in, `apply_plan(deps, plan, ChangesLanded)`, `AppliedGeneration` with `changed`;
@@ -255,10 +266,19 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    body's `check_body`).
 2. `plan_edits` adds the built-in timestamp, `PlanDeps::timestamp_to_issue` (the clock's second,
    or one past the last one kept when the clock has not moved past it), and keeps it as the
-   plan's `issued_timestamp` (`Given::with_timestamp`; `--set timestamp=…` wins and is not kept). `resolve_inputs` takes the inputs in the generator's order: a given value (an enum's
+   plan's `issued_timestamp` (`Given::with_timestamp`; `--set timestamp=…` wins and is not kept),
+   and the built-in `project` from `PlanDeps::project_root` (`Given::with_project_folder`). `resolve_inputs` takes the inputs in the generator's order: a given value (an enum's
    checked against `choices_for`, an ident's against `is_a_name`), else an enum's only choice,
-   else the default, else empty when optional, else `InputStop::Missing` with the choices. A list
-   input's value is read into items (`list_items`, `InputStop::BadItem` on a typo). Then
+   else the default filled by `Values::default_of` (a template over the built-ins and the inputs
+   before it; `generator_checks.rs::defaults_name_earlier_inputs` refuses one naming a later input
+   at load, and `Input::default_uses` lists the inputs it reads), else empty when optional, else `InputStop::Missing { input, label, choices }`. A value given empty (`given_empty`) is
+empty for an optional input, over its default or its only choice, and `Missing` for a required
+one. A list
+   input's value is read into items (`list_items`, `InputStop::BadItem` on a typo), and each part
+   with a `must_exist` (`MustExist { query, made_by, when }` on `ItemPartHints`) is checked by
+   `targets_exist`: a filled part of an item matching `when` must be among `query_values` (the same
+   query reading as an enum's, `found_by_query`), else `InputStop::DoesNotExist { input, value,
+   made_by }`. Then
    `Values::with_built_ins` adds the timestamp, `with_tables` the lookup tables, and
    `Values::with_derived` adds `[derive]` in order.
 3. `plan_edits` (`own_edits`), for each edit: fill the path and keep it (`relative_path`, then
@@ -269,9 +289,15 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    the generator's language. A placeholder hole in a file no language covers stops the plan.
    Every new file a language covers is parsed (`parse_errors_of`), but a binary copy never is; an error line is
    `PlanStop::DoesNotParse` naming the template. Then the holes are gathered (`HoleBook`), the
-   `[notes] after` filled, and each `[[uses]]` planned by `with_used` (which hands the used
-   generator this one's timestamp and appends its notes once each, `PlanSoFar::with_notes`); then
-   the id is made. Nothing is written. In an empty project this is the same: every shipped
+   `[notes] after` filled, and the `[[uses]]` planned by `with_uses` in three steps: the uses with
+   `first = true` (`UseOrder::BeforeOwnEdits`) from an empty `PlanSoFar`, then the own edits
+   (`own_edits`) over `PlanSoFar::view_over` (the project as those uses leave it, so an insert finds
+   a file a use creates), then the other uses. Each use goes through `with_used`, which skips it when
+   its `unless_exists` path is on disk or under a planned file (`already_there`), hands the used
+   generator this one's timestamp, merges its files (`PlanSoFar::with_files_of`: a file planned new
+   and changed again stays new with the later text, and the holes planned already in it move with
+   the lines the later plan put above them, `holes_moved_by`) and appends its notes once each
+   (`PlanSoFar::with_notes`; the generator's own notes come first); then the id is made. Nothing is written. In an empty project this is the same: every shipped
    language is in `Project.languages`, so `check_generator`'s language check passes with no file
    of the language there.
 4. `apply_plan` writes each new file's `PlannedFile::bytes()` through `Workspace::write_new` (`DiskWorkspace`
@@ -309,8 +335,10 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    file's `changes` are always against the text on disk.
 6. The replaced file must still parse.
 
-`apply_plan` then lands changed files first through `Workspace::write_changed` (refused, with
-nothing written, when the disk no longer has `before`), writes the new files, appends the record
+`apply_plan` then lands changed files first: `land_changed_files` checks every one with
+`Workspace::still_holds` (`first_changed_file_refused`) before it writes the first through
+`Workspace::write_changed`, so a file whose disk no longer has `before` refuses them all, nothing
+written. Then it writes the new files, appends the record
 and the holes. The server lands changed files itself as one `WorkspaceEdit` and calls
 `apply_plan` with `ChangesLanded::ByTheEditor` ([A fix in the editor](#a-fix-in-the-editor)).
 
@@ -438,7 +466,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 - `server_config.rs`: `ServerConfig { open, cache, trust, clock }` (`live(env)`; tests give the
   vendored grammars and a clock they move; there is no `wire`, spellbook has no writer).
   `server_state.rs`: `Server` (`publish`, `republish`, `closed`, `trusted`) and `NOT_TRUSTED`.
-- `commands.rs`: the four commands, all through `workspace/executeCommand`, which the product
+- `commands.rs`: the five commands, all through `workspace/executeCommand`, which the product
   takes through `Product::request_later` so an apply can answer once the editor has landed its
   changes (`Server::execute(params, reply)`). Each opens the project
   afresh (config edits need no restart), refuses an untrusted one with a `{ "stop": … }` reply,
@@ -446,20 +474,57 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 
   | command | arguments | reply |
   |---|---|---|
-  | `spellbook.generators` | none | `[GeneratorSummary]`, each input with its `name`, `type`, `prompt`, `optional` and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
+  | `spellbook.generators` | none | `[GeneratorSummary]`, each input with its `name`, `type`, `prompt`, `label`, `optional`, `allow_new: true` for an enum that takes new names (left out otherwise; the prompt chain offers `new…`) and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
+  | `spellbook.form` | generator, inputs given or edited, `here` (the current file relative to the root, or null) | `FormDescription` (`usecases/describe_form.rs`), below; `{ stop }` only for a generator that does not load |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
-  | `spellbook.apply` | plan id | `{ changed, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
+  | `spellbook.apply` | plan id | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
+
+  `spellbook.form`'s reply is `{ inputs: [FormInput] }`, one per input in the generator's order,
+  never stopping at a problem. Each `FormInput` has `name`; `label` (`Input::label_text`) and
+  `help` (`help_text`); `control` and the fields that go with it (`Control`, a serde enum tagged
+  `control` and flattened into the input); `value` (the given value checked as the plan would,
+  else what the plan would take: the filled default, the only choice, or for a query enum with no
+  default the choice whose match holds `here`, `query_choice_holding_here`; else the text given,
+  else `""`); `default_uses` (`Input::default_uses`); `optional`; and `problem`, the `InputStop`
+  sentence the plan would stop with for this input (`input_stop_text`, so the form and the plan
+  say the same), or null; an empty required input is `Feature is missing` (its label). By control:
+  `"text"` (an ident or a text) has nothing more; `"menu"` (an enum) has `choices` (the query's
+  values now, or the fixed list), `allow_new` and `new` (`Input::is_new` of the value); `"rows"`
+  (a list) has `parts` (each `FormPart { name, label, help, control: "menu" with choices (the
+  `keys_of` table's keys) or "text" with suggest (words, and a `query:<name>`'s values now, each
+  once), required }`), `flag: "optional"` (the toggle that writes `?` after an item) and `items`
+  (the value read so far by `ItemPattern::items_read_so_far`: each `{ parts: { part: text },
+  optional }`, up to the first item that does not follow the pattern, whose problem is the
+  input's). A list's `must_exist` problem (`targets_exist`) shows the same way. Example (a half
+  typed row): `{ "name": "fields", "label": "Fields", "help": "The columns, name:kind",
+  "control": "rows", "parts": [ … ], "flag": "optional", "items": [{ "parts": { "name":
+  "title", "kind": "text", "extra": "" }, "optional": false }], "value": "title:text,done:te",
+  "default_uses": [], "optional": false, "problem": "`fields`: `done:te`: `te` is not a kind (one
+  of: int, ref, text)" }`. The editor sends as given only the inputs the person edited, so a
+  default keeps following the inputs it reads until it is typed over; `describe_form` walks the
+  inputs with a fold, each `FormContext::described` over the values before it (`resolve_one`,
+  `enum_choices`, `list_read`, `control_of`). `cli/show.rs::show_form` (`spellbook show
+  <generator> --form`) prints the same description as columns (`form_text`, `form_row`).
+
+  `saved_to_disk` is the part of `changed` the server wrote to disk itself
+  (`AppliedGeneration::saved_to_disk`); the rest of `changed` the editor landed, and those are its
+  buffers to save. A sync's reply carries the files it wrote the same way.
 
   A hole's location is `file` everywhere (it is `HolePlace::file`, and `holes.json`'s key);
   `path` is a planned or written file.
-- `plans.rs`: `PlanCache`, the plans made and not applied (`KeptPlan { plan, version }`, the
-  version of a fix's document the editor gave), dropped after ten minutes by the clock; `take`
+- `plans.rs`: `PlanCache`, the plans made and not applied (`KeptPlan { plan, versions }`, the
+  version of each open document it was planned against: a fix's document, a sync's or a
+  generation's open files), dropped after ten minutes by the clock; `take`
   removes the plan, so a plan is applied once.
 - `code_actions.rs`: `Server::code_actions`, a finding's fixes as quick fixes (below).
-- `landing.rs`: `Server::land_in_the_editor`, a plan's changed files as one `workspace/applyEdit`
-  over `Server::send_edit` (`workspace_edit`, `text_edit`, `edit_label`), and `changed_since_text`
-  (below).
+- `landing.rs`: who lands which file and the edit that does it. `Server::editor_documents` gives
+  the project's files as the editor has them (`EditorDocuments`: each open file's text and
+  version, and the unsaved landings), which a generation's and a sync's plan are made over;
+  `Server::split_landing(plan, versions)` sorts a plan's files into a `LandingSplit { in_editor,
+  on_disk, left_stale }`; `Server::land_generation` and `Server::land_in_the_editor` (a fix) send
+  the edit over `Server::send_edit` (`workspace_edit`, `text_edit`, `edit_label`), and
+  `changed_since_text` (below).
 - `sync_on_save.rs`: `Server::sync_on_save`, `sync_planned` (a sync over the editor's unsaved
   landings) and `republish_region_files`; see "Regions in the editor".
 - `marks.rs` (`hole_mark(hole, row)`: the placeholder's span (the whole line when the row no longer holds it), Information, source `spellbook`, code `hole`, message
@@ -528,6 +593,24 @@ The server offers a fix; the editor runs it through the same `plan` and `apply` 
    `{ stop: changed_since_text }` and nothing is written. An editor that cannot apply edits gets
    the command line's path (`ChangesLanded::NotYet`, `write_changed`), said once with
    `spellbook: your editor cannot apply edits; changed files were written to disk`.
+
+**A generation applied from the editor** (`spellbook.apply` on a plan with no `fix`) lands each
+changed file where the build can see it. `commands.rs::Server::planned_generation` plans over
+`editor_documents` (an open file's unsaved text) and keeps the version of each open file the plan
+changes. `landing.rs::Server::land_generation` splits the plan with `split_landing`: (1) a changed
+file open but with no version kept (opened after the plan) stops the apply, nothing written; a
+changed file not open that the disk no longer holds as the plan saw it stops it too, before the
+editor is asked for anything (`first_changed_file_refused` over `split.on_disk`,
+`refused_on_disk_text`), so a refusal cannot follow the editor's yes and leave a half-applied
+generation; (2) with no changed file open, `Server::applied` runs `apply_plan(…, ChangesLanded::NotYet)`, the
+changed files written to disk with `write_changed`; (3) otherwise only the open ones go in the
+`workspace/applyEdit`, each tied to its version, and on the editor's yes `applied` runs
+`apply_plan(…, ChangesLanded::ByTheEditorOnly(paths))`: the files not open are written to disk, the
+new files written, and one generation recorded. Before this split every changed file went in the
+edit, and Neovim's handler loaded each file it had not open into a hidden, modified buffer: the
+crate on disk missed every `mod` line until the person found and saved them (friction #7). A fix
+still lands every changed file in the editor (`land_in_the_editor`): its own file carries the
+version the editor gave.
 
 The VS Code side is `editors/vscode/spellbook/`, the same contract in TypeScript.
 `src/newFlow.ts` (`newFlow`) is the story over two seams, a `Server` and an `Asker`: the four
@@ -616,7 +699,7 @@ fresh). `sync_on_save` (`adapters/lsp/sync_on_save.rs`) reads as its steps:
 4. `[spellbook] sync_on_save = false` (`spellbook_config`): `say_once` `spellbook: N region(s) out of
    date; run spellbook sync`, and the blocks are left for their findings, which the republishing of
    step 6 shows on open region files.
-5. `split_sync(plan, versions)` gives a `SyncSplit`: a file the editor has open with a version
+5. `split_landing(plan, versions)` (`landing.rs`) gives a `LandingSplit`: a file the editor has open with a version
    (and only for an editor that `can_apply_edits`) goes to `land_in_open_files`, one `send_edit`
    labelled `spellbook: sync region NAME` with each document tied to that version, so the editor
    refuses a buffer that moved on; the answer `applied` records the sync (`record_landed_sync`,
@@ -642,7 +725,7 @@ region NAME` and `region-not-set-up` `spellbook: Set up region NAME`, each a `sp
 sends the generator `sync` (`SYNC_GENERATOR`, `usecases/sync_regions.rs`) to `Server::planned_sync`,
 which picks `SyncMode` from the inputs and calls `sync_planned`, keeping the plan with its versions
 (`KeptPlan { plan, versions }`; a fix's plan keeps the fix's document version the same way). Its
-apply is `apply_sync`, the same `split_sync` as a save: the files not open are written to disk at
+apply is `apply_sync`, the same `split_landing` as a save: the files not open are written to disk at
 once, the open ones land as one edit tied to the versions the plan read, and the reply (`changed`,
 no holes) waits for the editor's answer; a refused edit is a stop naming the file.
 
@@ -735,7 +818,7 @@ test sources (core's `tests/support/test_grammars.rs`, included by path: vendore
 every kind left by its new and fix cases; sync cases where it has `comment`; fix cases).
 `rules.rs` covers the corpora's rules (path patterns on real paths, queries the grammars accept) and
 the loader; `check.rs` the use cases on a copy of each base (a planted break, the allows, the report); `lsp.rs` drives the server over an in-memory connection with a small editor (the handshake, the
-four commands, the marks on open, save and close, trust); `generators.rs` covers `[holes]` and the
+five commands, the marks on open, save and close, trust); `generators.rs` covers `[holes]` and the
 loader's sentences; `plan.rs` inputs, rendering and planning; `apply.rs` writing, the records and the
 open holes (a link out of the project made with core's `link_to`); `cli.rs` each command through
 `main_with` with a wiring that uses the vendored grammars and a fixed clock (the fix session of the

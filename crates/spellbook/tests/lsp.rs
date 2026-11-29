@@ -273,15 +273,16 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 4] = [
+const COMMANDS: [&str; 5] = [
     "spellbook.generators",
     "spellbook.choices",
+    "spellbook.form",
     "spellbook.plan",
     "spellbook.apply",
 ];
 
 #[test]
-fn the_handshake_announces_the_four_commands_code_actions_and_full_text_sync() {
+fn the_handshake_announces_the_five_commands_code_actions_and_full_text_sync() {
     let dir = bistro_project();
     let s = served(dir.path());
     let caps = s.handshake.borrow()["capabilities"].clone();
@@ -383,6 +384,22 @@ fn the_generators_list_carries_an_inputs_default_for_the_editors_box() {
         .unwrap();
     assert_eq!(paged["inputs"][0]["default"], "50");
     assert!(paged["inputs"][1].get("default").is_none(), "{paged}");
+    s.stop();
+}
+
+#[test]
+fn the_generators_list_says_which_enum_takes_new_names() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.generators", json!([]));
+    let shape = reply
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|generator| generator["id"] == "shape")
+        .unwrap();
+    assert_eq!(shape["inputs"][0]["allow_new"], true, "{shape}");
+    assert!(shape["inputs"][3].get("allow_new").is_none(), "{shape}");
     s.stop();
 }
 
@@ -1953,5 +1970,317 @@ fn a_generators_plan_names_the_region_it_refreshes() {
         .map(|file| (file["path"].clone(), file["region"].clone()))
         .collect();
     assert_eq!(region_rows, [(json!(COMMANDS_MOD), json!("modules"))]);
+    s.stop();
+}
+
+// ---- Window slice 1, task 1: an apply lands every changed file where it builds ----
+
+const MAIN_PY: &str = "src/bistro/main.py";
+
+/// A generator that writes a new module and imports it in `main.py`: one new file, one changed.
+const TOUCH_TOML: &str = r#"name     = "Touch"
+language = "python"
+
+[inputs.thing]
+type   = "ident"
+prompt = "The thing"
+
+[[edits]]
+create = "src/bistro/{= thing|snake =}.py"
+text   = "THING = 1\n"
+
+[[edits]]
+insert = "src/bistro/main.py"
+at     = "end of imports"
+text   = "from bistro.{= thing|snake =} import THING"
+"#;
+
+fn bistro_with_touch() -> TempDir {
+    let dir = bistro_project();
+    support::write_generator(dir.path(), "touch", TOUCH_TOML, &[]);
+    dir
+}
+
+fn plan_touch(s: &Served) -> Value {
+    let plan = s.command("spellbook.plan", json!(["touch", { "thing": "lamp" }]));
+    assert_eq!(paths_with_status(&plan, "changed"), [MAIN_PY], "{plan}");
+    plan
+}
+
+/// The generations recorded so far.
+fn generations_recorded(root: &Path) -> usize {
+    std::fs::read_to_string(root.join(".sorcerer/state/spellbook/generations.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+#[test]
+fn apply_writes_changed_files_the_editor_has_not_open() {
+    let dir = bistro_with_touch();
+    let s = served_editing(dir.path());
+    let plan = plan_touch(&s);
+    let reply = s.command("spellbook.apply", json!([plan["id"]]));
+    assert_eq!(reply["changed"], json!([MAIN_PY]), "{reply}");
+    assert_eq!(reply["saved_to_disk"], json!([MAIN_PY]), "{reply}");
+    assert_eq!(reply["written"], json!(["src/bistro/lamp.py"]));
+    assert!(on_disk(dir.path(), MAIN_PY).contains("from bistro.lamp import THING"));
+    let edits: Vec<Message> = s
+        .all_within(QUIET)
+        .into_iter()
+        .filter(|m| matches!(m, Message::Request(r) if r.method == "workspace/applyEdit"))
+        .collect();
+    assert!(edits.is_empty(), "{edits:?}");
+    assert_eq!(generations_recorded(dir.path()), 1);
+    s.stop();
+}
+
+#[test]
+fn apply_lands_open_changed_files_in_the_editor() {
+    let dir = bistro_with_touch();
+    let s = served_editing(dir.path());
+    let before = on_disk(dir.path(), MAIN_PY);
+    s.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": s.uri(MAIN_PY), "languageId": "", "version": 3, "text": before
+        }}),
+    );
+    let plan = plan_touch(&s);
+    let id = apply_asked(&s, &plan);
+    let asked = edit_asked(&s);
+    let documents = asked.params["edit"]["documentChanges"].as_array().unwrap();
+    assert_eq!(
+        documents
+            .iter()
+            .map(|d| d["textDocument"].clone())
+            .collect::<Vec<_>>(),
+        [json!({ "uri": s.uri(MAIN_PY), "version": 3 })]
+    );
+    s.reply(asked.id, json!({ "applied": true }));
+    let reply = s.response(id).response_result.unwrap();
+    assert_eq!(reply["changed"], json!([MAIN_PY]), "{reply}");
+    assert_eq!(reply["saved_to_disk"], json!([]), "{reply}");
+    assert_eq!(reply["written"], json!(["src/bistro/lamp.py"]));
+    assert_eq!(on_disk(dir.path(), MAIN_PY), before);
+    assert_eq!(generations_recorded(dir.path()), 1);
+    s.stop();
+}
+
+/// Touch, and an import in a second module too: two changed files.
+const TOUCH_TWO_TOML: &str = r#"name     = "Touch two"
+language = "python"
+
+[inputs.thing]
+type   = "ident"
+prompt = "The thing"
+
+[[edits]]
+create = "src/bistro/{= thing|snake =}.py"
+text   = "THING = 1\n"
+
+[[edits]]
+insert = "src/bistro/main.py"
+at     = "end of imports"
+text   = "from bistro.{= thing|snake =} import THING"
+
+[[edits]]
+insert = "src/bistro/extra.py"
+at     = "end of imports"
+text   = "from bistro.{= thing|snake =} import THING"
+"#;
+
+#[test]
+fn a_closed_file_changed_on_disk_stops_the_apply_before_the_editor_lands_anything() {
+    let dir = bistro_project();
+    support::write_generator(dir.path(), "touch_two", TOUCH_TWO_TOML, &[]);
+    std::fs::write(
+        dir.path().join("src/bistro/extra.py"),
+        "import os\n\nX = 1\n",
+    )
+    .unwrap();
+    let s = served_editing(dir.path());
+    let before = on_disk(dir.path(), MAIN_PY);
+    s.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": {
+            "uri": s.uri(MAIN_PY), "languageId": "", "version": 3, "text": before
+        }}),
+    );
+    let plan = s.command("spellbook.plan", json!(["touch_two", { "thing": "lamp" }]));
+    assert_eq!(
+        paths_with_status(&plan, "changed"),
+        [MAIN_PY, "src/bistro/extra.py"],
+        "{plan}"
+    );
+    std::fs::write(
+        dir.path().join("src/bistro/extra.py"),
+        "import os\n\nX = 2\n",
+    )
+    .unwrap();
+    let reply = s.command("spellbook.apply", json!([plan["id"]]));
+    assert_eq!(
+        reply,
+        json!({ "stop": "extra.py changed since the plan; nothing was applied: plan it again" })
+    );
+    let edits: Vec<Message> = s
+        .all_within(QUIET)
+        .into_iter()
+        .filter(|m| matches!(m, Message::Request(r) if r.method == "workspace/applyEdit"))
+        .collect();
+    assert!(edits.is_empty(), "{edits:?}");
+    assert!(!dir.path().join("src/bistro/lamp.py").exists());
+    assert_eq!(generations_recorded(dir.path()), 0);
+    s.stop();
+}
+
+// ---- Window slice 1, task 6: spellbook.form ----
+
+fn form(s: &Served, given: Value, here: Value) -> Value {
+    s.command("spellbook.form", json!(["shape", given, here]))
+}
+
+fn form_input<'f>(form: &'f Value, name: &str) -> &'f Value {
+    form["inputs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{form}"))
+        .iter()
+        .find(|input| input["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} in {form}"))
+}
+
+#[test]
+fn form_describes_controls_from_input_types() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = form(&s, json!({}), Value::Null);
+    let names: Vec<&str> = reply["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["feature", "model", "plural", "style", "fields"]);
+    let feature = form_input(&reply, "feature");
+    assert_eq!(feature["control"], "menu");
+    assert_eq!(feature["label"], "Feature");
+    assert_eq!(feature["help"], "The feature it belongs to");
+    assert_eq!(feature["choices"], json!(["accounts", "billing"]));
+    assert_eq!(feature["allow_new"], true);
+    assert_eq!(form_input(&reply, "model")["control"], "text");
+    let style = form_input(&reply, "style");
+    assert_eq!(style["control"], "menu");
+    assert_eq!(style["choices"], json!(["plain", "fancy"]));
+    assert_eq!(style["allow_new"], false);
+    assert_eq!(style["value"], "plain");
+    assert_eq!(
+        (style["label"].clone(), style["help"].clone()),
+        (json!("The look"), json!("The look"))
+    );
+    let fields = form_input(&reply, "fields");
+    assert_eq!(fields["control"], "rows");
+    assert_eq!(fields["flag"], "optional");
+    assert_eq!(
+        fields["parts"],
+        json!([
+            { "name": "name", "label": "Name", "help": null, "control": "text", "required": true },
+            { "name": "kind", "label": "Kind", "help": null, "control": "menu",
+              "choices": ["int", "ref", "text"], "required": true },
+            { "name": "extra", "label": "Extra",
+              "help": "unique, or for a ref the table it points to", "control": "text",
+              "suggest": ["unique", "accounts", "billing"], "required": false }
+        ])
+    );
+    s.stop();
+}
+
+#[test]
+fn form_fills_defaults_from_earlier_inputs() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let plural = form_input(&form(&s, json!({ "model": "task" }), Value::Null), "plural").clone();
+    assert_eq!(plural["value"], "tasks");
+    assert_eq!(plural["default_uses"], json!(["model"]));
+    assert_eq!(plural["problem"], Value::Null);
+    s.stop();
+}
+
+#[test]
+fn form_keeps_a_given_value_over_a_default() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = form(
+        &s,
+        json!({ "model": "person", "plural": "people" }),
+        Value::Null,
+    );
+    assert_eq!(form_input(&reply, "plural")["value"], "people");
+    let reply = form(
+        &s,
+        json!({ "model": "child", "plural": "people" }),
+        Value::Null,
+    );
+    assert_eq!(form_input(&reply, "plural")["value"], "people");
+    s.stop();
+}
+
+#[test]
+fn form_marks_a_new_feature() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let feature = form_input(
+        &form(&s, json!({ "feature": "projects" }), Value::Null),
+        "feature",
+    )
+    .clone();
+    assert_eq!(feature["value"], "projects");
+    assert_eq!(feature["new"], true);
+    assert_eq!(feature["problem"], Value::Null);
+    let feature = form_input(
+        &form(&s, json!({ "feature": "Accounts" }), Value::Null),
+        "feature",
+    )
+    .clone();
+    assert_eq!(feature["new"], false);
+    s.stop();
+}
+
+#[test]
+fn form_preselects_the_feature_under_here() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let here = form_input(
+        &form(&s, json!({}), json!("src/f/billing/models.py")),
+        "feature",
+    )
+    .clone();
+    assert_eq!(here["value"], "billing");
+    assert_eq!(here["problem"], Value::Null);
+    let nowhere = form_input(&form(&s, json!({}), Value::Null), "feature").clone();
+    assert_eq!(nowhere["value"], "");
+    assert_eq!(nowhere["problem"], "Feature is missing");
+    s.stop();
+}
+
+#[test]
+fn form_reports_a_half_typed_item_as_a_problem() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = form(
+        &s,
+        json!({ "model": "task", "fields": "title:text,name:te" }),
+        Value::Null,
+    );
+    assert_eq!(reply["inputs"].as_array().unwrap().len(), 5, "{reply}");
+    let fields = form_input(&reply, "fields");
+    assert_eq!(fields["value"], "title:text,name:te");
+    assert_eq!(
+        fields["items"],
+        json!([{ "parts": { "name": "title", "kind": "text", "extra": "" }, "optional": false }])
+    );
+    assert_eq!(
+        fields["problem"],
+        "`fields`: `name:te`: `te` is not a kind (one of: int, ref, text)"
+    );
     s.stop();
 }

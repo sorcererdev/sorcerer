@@ -5,7 +5,7 @@ mod support;
 use sorcerer_core::domain::facts::parse_errors_of;
 use sorcerer_core::domain::language::Language;
 use spellbook::adapters::generator_dir::{generator_named, generators_in, load_generator};
-use spellbook::domain::generator::{Edit, EditBody, HoleSource, InputKind, OnExists};
+use spellbook::domain::generator::{Edit, EditBody, HoleSource, InputKind, NewValues, OnExists};
 use spellbook::domain::holes_table::{holes_table, placeholder};
 use support::*;
 
@@ -139,7 +139,8 @@ fn the_bistro_command_generator_loads() {
     assert_eq!(
         generator.inputs[1].1.kind,
         InputKind::Enum {
-            one_of: "services".into()
+            one_of: "services".into(),
+            allow_new: NewValues::Refused,
         }
     );
     assert_eq!(generator.edits.len(), 3);
@@ -223,7 +224,10 @@ fn a_list_input_loads() {
     let dir = bistro_with_listing();
     let project = vendored_project(dir.path());
     let generator = generator_named(&project, "listing").unwrap().unwrap();
-    let InputKind::List { pattern, keys_of } = &generator.inputs[1].1.kind else {
+    let InputKind::List {
+        pattern, keys_of, ..
+    } = &generator.inputs[1].1.kind
+    else {
         panic!("{:?}", generator.inputs[1]);
     };
     assert_eq!(pattern.written(), "{name}:{kind}:{target?}");
@@ -700,4 +704,129 @@ fn double_braces_are_text_unless_they_hold_a_generators_name() {
     );
     let project = vendored_project(dir.path());
     assert!(generator_named(&project, "command").unwrap().is_ok());
+}
+
+#[test]
+fn default_naming_a_later_input_is_refused_at_load() {
+    let why = toml_problem(
+        "prompt = \"The app (the folder under src/ with main.py)\"",
+        "prompt = \"The app (the folder under src/ with main.py)\"\ndefault = \"{= command =}\"",
+    );
+    assert!(why.contains("(generator.toml)"), "{why}");
+    assert!(
+        why.contains("[inputs.app] default: `command` is not an input before app"),
+        "{why}"
+    );
+}
+
+#[test]
+fn default_may_name_the_built_ins_and_earlier_inputs() {
+    let dir = bistro_project();
+    let toml = COMMAND_TOML.replacen(
+        "prompt = \"The command, a verb phrase (cancel_booking, close_table)\"",
+        "prompt = \"The command, a verb phrase (cancel_booking, close_table)\"\ndefault = \"{= project =}_{= service =}_{= timestamp =}\"",
+        1,
+    );
+    write_generator(
+        dir.path(),
+        "command",
+        &toml,
+        &[
+            ("command.py.dt", COMMAND_PY),
+            ("command__test.py.dt", COMMAND_TEST_PY),
+        ],
+    );
+    let project = vendored_project(dir.path());
+    let generator_dir = dir.path().join(".sorcerer/spellbook/generators/command");
+    let generator = load_generator(&generator_dir, &project.languages).unwrap();
+    let command = &generator.inputs[2].1;
+    assert_eq!(command.default_uses(), ["service"]);
+}
+
+#[test]
+fn label_and_help_fall_back_to_prompt() {
+    let dir = bistro_project();
+    let project = vendored_project(dir.path());
+    let generator = generator_named(&project, "command").unwrap().unwrap();
+    let command = &generator.inputs[2].1;
+    let prompt = "The command, a verb phrase (cancel_booking, close_table)";
+    assert_eq!(
+        (command.label_text(), command.help_text()),
+        (prompt, prompt)
+    );
+    let labelled = COMMAND_TOML.replacen(
+        &format!("prompt = \"{prompt}\""),
+        "label = \"Command\"\nhelp = \"A verb phrase, such as close_table\"",
+        1,
+    );
+    write_generator(
+        dir.path(),
+        "command",
+        &labelled,
+        &[
+            ("command.py.dt", COMMAND_PY),
+            ("command__test.py.dt", COMMAND_TEST_PY),
+        ],
+    );
+    let generator = generator_named(&project, "command").unwrap().unwrap();
+    let command = &generator.inputs[2].1;
+    assert_eq!(command.label_text(), "Command");
+    assert_eq!(command.help_text(), "A verb phrase, such as close_table");
+}
+
+#[test]
+fn input_with_neither_label_nor_prompt_is_refused_at_load() {
+    let why = toml_problem(
+        "prompt = \"The command, a verb phrase (cancel_booking, close_table)\"\n",
+        "",
+    );
+    assert!(
+        why.contains("[inputs.command]: give label (a short name to show, \"Feature\") or prompt"),
+        "{why}"
+    );
+}
+
+#[test]
+fn unknown_part_in_parts_is_refused_at_load() {
+    let why = listing_toml_problem(
+        "prompt  = \"The fields, name:kind (price:int,notes:text?)\"\n",
+        "prompt  = \"The fields, name:kind (price:int,notes:text?)\"\n\n[inputs.fields.parts.colour]\nlabel = \"Colour\"\n",
+    );
+    assert!(
+        why.contains("[inputs.fields]: parts names `colour`, which is not a part of `{name}:{kind}:{target?}`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn list_parts_load_their_label_help_and_suggestions() {
+    use spellbook::domain::generator::Suggestion;
+
+    let dir = bistro_with_listing();
+    let toml = LISTING_TOML.replacen(
+        "prompt  = \"The fields, name:kind (price:int,notes:text?)\"\n",
+        "prompt  = \"The fields, name:kind (price:int,notes:text?)\"\n\n[inputs.fields.parts.target]\nlabel = \"Target\"\nhelp = \"What it points to\"\nsuggest = [\"unique\", \"query:apps\"]\n\n[query.apps]\nglob = \"src/*/main.py\"\nvalue = \"parent folder\"\n",
+        1,
+    );
+    write_generator(
+        dir.path(),
+        "listing",
+        &toml,
+        &[("listing.py.dt", LISTING_PY)],
+    );
+    let project = vendored_project(dir.path());
+    let generator = generator_named(&project, "listing").unwrap().unwrap();
+    let InputKind::List { parts, .. } = &generator.inputs[1].1.kind else {
+        panic!("{:?}", generator.inputs[1]);
+    };
+    let target = &parts["target"];
+    assert_eq!(target.label.as_deref(), Some("Target"));
+    assert_eq!(target.help.as_deref(), Some("What it points to"));
+    assert_eq!(
+        target.suggest,
+        [
+            Suggestion::Word("unique".into()),
+            Suggestion::Query("apps".into())
+        ]
+    );
 }

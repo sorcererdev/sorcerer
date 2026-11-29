@@ -223,6 +223,7 @@ fn offers_for(wired: &Wired, rules: &[Rule], finding: &Finding) -> Vec<FixOffer>
         Some(rule) if !rule.fixes.is_empty() => fixes_for(
             &wired.view,
             &wired.generators,
+            &wired.project.root,
             rule,
             &finding.file,
             &finding.node_text,

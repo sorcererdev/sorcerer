@@ -13,7 +13,7 @@ use super::format::columns;
 /// Prints a row per generator: its name, what it makes, and its inputs; a generator that does
 /// not load is a row starting with `!` and its problem.
 pub(super) fn list(wired: &Wired, out: &mut dyn Write) -> Result<i32> {
-    let generators = list_generators(&wired.generators);
+    let generators = list_generators(&wired.generators, &wired.project.root);
     if generators.is_empty() {
         writeln!(out, "{}", no_generators_text())?;
         return Ok(0);

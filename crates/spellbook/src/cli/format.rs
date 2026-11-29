@@ -103,7 +103,7 @@ pub(super) fn notes_text(plan: &Plan) -> String {
 pub(super) fn input_hint_text(stop: &InputStop, generators: &dyn Generators) -> Option<String> {
     let input = stop.input()?;
     let InputStop::NoChoices { query, .. } = stop else {
-        return Some(format!("  give it with --set {input}=VALUE"));
+        return Some(give_it_text(input, stop.choices()));
     };
     let loaded: Vec<_> = generators.all().into_iter().flatten().collect();
     let makers = generators_writing_to(query, &loaded);
@@ -113,6 +113,20 @@ pub(super) fn input_hint_text(stop: &InputStop, generators: &dyn Generators) -> 
         let commands: Vec<String> = makers.iter().map(make_command_text).collect();
         format!("  make one first: {}", commands.join(" or "))
     })
+}
+
+/// How to give an input on the command line, with its choices when it has some.
+///
+/// Example: `  give it with --set service=VALUE (booking, kitchen)`.
+fn give_it_text(input: &str, choices: &[String]) -> String {
+    if choices.is_empty() {
+        format!("  give it with --set {input}=VALUE")
+    } else {
+        format!(
+            "  give it with --set {input}=VALUE ({})",
+            choices.join(", ")
+        )
+    }
 }
 
 /// `spellbook new port --set feature=progress`. A value a shell could read otherwise (one with a
