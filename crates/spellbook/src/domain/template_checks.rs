@@ -33,14 +33,16 @@ pub fn check_body(nodes: &[Node<'_>], names: &BodyNames) -> Result<(), String> {
 }
 
 fn loops_walk_list_inputs(nodes: &[Node<'_>], names: &BodyNames) -> Result<(), String> {
-    for (item, list, line) in loops_in(nodes) {
+    for (item, list) in loops_in(nodes) {
+        let line = list.line;
+        let list = list.to_string();
         let tag = format!("`{{= for {item} in {list} =}}` (line {line})");
         if let Some(what) = names.taken_name(item) {
             return Err(format!(
                 "{tag}: `{item}` is {what}; name the item something else"
             ));
         }
-        if names.list_pattern(list).is_none() {
+        if names.list_pattern(&list).is_none() {
             return Err(format!("{tag}: `{list}` is not a list input"));
         }
     }
@@ -70,9 +72,9 @@ fn paths_name_what_the_generator_gives(
 }
 
 /// What a path's root is decides what may follow it.
-fn check_path(path: &Path<'_>, scope: &Scope<'_>, names: &BodyNames) -> Result<(), String> {
+fn check_path(path: &Path<'_>, scope: &Scope<'_, '_>, names: &BodyNames) -> Result<(), String> {
     if let Some(list) = list_walked_by(scope, path.root) {
-        return item_path(path, list, names);
+        return item_path(path, &list.to_string(), names);
     }
     if path.root == LOOP && !scope.loops.is_empty() {
         return loop_path(path);
@@ -106,7 +108,7 @@ const LOOP: &str = "loop";
 const LOOP_PARTS: &[&str] = &["first", "last", "index"];
 
 /// The list the innermost loop with this item name walks.
-fn list_walked_by<'a>(scope: &Scope<'a>, item: &str) -> Option<&'a str> {
+fn list_walked_by<'a, 't>(scope: &Scope<'a, 't>, item: &str) -> Option<&'a Path<'t>> {
     scope
         .loops
         .iter()
@@ -166,7 +168,7 @@ fn plain_name_path(path: &Path<'_>, names: &BodyNames) -> Result<(), String> {
 fn table_path(
     path: &Path<'_>,
     rows: &Rows,
-    scope: &Scope<'_>,
+    scope: &Scope<'_, '_>,
     names: &BodyNames,
 ) -> Result<(), String> {
     let table = path.root;
@@ -202,12 +204,12 @@ fn key_is_checked_against(
     key: &Path<'_>,
     table: &str,
     path: &Path<'_>,
-    scope: &Scope<'_>,
+    scope: &Scope<'_, '_>,
     names: &BodyNames,
 ) -> Result<(), String> {
     let checked = match (list_walked_by(scope, key.root), key.steps.as_slice()) {
         (Some(list), [Step::Field(part)]) => names
-            .keys_of(list)
+            .keys_of(&list.to_string())
             .is_some_and(|keys_of| keys_of.get(*part).is_some_and(|known| known == table)),
         _ => false,
     };

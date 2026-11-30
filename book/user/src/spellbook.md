@@ -489,6 +489,11 @@ In a template body:
 
 - An item has its pattern's parts (a part left out is empty), then its flags (each declared flag,
   then `optional`). `loop.index` counts from 1.
+- A loop walks a name or a path to a list: `{= for t in root.types =}` walks a part of a record,
+  and inside it `{= for f in t.fields =}` walks a part of the outer loop's item. A path that ends
+  on something that is not a list is refused: "`{= for f in t.name =}` (line 4): `t.name` is not
+  a list". For now a generator's loop still walks a list input by its bare name; a path is for
+  the domain model's values (see "The domain model").
 - A condition is a value alone (a flag is itself; text and lists hold when not empty, so
   `{= if notes =}` tests an optional input) or `==` / `!=` between values and `"quoted text"`,
   joined by `not`, `and`, `or` (in that order of binding: `not a and b or c` is

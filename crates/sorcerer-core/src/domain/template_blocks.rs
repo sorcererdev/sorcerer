@@ -34,10 +34,11 @@ pub enum Node<'t> {
         instruction: &'t str,
         line: usize,
     },
-    /// `{= for item in list =} body {= end =}`.
+    /// `{= for item in list =} body {= end =}`, where the list is a name or a path to a list
+    /// (`root.types`, `t.fields`).
     For {
         item: &'t str,
-        list: &'t str,
+        list: Path<'t>,
         line: usize,
         body: Vec<Node<'t>>,
     },
@@ -94,19 +95,26 @@ pub fn expand<'t>(
     expand_nodes(nodes, &Lookup::new(bindings), &shown, Vec::new())
 }
 
-/// Which loops are in force where a path sits: each loop's item name and the list it walks,
-/// outermost first.
+/// Which loops are in force where a path sits: each loop's item name and the path of the list
+/// it walks, outermost first.
+///
+/// Example: inside `{= for t in root.types =}{= for f in t.fields =}`, the loops are
+/// `(t, root.types)` then `(f, t.fields)`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Scope<'a> {
-    pub loops: Vec<(&'a str, &'a str)>,
+pub struct Scope<'a, 't> {
+    pub loops: Vec<(&'a str, &'a Path<'t>)>,
 }
 
-/// Calls `visit` on every path a body reads (values, conditions, and the paths inside a
-/// lookup's brackets), with the loops in force there.
+/// Calls `visit` on every path a body reads (values, conditions, the list a loop walks, and the
+/// paths inside a lookup's brackets), with the loops in force there. A loop's list is visited
+/// with the loops outside it, since its item is not yet bound.
 ///
-/// Example: in `{= for f in fields =}{= kinds[f.kind].rust =}{= end =}` it visits
-/// `kinds[f.kind].rust` and then `f.kind`, both with the loop `(f, fields)`.
-pub fn walk_paths<'a, 't>(nodes: &'a [Node<'t>], visit: &mut dyn FnMut(&'a Path<'t>, Scope<'a>)) {
+/// Example: in `{= for f in fields =}{= kinds[f.kind].rust =}{= end =}` it visits `fields` with
+/// no loop, then `kinds[f.kind].rust` and `f.kind`, both with the loop `(f, fields)`.
+pub fn walk_paths<'a, 't>(
+    nodes: &'a [Node<'t>],
+    visit: &mut dyn FnMut(&'a Path<'t>, Scope<'a, 't>),
+) {
     walk_in_scope(nodes, &Scope::default(), visit);
 }
 
@@ -156,19 +164,18 @@ pub fn holes_in<'a, 't>(nodes: &'a [Node<'t>]) -> Vec<&'a Node<'t>> {
         .collect()
 }
 
-/// Every loop in a body, outer before inner: its item name, its list name and its line.
+/// Every loop in a body, outer before inner: its item name and the path of its list, which
+/// carries the loop's line.
 ///
-/// Example: `{= for f in fields =}{= end =}` gives `[("f", "fields", 1)]`.
-pub fn loops_in<'t>(nodes: &[Node<'t>]) -> Vec<(&'t str, &'t str, usize)> {
+/// Example: `{= for f in fields =}{= end =}` gives `[("f", fields)]`, the path `fields` on
+/// line 1.
+pub fn loops_in<'a, 't>(nodes: &'a [Node<'t>]) -> Vec<(&'t str, &'a Path<'t>)> {
     nodes
         .iter()
         .flat_map(|node| match node {
             Node::For {
-                item,
-                list,
-                line,
-                body,
-            } => [vec![(*item, *list, *line)], loops_in(body)].concat(),
+                item, list, body, ..
+            } => [vec![(*item, list)], loops_in(body)].concat(),
             Node::If {
                 branches,
                 otherwise,
@@ -206,7 +213,7 @@ enum Tag<'t> {
     },
     For {
         item: &'t str,
-        list: &'t str,
+        list: Path<'t>,
         line: usize,
     },
     If {
@@ -296,13 +303,16 @@ fn tag_of<'t>(part: &Raw<'t>, shown: &str) -> Result<Option<Tag<'t>>, String> {
 fn for_tag<'t>(inside: &str, rest: &'t str, line: usize) -> Result<Tag<'t>, String> {
     let words: Vec<&str> = rest.split_whitespace().collect();
     match words[..] {
-        [item, "in", list] if is_a_plain_name(item) && is_a_plain_name(list) => {
-            Ok(Tag::For { item, list, line })
-        }
-        _ => Err(format!(
-            "`{{= {inside} =}}` (line {line}): write a loop as `{{= for item in list =}}`"
-        )),
+        [item, "in", list] if is_a_plain_name(item) => match parse_path(list, line) {
+            Some(list) => Ok(Tag::For { item, list, line }),
+            None => Err(loop_form_text(inside, line)),
+        },
+        _ => Err(loop_form_text(inside, line)),
     }
+}
+
+fn loop_form_text(inside: &str, line: usize) -> String {
+    format!("`{{= {inside} =}}` (line {line}): write a loop as `{{= for item in list =}}`")
 }
 
 fn is_a_plain_name(text: &str) -> bool {
@@ -382,7 +392,7 @@ enum Open<'t> {
     Top,
     For {
         item: &'t str,
-        list: &'t str,
+        list: Path<'t>,
         line: usize,
     },
     If {
@@ -624,20 +634,25 @@ fn value_text(
         .map_err(|why| format!("`{path}` (line {line}): {why}"))
 }
 
+/// The items a loop walks: the list its path names, after any parts and lookups.
 fn loop_items(
     item: &str,
-    list: &str,
+    list: &Path<'_>,
     line: usize,
     lookup: &Lookup<'_>,
     shown: &str,
 ) -> Result<Vec<Datum>, String> {
     let tag = format!("`{{= for {item} in {list} =}}` (line {line})");
-    match lookup.named(list) {
-        Some(Datum::List(items)) => Ok(items.clone()),
-        Some(_) => Err(format!("{tag}: `{list}` is not a list")),
-        None => Err(format!(
-            "{tag}: `{list}` is not a name a template may use (in `{shown}`)"
-        )),
+    if lookup.named(list.root).is_none() {
+        return Err(format!(
+            "{tag}: `{}` is not a name a template may use (in `{shown}`)",
+            list.root
+        ));
+    }
+    match lookup.resolve(list, shown) {
+        Ok(Datum::List(items)) => Ok(items.clone()),
+        Ok(_) => Err(format!("{tag}: `{list}` is not a list")),
+        Err(why) => Err(format!("{tag}: {why}")),
     }
 }
 
@@ -656,8 +671,8 @@ fn taken_branch<'b, 't>(
 
 fn walk_in_scope<'a, 't>(
     nodes: &'a [Node<'t>],
-    scope: &Scope<'a>,
-    visit: &mut dyn FnMut(&'a Path<'t>, Scope<'a>),
+    scope: &Scope<'a, 't>,
+    visit: &mut dyn FnMut(&'a Path<'t>, Scope<'a, 't>),
 ) {
     for node in nodes {
         match node {
@@ -665,6 +680,7 @@ fn walk_in_scope<'a, 't>(
             Node::For {
                 item, list, body, ..
             } => {
+                visit_path(list, scope, visit);
                 let mut inner = scope.clone();
                 inner.loops.push((item, list));
                 walk_in_scope(body, &inner, visit);
@@ -690,8 +706,8 @@ fn walk_in_scope<'a, 't>(
 /// Visits a path, then each path inside its brackets.
 fn visit_path<'a, 't>(
     path: &'a Path<'t>,
-    scope: &Scope<'a>,
-    visit: &mut dyn FnMut(&'a Path<'t>, Scope<'a>),
+    scope: &Scope<'a, 't>,
+    visit: &mut dyn FnMut(&'a Path<'t>, Scope<'a, 't>),
 ) {
     visit(path, scope.clone());
     for step in &path.steps {
@@ -960,12 +976,96 @@ mod tests {
         assert_eq!(
             seen,
             [
+                ("fields".to_string(), 0),
                 ("kinds[f.kind].code".to_string(), 1),
                 ("f.kind".to_string(), 1),
                 ("model".to_string(), 0)
             ]
         );
         assert_eq!(holes_in_loops(&nodes), [("check", 3)]);
-        assert_eq!(loops_in(&nodes), [("f", "fields", 1)]);
+        let loops: Vec<(&str, String)> = loops_in(&nodes)
+            .into_iter()
+            .map(|(item, list)| (item, list.to_string()))
+            .collect();
+        assert_eq!(loops, [("f", "fields".to_string())]);
+    }
+
+    fn model_bindings() -> Bindings {
+        Bindings::default().with(
+            "root",
+            record(&[(
+                "types",
+                Datum::List(vec![record(&[
+                    ("name", text("A")),
+                    ("fields", Datum::List(vec![record(&[("name", text("x"))])])),
+                ])]),
+            )]),
+        )
+    }
+
+    #[test]
+    fn loop_over_a_record_part() {
+        let template = "{= for t in root.types =}{= for f in t.fields =}{= t.name =}.{= f.name =} {= end =}{= end =}";
+        assert_eq!(
+            rendered_with(template, &model_bindings()),
+            Ok("A.x ".into())
+        );
+    }
+
+    #[test]
+    fn loop_over_a_path_that_is_not_a_list_is_refused() {
+        let template = "{= for t in root.types =}\n\n\n{= for f in t.name =}{= end =}{= end =}";
+        assert_eq!(
+            rendered_with(template, &model_bindings()).unwrap_err(),
+            "`{= for f in t.name =}` (line 4): `t.name` is not a list"
+        );
+        let missing = "{= for t in root.types =}{= for f in t.colour =}{= end =}{= end =}";
+        assert_eq!(
+            rendered_with(missing, &model_bindings()).unwrap_err(),
+            "`{= for f in t.colour =}` (line 1): `t.colour` (line 1): an item has no `colour` (it has fields, name)"
+        );
+    }
+
+    #[test]
+    fn walk_paths_visits_paths_inside_a_nested_path_loop() {
+        let template =
+            "{= for t in root.types =}{= for f in t.fields =}{= f.name =}{= end =}{= end =}";
+        let nodes = parse_body(template).unwrap();
+        let mut seen = Vec::new();
+        walk_paths(&nodes, &mut |path, scope| {
+            let loops: Vec<String> = scope
+                .loops
+                .iter()
+                .map(|(item, list)| format!("{item} in {list}"))
+                .collect();
+            seen.push((path.to_string(), loops));
+        });
+        assert_eq!(
+            seen,
+            [
+                ("root.types".to_string(), vec![]),
+                ("t.fields".to_string(), vec!["t in root.types".to_string()]),
+                (
+                    "f.name".to_string(),
+                    vec!["t in root.types".to_string(), "f in t.fields".to_string()]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn bare_name_loops_unchanged() {
+        assert_eq!(
+            rendered("{= for f in fields =}{= f.name =} {= end =}"),
+            Ok("name price notes ".into())
+        );
+        assert_eq!(
+            rendered("{= for f in nothing =}{= end =}").unwrap_err(),
+            "`{= for f in nothing =}` (line 1): `nothing` is not a name a template may use (in `{= for f in nothing =}{= end =}`)"
+        );
+        assert_eq!(
+            parse_body("{= for f in a b =}{= end =}").unwrap_err(),
+            "`{= for f in a b =}` (line 1): write a loop as `{= for item in list =}`"
+        );
     }
 }
