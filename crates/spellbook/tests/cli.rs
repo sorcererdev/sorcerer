@@ -977,3 +977,165 @@ fn make_one_first_names_only_a_generator_that_writes_a_file_the_enum_can_choose(
          make one first: spellbook new adapter --set service=booking\n"
     );
 }
+
+#[test]
+fn model_lists_aggregates_and_files_that_are_not() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/workouts/domain/plan.rs",
+        "pub struct A { id: AId }\npub struct B { id: BId }\n",
+    );
+    let (code, out, _) = run(dir.path(), &["model"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("exercises · Exercise   src/features/exercises/domain/exercise.rs"),
+        "{out}"
+    );
+    assert!(
+        out.contains("workouts · Workout     src/features/workouts/domain/workout.rs"),
+        "{out}"
+    );
+    let (_, not) = out
+        .split_once("not aggregates:")
+        .expect("a not-aggregates list");
+    assert!(
+        not.contains("src/features/workouts/domain/plan.rs") && not.contains("holds two roots"),
+        "{out}"
+    );
+    assert!(!not.contains("workout.rs"), "{out}");
+}
+
+#[test]
+fn model_by_name_prints_the_screen() {
+    let dir = model_project();
+    let (code, out, _) = run(dir.path(), &["model", "Workout"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("Root        Workout"), "{out}");
+    assert!(out.contains("  owner     owner → User"), "{out}");
+    assert!(out.contains("log_set(entry, reps, weight)"), "{out}");
+    assert!(!out.contains("problems:"), "{out}");
+}
+
+#[test]
+fn model_by_name_with_its_feature() {
+    let dir = model_project();
+    let (code, out, _) = run(dir.path(), &["model", "workouts::Workout"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("Root        Workout"), "{out}");
+}
+
+#[test]
+fn model_by_unknown_name_stops_with_1() {
+    let dir = model_project();
+    let (code, _, err) = run(dir.path(), &["model", "Nope"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("no aggregate is named \"Nope\" (spellbook model lists them)"),
+        "{err}"
+    );
+}
+
+#[test]
+fn model_by_ambiguous_name_lists_spellings() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/catalog/domain/exercise.rs",
+        "pub struct Exercise { id: ExerciseId, name: String }\n",
+    );
+    let (code, _, err) = run(dir.path(), &["model", "Exercise"]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains("\"Exercise\" is a root in catalog and exercises: write catalog::Exercise or exercises::Exercise."),
+        "{err}"
+    );
+    let (code, out, _) = run(dir.path(), &["model", "catalog::Exercise"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("src/features/catalog/domain/exercise.rs"),
+        "{out}"
+    );
+}
+
+#[test]
+fn model_by_path_reads_the_file() {
+    let dir = model_project();
+    let (code, out, _) = run(
+        dir.path(),
+        &["model", "./src/features/exercises/domain/exercise.rs"],
+    );
+    assert_eq!(code, 0);
+    assert!(out.starts_with("Root        Exercise"), "{out}");
+}
+
+#[test]
+fn model_by_path_explains_two_roots() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/workouts/domain/plan.rs",
+        "pub struct A { id: AId }\npub struct B { id: BId }\n",
+    );
+    let (code, out, err) = run(
+        dir.path(),
+        &["model", "src/features/workouts/domain/plan.rs"],
+    );
+    assert_eq!(code, 1);
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.contains("src/features/workouts/domain/plan.rs: holds two roots, A and B"),
+        "{err}"
+    );
+}
+
+#[test]
+fn model_by_path_outside_the_roots_says_so() {
+    let dir = model_project();
+    let (code, _, err) = run(
+        dir.path(),
+        &["model", "src/features/accounts/domain/user.rs"],
+    );
+    assert_eq!(code, 1);
+    assert!(err.contains("user.rs: "), "{err}");
+}
+
+#[test]
+fn model_without_model_toml_says_so() {
+    let dir = model_project();
+    std::fs::remove_file(dir.path().join(".sorcerer/spellbook/model.toml")).unwrap();
+    for rest in [&["model"][..], &["model", "Workout"][..]] {
+        let (code, _, err) = run(dir.path(), rest);
+        assert_eq!(code, 2);
+        assert!(
+            err.contains("this project has no .sorcerer/spellbook/model.toml: the pack declares where aggregates live"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn model_json_is_the_datum() {
+    let dir = model_project();
+    let (code, out, _) = run(dir.path(), &["model", "Workout", "--json"]);
+    assert_eq!(code, 0);
+    let datum: serde_json::Value = serde_json::from_str(&out).expect("JSON");
+    assert_eq!(datum["name"], "Workout");
+    assert_eq!(datum["feature"], "workouts");
+    assert!(datum["types"].as_array().unwrap().len() > 1);
+}
+
+#[test]
+fn model_json_lists_the_aggregates() {
+    let dir = model_project();
+    let (code, out, _) = run(dir.path(), &["model", "--json"]);
+    assert_eq!(code, 0);
+    let all: serde_json::Value = serde_json::from_str(&out).expect("JSON");
+    let names: Vec<&str> = all["aggregates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Exercise", "Workout"]);
+}

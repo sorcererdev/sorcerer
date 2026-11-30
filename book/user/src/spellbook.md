@@ -706,6 +706,31 @@ in written order. A root with no owner field shows `owner     none (shared)`.
 A root's name is how you name an aggregate: `Workout`, or `workouts::Workout` when two features
 have a root of that name. Menus label each as `workouts · Workout`.
 
+### `spellbook model`
+
+```
+spellbook model                 the aggregates found, and the matched files that are not one
+spellbook model Workout         what was read of one (`workouts::Workout` when two features have a Workout)
+spellbook model FILE            the same for a file; for one that is not an aggregate, why
+spellbook model … --json        the aggregate (or, for the list, {"aggregates": [...]}) as JSON
+```
+
+The list is a line per aggregate, then the files the `roots` pattern matched that are not read
+as one, each with its reason:
+
+```text
+exercises · Exercise   src/features/exercises/domain/exercise.rs
+workouts · Workout     src/features/workouts/domain/workout.rs
+
+not aggregates:
+  src/features/workouts/domain/plan.rs   holds two roots, A and B: keep one aggregate per file
+```
+
+`spellbook model Workout` prints the screen above, then `problems:` and a line each when
+something could not be read. A name that is nobody's, or two features' (it then lists the
+spellings), and a file that is not an aggregate, print their sentence and exit 1. A project
+without `model.toml` exits 2. A name holding a `/`, a `\` or a `.` is taken as a file.
+
 ## Holes and who fills them
 
 A hole that no `[holes.X]` fills becomes a **placeholder**: the code its kind gives in the
@@ -857,6 +882,8 @@ spellbook show <generator> --form [--set INPUT=VALUE]…
                                    the form an editor's generator window draws for it (below)
 spellbook check [FILE…] [--json]   run the rules over the project (or the named files), and check its regions
 spellbook rules FILE [--json]       the rules that look at a file: id, severity, message, why (what conjure tells its writer)
+spellbook model [NAME|FILE] [--json]
+                                   the aggregates read from the code, or what was read of one (see The domain model)
 spellbook sync [--init NAME] [--check] [--plan] [--json]
                                    refresh the owned regions (see Owned regions below)
 spellbook doctor                   the config, the generators, the rules, the regions, the languages and their hole kinds,

@@ -14,6 +14,7 @@ mod holes;
 mod init;
 mod list;
 mod lsp;
+mod model;
 mod new;
 mod rules;
 mod run_cli;

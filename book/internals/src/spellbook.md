@@ -272,7 +272,7 @@ read fresh with `[spellbook.rules]` over them, the baseline, the settings and th
 
 `adapters/lsp/`: the server, below.
 
-`cli/`: `arguments.rs`, `file_arguments.rs` (`relative_to_root`: `check`/`holes` file arguments made project-relative), `run_cli.rs` (`main`, `main_with(args, cwd, env, wire, out, err)`),
+`cli/`: `arguments.rs`, `model.rs` (`spellbook model`: `asked_for` tells a name from a file, `model` calls `find_aggregates` and prints `list_text` or `read_back_with_problems`; exits 1 on `name_stop_text` / `not_an_aggregate_text`, 2 without `model.toml`), `file_arguments.rs` (`relative_to_root`: `check`/`holes` file arguments made project-relative), `run_cli.rs` (`main`, `main_with(args, cwd, env, wire, out, err)`),
 one file a cli subcommand (`init.rs`, `list.rs`, `show.rs`, `new.rs`, `fix.rs`, `sync.rs`, `holes.rs`, `check.rs`, `doctor.rs`, `trust.rs`, `lsp.rs`;
 `run_before_a_project` serves `lsp` and `init`, which run before a project is opened: `init` takes
 `Project::root_above(cwd)`, else the folder itself),

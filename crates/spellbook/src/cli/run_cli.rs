@@ -16,7 +16,7 @@ use crate::domain::config::{SPELLBOOK_IS_OFF, spellbook_config};
 use super::arguments::{Cli, Cmd};
 use super::console::print_usage_or_error;
 use super::file_arguments::relative_to_root;
-use super::{check, doctor, fix, holes, init, list, lsp, new, rules, show, sync, trust};
+use super::{check, doctor, fix, holes, init, list, lsp, model, new, rules, show, sync, trust};
 
 /// The program's entry: runs the command in the current directory, with the real files,
 /// grammars and clock.
@@ -128,24 +128,14 @@ fn run_command(
             plan,
             json,
         } => {
-            let Some((file, line)) = at
-                .rsplit_once(':')
-                .and_then(|(file, line)| Some((file, line.parse::<u32>().ok()?)))
-            else {
-                writeln!(err, "spellbook: `{at}` is not FILE:LINE (a line from 1)")?;
-                return Ok(2);
-            };
-            let file = relative_to_root(&project, cwd, &[PathBuf::from(file)])?;
-            let request = fix::FixRequest {
-                file: forward_slashes(&file[0]),
-                line,
-                rule,
-                fix,
-                set,
-                only_plan: plan,
-                json,
-            };
-            fix::fix(&wire(project)?, &request, out, err)
+            let request = fix_request(&project, cwd, &at, (rule, fix, set), (plan, json));
+            match request {
+                Ok(request) => fix::fix(&wire(project)?, &request, out, err),
+                Err(sentence) => {
+                    writeln!(err, "{sentence}")?;
+                    Ok(2)
+                }
+            }
         }
         Cmd::Sync {
             init,
@@ -160,6 +150,10 @@ fn run_command(
                 json,
             };
             sync::sync(&wire(project)?, &request, out, err)
+        }
+        Cmd::Model { aggregate, json } => {
+            let asked = model::asked_for(&project, cwd, aggregate)?;
+            model::model(&wire(project)?, &asked, json, out, err)
         }
         Cmd::Rules { file, json } => {
             let file = relative_to_root(&project, cwd, &[file])?.remove(0);
@@ -184,4 +178,29 @@ fn run_command(
             check::check(&wire(project)?, &scope, json, out)
         }
     }
+}
+
+/// What `spellbook fix FILE:LINE` asks, or the sentence for an argument that is not `FILE:LINE`.
+fn fix_request(
+    project: &Project,
+    cwd: &Path,
+    at: &str,
+    (rule, fix, set): (Option<String>, Option<String>, Vec<String>),
+    (only_plan, json): (bool, bool),
+) -> std::result::Result<fix::FixRequest, String> {
+    let (file, line) = at
+        .rsplit_once(':')
+        .and_then(|(file, line)| Some((file, line.parse::<u32>().ok()?)))
+        .ok_or_else(|| format!("spellbook: `{at}` is not FILE:LINE (a line from 1)"))?;
+    let file = relative_to_root(project, cwd, &[PathBuf::from(file)])
+        .map_err(|e| format!("spellbook: {e:#}"))?;
+    Ok(fix::FixRequest {
+        file: forward_slashes(&file[0]),
+        line,
+        rule,
+        fix,
+        set,
+        only_plan,
+        json,
+    })
 }

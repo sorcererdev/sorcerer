@@ -120,6 +120,17 @@ pub(super) enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// The aggregates spellbook reads from the code (the domain model): the list, or one
+    /// aggregate's root, owned types, references, owner and methods
+    Model {
+        /// An aggregate's name (`Workout`, or `workouts::Workout` when two features have one),
+        /// or the path of a file, which also says why it is not read as an aggregate
+        #[arg(value_name = "NAME|FILE")]
+        aggregate: Option<String>,
+        /// Print the aggregate (or the list) as JSON (for an agent or a script)
+        #[arg(long)]
+        json: bool,
+    },
     /// Whether spellbook can run here: generators, languages and their holes, conjure, trust,
     /// the records
     Doctor,
