@@ -102,19 +102,58 @@ fn paths_name_what_the_generator_gives(
     nodes: &[Node<'_>],
     names: &BodyNames,
 ) -> Result<(), String> {
+    let written = written_paths(nodes);
     let mut first_problem = None;
     walk_paths(nodes, &mut |path, scope| {
+        let used = match written.iter().any(|value| std::ptr::eq(*value, path)) {
+            true => PathUse::Written,
+            false => PathUse::Read,
+        };
         if first_problem.is_none() {
-            first_problem = check_path(path, &scope, names).err();
+            first_problem = check_path(path, used, &scope, names).err();
         }
     });
     first_problem.map_or(Ok(()), Err)
 }
 
+/// Whether a path's value is written into the text (`{= t.name =}`) or only read: tested by a
+/// condition, walked by a loop, or a lookup's key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathUse {
+    Written,
+    Read,
+}
+
+/// The path of every value node, inside loops and branches too.
+fn written_paths<'a, 't>(nodes: &'a [Node<'t>]) -> Vec<&'a Path<'t>> {
+    nodes
+        .iter()
+        .flat_map(|node| match node {
+            Node::Value { path, .. } => vec![path],
+            Node::For { body, .. } => written_paths(body),
+            Node::If {
+                branches,
+                otherwise,
+                ..
+            } => branches
+                .iter()
+                .flat_map(|(_, body)| written_paths(body))
+                .chain(written_paths(otherwise))
+                .collect(),
+            Node::Text(_) | Node::Hole { .. } => Vec::new(),
+        })
+        .collect()
+}
+
 /// What a path's root is decides what may follow it.
-fn check_path(path: &Path<'_>, scope: &Scope<'_, '_>, names: &BodyNames) -> Result<(), String> {
+fn check_path(
+    path: &Path<'_>,
+    used: PathUse,
+    scope: &Scope<'_, '_>,
+    names: &BodyNames,
+) -> Result<(), String> {
     if let Some(model) = model_record(path.root, scope, names) {
-        return model_path(path, &model);
+        return model_path(path, used, &model);
     }
     if let Some(list) = list_walked_by(scope, path.root) {
         return item_path(path, &list.to_string(), names);
@@ -171,6 +210,7 @@ struct ModelRecord {
 enum ModelEnd {
     Record(&'static Schema),
     Value,
+    Flag,
     List(&'static Schema),
 }
 
@@ -201,12 +241,34 @@ fn model_record(root: &str, scope: &Scope<'_, '_>, names: &BodyNames) -> Option<
 }
 
 /// `t.name`: each step a part of the record before it; a value ends the path. A record alone
-/// is refused, since it is not text.
-fn model_path(path: &Path<'_>, model: &ModelRecord) -> Result<(), String> {
-    match model_end(path, model)? {
-        ModelEnd::Record(schema) => Err(bare_record_text(path, model, schema)),
-        ModelEnd::Value | ModelEnd::List(_) => Ok(()),
+/// is refused, since it is not text; so is a list or a flag written into the text (a condition
+/// may test either).
+///
+/// Example: `{= root.types =}` is refused with "walk it with `{= for … in root.types =}`", and
+/// `{= if root.types =}` is fine.
+fn model_path(path: &Path<'_>, used: PathUse, model: &ModelRecord) -> Result<(), String> {
+    match (model_end(path, model)?, used) {
+        (ModelEnd::Record(schema), _) => Err(bare_record_text(path, model, schema)),
+        (ModelEnd::List(_), PathUse::Written) => Err(list_written_text(path)),
+        (ModelEnd::Flag, PathUse::Written) => Err(flag_written_text(path)),
+        (ModelEnd::Value, _) | (ModelEnd::List(_) | ModelEnd::Flag, PathUse::Read) => Ok(()),
     }
+}
+
+/// "`{= root.types =}` (line 1): `root.types` is a list; walk it with `{= for … in root.types =}`".
+fn list_written_text(path: &Path<'_>) -> String {
+    format!(
+        "`{{= {path} =}}` (line {}): `{path}` is a list; walk it with `{{= for … in {path} =}}`",
+        path.line
+    )
+}
+
+/// "`{= t.many =}` (line 1): `t.many` is a flag; test it with `{= if t.many =}`".
+fn flag_written_text(path: &Path<'_>) -> String {
+    format!(
+        "`{{= {path} =}}` (line {}): `{path}` is a flag; test it with `{{= if {path} =}}`",
+        path.line
+    )
 }
 
 /// Walks a path's steps through the model's records.
@@ -216,12 +278,18 @@ fn model_end(path: &Path<'_>, model: &ModelRecord) -> Result<ModelEnd, String> {
         |end, (at, step)| match (end, step) {
             (ModelEnd::Record(schema), Step::Field(part)) => match schema.part(part) {
                 Some(Part::Value) => Ok(ModelEnd::Value),
+                Some(Part::Flag) => Ok(ModelEnd::Flag),
                 Some(Part::List(inner)) => Ok(ModelEnd::List(inner)),
                 None => Err(no_such_part_text(path, model, schema)),
             },
             (ModelEnd::Record(schema), Step::Key(_)) => Err(no_such_part_text(path, model, schema)),
             (ModelEnd::Value, _) => Err(format!(
                 "`{path}` (line {}): `{}` is text, it has no parts",
+                path.line,
+                path.written_upto(at)
+            )),
+            (ModelEnd::Flag, _) => Err(format!(
+                "`{path}` (line {}): `{}` is a flag, it has no parts",
                 path.line,
                 path.written_upto(at)
             )),

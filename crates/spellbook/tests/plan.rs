@@ -21,10 +21,7 @@ fn given(pairs: &[(&str, &str)]) -> Given {
 
 /// The project as inputs read it: its files, and no shape reader (no input here is a root).
 fn sources(view: &FilesView) -> InputSources<'_> {
-    InputSources {
-        view,
-        shapes: &NoShapes,
-    }
+    InputSources::new(view, &NoShapes)
 }
 
 /// The command generator and a view of the project at a directory.
@@ -53,7 +50,7 @@ fn app_is_taken_when_one_folder_has_main_py() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let values = ready(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("command", "cancel_table")]),
     ));
@@ -67,7 +64,7 @@ fn services_are_the_folders_holding_models() {
     write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
     let (generator, view) = command_in(dir.path());
     assert_eq!(
-        choices_for(sources(&view), &generator, &Given::default(), "service"),
+        choices_for(&sources(&view), &generator, &Given::default(), "service"),
         Ok(vec!["booking".to_string(), "kitchen".to_string()])
     );
 }
@@ -78,7 +75,7 @@ fn a_star_is_one_segment() {
     write_file(dir.path(), "src/bistro/web/x/main.py", "");
     let (generator, view) = command_in(dir.path());
     assert_eq!(
-        choices_for(sources(&view), &generator, &Given::default(), "app"),
+        choices_for(&sources(&view), &generator, &Given::default(), "app"),
         Ok(vec!["bistro".to_string()])
     );
 }
@@ -89,7 +86,7 @@ fn a_given_value_not_among_the_choices_lists_them() {
     write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
     let (generator, view) = command_in(dir.path());
     let stop = stopped(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("service", "bar"), ("command", "x")]),
     ));
@@ -105,7 +102,7 @@ fn a_missing_input_stops_with_its_label_and_choices() {
     write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
     let (generator, view) = command_in(dir.path());
     let stop = stopped(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("command", "x")]),
     ));
@@ -122,7 +119,7 @@ fn a_missing_ident_stops_with_its_label() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let stop = stopped(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &Given::default(),
     ));
@@ -137,7 +134,7 @@ fn an_ident_that_is_not_a_name_is_refused() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let stop = stopped(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("command", "x/y")]),
     ));
@@ -150,7 +147,7 @@ fn an_ident_in_any_case_form_is_the_same_words() {
     let (generator, view) = command_in(dir.path());
     for typed in ["cancel_table", "CancelTable", "cancel-table", "cancelTable"] {
         let values = ready(resolve_inputs(
-            sources(&view),
+            &sources(&view),
             &generator,
             &given(&[("command", typed)]),
         ));
@@ -164,7 +161,7 @@ fn derive_sees_inputs_and_earlier_derives() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let values = ready(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("command", "CancelTable")]),
     ));
@@ -185,7 +182,7 @@ fn the_command_template_renders_three_placeholder_holes() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let values = ready(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("command", "cancel_table")]),
     ));
@@ -459,7 +456,7 @@ fn fixed_choices_are_the_choices_with_no_project_files_needed() {
     let (generator, view) = kinded_in(dir.path());
     // `kind` comes before `thing`, but even asked of a later input's state it is just the list
     assert_eq!(
-        choices_for(sources(&view), &generator, &Given::default(), "kind"),
+        choices_for(&sources(&view), &generator, &Given::default(), "kind"),
         Ok(vec!["command".to_string(), "query".to_string()])
     );
 }
@@ -469,19 +466,19 @@ fn a_fixed_choice_given_is_checked_and_the_default_stands_in() {
     let dir = bistro_project();
     let (generator, view) = kinded_in(dir.path());
     let values = ready(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("thing", "x")]),
     ));
     assert_eq!(values.get("kind"), Some("command"));
     let values = ready(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("thing", "x"), ("kind", "query")]),
     ));
     assert_eq!(values.get("kind"), Some("query"));
     match stopped(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("thing", "x"), ("kind", "service")]),
     )) {
@@ -621,7 +618,7 @@ fn listing_values(fields: &str) -> Resolved {
     let dir = bistro_with_listing();
     let (generator, view) = listing_in(dir.path());
     resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("model", "dish"), ("fields", fields)]),
     )
@@ -697,7 +694,7 @@ fn an_optional_list_may_be_empty() {
     );
     let (generator, view) = listing_in(dir.path());
     let values = ready(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("model", "dish")]),
     ));
@@ -965,7 +962,7 @@ fn crud_feature(crud_toml: &str, feature: &str) -> Resolved {
     let (project, view) = project_with_vendored_grammars(dir.path());
     let generator = generator_named(&project, "crud").unwrap().unwrap();
     resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("feature", feature), ("model", "set")]),
     )
@@ -1048,7 +1045,7 @@ fn a_query_enum_default_is_checked_against_the_choices() {
     );
     let (generator, view) = command_in(dir.path());
     match stopped(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("command", "x")]),
     )) {
@@ -1075,7 +1072,7 @@ fn an_optional_enum_given_empty_stays_empty_over_its_default() {
     let (project, view) = project_with_vendored_grammars(dir.path());
     let generator = generator_named(&project, "kinded").unwrap().unwrap();
     let values = ready(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("thing", "x"), ("kind", "")]),
     ));
@@ -1308,7 +1305,7 @@ fn fields_values(fields: &str) -> Resolved {
     let (project, view) = project_with_vendored_grammars(dir.path());
     let generator = generator_named(&project, "table").unwrap().unwrap();
     resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("model", "task"), ("fields", fields)]),
     )
@@ -1435,7 +1432,7 @@ fn unlabelled_target_problem(fields: &str) -> String {
     let (project, view) = project_with_vendored_grammars(dir.path());
     let generator = generator_named(&project, "table").unwrap().unwrap();
     let resolved = resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &given(&[("model", "task"), ("fields", fields)]),
     );
@@ -1476,7 +1473,7 @@ fn except_leaves_a_kind_out_of_the_menu_and_refuses_it() {
     let generator = generator_named(&project, "table").unwrap().unwrap();
     let with_fields = |fields: &str| given(&[("model", "task"), ("fields", fields)]);
     let stop = stopped(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &with_fields("title:text,owner:ref:booking"),
     ));
@@ -1485,12 +1482,17 @@ fn except_leaves_a_kind_out_of_the_menu_and_refuses_it() {
         "\"ref\" is not a kind: choose bool, int or text."
     );
     ready(resolve_inputs(
-        sources(&view),
+        &sources(&view),
         &generator,
         &with_fields("title:text"),
     ));
 
-    let form = describe_form(sources(&view), &generator, &with_fields("title:text"), None);
+    let form = describe_form(
+        &sources(&view),
+        &generator,
+        &with_fields("title:text"),
+        None,
+    );
     let Control::Rows { parts, .. } = &form.inputs[1].control else {
         panic!("fields is not rows")
     };

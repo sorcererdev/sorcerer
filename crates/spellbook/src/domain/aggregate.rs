@@ -697,12 +697,9 @@ impl<'r> Reader<'r> {
         }
         let found = self.target_found(type_text, target);
         let problem = match &found {
-            TargetFound::InSeveral(features) => Some(ambiguous_reference_text(
-                target,
-                features,
-                &type_text.core,
-                &self.words.path_separator,
-            )),
+            TargetFound::InSeveral(features) => {
+                Some(ambiguous_reference_text(target, features, &type_text.core))
+            }
             _ => None,
         };
         let stored = match &found {
@@ -725,18 +722,19 @@ impl<'r> Reader<'r> {
 
     /// Where the root a reference names is. A type in this file (the root, or a child with its
     /// own id) is in this feature. A name that is a root in several features is settled when
-    /// exactly one of them is a segment of the type's written path.
+    /// exactly one of them is a segment of the type's path: as written, or, for a bare name, as
+    /// the file imports it.
+    ///
+    /// Example: with `Exercise` a root in `catalog` and `exercises`, the field
+    /// `exercise: ExerciseId` under `use crate::features::exercises::domain::exercise::ExerciseId;`
+    /// refers to `exercises`.
     fn target_found(&self, type_text: &TypeText, target: &str) -> TargetFound {
         if self.type_named(target).is_some() {
             return TargetFound::In(self.feature.to_string());
         }
         let features = self.rules.roots.features_of(target);
-        let separator = &self.words.path_separator;
-        let squeezed = type_text.squeezed();
-        let segments: Vec<&str> = match separator.is_empty() {
-            true => vec![squeezed.as_str()],
-            false => squeezed.split(separator.as_str()).collect(),
-        };
+        let path = self.path_of(type_text);
+        let segments = self.segments(&path);
         let named: Vec<&String> = features
             .iter()
             .filter(|feature| segments.contains(&feature.as_str()))
@@ -746,6 +744,31 @@ impl<'r> Reader<'r> {
             ([one], _) => TargetFound::In(one.clone()),
             (_, [settled]) => TargetFound::In((*settled).clone()),
             (several, _) => TargetFound::InSeveral(several.to_vec()),
+        }
+    }
+
+    /// A type's path: as written when it names a path, else the file's import that ends in
+    /// it, else the bare name.
+    fn path_of(&self, type_text: &TypeText) -> String {
+        let squeezed = type_text.squeezed();
+        if self.segments(&squeezed).len() > 1 {
+            return squeezed;
+        }
+        let core = type_text.core.as_str();
+        self.shape
+            .imports
+            .iter()
+            .find(|import| self.segments(import).last() == Some(&core))
+            .cloned()
+            .unwrap_or(squeezed)
+    }
+
+    /// A path's segments, by the language's separator.
+    fn segments<'p>(&self, path: &'p str) -> Vec<&'p str> {
+        let separator = &self.words.path_separator;
+        match separator.is_empty() {
+            true => vec![path],
+            false => path.split(separator.as_str()).collect(),
         }
     }
 
@@ -938,20 +961,10 @@ fn list_of_references_text(many_entries: &str, target: &str) -> String {
     format!("a list of references needs an owned type: {many_entries} with entry.{field}")
 }
 
-fn ambiguous_reference_text(
-    target: &str,
-    features: &[String],
-    core: &str,
-    separator: &str,
-) -> String {
-    let spellings: Vec<String> = features
-        .iter()
-        .map(|feature| format!("{feature}{separator}{core}"))
-        .collect();
+fn ambiguous_reference_text(target: &str, features: &[String], core: &str) -> String {
     format!(
-        "{target} is a root in {}: write {}",
-        joined(features, "and"),
-        joined(&spellings, "or")
+        "{target} is a root in {}: import {core} from the one you mean, or write its path",
+        joined(features, "and")
     )
 }
 

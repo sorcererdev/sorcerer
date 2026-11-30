@@ -161,6 +161,14 @@ fn shaped_file(
     }
 }
 
+/// Whether `roots` matches the path (relative to the project) and no `exclude` does.
+///
+/// Example: `src/features/workouts/domain/workout.rs` is; `src/main.rs` and a file in an
+/// excluded `accounts` folder are not.
+pub fn is_under_roots(conventions: &ModelConventions, path: &Path) -> bool {
+    feature_of(path, conventions).is_ok()
+}
+
 /// What one file holds, read alone (the editor asks this of the file it shows): its root's
 /// name, or why it is not an aggregate. `None` when `roots` does not match the file or an
 /// `exclude` does. A reference is not resolved here; [`find_aggregates`] does that.
@@ -258,11 +266,6 @@ impl FoundAggregates {
                     why: "the project has no such file".into(),
                 })),
         }
-    }
-
-    /// Whether `roots` matches the path and no `exclude` does: a file the editor offers to read.
-    pub fn is_under_roots(&self, path: &Path) -> bool {
-        feature_of(path, &self.conventions).is_ok()
     }
 
     /// Every aggregate as a menu offers it, by feature then name. A name two features share is

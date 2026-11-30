@@ -75,10 +75,7 @@ impl<'a> PlanDeps<'a> {
 
     /// Where the inputs read the project: the view these deps read, and their shapes.
     pub fn input_sources(&self) -> InputSources<'_> {
-        InputSources {
-            view: self.view,
-            shapes: self.shapes,
-        }
+        InputSources::new(self.view, self.shapes)
     }
 
     /// The `timestamp` a plan made now gets: the clock's time, or one second past the last one
@@ -121,7 +118,7 @@ pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Resu
     let given = issued_timestamp
         .map_or_else(|| given.clone(), |issued| given.with_timestamp(issued))
         .with_project_folder(deps.project_root);
-    let values = match resolve_inputs(deps.input_sources(), generator, &given) {
+    let values = match resolve_inputs(&deps.input_sources(), generator, &given) {
         Resolved::Ready(values) => values,
         Resolved::Stop(stop) => return Err(PlanStop::Input(stop)),
     };

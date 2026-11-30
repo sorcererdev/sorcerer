@@ -95,6 +95,8 @@ pub const PARAM: &str = "param";
 pub const PARAM_NAME: &str = "param.name";
 /// A parameter's type, as written.
 pub const PARAM_TYPE: &str = "param.type";
+/// The path a file imports (`use crate::features::exercises::domain::exercise::ExerciseId`).
+pub const IMPORT_PATH: &str = "import.path";
 
 /// The captures that hold a whole definition.
 const OUTER: [&str; 2] = ["function.outer", "class.outer"];

@@ -28,6 +28,9 @@ pub struct FileShape {
     pub types: Vec<TypeShape>,
     /// The names of the types defined inside a module or a function, in file order.
     pub nested: Vec<String>,
+    /// The paths the file imports, as written with spaces removed, in file order (from the
+    /// language's `@import.path` captures).
+    pub imports: Vec<String>,
     /// The language's words the types were read by, to write a type back in a sentence.
     pub words: ShapeWords,
 }

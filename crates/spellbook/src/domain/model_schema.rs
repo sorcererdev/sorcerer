@@ -2,7 +2,7 @@
 //! `Aggregate::datum` builds, written down so a generator's template is checked against it when
 //! the generator loads (`{= t.colour =}` is refused there, not when someone generates).
 //!
-//! The model is a record (the root) whose parts are values (text or a flag) or lists of smaller
+//! The model is a record (the root) whose parts are values (text), flags or lists of smaller
 //! records (its types, their fields, its methods, their parameters). A template reaches a list's
 //! records only by walking it: `{= for t in root.types =}{= for f in t.fields =}{= f.kind =}`.
 
@@ -20,8 +20,10 @@ pub struct Schema {
 /// One part of a record.
 #[derive(Debug)]
 pub enum Part {
-    /// Text or a flag: written or tested, never walked.
+    /// Text: written or tested, never walked.
     Value,
+    /// A flag (yes or no): tested with `{= if … =}`, never written.
+    Flag,
     /// A list of records of this kind, walked by a loop.
     List(&'static Schema),
 }
@@ -67,15 +69,15 @@ pub const FIELD: Schema = Schema {
     parts: &[
         ("core", Part::Value),
         ("kind", Part::Value),
-        ("many", Part::Value),
+        ("many", Part::Flag),
         ("name", Part::Value),
-        ("optional", Part::Value),
+        ("optional", Part::Flag),
         ("role", Part::Value),
-        ("stored", Part::Value),
+        ("stored", Part::Flag),
         ("target", Part::Value),
         ("target_feature", Part::Value),
         ("type", Part::Value),
-        ("written", Part::Value),
+        ("written", Part::Flag),
     ],
 };
 
@@ -86,22 +88,22 @@ pub const REFERENCE: Schema = Schema {
         ("core", Part::Value),
         ("in", Part::Value),
         ("kind", Part::Value),
-        ("many", Part::Value),
+        ("many", Part::Flag),
         ("name", Part::Value),
-        ("optional", Part::Value),
+        ("optional", Part::Flag),
         ("role", Part::Value),
-        ("stored", Part::Value),
+        ("stored", Part::Flag),
         ("target", Part::Value),
         ("target_feature", Part::Value),
         ("type", Part::Value),
-        ("written", Part::Value),
+        ("written", Part::Flag),
     ],
 };
 
 /// A variant of an enum type.
 pub const VARIANT: Schema = Schema {
     called: "a variant of",
-    parts: &[("name", Part::Value), ("with_data", Part::Value)],
+    parts: &[("name", Part::Value), ("with_data", Part::Flag)],
 };
 
 /// One type of the aggregate: the root or an owned type, with the type and field that hold it.
@@ -111,9 +113,9 @@ pub const TYPE: Schema = Schema {
         ("depth", Part::Value),
         ("fields", Part::List(&FIELD)),
         ("form", Part::Value),
-        ("many", Part::Value),
+        ("many", Part::Flag),
         ("name", Part::Value),
-        ("optional", Part::Value),
+        ("optional", Part::Flag),
         ("owns", Part::List(&FIELD)),
         ("parent", Part::Value),
         ("parent_field", Part::Value),
@@ -172,7 +174,7 @@ pub const ROOT: Schema = Schema {
         ("owns", Part::List(&FIELD)),
         ("problems", Part::List(&PROBLEM)),
         ("references", Part::List(&FIELD)),
-        ("shared", Part::Value),
+        ("shared", Part::Flag),
         ("types", Part::List(&TYPE)),
         ("values", Part::List(&FIELD)),
     ],

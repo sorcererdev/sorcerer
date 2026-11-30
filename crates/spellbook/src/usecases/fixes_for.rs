@@ -36,7 +36,7 @@ pub struct FixOffer {
 /// project's root folder gives the built-in `project` a default may read, so an input whose
 /// default reads it is not asked.
 pub fn fixes_for(
-    sources: InputSources,
+    sources: &InputSources,
     generators: &dyn Generators,
     project_root: &Path,
     rule: &Rule,
@@ -101,7 +101,7 @@ pub fn region_fix_offer(finding: &Finding) -> Option<FixOffer> {
 /// The inputs still to ask after the given ones, in the generator's order: each input the
 /// project does not decide (an enum with one choice is decided). Found by resolving, and when an
 /// input is missing, standing in its first choice (or a name) to find the next.
-fn missing_inputs(sources: InputSources, generator: &Generator, given: &Given) -> Vec<String> {
+fn missing_inputs(sources: &InputSources, generator: &Generator, given: &Given) -> Vec<String> {
     // any time stands in for the plan's: only the inputs a person gives are asked
     let mut asked = given.with_timestamp(Timestamp::at(chrono::DateTime::UNIX_EPOCH));
     let mut missing = Vec::new();

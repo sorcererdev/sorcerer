@@ -15,9 +15,10 @@ use lsp_types::{
 use serde_json::{Value, json};
 use sorcerer_lsp::path_of;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sorcerer_core::domain::paths::forward_slashes;
+use sorcerer_core::domain::project::Project;
 
 use super::Server;
 use super::commands::{MODEL, invalid};
@@ -28,7 +29,8 @@ use crate::adapters::generator_dir::project_model_conventions;
 use crate::adapters::wiring::Wired;
 use crate::domain::aggregate::NotAnAggregate;
 use crate::domain::finding::Finding;
-use crate::usecases::find_aggregates::root_in_file;
+use crate::domain::model_conventions::ModelConventions;
+use crate::usecases::find_aggregates::{is_under_roots, root_in_file};
 use crate::usecases::fixes_for::{FixOffer, fixes_for, region_fix_offer};
 use crate::usecases::planned_view::PlannedView;
 
@@ -48,58 +50,66 @@ impl Server {
         let Some(path) = path_of(&params.text_document.uri) else {
             return Ok(json!([]));
         };
-        let Ok(wired) = self.wired_for_commands() else {
+        let findings = self.findings_to_fix(&params, &path);
+        let Ok(project) = (self.cfg.open)(&self.root) else {
             return Ok(json!([]));
         };
-        let fixes = self.quick_fixes(&wired, &params, &path);
-        let reading = self.model_actions(&wired, &params, &path);
+        let model_file = model_file_to_read(&project, &params, &path);
+        // Editors ask on every cursor move: the whole wiring is built only when there is
+        // something to offer.
+        if findings.is_empty() && model_file.is_none() {
+            return Ok(json!([]));
+        }
+        let Ok(wired) = self.wired_from(project) else {
+            return Ok(json!([]));
+        };
+        let fixes = fix_actions(&wired, &findings);
+        let reading = model_file
+            .map(|(file, conventions)| self.model_action_of(&wired, &file, &conventions))
+            .into_iter()
+            .flatten()
+            .collect();
         Ok(json!([fixes, reading].concat()))
     }
 
-    /// For each finding published on the range's lines, each of its rule's fixes, the first one
-    /// preferred. None when the editor asked only for other kinds, when the rules do not load,
-    /// or when no finding there has a fix.
-    fn quick_fixes(
-        &self,
-        wired: &Wired,
-        params: &CodeActionParams,
-        path: &Path,
-    ) -> Vec<CodeActionOrCommand> {
+    /// The findings published on the range's lines; none when the editor asked only for other
+    /// kinds.
+    fn findings_to_fix(&self, params: &CodeActionParams, path: &Path) -> Vec<Finding> {
         if !quick_fixes_wanted(params) {
             return Vec::new();
         }
-        let findings = findings_on_lines(self.published_findings(path), &params.range);
-        if findings.is_empty() {
-            return Vec::new();
-        }
-        fix_actions(wired, &findings)
+        findings_on_lines(self.published_findings(path), &params.range)
     }
 
-    /// In a file `roots` matches (and no `exclude` does), whatever the range: "what I read" in
-    /// its aggregate, or "why it is not read as an aggregate". None in any other file, in a
-    /// project without `model.toml`, or when the editor asked only for other kinds.
-    fn model_actions(
+    /// "What I read" in the aggregate of a file `roots` matches, or "why it is not read as an
+    /// aggregate", read from the files as the editor has them.
+    fn model_action_of(
         &self,
         wired: &Wired,
-        params: &CodeActionParams,
-        path: &Path,
-    ) -> Vec<CodeActionOrCommand> {
-        if !model_action_wanted(params) {
-            return Vec::new();
-        }
-        let Some(file) = project_relative(&wired.project, path) else {
-            return Vec::new();
-        };
-        let Ok(Some(conventions)) = project_model_conventions(&wired.project.root) else {
-            return Vec::new();
-        };
+        file: &Path,
+        conventions: &ModelConventions,
+    ) -> Option<CodeActionOrCommand> {
         let documents = self.editor_documents(wired);
         let view = PlannedView::new(&wired.view, documents.texts);
-        let read = root_in_file(&view, &wired.shapes, &conventions, &file);
-        read.map(|read| model_action(&file, read))
-            .into_iter()
-            .collect()
+        let read = root_in_file(&view, &wired.shapes, conventions, file)?;
+        Some(model_action(file, read))
     }
+}
+
+/// The file, relative to the project, and the conventions, when the editor wants the model
+/// action and `roots` matches the file (and no `exclude` does), whatever the range. `None` in any
+/// other file, in a project without `model.toml`, or when the editor asked only for other kinds.
+fn model_file_to_read(
+    project: &Project,
+    params: &CodeActionParams,
+    path: &Path,
+) -> Option<(PathBuf, ModelConventions)> {
+    if !model_action_wanted(params) {
+        return None;
+    }
+    let file = project_relative(project, path)?;
+    let conventions = project_model_conventions(&project.root).ok()??;
+    is_under_roots(&conventions, &file).then_some((file, conventions))
 }
 
 /// Whether the editor wants the model action: it named no kinds, or the empty kind or `source`.
@@ -166,6 +176,9 @@ fn findings_on_lines(findings: Vec<Finding>, range: &Range) -> Vec<Finding> {
 /// Each finding's fixes as actions, in the findings' order; only the very first is preferred, so
 /// `ctrl+.` and `<leader>mf` land on one.
 fn fix_actions(wired: &Wired, findings: &[Finding]) -> Vec<CodeActionOrCommand> {
+    if findings.is_empty() {
+        return Vec::new();
+    }
     let Ok(checking) = wired.checking() else {
         return Vec::new();
     };
@@ -193,7 +206,7 @@ fn offers_for(wired: &Wired, checking: &Checking, finding: &Finding) -> Vec<FixO
         return Vec::new();
     };
     fixes_for(
-        wired.input_sources(),
+        &wired.input_sources(),
         &wired.generators,
         &wired.project.root,
         rule,

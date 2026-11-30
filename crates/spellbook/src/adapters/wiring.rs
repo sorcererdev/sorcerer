@@ -93,10 +93,7 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
 impl Wired {
     /// Where a generator's inputs read the project: its files on disk and their shapes.
     pub fn input_sources(&self) -> InputSources<'_> {
-        InputSources {
-            view: &self.view,
-            shapes: &self.shapes,
-        }
+        InputSources::new(&self.view, &self.shapes)
     }
 
     pub fn plan_deps(&self) -> PlanDeps<'_> {

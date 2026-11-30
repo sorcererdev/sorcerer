@@ -127,6 +127,12 @@ impl Server {
     pub(super) fn wired_for_commands(&self) -> Result<Wired, String> {
         let project: Project =
             (self.cfg.open)(&self.root).map_err(|e| format!("spellbook: {e:#}"))?;
+        self.wired_from(project)
+    }
+
+    /// The adapters of a project already opened, or the sentence that says why spellbook
+    /// cannot run in it (not trusted, turned off).
+    pub(super) fn wired_from(&self, project: Project) -> Result<Wired, String> {
         if !self.trusted(&project) {
             return Err(NOT_TRUSTED.to_string());
         }
@@ -164,11 +170,8 @@ impl Server {
             Err(sentence) => return Ok(stop(&sentence)),
         };
         let view = self.view_as_edited(wired);
-        let sources = InputSources {
-            view: &view,
-            shapes: &wired.shapes,
-        };
-        Ok(match choices_for(sources, &generator, &given, &input) {
+        let sources = InputSources::new(&view, &wired.shapes);
+        Ok(match choices_for(&sources, &generator, &given, &input) {
             Ok(choices) => json!({ "choices": choices }),
             Err(why) => stop(&input_stop_text(&why)),
         })
@@ -187,12 +190,9 @@ impl Server {
             Err(sentence) => return Ok(stop(&sentence)),
         };
         let view = self.view_as_edited(wired);
-        let sources = InputSources {
-            view: &view,
-            shapes: &wired.shapes,
-        };
+        let sources = InputSources::new(&view, &wired.shapes);
         Ok(json!(describe_form(
-            sources,
+            &sources,
             &generator,
             &given,
             here.as_deref()

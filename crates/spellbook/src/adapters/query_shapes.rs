@@ -10,9 +10,9 @@ use std::path::Path;
 
 use sorcerer_core::Result;
 use sorcerer_core::domain::captures::{
-    CapturedMatch, Captures, FIELD, FIELD_NAME, FIELD_TYPE, METHOD, METHOD_GENERICS, METHOD_NAME,
-    METHOD_OF, METHOD_PUBLIC, METHOD_RECEIVER, METHOD_RETURNS, PARAM, PARAM_NAME, PARAM_TYPE,
-    SHAPE_GENERICS, SHAPE_NAME, SHAPE_NESTED, SHAPE_PUBLIC, SHAPE_TYPE, SHAPE_VARIANT,
+    CapturedMatch, Captures, FIELD, FIELD_NAME, FIELD_TYPE, IMPORT_PATH, METHOD, METHOD_GENERICS,
+    METHOD_NAME, METHOD_OF, METHOD_PUBLIC, METHOD_RECEIVER, METHOD_RETURNS, PARAM, PARAM_NAME,
+    PARAM_TYPE, SHAPE_GENERICS, SHAPE_NAME, SHAPE_NESTED, SHAPE_PUBLIC, SHAPE_TYPE, SHAPE_VARIANT,
     SHAPE_VARIANT_DATA, SHAPE_VARIANT_NAME, SHAPE_VARIANTS,
 };
 use sorcerer_core::domain::language::Loaded;
@@ -121,8 +121,26 @@ impl<'r, 't> ShapeReading<'r, 't> {
         FileShape {
             types,
             nested: self.nested_type_names(),
+            imports: self.imports(),
             words: self.words.clone(),
         }
+    }
+
+    /// The paths the file imports at its top level, squeezed, in file order.
+    fn imports(&self) -> Vec<String> {
+        let mut found: Vec<(usize, String)> = self
+            .matches
+            .iter()
+            .flatten()
+            .filter(|(name, node)| name == IMPORT_PATH && !self.is_nested(*node))
+            .map(|(_, node)| {
+                let written: String = self.node_text(*node).split_whitespace().collect();
+                (node.start_byte(), written)
+            })
+            .collect();
+        found.sort();
+        found.dedup();
+        found.into_iter().map(|(_, path)| path).collect()
     }
 
     /// The names of the types inside a nested part, in file order, each once.

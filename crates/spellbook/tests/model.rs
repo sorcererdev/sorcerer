@@ -438,14 +438,6 @@ fn same_name_root_in_two_features_is_named_with_its_feature() {
     }
     assert_eq!(found.named("catalog::Exercise").unwrap().feature, "catalog");
     assert!(matches!(found.named("Nope"), Err(NameStop::Unknown { .. })));
-
-    let model = found.named("Workout").unwrap().json();
-    assert_eq!(
-        problems(&model),
-        [
-            "Entry.exercise: Exercise is a root in catalog and exercises: write catalog::ExerciseId or exercises::ExerciseId"
-        ]
-    );
 }
 
 #[test]
@@ -690,11 +682,8 @@ fn root_input_offers_every_aggregate() {
     let dir = model_project_with_peek();
     write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
     let rig = PlanRig::new(dir.path());
-    let sources = InputSources {
-        view: &rig.view,
-        shapes: &rig.shapes,
-    };
-    let choices = choices_for(sources, &rig.generator("peek"), &Given::default(), "root");
+    let sources = InputSources::new(&rig.view, &rig.shapes);
+    let choices = choices_for(&sources, &rig.generator("peek"), &Given::default(), "root");
     assert_eq!(choices.unwrap(), ["Exercise", "Workout"]);
 }
 
@@ -909,4 +898,57 @@ with      = { root = "{= root =}" }
     let rig = PlanRig::new(dir.path());
     let plan = rig.plan("outer", &[("root", "catalog::Exercise")]).unwrap();
     assert_eq!(plan.files[0].path, "peek/exercise.txt");
+}
+
+#[test]
+fn a_list_or_a_flag_written_as_text_is_refused_at_load() {
+    let dir = model_project();
+    let template = "{= root.types =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= root.types =}` (line 1): `root.types` is a list; walk it \
+         with `{= for … in root.types =}`"
+    );
+
+    let template = "{= for t in root.types =}{= t.many =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= t.many =}` (line 1): `t.many` is a flag; test it with \
+         `{= if t.many =}`"
+    );
+
+    // tested, a list and a flag are fine
+    let template = "{= if root.types =}{= for t in root.types =}{= if t.many =}many{= end =}{= end =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert!(
+        generators_in(&vendored_project(dir.path()))
+            .into_iter()
+            .all(|loaded| loaded.is_ok())
+    );
+}
+
+#[test]
+fn an_import_settles_a_shared_reference_name() {
+    let dir = model_project();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    // the fixture imports exercises' ExerciseId
+    let model = found_in(dir.path()).named("Workout").unwrap().json();
+    assert_eq!(model["all_references"][0]["target_feature"], "exercises");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+
+    let text = WORKOUT_RS.replace(
+        "use crate::features::exercises::domain::exercise::ExerciseId;\n",
+        "",
+    );
+    write_file(dir.path(), WORKOUT_PATH, &text);
+    let model = found_in(dir.path()).named("Workout").unwrap().json();
+    assert_eq!(
+        problems(&model),
+        [
+            "Entry.exercise: Exercise is a root in catalog and exercises: import ExerciseId from \
+             the one you mean, or write its path"
+        ]
+    );
 }

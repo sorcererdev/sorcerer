@@ -170,7 +170,7 @@ pub struct FormItem {
 /// the second with the problem `"te" is not a kind: choose int, ref or text.`, which is also
 /// the input's problem.
 pub fn describe_form(
-    sources: InputSources,
+    sources: &InputSources,
     generator: &Generator,
     given: &Given,
     here: Option<&Path>,
@@ -194,7 +194,7 @@ pub fn describe_form(
 
 /// What one input is described over: the project, the generator and the inputs before it.
 struct FormContext<'a> {
-    sources: InputSources<'a>,
+    sources: &'a InputSources<'a>,
     generator: &'a Generator,
     before: &'a Values,
 }
