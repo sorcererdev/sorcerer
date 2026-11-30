@@ -1,0 +1,658 @@
+//! An aggregate's tables, laid out by rule from the model and the pack's `[tables]` conventions,
+//! with the person's changes applied: the screen, the stops and the datum templates read.
+
+mod support;
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+use spellbook::adapters::generator_dir::{project_model_conventions, project_tables};
+use spellbook::domain::model_conventions::read_model_conventions;
+use spellbook::domain::table_changes::TableChanges;
+use spellbook::domain::table_layout::{
+    Judgement, LayoutStop, OtherRecord, OtherTables, RowStatus, TableLayout,
+};
+use spellbook::domain::table_layout_text::{layout_stop_text, tables_text};
+use spellbook::usecases::find_aggregates::find_aggregates;
+use support::*;
+
+const WORKOUT_PATH: &str = "src/features/workouts/domain/workout.rs";
+const EXERCISE_REPO: &str = "src/features/exercises/ports/exercise_repo.rs";
+
+/// The sisyphus-like project with Exercise's repository written, so Workout's reference to it
+/// can be laid out.
+fn stored_project() -> tempfile::TempDir {
+    let dir = model_project();
+    write_file(dir.path(), EXERCISE_REPO, "pub trait ExerciseRepo {}\n");
+    dir
+}
+
+/// The project with `from` replaced by `to` in Workout's file.
+fn with_workout_changed(from: &str, to: &str) -> tempfile::TempDir {
+    let dir = stored_project();
+    assert!(WORKOUT_RS.contains(from), "{from}");
+    write_file(dir.path(), WORKOUT_PATH, &WORKOUT_RS.replacen(from, to, 1));
+    dir
+}
+
+/// The tables of the named root, with the changes and the other records given.
+fn layout_with(
+    root: &Path,
+    name: &str,
+    changes: &str,
+    other: &OtherTables,
+) -> Result<TableLayout, LayoutStop> {
+    let wired = wired_at(root);
+    let conventions = project_model_conventions(root).unwrap().unwrap();
+    let tables = project_tables(root).unwrap();
+    let found = find_aggregates(&wired.view, &wired.shapes, &conventions, &tables).unwrap();
+    let aggregate = found.named(name).expect("the aggregate is read");
+    let kinds = tables.rows(&conventions.kinds.table).unwrap();
+    let table_conventions = conventions
+        .tables
+        .as_ref()
+        .expect("model.toml has [tables]");
+    let changes = TableChanges::read(changes).unwrap();
+    TableLayout::propose(aggregate, table_conventions, kinds, &changes, other)
+}
+
+fn layout(root: &Path, name: &str, changes: &str) -> TableLayout {
+    layout_with(root, name, changes, &OtherTables::default()).unwrap()
+}
+
+fn screen(layout: &TableLayout) -> String {
+    tables_text(layout).join("\n")
+}
+
+fn stop(root: &Path, name: &str, changes: &str) -> String {
+    match layout_with(root, name, changes, &OtherTables::default()) {
+        Ok(found) => panic!("laid out:\n{}", screen(&found)),
+        Err(stop) => layout_stop_text(&stop),
+    }
+}
+
+fn table<'v>(datum: &'v Value, name: &str) -> &'v Value {
+    datum["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|table| table["name"] == name)
+        .unwrap_or_else(|| panic!("no table {name} in {datum:#}"))
+}
+
+fn column_names(table: &Value) -> Vec<String> {
+    table["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|column| column["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn column<'v>(table: &'v Value, name: &str) -> &'v Value {
+    table["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|column| column["name"] == name)
+        .unwrap_or_else(|| panic!("no column {name} in {table:#}"))
+}
+
+#[test]
+fn design_example_by_rule() {
+    let dir = stored_project();
+    assert_eq!(
+        screen(&layout(dir.path(), "Workout", "")),
+        "workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
+sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
+           weight_value float, weight_unit text
+           weight: inline columns · default · not reviewed · alternative: own table"
+    );
+}
+
+#[test]
+fn the_screen_shows_the_kinds_column_shown_names() {
+    let dir = stored_project();
+    let toml = MODEL_TOML.replace(
+        "value    = \"value\"",
+        "value    = \"value\"\nshown    = \"sqlite\"",
+    );
+    write_file(dir.path(), ".sorcerer/spellbook/model.toml", &toml);
+    let shown = screen(&layout(dir.path(), "Workout", ""));
+    assert!(
+        shown.starts_with(
+            "workouts   id TEXT, owner_id INTEGER → users, performed_on TEXT, notes TEXT NULL"
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("weight_value REAL, weight_unit TEXT"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn owned_value_inline_is_not_reviewed() {
+    let dir = stored_project();
+    let found = layout(dir.path(), "Workout", "");
+    let weight = found
+        .judgements
+        .iter()
+        .find(|point| point.address == "Workout.entries.sets.weight")
+        .unwrap();
+    assert_eq!(weight.choice, Judgement::Inline);
+    assert_eq!(
+        weight.status,
+        RowStatus::NotReviewed {
+            alternative: Judgement::Table
+        }
+    );
+    let datum = found.json();
+    let sets = table(&datum, "sets");
+    assert_eq!(
+        column(sets, "weight_value"),
+        &json!({
+            "name": "weight_value", "address": "Workout.entries.sets.weight.value",
+            "kind": "float", "nullable": false, "role": "value", "field": "weight.value",
+            "target": ""
+        })
+    );
+    assert_eq!(column(sets, "weight_unit")["role"], "variant");
+    assert_eq!(
+        sets["inlined"],
+        json!([{ "field": "weight", "type": "Weight", "optional": false }])
+    );
+}
+
+#[test]
+fn owned_value_as_table() {
+    let dir = stored_project();
+    let found = layout(dir.path(), "Workout", "Workout.entries.sets.weight=table");
+    assert_eq!(
+        screen(&found),
+        "workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
+sets       id ref (surrogate), entry_id ref → entries, position int, reps int
+weights    id ref (surrogate), set_id ref → sets, value float, unit text
+           weight: own table · chosen"
+    );
+    let datum = found.json();
+    let weights = table(&datum, "weights");
+    assert_eq!(weights["address"], "Workout.entries.sets.weight");
+    assert_eq!(weights["many"], false);
+    assert_eq!(weights["parent_column"], "set_id");
+    assert_eq!(column_names(weights), ["id", "set_id", "value", "unit"]);
+
+    let chosen = layout(dir.path(), "Workout", "Workout.entries.sets.weight=inline");
+    assert!(
+        screen(&chosen).ends_with("           weight: inline columns · chosen"),
+        "{}",
+        screen(&chosen)
+    );
+}
+
+#[test]
+fn optional_owned_value_inline_is_nullable() {
+    let dir = with_workout_changed("    weight: Weight,\n", "    weight: Option<Weight>,\n");
+    let found = layout(dir.path(), "Workout", "");
+    assert!(
+        screen(&found).contains("           weight_value float NULL, weight_unit text NULL\n"),
+        "{}",
+        screen(&found)
+    );
+    let datum = found.json();
+    assert_eq!(table(&datum, "sets")["inlined"][0]["optional"], true);
+}
+
+#[test]
+fn enum_with_data_inline_has_a_tag() {
+    let dir = with_workout_changed(
+        "    weight: Weight,\n}\n",
+        "    weight: Weight,\n    load: Load,\n}\n\npub enum Load {\n    Bodyweight,\n    Added { kg: f64 },\n    Band(String),\n}\n",
+    );
+    let found = layout(dir.path(), "Workout", "");
+    let shown = screen(&found);
+    assert!(
+        shown.contains(
+            "           load_kind text, load_added_kg float NULL, load_band_0 text NULL\n           load: inline columns · default · not reviewed · alternative: own table"
+        ),
+        "{shown}"
+    );
+    let datum = found.json();
+    let sets = table(&datum, "sets");
+    assert_eq!(column(sets, "load_kind")["role"], "tag");
+    assert_eq!(column(sets, "load_kind")["field"], "load");
+    assert_eq!(column(sets, "load_added_kg")["field"], "load.Added.kg");
+    assert_eq!(
+        column(sets, "load_added_kg")["address"],
+        "Workout.entries.sets.load.Added.kg"
+    );
+
+    let as_table = layout(dir.path(), "Workout", "Workout.entries.sets.load=table");
+    assert!(
+        screen(&as_table).contains(
+            "loads      id ref (surrogate), set_id ref → sets, load_kind text, added_kg float NULL, band_0 text NULL"
+        ),
+        "{}",
+        screen(&as_table)
+    );
+}
+
+#[test]
+fn simple_enum_is_a_variant_column() {
+    let dir = with_workout_changed(
+        "    notes: Option<String>,\n",
+        "    notes: Option<String>,\n    feel: Unit,\n",
+    );
+    let found = layout(dir.path(), "Workout", "");
+    assert!(
+        screen(&found).starts_with(
+            "workouts   id ref, owner_id user → users, performed_on date, notes text NULL, feel text\n"
+        ),
+        "{}",
+        screen(&found)
+    );
+    let datum = found.json();
+    assert_eq!(column(table(&datum, "workouts"), "feel")["role"], "variant");
+    assert!(
+        found
+            .judgements
+            .iter()
+            .all(|point| point.address != "Workout.feel"),
+        "a simple enum is a rule, not a judgement"
+    );
+}
+
+#[test]
+fn list_of_plain_values_is_a_child_table() {
+    let dir = with_workout_changed(
+        "    notes: Option<String>,\n",
+        "    notes: Option<String>,\n    tags: Vec<String>,\n",
+    );
+    let found = layout(dir.path(), "Workout", "");
+    assert!(
+        screen(&found).contains(
+            "\nworkout_tags   id ref (surrogate), workout_id ref → workouts, position int, value text\n"
+        ),
+        "{}",
+        screen(&found)
+    );
+    let datum = found.json();
+    let tags = table(&datum, "workout_tags");
+    assert_eq!(tags["type"], "");
+    assert_eq!(tags["address"], "Workout.tags");
+    assert_eq!(column(tags, "value")["address"], "Workout.tags#value");
+    let names: Vec<&str> = datum["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|table| table["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["workouts", "workout_tags", "entries", "sets"]);
+}
+
+#[test]
+fn child_with_its_own_id_keeps_it() {
+    let dir = with_workout_changed(
+        "pub struct Entry {\n    exercise: ExerciseId,\n",
+        "pub struct Entry {\n    id: EntryId,\n    exercise: ExerciseId,\n",
+    );
+    let found = layout(dir.path(), "Workout", "");
+    assert!(
+        screen(&found).contains("\nentries    id ref, workout_id ref → workouts, position int,"),
+        "{}",
+        screen(&found)
+    );
+    let datum = found.json();
+    let id = column(table(&datum, "entries"), "id");
+    assert_eq!(id["role"], "id");
+    assert_eq!(id["field"], "id");
+    assert_eq!(id["address"], "Workout.entries#id");
+    assert_eq!(column(table(&datum, "sets"), "id")["role"], "surrogate");
+}
+
+#[test]
+fn children_carry_no_owner() {
+    let dir = stored_project();
+    let datum = layout(dir.path(), "Workout", "Workout.entries.sets.weight=table").json();
+    let tables = datum["tables"].as_array().unwrap();
+    assert_eq!(column(&tables[0], "owner_id")["role"], "owner");
+    assert_eq!(column(&tables[0], "owner_id")["target"], "users");
+    for child in &tables[1..] {
+        for column in child["columns"].as_array().unwrap() {
+            assert_ne!(column["role"], "owner", "{child:#}");
+            assert!(!["owner_id", "user_id"].contains(&column["name"].as_str().unwrap()));
+        }
+    }
+}
+
+#[test]
+fn shared_root_has_no_owner_column() {
+    let dir = stored_project();
+    let found = layout(dir.path(), "Exercise", "");
+    assert_eq!(
+        screen(&found),
+        "exercises   id ref, name text, muscle_group text NULL"
+    );
+    let datum = found.json();
+    assert_eq!(datum["shared"], true);
+    assert_eq!(datum["root_table"], "exercises");
+}
+
+#[test]
+fn rename_keeps_addresses_and_follows_parents() {
+    let dir = stored_project();
+    let found = layout(
+        dir.path(),
+        "Workout",
+        "Workout.entries=workout_entries,Workout.entries.sets.reps=repetitions",
+    );
+    let shown = screen(&found);
+    assert!(
+        shown.contains(
+            "\nworkout_entries   id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises\n                  table name: renamed\n"
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("entry_id ref → workout_entries, position int, repetitions int · renamed,"),
+        "{shown}"
+    );
+    let datum = found.json();
+    let entries = table(&datum, "workout_entries");
+    assert_eq!(entries["address"], "Workout.entries");
+    let sets = table(&datum, "sets");
+    assert_eq!(sets["parent"], "workout_entries");
+    assert_eq!(column(sets, "entry_id")["target"], "workout_entries");
+    assert_eq!(
+        column(sets, "repetitions")["address"],
+        "Workout.entries.sets.reps"
+    );
+    assert_eq!(
+        sets["path"][1],
+        json!({ "name": "workout_entries", "parent_column": "workout_id" })
+    );
+}
+
+#[test]
+fn changes_from_the_record_say_so() {
+    let dir = stored_project();
+    let record =
+        TableChanges::read("Workout.entries.sets.weight=table,Workout.entries=workout_entries")
+            .unwrap()
+            .from_the_record();
+    let given = TableChanges::read("Workout.entries=log_entries").unwrap();
+    let changes = given.over(&record);
+    assert_eq!(
+        changes.written(),
+        "Workout.entries=log_entries,Workout.entries.sets.weight=table"
+    );
+    let wired_layout = {
+        let root = dir.path();
+        let wired = wired_at(root);
+        let conventions = project_model_conventions(root).unwrap().unwrap();
+        let tables = project_tables(root).unwrap();
+        let found = find_aggregates(&wired.view, &wired.shapes, &conventions, &tables).unwrap();
+        let kinds = tables.rows("kinds").unwrap();
+        TableLayout::propose(
+            found.named("Workout").unwrap(),
+            conventions.tables.as_ref().unwrap(),
+            kinds,
+            &changes,
+            &OtherTables::default(),
+        )
+        .unwrap()
+    };
+    let shown = screen(&wired_layout);
+    assert!(
+        shown.contains("           weight: own table · from the record"),
+        "{shown}"
+    );
+    assert!(shown.contains("table name: renamed"), "{shown}");
+}
+
+#[test]
+fn unknown_address_is_refused_with_the_rows() {
+    let dir = stored_project();
+    let why = stop(dir.path(), "Workout", "Workout.entries.sts=x");
+    assert!(
+        why.starts_with(
+            "Workout.entries.sts: no row has this address; the rows are Workout, Workout#id, \
+             Workout#owner, Workout.performed_on, Workout.notes, Workout.entries, "
+        ),
+        "{why}"
+    );
+    assert!(
+        why.contains("Workout.entries.sets.weight, Workout.entries.sets.weight.value"),
+        "{why}"
+    );
+}
+
+#[test]
+fn bad_choice_is_refused_with_the_choices() {
+    let dir = stored_project();
+    assert_eq!(
+        stop(
+            dir.path(),
+            "Workout",
+            "Workout.entries.sets.weight=sideways"
+        ),
+        "Workout.entries.sets.weight=sideways: weight is inline columns or its own table: write \
+         inline or table"
+    );
+    assert_eq!(
+        stop(dir.path(), "Workout", "Workout.entries=table"),
+        "Workout.entries=table: only an owned value or an enum with data is inline or a table; \
+         give a table a name"
+    );
+}
+
+#[test]
+fn duplicate_table_name_is_refused() {
+    let dir = stored_project();
+    assert_eq!(
+        stop(dir.path(), "Workout", "Workout.entries=sets"),
+        "Workout.entries=sets: Workout.entries.sets is already the table sets; a table name is \
+         used once"
+    );
+    assert_eq!(
+        stop(dir.path(), "Workout", "Workout.entries.sets.reps=entry_id"),
+        "Workout.entries.sets.reps=entry_id: Workout.entries.sets#parent is already the column \
+         entry_id of sets; a column name is used once in its table"
+    );
+    assert_eq!(
+        stop(dir.path(), "Workout", "Workout.entries=WorkoutEntries"),
+        "Workout.entries=WorkoutEntries: a name is snake_case (workout_entries)"
+    );
+}
+
+fn exercise_record(root_table: &str) -> OtherTables {
+    OtherTables::of(vec![OtherRecord {
+        path: ".sorcerer/spellbook/records/exercises.exercise.toml".into(),
+        root: "Exercise".into(),
+        root_table: root_table.into(),
+        tables: vec![root_table.into()],
+    }])
+}
+
+#[test]
+fn name_used_by_another_record_is_refused() {
+    let dir = stored_project();
+    let why = match layout_with(
+        dir.path(),
+        "Workout",
+        "Workout.entries=exercises",
+        &exercise_record("exercises"),
+    ) {
+        Ok(_) => panic!("laid out"),
+        Err(stop) => layout_stop_text(&stop),
+    };
+    assert_eq!(
+        why,
+        "Workout.entries=exercises: exercises is a table of Exercise, in \
+         .sorcerer/spellbook/records/exercises.exercise.toml"
+    );
+}
+
+#[test]
+fn reference_without_repository_stops() {
+    let dir = model_project();
+    assert_eq!(
+        stop(dir.path(), "Workout", ""),
+        "Workout.entries.exercise refers to Exercise, which has no repository yet: run \
+         persistence for Exercise first"
+    );
+    let dir = model_project();
+    std::fs::remove_file(dir.path().join("src/features/exercises/domain/exercise.rs")).unwrap();
+    assert_eq!(
+        stop(dir.path(), "Workout", ""),
+        "Workout.entries.exercise refers to Exercise, which is not written yet: write Exercise \
+         first"
+    );
+}
+
+#[test]
+fn reference_target_table_comes_from_its_record() {
+    let dir = stored_project();
+    let found = layout_with(
+        dir.path(),
+        "Workout",
+        "",
+        &exercise_record("catalogue_exercises"),
+    )
+    .unwrap();
+    assert!(
+        screen(&found).contains("exercise_id ref → catalogue_exercises\n"),
+        "{}",
+        screen(&found)
+    );
+}
+
+#[test]
+fn conventions_unknown_key_and_unknown_name_are_refused() {
+    let unknown_key = MODEL_TOML.replace("position = \"position\"", "positon = \"position\"");
+    assert_eq!(
+        read_model_conventions(&unknown_key).unwrap_err(),
+        "[tables] `positon` is not a key; did you mean `position`?"
+    );
+    let unknown_name = MODEL_TOML.replace("{= name|snake|plural =}", "{= colour =}");
+    assert_eq!(
+        read_model_conventions(&unknown_name).unwrap_err(),
+        "[tables] table = \"{= colour =}\": `colour` is not a name here; table may use name"
+    );
+    let no_kind = MODEL_TOML
+        .replace(", owner = \"user\"", "")
+        .replace(", variant = \"text\"", "");
+    assert_eq!(
+        read_model_conventions(&no_kind).unwrap_err(),
+        "[tables] kinds: variant is missing"
+    );
+}
+
+#[test]
+fn datum_lists_parents_first_with_paths() {
+    let dir = stored_project();
+    let datum = layout(dir.path(), "Workout", "Workout.entries.sets.weight=table").json();
+    assert_eq!(datum["root_table"], "workouts");
+    assert_eq!(datum["shared"], false);
+    let tables = datum["tables"].as_array().unwrap();
+    let names: Vec<&str> = tables.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["workouts", "entries", "sets", "weights"]);
+    let sets = table(&datum, "sets");
+    assert_eq!(sets["type"], "Set");
+    assert_eq!(sets["parent"], "entries");
+    assert_eq!(sets["parent_column"], "entry_id");
+    assert_eq!(sets["many"], true);
+    assert_eq!(sets["depth"], "2");
+    assert_eq!(
+        sets["path"],
+        json!([
+            { "name": "workouts", "parent_column": "" },
+            { "name": "entries", "parent_column": "workout_id" }
+        ])
+    );
+    assert_eq!(column_names(sets), ["id", "entry_id", "position", "reps"]);
+    assert_eq!(
+        column(sets, "entry_id"),
+        &json!({
+            "name": "entry_id", "address": "Workout.entries.sets#parent", "kind": "ref",
+            "nullable": false, "role": "parent", "field": "", "target": "entries"
+        })
+    );
+    let root = &tables[0];
+    assert_eq!(root["parent"], "");
+    assert_eq!(root["path"], json!([]));
+    assert_eq!(column(root, "id")["field"], "id");
+    assert_eq!(column(root, "owner_id")["address"], "Workout#owner");
+    assert_eq!(
+        column(table(&datum, "entries"), "exercise_id")["role"],
+        "reference"
+    );
+}
+
+#[test]
+fn rule_choices_come_from_the_conventions() {
+    let dir = stored_project();
+    let toml = MODEL_TOML
+        .replace("judgement     = \"inline\"", "judgement     = \"table\"")
+        .replace("owner_on      = \"root\"", "owner_on      = \"every\"")
+        .replace("ordered_lists = true", "ordered_lists = false");
+    write_file(dir.path(), ".sorcerer/spellbook/model.toml", &toml);
+    let found = layout(dir.path(), "Workout", "");
+    assert_eq!(
+        screen(&found),
+        "workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+entries    id ref (surrogate), workout_id ref → workouts, owner_id user → users, exercise_id ref → exercises
+sets       id ref (surrogate), entry_id ref → entries, owner_id user → users, reps int
+weights    id ref (surrogate), set_id ref → sets, owner_id user → users, value float, unit text
+           weight: own table · default · not reviewed · alternative: inline columns"
+    );
+
+    let refused = |from: &str, to: &str| {
+        assert!(MODEL_TOML.contains(from), "{from}");
+        read_model_conventions(&MODEL_TOML.replace(from, to)).unwrap_err()
+    };
+    assert_eq!(
+        refused(
+            "child_key     = \"surrogate\"",
+            "child_key     = \"composite\""
+        ),
+        "[tables] child_key = \"composite\": write surrogate"
+    );
+    assert_eq!(
+        refused("owner_on      = \"root\"\n", ""),
+        "[tables] owner_on is missing: write root or every"
+    );
+    assert_eq!(
+        refused("judgement     = \"inline\"", "judgement     = \"maybe\""),
+        "[tables] judgement = \"maybe\": write inline or table"
+    );
+    assert_eq!(
+        refused("ordered_lists = true", "ordered_lists = \"yes\""),
+        "[tables] ordered_lists: write true or false"
+    );
+}
+
+#[test]
+fn the_layout_schema_has_every_part_of_the_datum() {
+    use spellbook::domain::layout_schema::LAYOUT;
+    use spellbook::domain::model_schema::{Part, Schema};
+
+    fn check(datum: &Value, schema: &Schema, place: &str) {
+        let Value::Object(entries) = datum else {
+            panic!("{place} is not a record")
+        };
+        let written: Vec<&str> = entries.keys().map(String::as_str).collect();
+        assert_eq!(written, schema.part_names(), "{place}");
+        for (name, part) in schema.parts {
+            if let Part::List(inner) = part {
+                for item in entries[*name].as_array().unwrap() {
+                    check(item, inner, &format!("{place}.{name}"));
+                }
+            }
+        }
+    }
+    let dir = with_workout_changed("    weight: Weight,\n", "    weight: Option<Weight>,\n");
+    check(&layout(dir.path(), "Workout", "").json(), &LAYOUT, "tables");
+}

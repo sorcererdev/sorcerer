@@ -11,42 +11,71 @@ exclude   = ["src/features/accounts/**", "**/mod.rs", "**/*_test.rs"]
 id        = "{= name =}Id"
 reference = "{= target =}Id"
 owner     = "UserId"
-kinds     = { table = "kinds", type = "rust", also = "accepts" }
+kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
 rebuild   = "from_parts"
 stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
+
+[tables]
+table    = "{= name|snake|plural =}"
+list     = "{= parent|snake =}_{= field =}"
+id       = "id"
+parent   = "{= parent|snake =}_id"
+position = "position"
+column   = "{= field =}{= suffix =}"
+inline   = "{= field =}_{= part =}"
+tag      = "{= field =}_kind"
+value    = "value"
+kinds    = { id = "ref", position = "int", variant = "text", owner = "user" }
+judgement     = "inline"
+owner_on      = "root"
+child_key     = "surrogate"
+ordered_lists = true
 "#;
 
 pub const KINDS_TOML: &str = r#"[kinds.text]
+suffix  = ""
 sqlite  = "TEXT"
 rust    = "String"
 accepts = "&str"
 sample  = "String::new()"
 
 [kinds.int]
+suffix  = ""
 sqlite  = "INTEGER"
 rust    = "i64"
 accepts = "i32 u32 i16 u16 u8 u64 usize"
 sample  = "5"
 
 [kinds.float]
+suffix  = ""
 sqlite  = "REAL"
 rust    = "f64"
 accepts = "f32"
 sample  = "82.5"
 
 [kinds.bool]
+suffix  = ""
 sqlite  = "INTEGER"
 rust    = "bool"
 accepts = ""
 sample  = "true"
 
 [kinds.date]
+suffix  = ""
 sqlite  = "TEXT"
 rust    = "time::Date"
 accepts = ""
 sample  = "time::macros::date!(2026 - 11 - 27)"
 
+[kinds.user]
+suffix  = "_id"
+sqlite  = "INTEGER"
+rust    = ""
+accepts = ""
+sample  = ""
+
 [kinds.ref]
+suffix  = "_id"
 sqlite  = "TEXT"
 rust    = ""
 accepts = ""

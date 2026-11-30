@@ -862,6 +862,102 @@ the form, its menus and the plan all read the files as the editor has them, unsa
 included: a field just typed shows in the root's lines, and an unsaved new aggregate is on the
 menu.
 
+### Tables from the model
+
+A pack that stores aggregates writes, in `model.toml`, how their tables are named and which
+choices its rules make. Spellbook lays the tables out from the model by rule; the pack's
+templates turn them into a migration and a repository. No SQL is in spellbook: a column's type is
+a kind, and the pack's kinds table says what a kind is in SQL.
+
+```toml
+kinds = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
+
+[tables]
+table    = "{= name|snake|plural =}"          # a type's table: Set → sets
+list     = "{= parent|snake =}_{= field =}"   # a list of plain values: Workout.tags → workout_tags
+id       = "id"                               # every table's key column
+parent   = "{= parent|snake =}_id"            # a child's link to its parent: entry_id
+position = "position"                         # a child's place in its list
+column   = "{= field =}{= suffix =}"          # exercise → exercise_id (the kind's suffix cell)
+inline   = "{= field =}_{= part =}"           # an inlined value's columns: weight_value
+tag      = "{= field =}_kind"                 # which variant an inlined enum holds
+value    = "value"                            # the one column of a list of plain values
+shown    = "sqlite"                           # the kinds column the screen shows (the kind's key without it)
+kinds    = { id = "ref", position = "int", variant = "text", owner = "user" }
+judgement     = "inline"      # what a judgement point takes until someone chooses: inline or table
+owner_on      = "root"        # which tables get the owner column: root or every
+child_key     = "surrogate"   # the key of a type with no id of its own (the only one so far)
+ordered_lists = true          # whether a list's table keeps each row's position
+```
+
+Every key is required; spellbook holds no default of its own. Each name is a one-line template
+over a fixed list of names, checked when `model.toml` is read: `[tables] table = "{= colour =}":
+`colour` is not a name here; table may use name`. `kinds` names the rows of the kinds table the
+added columns take (`owner` is `id`'s when left out); `suffix` in the top `kinds` names the kinds
+table's column a column name takes after its field (`_id` for a `ref`, nothing for an `int`). A
+choice outside its words is refused with them: `[tables] owner_on = "all": write root or every`.
+
+**The rules.** The root's table comes first, then each child's, parent before child:
+
+- every table has its key, the type's own id when it has one (`Entry { id: EntryId }`), else a
+  surrogate the code makes on each save;
+- a child table has its parent column (pointing at the parent's table) and, when it holds a list
+  and `ordered_lists` is on, a position;
+- the root's table has the owner column when the root has an owner (every table, with
+  `owner_on = "every"`); a shared root has none;
+- a value is a column of its kind, nullable when the field is optional; a reference a column
+  pointing at its root's table (from that root's record, else by `table`); a simple enum a column
+  of the `variant` kind holding the variant's name;
+- an owned list of a type in the file is a child table; a list of plain values (`Vec<String>`) a
+  child table with one `value` column.
+
+**Judgement points.** An owned single value (`weight: Weight`, plain or optional) and an enum
+whose variants hold data are either inlined into the holder's table or given a table of their
+own. Until someone chooses, a point takes the pack's `judgement` and is marked `default · not
+reviewed`, with the other choice shown. Inlined, a value's fields are columns named by `inline`
+(`weight_value`, `weight_unit`), all nullable when the value is optional; an enum with data gets
+its `tag` column and every variant's fields, all nullable (`load_added_kg`). In its own table a
+value gets a key and a parent column, and no position.
+
+Over design §6.1's `Workout`, with no change, `spellbook tables Workout` (coming with the tables
+input) shows:
+
+```text
+workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
+sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
+           weight_value float, weight_unit text
+           weight: inline columns · default · not reviewed · alternative: own table
+```
+
+With `shown = "sqlite"` the kinds read `TEXT`, `INTEGER`, `REAL`: the words come from the kinds
+table, never from spellbook.
+
+**Addresses and changes.** Every row has an address from the model, so a change survives a
+rename: a table is the path of fields from the root (`Workout.entries.sets`), a column its field's
+path (`Workout.entries.sets.reps`, `Workout.entries.sets.weight.value`), a column the rules add its
+table's address and `#id`, `#parent`, `#position`, `#owner`, `#value` or `#tag`. The person's
+changes are one line, a comma list of `address=value`:
+
+| change | what it does |
+|---|---|
+| `Workout.entries=workout_entries` | renames a table; the columns pointing at it follow |
+| `Workout.entries.sets.reps=repetitions` | renames a column |
+| `Workout.entries.sets.weight=table` | chooses for a judgement point: `inline` or `table` |
+
+Kinds and nullability come from the model: change the code to change them. A name is
+snake_case, used once among the aggregate's tables (and by no other aggregate's record) and once
+among a table's columns. A change is refused with a sentence: `Workout.entries.sts: no row has
+this address; the rows are …`, `Workout.entries.sets.weight=sideways: weight is inline columns or
+its own table: write inline or table`, `Workout.entries=sets: Workout.entries.sets is already the
+table sets; a table name is used once`. A reference to a root with no repository yet stops the
+layout: `Workout.entries.exercise refers to Exercise, which has no repository yet: run persistence
+for Exercise first`.
+
+Each row's status is worked out every time: `rule`; `default · not reviewed`; `chosen` (a
+judgement picked, even the default); `renamed`; `from the record` (a change the aggregate's record
+gave, not this form).
+
 ## Holes and who fills them
 
 A hole that no `[holes.X]` fills becomes a **placeholder**: the code its kind gives in the

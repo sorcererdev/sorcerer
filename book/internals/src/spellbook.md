@@ -994,6 +994,38 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   `must_exist.query = "roots"` through when `model.toml` is there), and
   `except_names_keys_of_the_menu`.
 
+### From an aggregate to tables
+
+`TableLayout::propose` (`domain/table_layout.rs`) is the only way to a `TableLayout`, so a
+template never sees tables that broke the rules. Its story:
+
+1. **The tables by rule** — `tables_by_rule` (`domain/table_rules.rs`): `Rules::type_table` lays a
+   type's table (`key_column`, `parent_column`, `position_column`, `owner_column`, then
+   `own_fields`) and recurses through `fields`/`field`: `value_column`, `reference_column`
+   (`reference_target`: stops `NotStored`, `NotWritten`), `owned` (a simple enum's column or
+   `plain_list`, a child `type_table`, or a `judgement`). `judgement` takes the change's choice,
+   else `TableConventions::judgement`; `inlined` wraps the value's columns with the `inline`
+   template, `enum_columns` adds the tag and each variant's fields. A `FieldsPlace` carries the
+   holder table, the address and field path so far, whether the fields may be empty, and the
+   judgement point that inlined them; nothing is named twice.
+2. **Apply the judgements** — `every_change_has_its_row`: a choice names a `JudgementPoint`, a
+   name a table or a column (`UnknownAddress`, `BadChoice`, `NotAJudgement`).
+3. **Apply the names** — `named`: renamed rows, then every `TableRef::Here` (parent links,
+   targets) follows its table by address.
+4. **Check the names** — `names_are_usable`: snake_case, `first_twice` for tables and for each
+   table's columns, and `OtherTables::holding` for names another record keeps.
+5. **Give each row its status** — `with_statuses`, from the changes and their `ChangeOrigin`.
+
+`model_conventions.rs` reads `[tables]` into `TableConventions` (each name a `NameTemplate` checked
+by `name_template` against `TABLE_TEMPLATES`; the rule choices `Judgement`, `OwnerOn`, `ChildKey`,
+`ListOrder` by `one_of`; `AddedKinds`; `check_against` the kinds table). `table_changes.rs` holds
+`TableChanges` (`read`, `of_pairs`, `from_the_record`, `over`, `written`). The variants' fields an
+enum with data needs come from `query_shapes.rs` (`Variant::fields`) through `aggregate.rs`
+(`ModelVariant`). `table_layout_datum.rs` gives `datum()` and `json()` (each table's `path` up to
+the root, `inlined`), checked against `layout_schema.rs` (`LAYOUT`, `TABLE`, `COLUMN`, whose `kind`
+is a `KindKey`) by `the_layout_schema_has_every_part_of_the_datum`. `table_layout_text.rs` draws
+the screen (`tables_text`) and the stops (`layout_stop_text`).
+
 ## Why a grammars port
 
 `scripts/layers` refuses `sorcerer_core::adapters` in `usecases/`, and loading a grammar

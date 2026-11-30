@@ -1,0 +1,62 @@
+//! The parts of a table layout a template reads, as a table: what `TableLayout::datum` builds,
+//! written down so a template is checked against it when its generator loads (see
+//! `model_schema` for the model's).
+
+use crate::domain::model_schema::{Part, Schema};
+
+/// A column of a table. Its `kind` is a key of the kinds table (`{= kinds[c.kind].sqlite =}`).
+pub const COLUMN: Schema = Schema {
+    called: "a column of",
+    parts: &[
+        ("address", Part::Value),
+        ("field", Part::Value),
+        ("kind", Part::KindKey),
+        ("name", Part::Value),
+        ("nullable", Part::Flag),
+        ("role", Part::Value),
+        ("target", Part::Value),
+    ],
+};
+
+/// A value inlined into a table: the field, the value's type, and whether it may be absent.
+pub const INLINED: Schema = Schema {
+    called: "an inlined value of",
+    parts: &[
+        ("field", Part::Value),
+        ("optional", Part::Flag),
+        ("type", Part::Value),
+    ],
+};
+
+/// One table on the way from the root down to a table's parent.
+pub const PATH_STEP: Schema = Schema {
+    called: "a step of a path of",
+    parts: &[("name", Part::Value), ("parent_column", Part::Value)],
+};
+
+/// One table.
+pub const TABLE: Schema = Schema {
+    called: "a table of",
+    parts: &[
+        ("address", Part::Value),
+        ("columns", Part::List(&COLUMN)),
+        ("depth", Part::Value),
+        ("inlined", Part::List(&INLINED)),
+        ("many", Part::Flag),
+        ("name", Part::Value),
+        ("parent", Part::Value),
+        ("parent_column", Part::Value),
+        ("path", Part::List(&PATH_STEP)),
+        ("type", Part::Value),
+    ],
+};
+
+/// The layout itself, as a tables input binds it.
+pub const LAYOUT: Schema = Schema {
+    called: "",
+    parts: &[
+        ("root_table", Part::Value),
+        ("shared", Part::Flag),
+        ("tables", Part::List(&TABLE)),
+    ],
+};

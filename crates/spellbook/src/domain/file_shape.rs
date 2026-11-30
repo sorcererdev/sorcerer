@@ -70,11 +70,12 @@ pub enum TypeForm {
     Enum(Vec<Variant>),
 }
 
-/// One variant of an enum.
+/// One variant of an enum, with the fields it holds (named, or by position `0`, `1`, …).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Variant {
     pub name: String,
     pub data: VariantData,
+    pub fields: Vec<FieldShape>,
 }
 
 /// Whether a variant holds fields (by name or by position) or is a bare name.

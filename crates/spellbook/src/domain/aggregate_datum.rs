@@ -5,8 +5,8 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::template_blocks::Datum;
 
 use crate::domain::aggregate::{
-    Aggregate, Held, ModelField, ModelForm, ModelMethod, ModelProblem, ModelType, Presence, Role,
-    Stored, TargetFound,
+    Aggregate, Held, ModelField, ModelForm, ModelMethod, ModelProblem, ModelType, ModelVariant,
+    Presence, Role, Stored, TargetFound,
 };
 use crate::domain::file_shape::{Receiver, VariantData};
 
@@ -112,10 +112,13 @@ fn type_datum(found: &ModelType) -> Datum {
     ])
 }
 
-fn variant_datum((name, data): &(String, VariantData)) -> Datum {
+fn variant_datum(variant: &ModelVariant) -> Datum {
     record([
-        ("name", text(name)),
-        ("with_data", Datum::Flag(*data == VariantData::Fields)),
+        ("name", text(&variant.name)),
+        (
+            "with_data",
+            Datum::Flag(variant.data == VariantData::Fields),
+        ),
     ])
 }
 
@@ -225,7 +228,8 @@ fn with_entry(datum: Datum, name: &str, value: Datum) -> Datum {
     }
 }
 
-fn datum_json(datum: &Datum) -> serde_json::Value {
+/// A datum as JSON: text a string, a flag a boolean, a list an array, a record an object.
+pub fn datum_json(datum: &Datum) -> serde_json::Value {
     match datum {
         Datum::Text(text) => serde_json::Value::String(text.clone()),
         Datum::Flag(flag) => serde_json::Value::Bool(*flag),

@@ -234,9 +234,9 @@ fn owned_text(aggregate: &Aggregate, field: &ModelField) -> String {
         (Some(variants), _) => {
             let names: Vec<String> = variants
                 .iter()
-                .map(|(name, data)| match data {
-                    VariantData::Fields => format!("{name}(…)"),
-                    VariantData::None => name.clone(),
+                .map(|variant| match variant.data {
+                    VariantData::Fields => format!("{}(…)", variant.name),
+                    VariantData::None => variant.name.clone(),
                 })
                 .collect();
             format!("{}: {optional}one of {}", field.name, names.join(", "))
