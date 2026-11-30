@@ -529,7 +529,9 @@ fn read_back_text_matches_the_design_screen() {
             "  owns      entries: many Entry (ordered)",
             "              refers exercise → Exercise   (exercises · not generated yet)",
             "              owns   sets: many Set (ordered)",
+            "                fields reps: u32",
             "                owns   weight: Weight",
+            "                  fields value: f64",
             "                  owns   unit: one of Kg, Lb",
             "  methods   add_entry(exercise)   log_set(entry, reps, weight)",
         ]

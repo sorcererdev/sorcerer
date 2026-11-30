@@ -225,6 +225,11 @@ not a name (`My Feature!`) is refused with `feature: "My Feature!" is not a name
 `allow_new`, a value the query does not find is refused as before (`feature: "projects" is not one
 of: accounts`).
 
+An `allow_new` enum left out takes its `default` (`default = "{= root|plural =}"` gives
+`exercises` for `root=Exercise`, even when `accounts` is the only feature), the value the form
+shows. With no default it is never decided for you, even with one choice: `spellbook new crud`
+without `--set feature=…` stops with `Feature is missing`, since you may mean a new feature.
+
 ### The form an editor draws
 
 An editor's generator window draws a form from the generator alone: the control comes from each
@@ -719,13 +724,15 @@ Root        Workout                 src/features/workouts/domain/workout.rs
   owns      entries: many Entry (ordered)
               refers exercise → Exercise   (exercises · not generated yet)
               owns   sets: many Set (ordered)
+                fields reps: u32
                 owns   weight: Weight
+                  fields value: f64
                   owns   unit: one of Kg, Lb
   methods   add_entry(exercise)   log_set(entry, reps, weight)
 ```
 
-A root's values are listed as written; each owned type's own owns and references sit under it,
-in written order. A root with no owner field shows `owner     none (shared)`.
+A root's values are listed as written; under each owned type sit its own values (`fields`, left
+out when it has none), then what it owns and refers to, in written order. A root with no owner field shows `owner     none (shared)`.
 
 A root's name is how you name an aggregate: `Workout`, or `workouts::Workout` when two features
 have a root of that name. Menus label each as `workouts · Workout`.
@@ -886,8 +893,9 @@ holes:
 (filled from the inputs: purpose "Cancel table.", failure "NotFound", value "None")
 ```
 
-`app` and `service` were not asked: each query found one choice. An input that is not given (or is
-given empty, `--set service=`) and that the project does not decide stops with its label (its
+`app` and `service` were not asked: each query found one choice (an input's `default` comes before
+its only choice, and an enum with `allow_new` never takes its only choice unasked). An input that
+is not given (or is given empty, `--set service=`) and that the project does not decide stops with its label (its
 prompt when it has none) and its choices, and exits 2. An optional input given empty stays empty,
 over its default or its only choice:
 

@@ -16,8 +16,8 @@ const LABEL_WIDTH: usize = 10;
 const NESTED_LABEL_WIDTH: usize = 7;
 
 /// The screen of what was read in an aggregate: its root and file, its own values, its owner,
-/// what it owns (each owned type's own owns and references under it), the references the root
-/// holds, and its changing methods.
+/// what it owns (each owned type's own values, owns and references under it), the references
+/// the root holds, and its changing methods.
 ///
 /// Example, for design §6.1's file:
 ///
@@ -28,6 +28,7 @@ const NESTED_LABEL_WIDTH: usize = 7;
 ///   owns      entries: many Entry (ordered)
 ///               refers exercise → Exercise   (exercises · not generated yet)
 ///               owns   sets: many Set (ordered)
+///                 fields reps: u32, weight: f64
 ///   methods   add_entry(exercise)   log_set(entry, reps, weight)
 /// ```
 pub fn read_back_text(aggregate: &Aggregate) -> Vec<String> {
@@ -142,16 +143,21 @@ fn nested_line(depth: usize, label: &str, text: &str) -> String {
 
 /// The root's values as written: `performed_on: time::Date, notes: Option<String>`.
 fn values_text(root: &ModelType) -> String {
-    let values: Vec<String> = root
-        .fields
-        .iter()
-        .filter(|field| field.role == Role::Value)
-        .map(|field| format!("{}: {}", field.name, field.type_text.written))
-        .collect();
+    let values = values_of(root);
     match values.is_empty() {
         true => "(none)".into(),
         false => values.join(", "),
     }
+}
+
+/// A type's values, each as written: `["reps: u32", "weight: f64"]`.
+fn values_of(model_type: &ModelType) -> Vec<String> {
+    model_type
+        .fields
+        .iter()
+        .filter(|field| field.role == Role::Value)
+        .map(|field| format!("{}: {}", field.name, field.type_text.written))
+        .collect()
 }
 
 fn owner_text(aggregate: &Aggregate) -> String {
@@ -170,7 +176,7 @@ fn held_lines(aggregate: &Aggregate, holder: &ModelType) -> Vec<String> {
             Role::Owned => {
                 let line = line_at(holder.depth, "owns", &owned_text(aggregate, field));
                 let inside = owned_type(aggregate, holder, field)
-                    .map(|owned| held_lines(aggregate, owned))
+                    .map(|owned| inside_lines(aggregate, owned))
                     .unwrap_or_default();
                 [vec![line], inside].concat()
             }
@@ -178,6 +184,15 @@ fn held_lines(aggregate: &Aggregate, holder: &ModelType) -> Vec<String> {
             _ => Vec::new(),
         })
         .collect()
+}
+
+/// The lines under an owned type: its own values (`fields reps: u32, weight: f64`) when it has
+/// any, then what it owns and refers to.
+fn inside_lines(aggregate: &Aggregate, owned: &ModelType) -> Vec<String> {
+    let values = values_of(owned);
+    let fields =
+        (!values.is_empty()).then(|| nested_line(owned.depth, "fields", &values.join(", ")));
+    [fields.into_iter().collect(), held_lines(aggregate, owned)].concat()
 }
 
 /// A line about a field of a type at this depth: a root line for the root's own fields.

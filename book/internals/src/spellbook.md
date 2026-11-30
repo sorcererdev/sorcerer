@@ -294,10 +294,14 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    or one past the last one kept when the clock has not moved past it), and keeps it as the
    plan's `issued_timestamp` (`Given::with_timestamp`; `--set timestamp=…` wins and is not kept),
    and the built-in `project` from `PlanDeps::project_root` (`Given::with_project_folder`). `resolve_inputs` takes the inputs in the generator's order: a given value (an enum's
-   checked against `choices_for`, an ident's against `is_a_name`), else an enum's only choice,
-   else the default filled by `Values::default_of` (a template over the built-ins and the inputs
-   before it; `generator_checks.rs::defaults_name_earlier_inputs` refuses one naming a later input
-   at load, and `Input::default_uses` lists the inputs it reads), else empty when optional, else `InputStop::Missing { input, label, choices }`. A root input (`Input::is_root`: an enum whose
+   checked against `choices_for`, an ident's against `is_a_name`), else (`untold`) the default
+   filled by `Values::default_of` (a template over the built-ins and the inputs before it;
+   `generator_checks.rs::defaults_name_earlier_inputs` refuses one naming a later input at load,
+   and `Input::default_uses` lists the inputs it reads), else the only choice of an enum that
+   takes no new name (`takes_new_names` is false: an `allow_new` enum never takes its one choice
+   unasked), else empty when optional, else `InputStop::Missing { input, label, choices }`. The
+   default comes before the only choice because the form (`describe_form`, over the same
+   `resolve_one`) shows it, and the command line must take what the form shows. A root input (`Input::is_root`: an enum whose
    `one_of` is `ROOTS`, spellbook's own query) takes its choices from `find_aggregates`
    (`found_by_query` → `found_roots`, the menu values of `FoundAggregates::choices`); a given value
    goes through `root_named` instead of the choice check, so a shared name stops with
@@ -941,7 +945,8 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   model is a flat `types` list whose items name their parent. `Aggregate::json()` is the same
   record as JSON (`datum_json`), for `--json` and the editor.
 - `domain/aggregate_text.rs`: `read_back_text` (design §6.2's screen: `head_line`, `root_line`,
-  `held_lines` recursing into each owned type at `nested_line`'s indent), `problem_lines` and
+  `held_lines` recursing into each owned type at `nested_line`'s indent through `inside_lines`,
+  which puts the type's own values first as a `fields` line, from `values_of`), `problem_lines` and
   `not_an_aggregate_text`.
 - `usecases/find_aggregates.rs`: `find_aggregates(view, shapes, conventions, tables)` takes every
   file `roots` matches and no `exclude` does (`files_under_roots`, `feature_of`), reads its shape
