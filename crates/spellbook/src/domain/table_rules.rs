@@ -18,7 +18,7 @@ use crate::domain::model_conventions::{
 use crate::domain::table_changes::TableChanges;
 use crate::domain::table_layout::{
     Column, ColumnRole, Judgement, JudgementPoint, LaidTable, LayoutStop, OtherTables, ParentLink,
-    RowStatus, Sharing, TableLayout, TableRef,
+    RowStatus, Sharing, TableLayout, TableRef, judged_table_address,
 };
 use crate::domain::tables::Rows;
 
@@ -41,6 +41,7 @@ pub(crate) fn tables_by_rule(
     let root = aggregate.root();
     let laid = rules.type_table(&TablePlace {
         model: root,
+        table_address: root.name.clone(),
         address: root.name.clone(),
         held: Held::One,
         depth: 0,
@@ -88,6 +89,10 @@ struct Rules<'r> {
 /// table it belongs to.
 struct TablePlace<'p> {
     model: &'p ModelType,
+    /// The table's own address, which a rename of the table names: the field path, or for a
+    /// value a judgement gave a table, that path and `#table`.
+    table_address: String,
+    /// The field path the table's columns and the tables below it are addressed from.
     address: String,
     held: Held,
     depth: usize,
@@ -148,10 +153,11 @@ impl FieldsLaid {
 }
 
 impl FieldsPlace {
-    fn of_table(table: &HolderTable) -> FieldsPlace {
+    /// The fields of a table's own type, addressed from the field path `address`.
+    fn of_table(table: &HolderTable, address: &str) -> FieldsPlace {
         FieldsPlace {
             table: table.clone(),
-            address: table.address.clone(),
+            address: address.to_string(),
             field_path: String::new(),
             presence: Presence::Always,
             inlined_by: None,
@@ -200,7 +206,7 @@ impl Rules<'_> {
     /// then the fields in written order.
     fn type_table(&self, place: &TablePlace<'_>) -> Result<Laid, LayoutStop> {
         let holder = HolderTable {
-            address: place.address.clone(),
+            address: place.table_address.clone(),
             name: self.named(&self.conventions.table, &[("name", &place.model.name)])?,
             type_name: place.model.name.clone(),
             depth: place.depth,
@@ -214,7 +220,8 @@ impl Rules<'_> {
         .into_iter()
         .flatten()
         .collect();
-        let fields = self.own_fields(place.model, &FieldsPlace::of_table(&holder))?;
+        let fields =
+            self.own_fields(place.model, &FieldsPlace::of_table(&holder, &place.address))?;
         let table = LaidTable {
             name: holder.name.clone(),
             address: holder.address,
@@ -556,6 +563,7 @@ impl Rules<'_> {
             (false, ModelForm::Struct, Held::Many) => {
                 let laid = self.type_table(&TablePlace {
                     model,
+                    table_address: address.clone(),
                     address,
                     held: Held::Many,
                     depth: place.table.depth + 1,
@@ -676,6 +684,7 @@ impl Rules<'_> {
                 columns: Vec::new(),
                 below: self.type_table(&TablePlace {
                     model,
+                    table_address: judged_table_address(&address),
                     address,
                     held: Held::One,
                     depth: place.table.depth + 1,

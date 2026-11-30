@@ -162,6 +162,18 @@ pub struct JudgementPoint {
     pub status: RowStatus,
 }
 
+/// What follows a judgement point's address to make the address of the table it gives when it
+/// is `table`, so the choice and the table's name are two changes.
+pub const JUDGED_TABLE: &str = "#table";
+
+/// The address of the table a judgement point gives.
+///
+/// Example: `Workout.entries.sets.weight` gives `Workout.entries.sets.weight#table`, renamed by
+/// `Workout.entries.sets.weight#table=set_weights` beside `Workout.entries.sets.weight=table`.
+pub fn judged_table_address(point: &str) -> String {
+    format!("{point}{JUDGED_TABLE}")
+}
+
 /// Inline columns in the holder's table, or a table of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Judgement {
@@ -362,6 +374,13 @@ impl TableLayout {
     /// Example: with `shown = "sqlite"`, `ref` shows as `TEXT`; without it, as `ref`.
     pub fn shown_kind<'k>(&'k self, kind: &'k str) -> &'k str {
         self.kind_words.get(kind).map_or(kind, String::as_str)
+    }
+
+    /// The judgement point that gave the table at this address, when one did.
+    pub fn judgement_giving(&self, table: &str) -> Option<&JudgementPoint> {
+        self.judgements
+            .iter()
+            .find(|point| judged_table_address(&point.address) == table)
     }
 
     /// The table at this address.

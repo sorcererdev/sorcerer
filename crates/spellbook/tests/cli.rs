@@ -1253,6 +1253,18 @@ record: .sorcerer/spellbook/records/workouts.workout.toml · none yet
     );
     assert_eq!(code, 0);
     assert!(out.contains("\nweights    "), "{out}");
+    let (code, out, _) = run(
+        dir.path(),
+        &[
+            "tables",
+            "Workout",
+            "--set",
+            "tables=Workout.entries.sets.weight=table,Workout.entries.sets.weight#table=set_weights",
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(out.contains("\nset_weights   "), "{out}");
+    assert!(out.contains("table name: renamed"), "{out}");
 
     std::fs::remove_file(dir.path().join(EXERCISE_REPO_PATH)).unwrap();
     let (code, _, err) = run(dir.path(), &["tables", "Workout"]);

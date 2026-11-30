@@ -2803,8 +2803,21 @@ fn form_marks_a_judgement_not_reviewed_with_its_alternative() {
     assert_eq!(sets["judgements"][0]["note"], "chosen");
     let columns = sets["columns"].to_string();
     assert!(!columns.contains("weight_value"), "{columns}");
-    let weights = form_table(&picked, "Workout.entries.sets.weight");
+    let weights = form_table(&picked, "Workout.entries.sets.weight#table");
     assert_eq!(weights["name"], "weights");
+    assert_eq!(weights["proposed"], "weights");
+
+    let renamed = tables_form(
+        &s,
+        json!({ "root": "Workout",
+                "tables": "Workout.entries.sets.weight=table,Workout.entries.sets.weight#table=set_weights" }),
+    );
+    assert_eq!(renamed["problem"], Value::Null);
+    let weights = form_table(&renamed, "Workout.entries.sets.weight#table");
+    assert_eq!(weights["name"], "set_weights");
+    assert_eq!(weights["status"], "renamed");
+    let sets = form_table(&renamed, "Workout.entries.sets");
+    assert_eq!(sets["judgements"][0]["choice"], "table");
     s.stop();
 }
 

@@ -55,7 +55,7 @@ fn table_lines(layout: &TableLayout, table: &LaidTable, width: usize) -> Vec<Str
             lines.push(format!("{indent}{}", judgement_text(point)));
         }
     }
-    if let Some(point) = judgement_at(layout, &table.address) {
+    if let Some(point) = layout.judgement_giving(&table.address) {
         lines.push(format!("{indent}{}", judgement_text(point)));
     }
     if table.status != RowStatus::Rule {

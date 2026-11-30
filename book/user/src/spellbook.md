@@ -935,7 +935,10 @@ table, never from spellbook.
 **Addresses and changes.** Every row has an address from the model, so a change survives a
 rename: a table is the path of fields from the root (`Workout.entries.sets`), a column its field's
 path (`Workout.entries.sets.reps`, `Workout.entries.sets.weight.value`), a column the rules add its
-table's address and `#id`, `#parent`, `#position`, `#owner`, `#value` or `#tag`. The person's
+table's address and `#id`, `#parent`, `#position`, `#owner`, `#value` or `#tag`. A table a
+judgement gave is its field's path and `#table` (`Workout.entries.sets.weight#table`), so the
+choice and the table's name are two changes; its columns keep the field's path
+(`Workout.entries.sets.weight.value`), the same inline or in a table. The person's
 changes are one line, a comma list of `address=value`:
 
 | change | what it does |
@@ -943,6 +946,7 @@ changes are one line, a comma list of `address=value`:
 | `Workout.entries=workout_entries` | renames a table; the columns pointing at it follow |
 | `Workout.entries.sets.reps=repetitions` | renames a column |
 | `Workout.entries.sets.weight=table` | chooses for a judgement point: `inline` or `table` |
+| `Workout.entries.sets.weight#table=set_weights` | renames the table that choice gives (only while it is `table`) |
 
 Kinds and nullability come from the model: change the code to change them. A name is
 snake_case, used once among the aggregate's tables (and by no other aggregate's record) and once
@@ -2026,7 +2030,8 @@ which record the tables were seeded from (`workouts.workout.toml · current`), a
 aside when it is stale or broken. Tab visits the names and the choices only. `i`, Enter or `c` on
 a table or column name types a new snake_case name (no comma or equals sign; Enter finishes), and
 `u` puts back the name the rules propose; Enter on a choice opens a menu of the alternatives.
-Picking `own table` moves the value's columns into a table of their own, drawn under its holder.
+Picking `own table` moves the value's columns into a table of their own, drawn under its holder;
+its name is renamed like any other (its address ends in `#table`), and the pick stays.
 A pick is kept even when it is the default, because picking marks the row reviewed. A name or a
 choice the record gave is marked `from the record`; changing it here wins over the record.
 Kinds and nullability cannot be changed here: change the code. Each change is sent with the form

@@ -179,7 +179,7 @@ weights    id ref (surrogate), set_id ref → sets, value float, unit text
     );
     let datum = found.json();
     let weights = table(&datum, "weights");
-    assert_eq!(weights["address"], "Workout.entries.sets.weight");
+    assert_eq!(weights["address"], "Workout.entries.sets.weight#table");
     assert_eq!(weights["many"], false);
     assert_eq!(weights["parent_column"], "set_id");
     assert_eq!(column_names(weights), ["id", "set_id", "value", "unit"]);
@@ -445,6 +445,56 @@ fn bad_choice_is_refused_with_the_choices() {
         stop(dir.path(), "Workout", "Workout.entries=table"),
         "Workout.entries=table: only an owned value or an enum with data is inline or a table; \
          give a table a name"
+    );
+}
+
+#[test]
+fn a_judged_table_is_renamed_beside_its_choice() {
+    let dir = stored_project();
+    let found = layout(
+        dir.path(),
+        "Workout",
+        "Workout.entries.sets.weight=table,Workout.entries.sets.weight#table=set_weights",
+    );
+    let shown = screen(&found);
+    assert!(
+        shown.ends_with(
+            "set_weights   id ref (surrogate), set_id ref → sets, value float, unit text
+              weight: own table · chosen
+              table name: renamed"
+        ),
+        "{shown}"
+    );
+    let weights = found.table_at("Workout.entries.sets.weight#table").unwrap();
+    assert_eq!(weights.status, RowStatus::Renamed);
+    assert_eq!(
+        found.proposed_name("Workout.entries.sets.weight#table"),
+        "weights"
+    );
+    // the columns keep the field's path, so they read the same inline or in a table
+    assert_eq!(
+        weights.columns[2].address,
+        "Workout.entries.sets.weight.value"
+    );
+    // a name at the judgement's own address is still a bad choice
+    assert_eq!(
+        stop(
+            dir.path(),
+            "Workout",
+            "Workout.entries.sets.weight=set_weights"
+        ),
+        "Workout.entries.sets.weight=set_weights: weight is inline columns or its own table: \
+         write inline or table"
+    );
+    // renaming the table while the value is inlined names no row
+    let inlined = stop(
+        dir.path(),
+        "Workout",
+        "Workout.entries.sets.weight#table=set_weights",
+    );
+    assert!(
+        inlined.starts_with("Workout.entries.sets.weight#table: no row has this address"),
+        "{inlined}"
     );
 }
 
@@ -732,6 +782,12 @@ fn tables_input_takes_changes_from_the_command_line() {
     );
     assert!(!output.contains("weight_value"), "{output}");
     assert_eq!(plan.inputs["tables"], "Workout.entries.sets.weight=table");
+    assert!(
+        planned_file(&plan, RECORD_PATH)
+            .contains("address = \"Workout.entries.sets.weight#table\""),
+        "{}",
+        planned_file(&plan, RECORD_PATH)
+    );
     assert!(
         planned_file(&plan, RECORD_PATH)
             .contains("changes = [\"Workout.entries.sets.weight=table\"]"),

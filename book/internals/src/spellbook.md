@@ -1070,7 +1070,11 @@ template never sees tables that broke the rules. Its story:
    (`reference_target`: stops `NotStored`, `NotWritten`), `owned` (a simple enum's column or
    `plain_list`, a child `type_table`, or a `judgement`). `judgement` takes the change's choice,
    else `TableConventions::judgement`; `inlined` wraps the value's columns with the `inline`
-   template, `enum_columns` adds the tag and each variant's fields. A `FieldsPlace` carries the
+   template, `enum_columns` adds the tag and each variant's fields. A judged table's
+   `TablePlace::table_address` is `judged_table_address(path)` (`<path>#table`, `JUDGED_TABLE`),
+   while its columns and the tables below it are addressed from the path (`FieldsPlace::of_table`
+   takes it apart), so a choice and the table's name never share an address;
+   `TableLayout::judgement_giving` finds the point that gave a table. A `FieldsPlace` carries the
    holder table, the address and field path so far, whether the fields may be empty, and the
    judgement point that inlined them; nothing is named twice.
 2. **Apply the judgements** — `every_change_has_its_row`: a choice names a `JudgementPoint`, a
