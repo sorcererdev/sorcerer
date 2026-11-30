@@ -1,9 +1,12 @@
-//! A finding's fixes as quick fixes: what the lightbulb (VS Code) and `vim.lsp.buf.code_action()`
-//! (Neovim) list on a line with a spellbook finding.
+//! The code actions: a finding's fixes as quick fixes, what the lightbulb (VS Code) and
+//! `vim.lsp.buf.code_action()` (Neovim) list on a line with a spellbook finding; then, anywhere
+//! in a file `model.toml`'s `roots` matches, "what I read" in its aggregate.
 //!
-//! The server only offers and carries the facts. The action's command, `spellbook.fix`, is the
+//! The server only offers and carries the facts. A fix's command, `spellbook.fix`, is the
 //! editor's own (it is not in `executeCommandProvider`): the editor asks for the inputs still
-//! missing, then plans with `spellbook.plan` and applies with `spellbook.apply`.
+//! missing, then plans with `spellbook.plan` and applies with `spellbook.apply`. The model's
+//! command, `spellbook.model`, is the server's, so VS Code runs it with no code of its own and
+//! the server shows the screen as a message; Neovim registers its own handler and draws it.
 
 use lsp_server::ResponseError;
 use lsp_types::{
@@ -12,43 +15,141 @@ use lsp_types::{
 use serde_json::{Value, json};
 use sorcerer_lsp::path_of;
 
+use std::path::{Path, PathBuf};
+
+use sorcerer_core::domain::paths::forward_slashes;
+use sorcerer_core::domain::project::Project;
+
 use super::Server;
-use super::commands::invalid;
+use super::commands::{MODEL, invalid};
 use super::findings::finding_mark;
+use super::project_paths::project_relative;
 use crate::adapters::checking::Checking;
+use crate::adapters::generator_dir::project_model_conventions;
 use crate::adapters::wiring::Wired;
+use crate::domain::aggregate::NotAnAggregate;
 use crate::domain::finding::Finding;
+use crate::domain::model_conventions::ModelConventions;
+use crate::usecases::find_aggregates::{is_under_roots, root_in_file};
 use crate::usecases::fixes_for::{FixOffer, fixes_for, region_fix_offer};
+use crate::usecases::planned_view::PlannedView;
 
 /// The client command a fix's action runs.
 pub(super) const FIX: &str = "spellbook.fix";
 
 impl Server {
-    /// `textDocument/codeAction`: for each finding published on the range's lines, each of its
-    /// rule's fixes, the first one preferred. Nothing when the editor asked only for other kinds,
-    /// when spellbook cannot run in the project (not trusted, turned off, rules that do not
-    /// load), or when no finding there has a fix.
+    /// `textDocument/codeAction`: the quick fixes on the range's lines first, then the model
+    /// action of the file. Nothing when spellbook cannot run in the project (not trusted, turned
+    /// off).
     ///
     /// Example: on `import sqlite3` in bistro's `close_table.py`, two actions, `spellbook: Use a
-    /// port the service has` (preferred) and `spellbook: Add a port and use it`; on the opening
-    /// marker of a stale region, `spellbook: Sync region modules`.
+    /// port the service has` (preferred) and `spellbook: Add a port and use it`; anywhere in
+    /// sisyphus's `workout.rs`, `Spellbook: what I read in Workout`.
     pub(super) fn code_actions(&self, params: Value) -> Result<Value, ResponseError> {
         let params: CodeActionParams = serde_json::from_value(params).map_err(invalid)?;
-        if !quick_fixes_wanted(&params) {
-            return Ok(json!([]));
-        }
         let Some(path) = path_of(&params.text_document.uri) else {
             return Ok(json!([]));
         };
-        let findings = findings_on_lines(self.published_findings(&path), &params.range);
-        if findings.is_empty() {
-            return Ok(json!([]));
-        }
-        let Ok(wired) = self.wired_for_commands() else {
+        let findings = self.findings_to_fix(&params, &path);
+        let Ok(project) = (self.cfg.open)(&self.root) else {
             return Ok(json!([]));
         };
-        Ok(json!(fix_actions(&wired, &findings)))
+        let model_file = model_file_to_read(&project, &params, &path);
+        // Editors ask on every cursor move: the whole wiring is built only when there is
+        // something to offer.
+        if findings.is_empty() && model_file.is_none() {
+            return Ok(json!([]));
+        }
+        let Ok(wired) = self.wired_from(project) else {
+            return Ok(json!([]));
+        };
+        let fixes = fix_actions(&wired, &findings);
+        let reading = model_file
+            .map(|(file, conventions)| self.model_action_of(&wired, &file, &conventions))
+            .into_iter()
+            .flatten()
+            .collect();
+        Ok(json!([fixes, reading].concat()))
     }
+
+    /// The findings published on the range's lines; none when the editor asked only for other
+    /// kinds.
+    fn findings_to_fix(&self, params: &CodeActionParams, path: &Path) -> Vec<Finding> {
+        if !quick_fixes_wanted(params) {
+            return Vec::new();
+        }
+        findings_on_lines(self.published_findings(path), &params.range)
+    }
+
+    /// "What I read" in the aggregate of a file `roots` matches, or "why it is not read as an
+    /// aggregate", read from the files as the editor has them.
+    fn model_action_of(
+        &self,
+        wired: &Wired,
+        file: &Path,
+        conventions: &ModelConventions,
+    ) -> Option<CodeActionOrCommand> {
+        let documents = self.editor_documents(wired);
+        let view = PlannedView::new(&wired.view, documents.texts);
+        let read = root_in_file(&view, &wired.shapes, conventions, file)?;
+        Some(model_action(file, read))
+    }
+}
+
+/// The file, relative to the project, and the conventions, when the editor wants the model
+/// action and `roots` matches the file (and no `exclude` does), whatever the range. `None` in any
+/// other file, in a project without `model.toml`, or when the editor asked only for other kinds.
+fn model_file_to_read(
+    project: &Project,
+    params: &CodeActionParams,
+    path: &Path,
+) -> Option<(PathBuf, ModelConventions)> {
+    if !model_action_wanted(params) {
+        return None;
+    }
+    let file = project_relative(project, path)?;
+    let conventions = project_model_conventions(&project.root).ok()??;
+    is_under_roots(&conventions, &file).then_some((file, conventions))
+}
+
+/// Whether the editor wants the model action: it named no kinds, or the empty kind or `source`.
+fn model_action_wanted(params: &CodeActionParams) -> bool {
+    params.context.only.as_ref().is_none_or(|kinds| {
+        kinds
+            .iter()
+            .any(|kind| kind.as_str().is_empty() || kind == &CodeActionKind::SOURCE)
+    })
+}
+
+/// The model action of a file: its command reads the file and shows what was read.
+fn model_action(file: &Path, read: Result<String, NotAnAggregate>) -> CodeActionOrCommand {
+    let written = forward_slashes(file);
+    let title = match read {
+        Ok(root) => what_i_read_title(&root),
+        Err(_) => why_not_read_title(file),
+    };
+    CodeActionOrCommand::CodeAction(CodeAction {
+        title: title.clone(),
+        kind: Some(CodeActionKind::EMPTY),
+        command: Some(Command {
+            title,
+            command: MODEL.into(),
+            arguments: Some(vec![json!(written), json!(true)]),
+        }),
+        ..CodeAction::default()
+    })
+}
+
+fn what_i_read_title(root: &str) -> String {
+    format!("Spellbook: what I read in {root}")
+}
+
+fn why_not_read_title(file: &Path) -> String {
+    let name = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("Spellbook: why {name} is not read as an aggregate")
 }
 
 /// Whether the editor wants quick fixes: it named no kinds, or one that a quick fix is.
@@ -75,6 +176,9 @@ fn findings_on_lines(findings: Vec<Finding>, range: &Range) -> Vec<Finding> {
 /// Each finding's fixes as actions, in the findings' order; only the very first is preferred, so
 /// `ctrl+.` and `<leader>mf` land on one.
 fn fix_actions(wired: &Wired, findings: &[Finding]) -> Vec<CodeActionOrCommand> {
+    if findings.is_empty() {
+        return Vec::new();
+    }
     let Ok(checking) = wired.checking() else {
         return Vec::new();
     };
@@ -102,7 +206,7 @@ fn offers_for(wired: &Wired, checking: &Checking, finding: &Finding) -> Vec<FixO
         return Vec::new();
     };
     fixes_for(
-        &wired.view,
+        &wired.input_sources(),
         &wired.generators,
         &wired.project.root,
         rule,

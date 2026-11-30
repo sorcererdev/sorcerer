@@ -12,6 +12,7 @@ use spellbook::adapters::generator_dir::{GeneratorDirs, generator_named};
 use spellbook::adapters::json_holes::JsonHoles;
 use spellbook::adapters::jsonl_generation_store::JsonlGenerationStore;
 use spellbook::adapters::query_anchors::QueryAnchors;
+use spellbook::adapters::query_shapes::QueryShapes;
 use spellbook::adapters::regions_toml::load_regions;
 use spellbook::adapters::timestamp_file::TimestampFile;
 use spellbook::domain::generator::Generator;
@@ -28,6 +29,7 @@ pub struct PlanRig {
     pub view: FilesView,
     pub grammars: CachedGrammars,
     pub anchors: QueryAnchors<CachedGrammars>,
+    pub shapes: QueryShapes<CachedGrammars>,
     pub generators: GeneratorDirs,
     pub fences: Fences,
     pub clock: FixedClock,
@@ -44,6 +46,10 @@ impl PlanRig {
                 cache: test_cache(),
             },
             anchors: QueryAnchors::new(CachedGrammars {
+                languages: project.languages.clone(),
+                cache: test_cache(),
+            }),
+            shapes: QueryShapes::new(CachedGrammars {
                 languages: project.languages.clone(),
                 cache: test_cache(),
             }),
@@ -65,6 +71,7 @@ impl PlanRig {
             project_root: &self.project.root,
             grammars: &self.grammars,
             anchors: &self.anchors,
+            shapes: &self.shapes,
             generators: &self.generators,
             fences: &self.fences,
             clock: &self.clock,

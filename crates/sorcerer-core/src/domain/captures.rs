@@ -17,6 +17,12 @@
 //! | `@preamble` | `preamble.scm` | a line that heads the file before its imports (a package or namespace line) |
 //! | `@parameters`, `@arguments` | `lists.scm` | a definition's parameter list, a call's argument list |
 //! | `@prose`, `@heading` | `prose.scm` | a paragraph, a heading: where lackey cuts paragraphs |
+//! | `@shape.type`, `@shape.name`, `@shape.public`, `@shape.generics` | `shapes.scm` | a type (struct or enum), its name, its visibility, its generic parameters |
+//! | `@shape.variants`, `@shape.variant`, `@shape.variant.name`, `@shape.variant.data` | `shapes.scm` | an enum's list of variants, one variant, its name, the fields it holds |
+//! | `@field`, `@field.name`, `@field.type` | `shapes.scm` | a field, its name (none for a field by position), its type |
+//! | `@method`, `@method.of`, `@method.name`, `@method.public`, `@method.receiver`, `@method.generics`, `@method.returns` | `shapes.scm` | a function in an impl of no trait, the type it is for, its name, visibility, receiver, generic parameters and return type |
+//! | `@param`, `@param.name`, `@param.type` | `shapes.scm` | a function's parameter, its name, its type |
+//! | `@shape.nested` | `shapes.scm` | a part of the file that is not its top level (a module's body, a function's body) |
 //!
 //! A language without one of these files simply has no such capture: the feature that reads it
 //! finds nothing (no comments, no placeholders), it does not guess.
@@ -44,6 +50,53 @@ pub const PROSE: &str = "prose";
 pub const HEADING: &str = "heading";
 /// One item of a bracketed list, as `textobjects.scm` captures it.
 pub const LIST_ITEM: &str = "parameter.inner";
+
+/// A type (a struct or an enum), as `shapes.scm` captures it.
+pub const SHAPE_TYPE: &str = "shape.type";
+/// A type's name.
+pub const SHAPE_NAME: &str = "shape.name";
+/// A type's visibility, present only when one is written.
+pub const SHAPE_PUBLIC: &str = "shape.public";
+/// A type's generic parameters, present only when it declares some.
+pub const SHAPE_GENERICS: &str = "shape.generics";
+/// An enum's list of variants, even an empty one: what makes a type an enum.
+pub const SHAPE_VARIANTS: &str = "shape.variants";
+/// One variant of an enum.
+pub const SHAPE_VARIANT: &str = "shape.variant";
+/// A variant's name.
+pub const SHAPE_VARIANT_NAME: &str = "shape.variant.name";
+/// The fields a variant holds, present only when it holds some.
+pub const SHAPE_VARIANT_DATA: &str = "shape.variant.data";
+/// A part of the file that is not its top level: what is inside it is not read as a shape.
+pub const SHAPE_NESTED: &str = "shape.nested";
+/// One field of a type or a variant.
+pub const FIELD: &str = "field";
+/// A field's name; a field read by position has none.
+pub const FIELD_NAME: &str = "field.name";
+/// A field's type, as written.
+pub const FIELD_TYPE: &str = "field.type";
+/// A function in an impl that implements no trait: a method of the type the impl is for.
+pub const METHOD: &str = "method";
+/// The name of the type a method's impl is for.
+pub const METHOD_OF: &str = "method.of";
+/// A method's name.
+pub const METHOD_NAME: &str = "method.name";
+/// A method's visibility, present only when one is written.
+pub const METHOD_PUBLIC: &str = "method.public";
+/// A method's receiver (the value it is called on), present only when it has one.
+pub const METHOD_RECEIVER: &str = "method.receiver";
+/// A method's generic parameters, present only when it declares some.
+pub const METHOD_GENERICS: &str = "method.generics";
+/// A method's return type, present only when one is written.
+pub const METHOD_RETURNS: &str = "method.returns";
+/// One parameter of a function, its receiver left out.
+pub const PARAM: &str = "param";
+/// A parameter's name.
+pub const PARAM_NAME: &str = "param.name";
+/// A parameter's type, as written.
+pub const PARAM_TYPE: &str = "param.type";
+/// The path a file imports (`use crate::features::exercises::domain::exercise::ExerciseId`).
+pub const IMPORT_PATH: &str = "import.path";
 
 /// The captures that hold a whole definition.
 const OUTER: [&str; 2] = ["function.outer", "class.outer"];

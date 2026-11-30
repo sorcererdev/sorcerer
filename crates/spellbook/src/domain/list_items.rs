@@ -42,6 +42,9 @@ pub struct ItemPart {
     pub label_from: LabelFrom,
     /// The items the part is for (`{ kind = ["ref"] }`); every item when empty.
     pub applies_when: AppliesWhen,
+    /// The keys of its `keys_of` table the part's menu leaves out (`except = ["ref"]`): an
+    /// item naming one is refused as if the table did not have it.
+    pub except: Vec<String>,
 }
 
 /// Where a part's label comes from. A typed part's label the pack wrote reads as what the part
@@ -167,6 +170,14 @@ impl ItemPattern {
     ) -> Result<ItemPattern, String> {
         self.refuse_unknown_applies_when(part, &applies_when)?;
         Ok(self.with_part_changed(part, |found| found.applies_when = applies_when))
+    }
+
+    /// This pattern with the keys a part's menu leaves out.
+    ///
+    /// Example: `kind` with `except = ["ref"]` offers every kind but `ref`, and `owner:ref`
+    /// is refused.
+    pub fn with_part_except(self, part: &str, except: Vec<String>) -> ItemPattern {
+        self.with_part_changed(part, |found| found.except = except)
     }
 
     /// This pattern with one more declared flag, placed before the built-in `optional`. A flag
@@ -364,7 +375,7 @@ impl ItemPattern {
         if !is_a_part_name(text) {
             return Some(not_a_name_text(text));
         }
-        let choices = keys.choices(&part.name)?;
+        let choices = keys.offered(part)?;
         (!choices.iter().any(|choice| choice.value == text))
             .then(|| not_a_choice_text(text, &part.label, &choices))
     }
@@ -644,6 +655,21 @@ impl PartKeys<'_> {
         )
     }
 
+    /// The values a part's menu offers: its table's keys, each with its row's `label`, less
+    /// the part's `except`; `None` when `keys_of` ties the part to no table.
+    ///
+    /// Example: `kind` over the kinds `bool`, `int`, `ref` and `text` with `except = ["ref"]`
+    /// offers `bool`, `int` and `text`.
+    pub fn offered(&self, part: &ItemPart) -> Option<Vec<Choice>> {
+        let choices = self.choices(&part.name)?;
+        Some(
+            choices
+                .into_iter()
+                .filter(|choice| !part.except.contains(&choice.value))
+                .collect(),
+        )
+    }
+
     /// What a sentence calls a part's value: its choice's short name when the part has a menu
     /// and the value is one of it, else the value.
     ///
@@ -704,6 +730,7 @@ fn pattern_part(written: &str) -> Result<ItemPart, String> {
         label: sentence_case(name),
         label_from: LabelFrom::Name,
         applies_when: AppliesWhen::default(),
+        except: Vec::new(),
     })
 }
 

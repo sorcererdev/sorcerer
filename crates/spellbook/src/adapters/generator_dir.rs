@@ -12,6 +12,7 @@ use sorcerer_core::domain::project::Project;
 use crate::domain::generator::{FILES_DIR, Generator, read_generator};
 use crate::domain::generator_checks::check_generator;
 use crate::domain::generator_problems::GeneratorProblem;
+use crate::domain::model_conventions::{MODEL_FILE, ModelConventions, read_model_conventions};
 use crate::domain::tables::{TABLES_FILE, Tables, read_tables};
 use crate::ports::generators::Generators;
 
@@ -143,10 +144,20 @@ fn load_alone(dir: &Path, languages: &Languages) -> Result<Generator, GeneratorP
         templates_in(&dir.join("templates")).map_err(|why| problem("templates/", why))?;
     let files = files_in(&dir.join(FILES_DIR)).map_err(|why| problem("files/", why))?;
     let tables = tables_beside(dir).map_err(|why| problem(TABLES_FILE, why))?;
+    let model = model_beside(dir, &tables);
+    let read =
+        read_generator(&id, &text, templates).map_err(|why| problem("generator.toml", why))?;
+    // A broken model.toml refuses only the generators that read the aggregates.
+    let model = match model {
+        Ok(model) => model,
+        Err(why) if read.reads_roots() => return Err(problem(MODEL_FILE, why)),
+        Err(_) => None,
+    };
     let generator = Generator {
         files,
         tables,
-        ..read_generator(&id, &text, templates).map_err(|why| problem("generator.toml", why))?
+        model,
+        ..read
     };
     check_generator(&generator, languages).map_err(|found| problem(&found.file, found.why))?;
     Ok(generator)
@@ -158,11 +169,55 @@ fn tables_beside(generator_dir: &Path) -> Result<Tables, String> {
     let Some(spellbook_dir) = generator_dir.parent().and_then(Path::parent) else {
         return Ok(Tables::default());
     };
+    tables_in(spellbook_dir)
+}
+
+/// The model conventions in `model.toml` beside the generators folder, checked against the
+/// tables; `None` when there is no such file.
+fn model_beside(generator_dir: &Path, tables: &Tables) -> Result<Option<ModelConventions>, String> {
+    let Some(spellbook_dir) = generator_dir.parent().and_then(Path::parent) else {
+        return Ok(None);
+    };
+    model_in(spellbook_dir, tables)
+}
+
+/// The project's lookup tables (`.sorcerer/spellbook/tables.toml`); none when there is no such
+/// file. An error names the file.
+pub fn project_tables(root: &Path) -> Result<Tables, String> {
+    tables_in(&root.join(SPELLBOOK_DIR))
+}
+
+/// The project's model conventions (`.sorcerer/spellbook/model.toml`), checked against its
+/// tables; `None` when the project has no such file. An error starts with the file's name.
+///
+/// Example: a `model.toml` with `rots = …` gives
+/// "model.toml: `rots` is not a key; did you mean `roots`?".
+pub fn project_model_conventions(root: &Path) -> Result<Option<ModelConventions>, String> {
+    let spellbook_dir = root.join(SPELLBOOK_DIR);
+    let tables = tables_in(&spellbook_dir)?;
+    model_in(&spellbook_dir, &tables).map_err(|why| format!("{MODEL_FILE}: {why}"))
+}
+
+/// Where a project keeps spellbook's files, relative to its root.
+const SPELLBOOK_DIR: &str = ".sorcerer/spellbook";
+
+fn tables_in(spellbook_dir: &Path) -> Result<Tables, String> {
     match std::fs::read_to_string(spellbook_dir.join(TABLES_FILE)) {
         Ok(text) => read_tables(&text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Tables::default()),
         Err(e) => Err(format!("{TABLES_FILE}: {e}")),
     }
+}
+
+fn model_in(spellbook_dir: &Path, tables: &Tables) -> Result<Option<ModelConventions>, String> {
+    let text = match std::fs::read_to_string(spellbook_dir.join(MODEL_FILE)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let conventions = read_model_conventions(&text)?;
+    conventions.check_against(tables)?;
+    Ok(Some(conventions))
 }
 
 /// Every file under `templates/`, by its path there with `/`, and its text.

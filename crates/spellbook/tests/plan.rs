@@ -7,7 +7,7 @@ use sorcerer_core::domain::template_blocks::Datum;
 use spellbook::adapters::generator_dir::{generator_named, generators_in};
 use spellbook::domain::generator::Generator;
 use spellbook::domain::inputs::{Given, InputStop, Values, input_stop_text};
-use spellbook::usecases::choices_for::{Resolved, choices_for, resolve_inputs};
+use spellbook::usecases::choices_for::{InputSources, Resolved, choices_for, resolve_inputs};
 use support::*;
 
 fn given(pairs: &[(&str, &str)]) -> Given {
@@ -17,6 +17,11 @@ fn given(pairs: &[(&str, &str)]) -> Given {
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect(),
     )
+}
+
+/// The project as inputs read it: its files, and no shape reader (no input here is a root).
+fn sources(view: &FilesView) -> InputSources<'_> {
+    InputSources::new(view, &NoShapes)
 }
 
 /// The command generator and a view of the project at a directory.
@@ -45,7 +50,7 @@ fn app_is_taken_when_one_folder_has_main_py() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let values = ready(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("command", "cancel_table")]),
     ));
@@ -59,7 +64,7 @@ fn services_are_the_folders_holding_models() {
     write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
     let (generator, view) = command_in(dir.path());
     assert_eq!(
-        choices_for(&view, &generator, &Given::default(), "service"),
+        choices_for(&sources(&view), &generator, &Given::default(), "service"),
         Ok(vec!["booking".to_string(), "kitchen".to_string()])
     );
 }
@@ -70,7 +75,7 @@ fn a_star_is_one_segment() {
     write_file(dir.path(), "src/bistro/web/x/main.py", "");
     let (generator, view) = command_in(dir.path());
     assert_eq!(
-        choices_for(&view, &generator, &Given::default(), "app"),
+        choices_for(&sources(&view), &generator, &Given::default(), "app"),
         Ok(vec!["bistro".to_string()])
     );
 }
@@ -81,7 +86,7 @@ fn a_given_value_not_among_the_choices_lists_them() {
     write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
     let (generator, view) = command_in(dir.path());
     let stop = stopped(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("service", "bar"), ("command", "x")]),
     ));
@@ -97,7 +102,7 @@ fn a_missing_input_stops_with_its_label_and_choices() {
     write_file(dir.path(), "src/bistro/kitchen/models/__init__.py", "");
     let (generator, view) = command_in(dir.path());
     let stop = stopped(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("command", "x")]),
     ));
@@ -113,7 +118,11 @@ fn a_missing_input_stops_with_its_label_and_choices() {
 fn a_missing_ident_stops_with_its_label() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
-    let stop = stopped(resolve_inputs(&view, &generator, &Given::default()));
+    let stop = stopped(resolve_inputs(
+        &sources(&view),
+        &generator,
+        &Given::default(),
+    ));
     assert_eq!(
         input_stop_text(&stop),
         "The command, a verb phrase (cancel_booking, close_table) is missing"
@@ -125,7 +134,7 @@ fn an_ident_that_is_not_a_name_is_refused() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let stop = stopped(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("command", "x/y")]),
     ));
@@ -138,7 +147,7 @@ fn an_ident_in_any_case_form_is_the_same_words() {
     let (generator, view) = command_in(dir.path());
     for typed in ["cancel_table", "CancelTable", "cancel-table", "cancelTable"] {
         let values = ready(resolve_inputs(
-            &view,
+            &sources(&view),
             &generator,
             &given(&[("command", typed)]),
         ));
@@ -152,7 +161,7 @@ fn derive_sees_inputs_and_earlier_derives() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let values = ready(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("command", "CancelTable")]),
     ));
@@ -173,7 +182,7 @@ fn the_command_template_renders_three_placeholder_holes() {
     let dir = bistro_project();
     let (generator, view) = command_in(dir.path());
     let values = ready(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("command", "cancel_table")]),
     ));
@@ -447,7 +456,7 @@ fn fixed_choices_are_the_choices_with_no_project_files_needed() {
     let (generator, view) = kinded_in(dir.path());
     // `kind` comes before `thing`, but even asked of a later input's state it is just the list
     assert_eq!(
-        choices_for(&view, &generator, &Given::default(), "kind"),
+        choices_for(&sources(&view), &generator, &Given::default(), "kind"),
         Ok(vec!["command".to_string(), "query".to_string()])
     );
 }
@@ -456,16 +465,20 @@ fn fixed_choices_are_the_choices_with_no_project_files_needed() {
 fn a_fixed_choice_given_is_checked_and_the_default_stands_in() {
     let dir = bistro_project();
     let (generator, view) = kinded_in(dir.path());
-    let values = ready(resolve_inputs(&view, &generator, &given(&[("thing", "x")])));
+    let values = ready(resolve_inputs(
+        &sources(&view),
+        &generator,
+        &given(&[("thing", "x")]),
+    ));
     assert_eq!(values.get("kind"), Some("command"));
     let values = ready(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("thing", "x"), ("kind", "query")]),
     ));
     assert_eq!(values.get("kind"), Some("query"));
     match stopped(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("thing", "x"), ("kind", "service")]),
     )) {
@@ -605,7 +618,7 @@ fn listing_values(fields: &str) -> Resolved {
     let dir = bistro_with_listing();
     let (generator, view) = listing_in(dir.path());
     resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("model", "dish"), ("fields", fields)]),
     )
@@ -681,7 +694,7 @@ fn an_optional_list_may_be_empty() {
     );
     let (generator, view) = listing_in(dir.path());
     let values = ready(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("model", "dish")]),
     ));
@@ -949,7 +962,7 @@ fn crud_feature(crud_toml: &str, feature: &str) -> Resolved {
     let (project, view) = project_with_vendored_grammars(dir.path());
     let generator = generator_named(&project, "crud").unwrap().unwrap();
     resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("feature", feature), ("model", "set")]),
     )
@@ -1032,7 +1045,7 @@ fn a_query_enum_default_is_checked_against_the_choices() {
     );
     let (generator, view) = command_in(dir.path());
     match stopped(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("command", "x")]),
     )) {
@@ -1059,7 +1072,7 @@ fn an_optional_enum_given_empty_stays_empty_over_its_default() {
     let (project, view) = project_with_vendored_grammars(dir.path());
     let generator = generator_named(&project, "kinded").unwrap().unwrap();
     let values = ready(resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("thing", "x"), ("kind", "")]),
     ));
@@ -1074,6 +1087,60 @@ fn without_allow_new_a_new_name_is_refused() {
         input_stop_text(&stop),
         "feature: \"projects\" is not one of: workouts"
     );
+}
+
+/// A starter that names its feature after its model, as `aggregate` names it after its root.
+const STARTER_TOML: &str = r#"name     = "Starter"
+language = "python"
+
+[inputs.model]
+type   = "ident"
+prompt = "The model"
+
+[inputs.feature]
+type      = "enum"
+one_of    = "features"
+allow_new = true
+label     = "Feature"
+default   = "{= model|plural =}"
+
+[query.features]
+glob  = "src/f/*/routes.py"
+value = "parent folder"
+
+[[edits]]
+create = "src/f/{= feature|snake =}/{= model|snake =}.py"
+text   = "import os\n"
+"#;
+
+/// A generator's inputs resolved with only these given, over bistro with one feature
+/// (`workouts`).
+fn resolved_with_one_feature(toml: &str, pairs: &[(&str, &str)]) -> Resolved {
+    let dir = bistro_with_crud(CRUD_TOML);
+    write_generator(dir.path(), "starter", toml, &[]);
+    let (project, view) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "starter").unwrap().unwrap();
+    resolve_inputs(&sources(&view), &generator, &given(pairs))
+}
+
+#[test]
+fn a_default_wins_over_the_only_choice_of_a_menu_that_takes_new_names() {
+    let values = ready(resolved_with_one_feature(
+        STARTER_TOML,
+        &[("model", "exercise")],
+    ));
+    assert_eq!(values.get("feature"), Some("exercises"));
+}
+
+#[test]
+fn a_menu_that_takes_new_names_never_takes_its_only_choice_unasked() {
+    let without_default = STARTER_TOML.replace("default   = \"{= model|plural =}\"\n", "");
+    let stop = stopped(resolved_with_one_feature(
+        &without_default,
+        &[("model", "exercise")],
+    ));
+    assert_eq!(input_stop_text(&stop), "Feature is missing");
+    assert_eq!(stop.choices(), ["workouts"]);
 }
 
 #[test]
@@ -1292,7 +1359,7 @@ fn fields_values(fields: &str) -> Resolved {
     let (project, view) = project_with_vendored_grammars(dir.path());
     let generator = generator_named(&project, "table").unwrap().unwrap();
     resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("model", "task"), ("fields", fields)]),
     )
@@ -1419,7 +1486,7 @@ fn unlabelled_target_problem(fields: &str) -> String {
     let (project, view) = project_with_vendored_grammars(dir.path());
     let generator = generator_named(&project, "table").unwrap().unwrap();
     let resolved = resolve_inputs(
-        &view,
+        &sources(&view),
         &generator,
         &given(&[("model", "task"), ("fields", fields)]),
     );
@@ -1435,5 +1502,84 @@ fn an_unlabelled_typed_part_is_asked_for_by_its_name() {
     assert_eq!(
         unlabelled_target_problem("title:text:booking"),
         "\"title\" is text, so it has no target: clear \"booking\"."
+    );
+}
+
+// ---- `except` on a menu part ----
+
+/// bistro with the `table` generator whose `kind` menu leaves out `ref`.
+fn bistro_with_kinds_except_ref() -> tempfile::TempDir {
+    let dir = bistro_with_fields();
+    let toml = FIELDS_TOML.replace(
+        "label = \"Kind\"\n",
+        "label = \"Kind\"\nexcept = [\"ref\"]\n",
+    );
+    write_generator(dir.path(), "table", &toml, &[("table.py.dt", TABLE_PY)]);
+    dir
+}
+
+#[test]
+fn except_leaves_a_kind_out_of_the_menu_and_refuses_it() {
+    use spellbook::usecases::describe_form::{Control, PartControl, describe_form};
+
+    let dir = bistro_with_kinds_except_ref();
+    let (project, view) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "table").unwrap().unwrap();
+    let with_fields = |fields: &str| given(&[("model", "task"), ("fields", fields)]);
+    let stop = stopped(resolve_inputs(
+        &sources(&view),
+        &generator,
+        &with_fields("title:text,owner:ref:booking"),
+    ));
+    assert_eq!(
+        input_stop_text(&stop),
+        "\"ref\" is not a kind: choose bool, int or text."
+    );
+    ready(resolve_inputs(
+        &sources(&view),
+        &generator,
+        &with_fields("title:text"),
+    ));
+
+    let form = describe_form(
+        &sources(&view),
+        &generator,
+        &with_fields("title:text"),
+        None,
+    );
+    let Control::Rows { parts, .. } = &form.inputs[1].control else {
+        panic!("fields is not rows")
+    };
+    let PartControl::Menu { choices } = &parts[1].control else {
+        panic!("kind is not a menu")
+    };
+    let values: Vec<&str> = choices.iter().map(|choice| choice.value.as_str()).collect();
+    assert_eq!(values, ["bool", "int", "text"]);
+}
+
+#[test]
+fn except_naming_no_key_is_refused_at_load() {
+    let dir = bistro_with_fields();
+    let toml = FIELDS_TOML.replace(
+        "label = \"Kind\"\n",
+        "label = \"Kind\"\nexcept = [\"rf\"]\n",
+    );
+    write_generator(dir.path(), "table", &toml, &[("table.py.dt", TABLE_PY)]);
+    let project = vendored_project(dir.path());
+    let problem = generator_named(&project, "table").unwrap().unwrap_err();
+    assert_eq!(
+        problem.why,
+        "[inputs.fields.parts.kind] except: \"rf\" is not a row of [kinds], which part kind takes"
+    );
+
+    let toml = FIELDS_TOML.replace(
+        "label = \"Name\"\n",
+        "label = \"Name\"\nexcept = [\"ref\"]\n",
+    );
+    write_generator(dir.path(), "table", &toml, &[("table.py.dt", TABLE_PY)]);
+    let problem = generator_named(&project, "table").unwrap().unwrap_err();
+    assert_eq!(
+        problem.why,
+        "[inputs.fields.parts.name] except: only a part keys_of ties to a table has a menu to leave keys out of"
     );
 }

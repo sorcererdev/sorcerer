@@ -16,7 +16,7 @@ use crate::domain::config::{SPELLBOOK_IS_OFF, spellbook_config};
 use super::arguments::{Cli, Cmd};
 use super::console::print_usage_or_error;
 use super::file_arguments::relative_to_root;
-use super::{check, doctor, fix, holes, init, list, lsp, new, rules, show, sync, trust};
+use super::{check, doctor, fix, holes, init, list, lsp, model, new, rules, show, sync, trust};
 
 /// The program's entry: runs the command in the current directory, with the real files,
 /// grammars and clock.
@@ -128,16 +128,12 @@ fn run_command(
             plan,
             json,
         } => {
-            let Some((file, line)) = at
-                .rsplit_once(':')
-                .and_then(|(file, line)| Some((file, line.parse::<u32>().ok()?)))
-            else {
+            let Some((file, line)) = finding_at(&project, cwd, &at)? else {
                 writeln!(err, "spellbook: `{at}` is not FILE:LINE (a line from 1)")?;
                 return Ok(2);
             };
-            let file = relative_to_root(&project, cwd, &[PathBuf::from(file)])?;
             let request = fix::FixRequest {
-                file: forward_slashes(&file[0]),
+                file,
                 line,
                 rule,
                 fix,
@@ -160,6 +156,10 @@ fn run_command(
                 json,
             };
             sync::sync(&wire(project)?, &request, out, err)
+        }
+        Cmd::Model { aggregate, json } => {
+            let asked = model::asked_for(&project, cwd, aggregate)?;
+            model::model(&wire(project)?, &asked, json, out, err)
         }
         Cmd::Rules { file, json } => {
             let file = relative_to_root(&project, cwd, &[file])?.remove(0);
@@ -184,4 +184,19 @@ fn run_command(
             check::check(&wire(project)?, &scope, json, out)
         }
     }
+}
+
+/// The file (relative to the root, with `/`) and line `spellbook fix FILE:LINE` names; `None`
+/// when the argument is not `FILE:LINE`.
+///
+/// Example: `src/a.py:4` run from the root gives `("src/a.py", 4)`; `src/a.py` gives `None`.
+fn finding_at(project: &Project, cwd: &Path, at: &str) -> Result<Option<(String, u32)>> {
+    let Some((file, line)) = at
+        .rsplit_once(':')
+        .and_then(|(file, line)| Some((file, line.parse::<u32>().ok()?)))
+    else {
+        return Ok(None);
+    };
+    let file = relative_to_root(project, cwd, &[PathBuf::from(file)])?;
+    Ok(Some((forward_slashes(&file[0]), line)))
 }

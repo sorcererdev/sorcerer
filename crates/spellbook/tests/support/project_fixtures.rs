@@ -67,3 +67,16 @@ pub fn use_corpus_rules(root: &Path, corpus: &str) {
     std::fs::create_dir_all(&generators).unwrap();
     super::copy_tree(&spellbook.join("generators"), &generators);
 }
+
+/// A shape reader that reads no file: for inputs that never ask for a root.
+pub struct NoShapes;
+
+impl spellbook::ports::shapes::Shapes for NoShapes {
+    fn read(
+        &self,
+        _file: &Path,
+        _text: &str,
+    ) -> sorcerer_core::Result<Option<spellbook::domain::file_shape::FileShape>> {
+        Ok(None)
+    }
+}

@@ -10,6 +10,7 @@ use sorcerer_core::domain::template_blocks::{
 use crate::domain::generator::{Generator, InputKind};
 use crate::domain::generator_problems::function_style_text;
 use crate::domain::list_items::ItemPattern;
+use crate::domain::model_schema::{Part, ROOT, Schema};
 use crate::domain::tables::Rows;
 
 /// What a body may name: the generator (its inputs, list patterns and tables) and the names a
@@ -19,32 +20,73 @@ pub struct BodyNames<'g> {
     pub known: &'g [&'g str],
 }
 
-/// Checks a body's tree: each loop walks a list input under a name of its own, no hole sits
-/// inside a loop, and every path names something the generator gives: an item's part, `loop`'s
-/// `first`, `last` or `index`, a name, or a table's column looked up by a part `keys_of` checks.
+/// Checks a body's tree: each loop walks a list input, or a list in a root input's model, under
+/// a name of its own; no hole sits inside a loop; and every path names something the generator
+/// gives: an item's part, `loop`'s `first`, `last` or `index`, a name, a table's column looked up
+/// by a part `keys_of` checks, or a part of a root input's model (see `model_schema`).
 ///
 /// Example: in a loop `{= for f in fields =}` over items `{name}:{kind}`, `{= f.colour =}` on
 /// line 2 is refused with "`f.colour` (line 2): an item of `fields` has the parts name, kind,
-/// optional".
+/// optional"; in `{= for t in root.types =}`, `{= t.colour =}` with "a type of `root` has
+/// depth, fields, …".
 pub fn check_body(nodes: &[Node<'_>], names: &BodyNames) -> Result<(), String> {
-    loops_walk_list_inputs(nodes, names)?;
+    loop_items_have_names_of_their_own(nodes, names)?;
+    loops_walk_lists(nodes, names)?;
     no_hole_inside_a_loop(nodes)?;
     paths_name_what_the_generator_gives(nodes, names)
 }
 
-fn loops_walk_list_inputs(nodes: &[Node<'_>], names: &BodyNames) -> Result<(), String> {
-    for (item, list, line) in loops_in(nodes) {
-        let tag = format!("`{{= for {item} in {list} =}}` (line {line})");
-        if let Some(what) = names.taken_name(item) {
-            return Err(format!(
-                "{tag}: `{item}` is {what}; name the item something else"
-            ));
-        }
-        if names.list_pattern(list).is_none() {
-            return Err(format!("{tag}: `{list}` is not a list input"));
-        }
+fn loop_items_have_names_of_their_own(nodes: &[Node<'_>], names: &BodyNames) -> Result<(), String> {
+    match loops_in(nodes)
+        .into_iter()
+        .find_map(|(item, list)| Some((item, list, names.taken_name(item)?)))
+    {
+        Some((item, list, what)) => Err(format!(
+            "{}: `{item}` is {what}; name the item something else",
+            loop_tag(item, list)
+        )),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// Each loop's list, met where the loop sits (so the loops around it are known), is a list
+/// input or ends on a list of a root input's model.
+fn loops_walk_lists(nodes: &[Node<'_>], names: &BodyNames) -> Result<(), String> {
+    let loops = loops_in(nodes);
+    let mut first_problem = None;
+    walk_paths(nodes, &mut |path, scope| {
+        let walked_by = loops.iter().find(|(_, list)| std::ptr::eq(*list, path));
+        if let (None, Some((item, _))) = (&first_problem, walked_by) {
+            first_problem = loop_list_problem(item, path, &scope, names);
+        }
+    });
+    first_problem.map_or(Ok(()), Err)
+}
+
+/// Why a loop's list is not one, or nothing when it is.
+fn loop_list_problem(
+    item: &str,
+    list: &Path<'_>,
+    scope: &Scope<'_, '_>,
+    names: &BodyNames,
+) -> Option<String> {
+    let tag = loop_tag(item, list);
+    if let Some(model) = model_record(list.root, scope, names) {
+        return match model_end(list, &model) {
+            Ok(ModelEnd::List(_)) => None,
+            Ok(_) => Some(format!("{tag}: `{list}` is not a list")),
+            Err(why) => Some(why),
+        };
+    }
+    match names.list_pattern(&list.to_string()) {
+        Some(_) => None,
+        None => Some(format!("{tag}: `{list}` is not a list input")),
+    }
+}
+
+/// `{= for f in fields =}` (line 3).
+fn loop_tag(item: &str, list: &Path<'_>) -> String {
+    format!("`{{= for {item} in {list} =}}` (line {})", list.line)
 }
 
 fn no_hole_inside_a_loop(nodes: &[Node<'_>]) -> Result<(), String> {
@@ -60,19 +102,61 @@ fn paths_name_what_the_generator_gives(
     nodes: &[Node<'_>],
     names: &BodyNames,
 ) -> Result<(), String> {
+    let written = written_paths(nodes);
     let mut first_problem = None;
     walk_paths(nodes, &mut |path, scope| {
+        let used = match written.iter().any(|value| std::ptr::eq(*value, path)) {
+            true => PathUse::Written,
+            false => PathUse::Read,
+        };
         if first_problem.is_none() {
-            first_problem = check_path(path, &scope, names).err();
+            first_problem = check_path(path, used, &scope, names).err();
         }
     });
     first_problem.map_or(Ok(()), Err)
 }
 
+/// Whether a path's value is written into the text (`{= t.name =}`) or only read: tested by a
+/// condition, walked by a loop, or a lookup's key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathUse {
+    Written,
+    Read,
+}
+
+/// The path of every value node, inside loops and branches too.
+fn written_paths<'a, 't>(nodes: &'a [Node<'t>]) -> Vec<&'a Path<'t>> {
+    nodes
+        .iter()
+        .flat_map(|node| match node {
+            Node::Value { path, .. } => vec![path],
+            Node::For { body, .. } => written_paths(body),
+            Node::If {
+                branches,
+                otherwise,
+                ..
+            } => branches
+                .iter()
+                .flat_map(|(_, body)| written_paths(body))
+                .chain(written_paths(otherwise))
+                .collect(),
+            Node::Text(_) | Node::Hole { .. } => Vec::new(),
+        })
+        .collect()
+}
+
 /// What a path's root is decides what may follow it.
-fn check_path(path: &Path<'_>, scope: &Scope<'_>, names: &BodyNames) -> Result<(), String> {
+fn check_path(
+    path: &Path<'_>,
+    used: PathUse,
+    scope: &Scope<'_, '_>,
+    names: &BodyNames,
+) -> Result<(), String> {
+    if let Some(model) = model_record(path.root, scope, names) {
+        return model_path(path, used, &model);
+    }
     if let Some(list) = list_walked_by(scope, path.root) {
-        return item_path(path, list, names);
+        return item_path(path, &list.to_string(), names);
     }
     if path.root == LOOP && !scope.loops.is_empty() {
         return loop_path(path);
@@ -106,13 +190,139 @@ const LOOP: &str = "loop";
 const LOOP_PARTS: &[&str] = &["first", "last", "index"];
 
 /// The list the innermost loop with this item name walks.
-fn list_walked_by<'a>(scope: &Scope<'a>, item: &str) -> Option<&'a str> {
+fn list_walked_by<'a, 't>(scope: &Scope<'a, 't>, item: &str) -> Option<&'a Path<'t>> {
     scope
         .loops
         .iter()
         .rev()
         .find(|(name, _)| *name == item)
         .map(|(_, list)| *list)
+}
+
+/// A record of a root input's model a path's root names: the model itself, or the item of a
+/// loop over one of its lists; with the root input it comes from, for the sentences.
+struct ModelRecord {
+    input: String,
+    schema: &'static Schema,
+}
+
+/// Where a path into a model ends.
+enum ModelEnd {
+    Record(&'static Schema),
+    Value,
+    Flag,
+    List(&'static Schema),
+}
+
+/// The model record a path's root names: a root input, or a loop item whose list (read with
+/// the loops outside that loop) ends on a list of a model.
+///
+/// Example: inside `{= for t in root.types =}`, `t` is a type of `root`.
+fn model_record(root: &str, scope: &Scope<'_, '_>, names: &BodyNames) -> Option<ModelRecord> {
+    if names.is_root_input(root) {
+        return Some(ModelRecord {
+            input: root.to_string(),
+            schema: &ROOT,
+        });
+    }
+    let at = scope.loops.iter().rposition(|(item, _)| *item == root)?;
+    let list = scope.loops[at].1;
+    let outside = Scope {
+        loops: scope.loops[..at].to_vec(),
+    };
+    let around = model_record(list.root, &outside, names)?;
+    match model_end(list, &around) {
+        Ok(ModelEnd::List(schema)) => Some(ModelRecord {
+            input: around.input,
+            schema,
+        }),
+        _ => None,
+    }
+}
+
+/// `t.name`: each step a part of the record before it; a value ends the path. A record alone
+/// is refused, since it is not text; so is a list or a flag written into the text (a condition
+/// may test either).
+///
+/// Example: `{= root.types =}` is refused with "walk it with `{= for … in root.types =}`", and
+/// `{= if root.types =}` is fine.
+fn model_path(path: &Path<'_>, used: PathUse, model: &ModelRecord) -> Result<(), String> {
+    match (model_end(path, model)?, used) {
+        (ModelEnd::Record(schema), _) => Err(bare_record_text(path, model, schema)),
+        (ModelEnd::List(_), PathUse::Written) => Err(list_written_text(path)),
+        (ModelEnd::Flag, PathUse::Written) => Err(flag_written_text(path)),
+        (ModelEnd::Value, _) | (ModelEnd::List(_) | ModelEnd::Flag, PathUse::Read) => Ok(()),
+    }
+}
+
+/// "`{= root.types =}` (line 1): `root.types` is a list; walk it with `{= for … in root.types =}`".
+fn list_written_text(path: &Path<'_>) -> String {
+    format!(
+        "`{{= {path} =}}` (line {}): `{path}` is a list; walk it with `{{= for … in {path} =}}`",
+        path.line
+    )
+}
+
+/// "`{= t.many =}` (line 1): `t.many` is a flag; test it with `{= if t.many =}`".
+fn flag_written_text(path: &Path<'_>) -> String {
+    format!(
+        "`{{= {path} =}}` (line {}): `{path}` is a flag; test it with `{{= if {path} =}}`",
+        path.line
+    )
+}
+
+/// Walks a path's steps through the model's records.
+fn model_end(path: &Path<'_>, model: &ModelRecord) -> Result<ModelEnd, String> {
+    path.steps.iter().enumerate().try_fold(
+        ModelEnd::Record(model.schema),
+        |end, (at, step)| match (end, step) {
+            (ModelEnd::Record(schema), Step::Field(part)) => match schema.part(part) {
+                Some(Part::Value) => Ok(ModelEnd::Value),
+                Some(Part::Flag) => Ok(ModelEnd::Flag),
+                Some(Part::List(inner)) => Ok(ModelEnd::List(inner)),
+                None => Err(no_such_part_text(path, model, schema)),
+            },
+            (ModelEnd::Record(schema), Step::Key(_)) => Err(no_such_part_text(path, model, schema)),
+            (ModelEnd::Value, _) => Err(format!(
+                "`{path}` (line {}): `{}` is text, it has no parts",
+                path.line,
+                path.written_upto(at)
+            )),
+            (ModelEnd::Flag, _) => Err(format!(
+                "`{path}` (line {}): `{}` is a flag, it has no parts",
+                path.line,
+                path.written_upto(at)
+            )),
+            (ModelEnd::List(_), _) => Err(format!(
+                "`{path}` (line {}): `{}` is a list; walk it with `{{= for … in {} =}}`",
+                path.line,
+                path.written_upto(at),
+                path.written_upto(at)
+            )),
+        },
+    )
+}
+
+/// "`t.colour` (line 3): a type of `root` has depth, fields, …".
+fn no_such_part_text(path: &Path<'_>, model: &ModelRecord, schema: &Schema) -> String {
+    format!(
+        "`{path}` (line {}): {} has {}",
+        path.line,
+        schema.called_in(&model.input),
+        schema.part_names().join(", ")
+    )
+}
+
+/// "`{= root =}` (line 1): write `root.name`: `root` is a model".
+fn bare_record_text(path: &Path<'_>, model: &ModelRecord, schema: &Schema) -> String {
+    let what = match schema.called {
+        "" => "a model".to_string(),
+        _ => schema.called_in(&model.input),
+    };
+    format!(
+        "`{{= {path} =}}` (line {}): write `{path}.name`: `{path}` is {what}",
+        path.line
+    )
 }
 
 /// `f.name`: a part of the item's pattern, or `optional`, and nothing after it.
@@ -166,7 +376,7 @@ fn plain_name_path(path: &Path<'_>, names: &BodyNames) -> Result<(), String> {
 fn table_path(
     path: &Path<'_>,
     rows: &Rows,
-    scope: &Scope<'_>,
+    scope: &Scope<'_, '_>,
     names: &BodyNames,
 ) -> Result<(), String> {
     let table = path.root;
@@ -202,12 +412,12 @@ fn key_is_checked_against(
     key: &Path<'_>,
     table: &str,
     path: &Path<'_>,
-    scope: &Scope<'_>,
+    scope: &Scope<'_, '_>,
     names: &BodyNames,
 ) -> Result<(), String> {
     let checked = match (list_walked_by(scope, key.root), key.steps.as_slice()) {
         (Some(list), [Step::Field(part)]) => names
-            .keys_of(list)
+            .keys_of(&list.to_string())
             .is_some_and(|keys_of| keys_of.get(*part).is_some_and(|known| known == table)),
         _ => false,
     };
@@ -259,6 +469,14 @@ impl BodyNames<'_> {
                 } => Some((pattern, keys_of)),
                 _ => None,
             })
+    }
+
+    /// Whether the input with this name is a root input, whose template value is its model.
+    fn is_root_input(&self, name: &str) -> bool {
+        self.generator
+            .inputs
+            .iter()
+            .any(|(input, found)| input == name && found.is_root())
     }
 
     /// What a name already is, when a loop item may not take it: an input, a derived name or

@@ -79,7 +79,7 @@ fn show_form(
         return Ok(2);
     };
     let given = given.with_project_folder(&wired.project.root);
-    let form = describe_form(&wired.view, generator, &given, None);
+    let form = describe_form(&wired.input_sources(), generator, &given, None);
     write!(out, "{}", form_text(generator, &form))?;
     Ok(0)
 }
@@ -239,7 +239,7 @@ fn input_rows(wired: &Wired, generator: &Generator) -> Vec<Vec<String>> {
         .map(|(name, input)| {
             let now = match &input.kind {
                 InputKind::Enum { .. } | InputKind::Fixed { .. } => {
-                    match choices_for(&wired.view, generator, &built_ins, name) {
+                    match choices_for(&wired.input_sources(), generator, &built_ins, name) {
                         Ok(choices) => format!("choices now: {}", choices.join(", ")),
                         Err(stop) => format!("({})", input_stop_text(&stop)),
                     }

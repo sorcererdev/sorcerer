@@ -16,12 +16,14 @@ use crate::adapters::json_holes::JsonHoles;
 use crate::adapters::json_report::JsonReport;
 use crate::adapters::jsonl_generation_store::JsonlGenerationStore;
 use crate::adapters::query_anchors::QueryAnchors;
+use crate::adapters::query_shapes::QueryShapes;
 use crate::adapters::regions_toml::load_regions;
 use crate::adapters::system_clock::SystemClock;
 use crate::adapters::timestamp_file::TimestampFile;
 use crate::domain::region::DeclaredRegions;
 use crate::ports::clock::Clock;
 use crate::usecases::apply_plan::ApplyDeps;
+use crate::usecases::choices_for::InputSources;
 use crate::usecases::open_holes::HolesDeps;
 use crate::usecases::plan_generation::PlanDeps;
 
@@ -33,6 +35,8 @@ pub struct Wired {
     pub grammars: CachedGrammars,
     /// Where an `insert` edit's phrase points, over the same grammars.
     pub anchors: QueryAnchors<CachedGrammars>,
+    /// The shape of a file's types (for the domain model), over the same grammars.
+    pub shapes: QueryShapes<CachedGrammars>,
     pub fences: Fences,
     pub workspace: DiskWorkspace,
     pub generations: JsonlGenerationStore,
@@ -63,6 +67,10 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
             languages: project.languages.clone(),
             cache: cache.clone(),
         }),
+        shapes: QueryShapes::new(CachedGrammars {
+            languages: project.languages.clone(),
+            cache: cache.clone(),
+        }),
         grammars: CachedGrammars {
             languages: project.languages.clone(),
             cache,
@@ -83,12 +91,18 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
 }
 
 impl Wired {
+    /// Where a generator's inputs read the project: its files on disk and their shapes.
+    pub fn input_sources(&self) -> InputSources<'_> {
+        InputSources::new(&self.view, &self.shapes)
+    }
+
     pub fn plan_deps(&self) -> PlanDeps<'_> {
         PlanDeps {
             view: &self.view,
             project_root: &self.project.root,
             grammars: &self.grammars,
             anchors: &self.anchors,
+            shapes: &self.shapes,
             generators: &self.generators,
             fences: &self.fences,
             clock: self.clock.as_ref(),

@@ -32,7 +32,8 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `FILES_DIR`, kept as its path there; `copy` is create-only). `Generator.files` (the bytes of
   `files/`, which `read_generator` leaves empty and `generator_dir.rs` fills) and
   `Generator.notes_after` (`[notes] after`, read by `notes_after`) carry pack-shaped data, as does
-  `Generator.tables` (the project's `tables.toml`, also left empty here and filled by the adapter). The
+  `Generator.tables` (the project's `tables.toml`, also left empty here and filled by the adapter)
+  and `Generator.model` (its `model.toml`, read the same way, `None` without one). The
   workspace's `toml` sorts a table's keys, so the order of `[inputs.X]` headers and `[derive]`
   lines (which is the order inputs are asked and names derived) is read from the text with a
   regular expression (`section_order`, `derive_order`).
@@ -223,8 +224,9 @@ the project's `.sorcerer/`, which the `Workspace` port fences off).
 
 `usecases/`: `list_generators.rs` (`GeneratorSummary`, also the editor's picker reply),
 `describe_form.rs` (`describe_form`, `FormDescription`: the form `spellbook.form` replies with),
-`choices_for.rs` (`resolve_inputs`, `choices_for`), `plan_generation.rs` (`PlanDeps`, which
-carries `anchors`, `regions` and `timestamps`, and whose `timestamp_to_issue` is
+`choices_for.rs` (`resolve_inputs`, `choices_for`, over `&InputSources` (`InputSources::new(view, shapes)`: the files and the
+shape reader a root input needs, and a `OnceLock` that keeps the aggregates once `aggregates_for` has read them, so one request reads them once; build one per request); `root_model`, `root_named`, `aggregates_for`, `root_choices`), `plan_generation.rs` (`PlanDeps`, which
+carries `anchors`, `shapes`, `regions` and `timestamps` (`input_sources()` pairs its view with its shapes), and whose `timestamp_to_issue` is
 `Timestamp::next(timestamps.last(), clock.now())`; `plan_generation` = `plan_edits` then `refresh_regions`; `plan_edits`'s `Insert` places an insert edit and its `with_used` plans each
 `[[uses]]` over a `PlannedView`), `sync_regions.rs` (`SyncMode`, `SyncPlan`, `plan_sync`,
 `refresh_regions`, `region_findings`, `instances`, `not_set_up_text`; the private `Keeper` does the
@@ -244,7 +246,11 @@ project with `.sorcerer/spellbook/` before fetching, fetch, copy what the projec
 it has, write the record).
 
 `adapters/`: `generator_dir.rs` (`GENERATORS_DIR`, `generators_in`, `generator_named`,
-`tables_beside` (`tables.toml` in the folder above `generators/`, none when absent), `files_in` (a
+`tables_beside` (`tables.toml` in the folder above `generators/`, none when absent), `model_beside`
+(`model.toml` beside it, checked against the tables; a problem there is a `GeneratorProblem` with
+`file: "model.toml"` only for a generator whose `Generator::reads_roots()` holds (a root input, a
+part's `must_exist` or `suggest` over `roots`); any other loads with `model: None`), `project_tables` and `project_model_conventions` (the same two files for a
+command that has no generator, such as `spellbook model`), `files_in` (a
 folder's files as bytes: `files/` as is, `templates/` through `templates_in`, which refuses one that
 is not UTF-8),
 `load_generator`, which follows `[[uses]]` with `uses_agree`: each used generator there and
@@ -259,7 +265,8 @@ refused; `GIT_TERMINAL_PROMPT=0` so it never waits; only `git` is run, the same 
 `write_baseline`), `rules_toml.rs` (`load_rules`, `RULES_FILE`; `check_fixes` checks every
 rule's fixes against `generator_named`), `query_rules.rs` (`QueryRules`, the `RuleRunner` over
 tree-sitter), `query_anchors.rs` (`QueryAnchors<G>`, the `Anchors` port over a language's query captures,
-read through core's `Captures`), `checking.rs` (`Wired::checking()`: the rules
+read through core's `Captures`), `query_shapes.rs` (`QueryShapes<G>`, the `Shapes` port the same way;
+see "Reading a model"), `checking.rs` (`Wired::checking()`: the rules
 read fresh with `[spellbook.rules]` over them, the baseline, the settings and the runner, then `Checking::deps()` and `Checking::fix_deps()`), `system_clock.rs`, `wiring.rs` (`Wired`, `live`, `wired`, and
 `plan_deps`/`apply_deps`/`holes_deps`; `Wired.regions` is `regions.toml` read once),
 `timestamp_file.rs` (`TimestampFile`, the `IssuedTimestamps` port as
@@ -267,7 +274,7 @@ read fresh with `[spellbook.rules]` over them, the baseline, the settings and th
 
 `adapters/lsp/`: the server, below.
 
-`cli/`: `arguments.rs`, `file_arguments.rs` (`relative_to_root`: `check`/`holes` file arguments made project-relative), `run_cli.rs` (`main`, `main_with(args, cwd, env, wire, out, err)`),
+`cli/`: `arguments.rs`, `model.rs` (`spellbook model`: `asked_for` tells a name from a file, `model` calls `find_aggregates` and prints `list_text` or `read_back_with_problems`; exits 1 on `FoundAggregates::name_stop_sentence` / `not_an_aggregate_text`, 2 without `model.toml`), `file_arguments.rs` (`relative_to_root`: `check`/`holes` file arguments made project-relative), `run_cli.rs` (`main`, `main_with(args, cwd, env, wire, out, err)`),
 one file a cli subcommand (`init.rs`, `list.rs`, `show.rs`, `new.rs`, `fix.rs`, `sync.rs`, `holes.rs`, `check.rs`, `doctor.rs`, `trust.rs`, `lsp.rs`;
 `run_before_a_project` serves `lsp` and `init`, which run before a project is opened: `init` takes
 `Project::root_above(cwd)`, else the folder itself),
@@ -287,10 +294,24 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    or one past the last one kept when the clock has not moved past it), and keeps it as the
    plan's `issued_timestamp` (`Given::with_timestamp`; `--set timestamp=…` wins and is not kept),
    and the built-in `project` from `PlanDeps::project_root` (`Given::with_project_folder`). `resolve_inputs` takes the inputs in the generator's order: a given value (an enum's
-   checked against `choices_for`, an ident's against `is_a_name`), else an enum's only choice,
-   else the default filled by `Values::default_of` (a template over the built-ins and the inputs
-   before it; `generator_checks.rs::defaults_name_earlier_inputs` refuses one naming a later input
-   at load, and `Input::default_uses` lists the inputs it reads), else empty when optional, else `InputStop::Missing { input, label, choices }`. A value given empty (`given_empty`) is
+   checked against `choices_for`, an ident's against `is_a_name`), else (`untold`) the default
+   filled by `Values::default_of` (a template over the built-ins and the inputs before it;
+   `generator_checks.rs::defaults_name_earlier_inputs` refuses one naming a later input at load,
+   and `Input::default_uses` lists the inputs it reads), else the only choice of an enum that
+   takes no new name (`takes_new_names` is false: an `allow_new` enum never takes its one choice
+   unasked), else empty when optional, else `InputStop::Missing { input, label, choices }`. The
+   default comes before the only choice because the form (`describe_form`, over the same
+   `resolve_one`) shows it, and the command line must take what the form shows. A root input (`Input::is_root`: an enum whose
+   `one_of` is `ROOTS`, spellbook's own query) takes its choices from `find_aggregates`
+   (`found_by_query` → `found_roots`, the menu values of `FoundAggregates::choices`); a given value
+   goes through `root_named` instead of the choice check, so a shared name stops with
+   `InputStop::AmbiguousRoot { spellings, why }` and a root whose file is not an aggregate with
+   `InputStop::RootNotRead` (`FoundAggregates::why_root_is_not_read`). `with_model_of_root` then
+   keeps the aggregate's `datum()` in `Values::with_model`: `Values::bindings` binds the input's
+   name to it (after the text, so it wins in a body), while `pairs` (what `fill` reads for a path,
+   a default or a derived name) gives the root's own name from the model (`root_name_of`), never
+   `catalog::Exercise`, and `given_pairs` (what `[[uses]] with` fills over) the value as given.
+   `FoundAggregates::named` compares names by `same_name`, as other enums do. A value given empty (`given_empty`) is
 empty for an optional input, over its default or its only choice, and `Missing` for a required
 one. A list
    input's value is read into items (`list_read`: `ItemPattern::read_items`, each item with its
@@ -487,7 +508,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 - `server_config.rs`: `ServerConfig { open, cache, trust, clock }` (`live(env)`; tests give the
   vendored grammars and a clock they move; there is no `wire`, spellbook has no writer).
   `server_state.rs`: `Server` (`publish`, `republish`, `closed`, `trusted`) and `NOT_TRUSTED`.
-- `commands.rs`: the five commands, all through `workspace/executeCommand`, which the product
+- `commands.rs`: the six commands, all through `workspace/executeCommand`, which the product
   takes through `Product::request_later` so an apply can answer once the editor has landed its
   changes (`Server::execute(params, reply)`). Each opens the project
   afresh (config edits need no restart), refuses an untrusted one with a `{ "stop": … }` reply,
@@ -499,6 +520,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
   | `spellbook.form` | generator, inputs given or edited, `here` (the current file relative to the root, or null) | `FormDescription` (`usecases/describe_form.rs`), below; `{ stop }` only for a generator that does not load |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
+  | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_sentence`, which names the file of a root that is not read) |
   | `spellbook.apply` | plan id | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
 
   `spellbook.form`'s reply is `{ inputs: [FormInput] }`, one per input in the generator's order,
@@ -513,9 +535,15 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   Every `choices` in the reply is a list of `Choice { value, label? }` objects (`label` left out
   when there is none). `"text"` (an ident or a text) has nothing more; `"menu"` (an enum) has
   `choices` (the query's values now, or the fixed list, no labels), `allow_new` and `new`
-  (`Input::is_new` of the value); `"rows"` (a list, `rows_of`) has `parts` (each `FormPart { name,
-  label (the pattern part's), help, control: "menu" with choices (`PartKeys::choices`: the
-  `keys_of` table's keys, each with its row's `label` column) or "text" with suggest (words, and a
+  (`Input::is_new` of the value); a root input's menu has the choices labelled
+  (`labelled_root_choices`: `workouts · Workout`), `allow_new` false, and the input carries `read:
+  { lines, problems }` (`ModelRead`: `read_back_text`, `problem_lines` of the chosen aggregate) or
+  `not_read: "<why>"` (`FormContext::model_read`), both left out for other inputs and for a root
+  input with no value; with no value given, `query_choice_holding_here` takes the aggregate whose
+  file is `here` (`FoundAggregates::choice_in_file`); `"rows"` (a list, `rows_of`) has `parts` (each `FormPart { name,
+  label (the pattern part's), help, control: "menu" with choices (`PartKeys::offered`: the
+  `keys_of` table's keys, each with its row's `label` column, less the part's `except`, which
+  `ItemPart.except` holds since reading an item refuses those keys too) or "text" with suggest (words, and a
   `query:<name>`'s values now, each once, as `Choice` objects with no label, so an editor picks
   from them the way it picks from a menu), required (`ItemPart::needed`), applies_when? }`),
   `flags` (each `FormFlag { name, word?, label, help, applies_when? }`, the declared flags then
@@ -550,7 +578,29 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   version of each open document it was planned against: a fix's document, a sync's or a
   generation's open files), dropped after ten minutes by the clock; `take`
   removes the plan, so a plan is applied once.
-- `code_actions.rs`: `Server::code_actions`, a finding's fixes as quick fixes (below).
+- `code_actions.rs`: `Server::code_actions`, a finding's fixes as quick fixes (below), then the
+  model action (`model_action_of`). Editors ask on every cursor move, so it first looks without
+  the wiring: the findings published on the lines (`findings_to_fix`) and, from the opened
+  project and its `model.toml`, whether the file is under `roots` (`model_file_to_read`,
+  `is_under_roots`); with neither it answers `[]`, else it builds the wiring once
+  (`Server::wired_from`).
+
+  **What I read.** `Server::model` (`commands.rs`) reads every aggregate from the files as the
+  editor has them (`aggregates_as_edited`: `project_model_conventions`, `project_tables`, a
+  `PlannedView` over `editor_documents`, then `find_aggregates`), so an unsaved field shows at
+  once and nothing is cached across edits. It answers by name or path (`model_answer`, a
+  `ModelAnswer::{Read, NotAnAggregate, Stop}` with `reply()` and `message()`); with `show` the
+  server also sends `window/showMessage` (Info) holding `read_back_with_problems` or the
+  sentence. The form and the choices (`Server::form`, `Server::choices`) read the same edited
+  view (`view_as_edited`), so the root's lines, its menu and the plan agree. The code action
+  (`model_action_of`) is offered anywhere in a file `roots` matches and
+  no `exclude` does, when the editor's `only` is absent or holds `""` or `source`: `Spellbook:
+  what I read in Workout`, or `Spellbook: why workout.rs is not read as an aggregate` (`root_in_file`
+  reads the one file, so the action costs one parse), kind `""`, command `spellbook.model [file,
+  true]`. It is a **server** command (in `executeCommandProvider`), unlike `spellbook.fix`, so VS
+  Code runs it from the action with no code of its own and shows the message; sorcerer.nvim
+  registers its own `spellbook.model` handler, calls the command with `show = false` and draws
+  the lines in a float.
 - `landing.rs`: who lands which file and the edit that does it. `Server::editor_documents` gives
   the project's files as the editor has them (`EditorDocuments`: each open file's text and
   version, and the unsaved landings), which a generation's and a sync's plan are made over;
@@ -827,6 +877,106 @@ absolute or climbs out; its findings offer no fixes) for `check`, and
 `--baseline` into `record_baseline`: `check_project`, `Baseline::of`, `change_to` the old one,
 `write_baseline`, and `baselined_text`. `is_blocking` (an error not existing) sets the exit code;
 `verdict_text` counts the existing; a whole-project check adds the paid-off line from `change_to`.
+
+## Reading a model
+
+Spellbook reads the domain model (a root, its owned types, its references) from plain code
+through the same seam as anchors: the language's query captures, never its node names.
+
+- `ports/shapes.rs`: `Shapes::read(file, text) -> Option<FileShape>`. `None` when no language
+  covers the file, or its language has no `@shape.type` capture or no `[shape]` table. The text
+  is passed in, so an editor's unsaved buffer reads the same as a saved file.
+- `adapters/query_shapes.rs`: `QueryShapes` over `Grammars` (the wiring's `Wired.shapes`). It
+  runs `Captures::of` and groups the captures by which node holds which (`ShapeReading`):
+  `anchored(capture)` merges every match holding the same node (so optional captures from two
+  matches add up) and drops whatever sits inside a `@shape.nested` node. A field belongs to the
+  type around it unless a variant is around it too; a parameter and a receiver belong to the
+  method around them; a method belongs to the type `@method.of` names.
+- `domain/file_shape.rs`: the language-free result, `FileShape { types, nested, imports, words }` (`nested`
+  names the types inside a module or function, so a field using one can say so; `imports` holds
+  the `@import.path` captures squeezed, which `target_found` reads; `words` is the
+  `[shape]` table, so a sentence can write `Vec<Entry>` in the file's language), with `TypeShape { name,
+  public: Visibility, generic: Generics, form: TypeForm::{Struct, Enum}, methods }`,
+  `FieldShape`, `MethodShape { receiver: Receiver::{Changes, Consumes, Reads, None}, params,
+  returns, result, generic }`. `ShapeWords::of(language)` reads the `[shape]` table, squeezing
+  whitespace out of every word; `ShapeWords::receiver` matches the receiver against `changes` and
+  `consumes` as patterns (`pattern_holes`, so `&'{}mutself` takes any lifetime). A receiver
+  written with its type is a parameter node too; `method_shape` leaves it out of the params. `TypeText::read(text, words)` squeezes the type, takes the
+  `optional` and `many` wrappers off from the outside in (`unwrapped`, by `pattern_holes`, which
+  fills each `{}` with a balanced stretch), and keeps the last path segment as `core`;
+  `GenericArgs::Unknown` marks a core that still has `<…>`. `ShapeWords::result_of` splits a
+  return type by the `result` pattern.
+
+The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYPE`, `FIELD`,
+`METHOD`, `PARAM`, …), with the table in that module's doc.
+
+### From shapes to an aggregate
+
+- `domain/model_conventions.rs`: `read_model_conventions(text)` reads `model.toml` (`MODEL_FILE`)
+  key by key, refusing an unknown one with `unknown_key_text`. `ModelConventions { roots,
+  exclude, id, reference, owner, kinds: KindColumns, rebuild, stored }`; `roots` and `exclude`
+  are `PathPattern`s, `roots` must have the `{feature}` slot (`FEATURE_SLOT`). `Convention` is a
+  one-slot template read both ways: `written(name)` and `matched(type_core)`.
+  `check_against(tables)` refuses a `kinds.table` that `tables.toml` lacks.
+- `domain/aggregate.rs`: `root_of(file, shape, conventions)` finds the one public, non-generic
+  struct with a field of its own id type that no other type in the file reaches
+  (`is_reached_from_another`; a child with its own id is owned), or says why not
+  (`NotAnAggregate::{NoRoot, TwoRoots, Generic, SameRootInFeature, NoShapes, NotUnderRoots,
+  Excluded, Unreadable}`). `Aggregate::read(file, feature,
+  shape, &ModelRules)` builds the rest; `ModelRules` carries the conventions, the kinds rows, the
+  `RootIndex` (every root's name → its features) and an `is_file` check for `stored`. Inside,
+  `Reader::type_reading` classifies one type: `wrapping` first (the generic-argument, optional
+  list and two-wrapper sentences), then own id, owner, kind (`KindIndex`, the kinds table read
+  backwards by the `type` cell's core and the `also` words, first key wins), owned (unless
+  `is_id_of_a_type_here`: an id newtype written in the file is never walked), reference
+  (`reference_reading`, `target_found`: a type in this file is in this feature; a name in several
+  features is settled by a segment of `path_of`, the path as written or the import ending in the
+  bare name), then a module's type or not understood. `walk_owned` walks depth first from the
+  root (`visit`, `follow`), so only types the fields reach are owned; a type on the path to its
+  holder is a problem, a type already read is not read again. `type_problems` adds an owned
+  generic type and a struct without `rebuild`'s function. `changing_methods` keeps public methods
+  whose receiver changes, or consumes and returns `itself`. A field problem is a `ModelProblem`;
+  it never makes the file "not an aggregate".
+- `domain/aggregate_datum.rs`: `Aggregate::datum()` is the model as templates read it (a `Datum` record: `name`, `feature`,
+  `file`, `id`, `owner`, `shared`, `types[]` root first with `parent`, `parent_field`, `many`,
+  `optional`, `depth`, `form`, `variants[]`, `fields[]`, `values[]`, `owns[]`, `references[]`; the
+  root's own `fields`, `values`, `owns`, `references`; `all_references[]` with `in`; `methods[]`
+  with `params[]`, `returns`, `error`; `problems[]`). Templates cannot recurse, so the nested
+  model is a flat `types` list whose items name their parent. `Aggregate::json()` is the same
+  record as JSON (`datum_json`), for `--json` and the editor.
+- `domain/aggregate_text.rs`: `read_back_text` (design §6.2's screen: `head_line`, `root_line`,
+  `held_lines` recursing into each owned type at `nested_line`'s indent through `inside_lines`,
+  which puts the type's own values first as a `fields` line, from `values_of`), `problem_lines` and
+  `not_an_aggregate_text`.
+- `usecases/find_aggregates.rs`: `find_aggregates(view, shapes, conventions, tables)` takes every
+  file `roots` matches and no `exclude` does (`files_under_roots`, `feature_of`), reads its shape
+  from the view's text (an editor's view gives unsaved buffers), builds the `RootIndex` from every
+  file's root names first (`roots_named_in`: the root, or the names of a `TwoRoots` or `Generic`
+  file, so a reference to them resolves), then reads each `Aggregate` against it, and
+  `one_root_name_per_feature` turns two files of one feature with one root name into
+  `SameRootInFeature`. `FoundAggregates` answers
+  `aggregates()`, `named(name)` (a bare name, or `feature::Name` with `FEATURE_SEPARATOR`;
+  `NameStop::{Unknown, Ambiguous { spellings }}`), `at_path(path)`, `name_stop_sentence`,
+  `choices()` (`RootChoice { value, label }` by feature then name, the value spelled with its
+  feature when two features share the name) and `not_aggregates()`.
+
+### The model in templates
+
+- `domain/model_schema.rs`: the datum's parts as constant tables, `Schema { called, parts }` with
+  `Part::{Value, Flag, List(&Schema)}`: `ROOT`, `TYPE`, `FIELD`, `REFERENCE`, `VARIANT`, `METHOD`,
+  `PARAM`, `PROBLEM`. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
+  against it, so the two cannot drift.
+- `domain/template_checks.rs`: `model_record` names the record a path's root is (a root input, or
+  a loop item whose list, read with the loops outside it, ends on a model list), `model_end`
+  walks the steps through the schema, `model_path` refuses a bare record (`bare_record_text`),
+  a list or a flag in a value node (`PathUse::Written`, from `written_paths`:
+  `list_written_text`, `flag_written_text`), and `no_such_part_text` a part the record lacks. `loops_walk_lists` finds each loop's list
+  where `walk_paths` meets it (by address, so the loops around it are known) and accepts a list
+  input or a path ending on a model list.
+- `domain/generator_checks.rs`: `no_query_is_named_roots`, `roots_have_a_model` (from
+  `enums_name_queries_over_earlier_inputs`, which also refuses an `optional` root input; `has_query` lets `query:roots` and
+  `must_exist.query = "roots"` through when `model.toml` is there), and
+  `except_names_keys_of_the_menu`.
 
 ## Why a grammars port
 

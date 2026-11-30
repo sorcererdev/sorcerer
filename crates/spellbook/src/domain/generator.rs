@@ -28,6 +28,7 @@ use toml::{Table, Value};
 use crate::domain::generator_problems::{unknown_key_text, unknown_value_text};
 use crate::domain::inputs::{PROJECT, TIMESTAMP};
 use crate::domain::list_items::{AppliesWhen, ItemFlag, ItemPattern, OPTIONAL};
+use crate::domain::model_conventions::ModelConventions;
 use crate::domain::tables::Tables;
 
 /// One generator, its file read and checked.
@@ -64,6 +65,32 @@ pub struct Generator {
     /// The project's lookup tables (`tables.toml` beside the generators), which a template reads
     /// as `{= kinds[f.kind].rust =}` and a list input's `keys_of` checks items against.
     pub tables: Tables,
+    /// The project's model conventions (`model.toml` beside the generators), when it has them:
+    /// where aggregates live and how their types are read.
+    pub model: Option<ModelConventions>,
+}
+
+impl Generator {
+    /// Whether the generator reads the aggregates: a root input, or a list part that must name
+    /// one (`must_exist = { query = "roots" }`) or suggests them (`suggest = ["query:roots"]`).
+    /// Only such a generator needs `model.toml` to load.
+    pub fn reads_roots(&self) -> bool {
+        self.inputs.iter().any(|(_, input)| {
+            let parts_read_roots = match &input.kind {
+                InputKind::List { parts, .. } => parts.values().any(|hints| {
+                    hints
+                        .must_exist
+                        .as_ref()
+                        .is_some_and(|must| must.query == ROOTS)
+                        || hints
+                            .suggest
+                            .contains(&Suggestion::Query(ROOTS.to_string()))
+                }),
+                _ => false,
+            };
+            input.is_root() || parts_read_roots
+        })
+    }
 }
 
 /// `[[uses]]`: another generator planned into the same plan, its inputs templates over this
@@ -92,7 +119,8 @@ pub enum UseOrder {
     BeforeOwnEdits,
 }
 
-/// One input a person gives (or the project gives, when an enum has one choice).
+/// One input a person gives (or the project gives, when an enum that takes no new name has one
+/// choice).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
     pub kind: InputKind,
@@ -120,6 +148,14 @@ impl Input {
     /// The sentence to show while the input is focused: its `help`, else its `prompt`.
     pub fn help_text(&self) -> &str {
         self.help.as_deref().unwrap_or(&self.prompt)
+    }
+
+    /// Whether the input is a root: an enum over spellbook's own query [`ROOTS`], whose value is
+    /// an aggregate's name and whose template value is its model.
+    ///
+    /// Example: `[inputs.root] type = "enum"`, `one_of = "roots"`.
+    pub fn is_root(&self) -> bool {
+        matches!(&self.kind, InputKind::Enum { one_of, .. } if one_of == ROOTS)
     }
 
     /// Whether a value is a new one rather than one of the choices: no choice has the same
@@ -155,6 +191,11 @@ impl Input {
             })
     }
 }
+
+/// Spellbook's own query: the aggregates `model.toml` finds, each by its root's name
+/// (`Workout`, or `catalog::Exercise` when two features share the name). A generator may not
+/// declare a query of this name.
+pub const ROOTS: &str = "roots";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputKind {
@@ -384,7 +425,14 @@ const INPUT_KEYS: &[&str] = &[
     "optional",
     "default",
 ];
-const PART_KEYS: &[&str] = &["label", "help", "suggest", "must_exist", "applies_when"];
+const PART_KEYS: &[&str] = &[
+    "label",
+    "help",
+    "suggest",
+    "must_exist",
+    "applies_when",
+    "except",
+];
 const FLAG_KEYS: &[&str] = &["word", "label", "help", "applies_when"];
 const OPTIONAL_FLAG_KEYS: &[&str] = &["label", "help"];
 const MUST_EXIST_KEYS: &[&str] = &["query", "made_by", "when"];
@@ -450,6 +498,7 @@ pub fn read_generator(
         files: BTreeMap::new(),
         notes_after: notes_after(&top)?,
         tables: Tables::default(),
+        model: None,
     })
 }
 
@@ -639,8 +688,8 @@ fn refuse_unknown_must_exist_when(
     }
 }
 
-/// `[inputs.X.parts.Y]`: the part's label and `applies_when` set on the pattern, and its help,
-/// suggestions (`query:<name>` names a query) and `must_exist` as hints.
+/// `[inputs.X.parts.Y]`: the part's label, `applies_when` and `except` set on the pattern, and
+/// its help, suggestions (`query:<name>` names a query) and `must_exist` as hints.
 fn part_read(
     input: &Keys,
     pattern: ItemPattern,
@@ -663,7 +712,8 @@ fn part_read(
     };
     let pattern = pattern
         .with_part_applies_when(part, keys.applies_when()?)
-        .map_err(|why| format!("{} {why}", keys.place))?;
+        .map_err(|why| format!("{} {why}", keys.place))?
+        .with_part_except(part, keys.texts("except")?);
     let hints = ItemPartHints {
         help: keys.text("help")?,
         suggest,

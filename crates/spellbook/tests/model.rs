@@ -1,0 +1,1111 @@
+//! The domain model read from plain Rust by the pack's `model.toml`: a root, its owned types, its
+//! references, its owner and its changing methods, or why a file is not an aggregate.
+
+mod support;
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+use spellbook::adapters::generator_dir::{
+    generators_in, project_model_conventions, project_tables,
+};
+use spellbook::domain::aggregate::{Aggregate, NotAnAggregate};
+use spellbook::domain::aggregate_text::{not_an_aggregate_text, read_back_text};
+use spellbook::usecases::find_aggregates::{FoundAggregates, NameStop, find_aggregates};
+use support::*;
+
+fn found_in(root: &Path) -> FoundAggregates {
+    let wired = wired_at(root);
+    let conventions = project_model_conventions(root)
+        .unwrap()
+        .expect("the project has a model.toml");
+    let tables = project_tables(root).unwrap();
+    find_aggregates(&wired.view, &wired.shapes, &conventions, &tables).unwrap()
+}
+
+/// The aggregate named so in a project holding the given file (beside the fixture's).
+fn read_with(path: &str, text: &str, name: &str) -> Value {
+    let dir = model_project();
+    write_file(dir.path(), path, text);
+    let found = found_in(dir.path());
+    found.named(name).expect("the aggregate is read").json()
+}
+
+/// Why the file at the path is not an aggregate, in a project holding it.
+fn why_not(path: &str, text: &str) -> String {
+    let dir = model_project();
+    write_file(dir.path(), path, text);
+    let found = found_in(dir.path());
+    match found.at_path(Path::new(path)) {
+        Ok(aggregate) => panic!("{path} read as {}", aggregate.name),
+        Err(why) => not_an_aggregate_text(&why),
+    }
+}
+
+fn names(list: &Value) -> Vec<String> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn type_of<'v>(model: &'v Value, name: &str) -> &'v Value {
+    model["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|found| found["name"] == name)
+        .unwrap_or_else(|| panic!("no type {name} in {model:#}"))
+}
+
+fn field_of<'v>(model: &'v Value, type_name: &str, field: &str) -> &'v Value {
+    type_of(model, type_name)["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|found| found["name"] == field)
+        .unwrap_or_else(|| panic!("no field {type_name}.{field}"))
+}
+
+fn problems(model: &Value) -> Vec<String> {
+    model["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|problem| {
+            format!(
+                "{}.{}: {}",
+                problem["type"].as_str().unwrap(),
+                problem["field"].as_str().unwrap(),
+                problem["why"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+const WORKOUT_PATH: &str = "src/features/workouts/domain/workout.rs";
+
+#[test]
+fn reads_the_design_example() {
+    let dir = model_project();
+    let found = found_in(dir.path());
+    let model = found.named("Workout").unwrap().json();
+
+    assert_eq!(model["name"], "Workout");
+    assert_eq!(model["feature"], "workouts");
+    assert_eq!(model["file"], WORKOUT_PATH);
+    assert_eq!(model["id"], "WorkoutId");
+    assert_eq!(model["owner"], "owner");
+    assert_eq!(model["shared"], false);
+    assert_eq!(names(&model["values"]), ["performed_on", "notes"]);
+    assert_eq!(field_of(&model, "Workout", "performed_on")["kind"], "date");
+    assert_eq!(field_of(&model, "Workout", "notes")["kind"], "text");
+    assert_eq!(field_of(&model, "Workout", "notes")["optional"], true);
+    assert_eq!(field_of(&model, "Workout", "id")["role"], "id");
+
+    assert_eq!(
+        names(&model["types"]),
+        ["Workout", "Entry", "Set", "Weight", "Unit"]
+    );
+    let entry = type_of(&model, "Entry");
+    assert_eq!(entry["parent"], "Workout");
+    assert_eq!(entry["parent_field"], "entries");
+    assert_eq!(entry["many"], true);
+    assert_eq!(entry["depth"], "1");
+    let weight = type_of(&model, "Weight");
+    assert_eq!(weight["parent"], "Set");
+    assert_eq!(weight["many"], false);
+    assert_eq!(weight["depth"], "3");
+    let unit = type_of(&model, "Unit");
+    assert_eq!(unit["form"], "enum");
+    assert_eq!(names(&unit["variants"]), ["Kg", "Lb"]);
+    assert_eq!(names(&model["owns"]), ["entries"]);
+    assert_eq!(field_of(&model, "Set", "reps")["kind"], "int");
+
+    let references = model["all_references"].as_array().unwrap();
+    assert_eq!(references.len(), 1);
+    assert_eq!(references[0]["name"], "exercise");
+    assert_eq!(references[0]["in"], "Entry");
+    assert_eq!(references[0]["target"], "Exercise");
+    assert_eq!(references[0]["target_feature"], "exercises");
+    assert_eq!(references[0]["written"], true);
+    assert_eq!(references[0]["stored"], false);
+
+    assert_eq!(names(&model["methods"]), ["add_entry", "log_set"]);
+    let log_set = &model["methods"][1];
+    assert_eq!(log_set["receiver"], "changes");
+    assert_eq!(names(&log_set["params"]), ["entry", "reps", "weight"]);
+    assert_eq!(log_set["params"][0]["kind"], "int");
+    assert_eq!(log_set["params"][2]["role"], "owned");
+    assert_eq!(log_set["error"], "WorkoutError");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn a_stored_reference_is_marked_stored() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/exercises/ports/exercise_repo.rs",
+        "pub trait ExerciseRepo {}\n",
+    );
+    let model = found_in(dir.path()).named("Workout").unwrap().json();
+    assert_eq!(model["all_references"][0]["stored"], true);
+}
+
+#[test]
+fn shared_root_has_no_owner() {
+    let dir = model_project();
+    let model = found_in(dir.path()).named("Exercise").unwrap().json();
+    assert_eq!(model["owner"], "");
+    assert_eq!(model["shared"], true);
+    assert_eq!(names(&model["values"]), ["name", "muscle_group"]);
+    assert_eq!(names(&model["methods"]), ["rename"]);
+}
+
+#[test]
+fn kind_by_last_segment_and_accepts() {
+    let model = read_with(
+        "src/features/runs/domain/run.rs",
+        r#"pub struct Run {
+    id: RunId,
+    on: Date,
+    at: chrono::Date,
+    laps: usize,
+    distance: f32,
+    done: bool,
+}
+
+impl Run {
+    pub fn from_parts() -> Self { todo!() }
+}
+"#,
+        "Run",
+    );
+    let kinds: Vec<(String, String)> = model["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| {
+            (
+                field["name"].as_str().unwrap().to_string(),
+                field["kind"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("on", "date"),
+        ("at", "date"),
+        ("laps", "int"),
+        ("distance", "float"),
+        ("done", "bool"),
+    ]
+    .map(|(name, kind)| (name.to_string(), kind.to_string()));
+    assert_eq!(kinds, expected);
+    assert_eq!(field_of(&model, "Run", "at")["type"], "chrono::Date");
+    assert_eq!(field_of(&model, "Run", "at")["core"], "Date");
+}
+
+#[test]
+fn owner_beats_reference() {
+    let dir = model_project();
+    let model = found_in(dir.path()).named("Workout").unwrap().json();
+    let owner = field_of(&model, "Workout", "owner");
+    assert_eq!(owner["role"], "owner");
+    assert_eq!(owner["target"], "");
+    assert!(names(&model["references"]).is_empty());
+}
+
+#[test]
+fn option_and_vec_wrap_owned_types_and_references() {
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        r#"pub struct Plan {
+    id: PlanId,
+    best: Option<Entry>,
+    entries: Vec<Entry>,
+    coach: Option<CoachId>,
+}
+
+pub struct Entry { reps: u32 }
+
+impl Plan { pub fn from_parts() -> Self { todo!() } }
+impl Entry { pub fn from_parts() -> Self { todo!() } }
+"#,
+        "Plan",
+    );
+    let best = field_of(&model, "Plan", "best");
+    assert_eq!(
+        (
+            best["role"].clone(),
+            best["optional"].clone(),
+            best["many"].clone()
+        ),
+        (json!("owned"), json!(true), json!(false))
+    );
+    let entries = field_of(&model, "Plan", "entries");
+    assert_eq!(
+        (entries["role"].clone(), entries["many"].clone()),
+        (json!("owned"), json!(true))
+    );
+    let coach = field_of(&model, "Plan", "coach");
+    assert_eq!(
+        (
+            coach["role"].clone(),
+            coach["optional"].clone(),
+            coach["target"].clone()
+        ),
+        (json!("reference"), json!(true), json!("Coach"))
+    );
+    assert_eq!(names(&model["types"]), ["Plan", "Entry"]);
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn option_vec_is_not_understood_with_its_fix() {
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        r#"pub struct Plan { id: PlanId, entries: Option<Vec<Entry>> }
+
+pub struct Entry { reps: u32 }
+
+impl Plan { pub fn from_parts() -> Self { todo!() } }
+"#,
+        "Plan",
+    );
+    assert_eq!(field_of(&model, "Plan", "entries")["role"], "unknown");
+    assert_eq!(
+        problems(&model),
+        ["Plan.entries: write Vec<Entry>: an empty list already says there are none"]
+    );
+}
+
+#[test]
+fn vec_of_references_is_not_understood() {
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        r#"pub struct Plan { id: PlanId, exercises: Vec<ExerciseId> }
+
+impl Plan { pub fn from_parts() -> Self { todo!() } }
+"#,
+        "Plan",
+    );
+    assert_eq!(
+        problems(&model),
+        [
+            "Plan.exercises: a list of references needs an owned type: Vec<Entry> with entry.exercise"
+        ]
+    );
+}
+
+#[test]
+fn generic_root_is_not_an_aggregate() {
+    assert_eq!(
+        why_not(
+            "src/features/plans/domain/plan.rs",
+            "pub struct Plan<T> { id: PlanId, extra: T }\n"
+        ),
+        "Plan is generic: a root cannot have generic parameters, since what they are cannot be read"
+    );
+}
+
+#[test]
+fn generic_field_is_not_understood() {
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        r#"pub struct Plan {
+    id: PlanId,
+    tags: HashMap<String, Tag>,
+    entries: Vec<Option<Entry>>,
+}
+
+pub struct Entry { reps: u32 }
+
+impl Plan {
+    pub fn from_parts() -> Self { todo!() }
+    pub fn add<E: Into<Entry>>(&mut self, e: E) {}
+}
+
+impl<T> Plan {
+    pub fn never_read(&mut self) {}
+}
+"#,
+        "Plan",
+    );
+    assert_eq!(
+        problems(&model),
+        [
+            "Plan.tags: HashMap<String, Tag> has generic arguments that cannot be read",
+            "Plan.entries: only one wrapper is read: write Vec<Entry> or Option<Entry>",
+            "Plan.add: the parameter e: E is not understood",
+        ]
+    );
+    assert_eq!(names(&model["methods"]), ["add"]);
+    assert_eq!(model["methods"][0]["params"][0]["role"], "unknown");
+}
+
+#[test]
+fn type_inside_a_module_is_not_owned() {
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        r#"pub struct Plan { id: PlanId, entries: Vec<parts::Entry> }
+
+impl Plan { pub fn from_parts() -> Self { todo!() } }
+
+mod parts {
+    pub struct Entry { reps: u32 }
+}
+
+#[cfg(test)]
+mod tests {
+    struct Fake { x: u32 }
+}
+"#,
+        "Plan",
+    );
+    assert_eq!(names(&model["types"]), ["Plan"]);
+    assert_eq!(
+        problems(&model),
+        ["Plan.entries: Entry is defined inside a module: move it to the top of the file"]
+    );
+}
+
+#[test]
+fn two_roots_in_one_file_is_not_an_aggregate() {
+    let path = WORKOUT_PATH;
+    let text = format!("{WORKOUT_RS}\npub struct Plan {{ id: PlanId }}\n");
+    assert_eq!(
+        why_not(path, &text),
+        "holds two roots, Workout and Plan: keep one aggregate per file"
+    );
+    let dir = model_project();
+    write_file(dir.path(), path, &text);
+    let found = found_in(dir.path());
+    assert!(found.named("Workout").is_err());
+    assert!(
+        found
+            .choices()
+            .iter()
+            .all(|choice| choice.value != "Workout")
+    );
+    // Compared as paths, not text: Windows writes the separators as `\`.
+    let not: Vec<std::path::PathBuf> = found
+        .not_aggregates()
+        .into_iter()
+        .map(|(file, _)| file.to_path_buf())
+        .collect();
+    assert_eq!(not, [Path::new(path).to_path_buf()]);
+}
+
+#[test]
+fn a_file_with_no_root_says_which_id_it_looked_for() {
+    assert_eq!(
+        why_not(
+            "src/features/workouts/domain/workout_parts.rs",
+            "pub struct Part { reps: u32 }\n"
+        ),
+        "no public struct has a field of its own id type (WorkoutPartsId for WorkoutParts)"
+    );
+}
+
+#[test]
+fn same_name_root_in_two_features_is_named_with_its_feature() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/catalog/domain/exercise.rs",
+        "pub struct Exercise { id: ExerciseId }\n\nimpl Exercise { pub fn from_parts() -> Self { todo!() } }\n",
+    );
+    let found = found_in(dir.path());
+    let values: Vec<(String, String)> = found
+        .choices()
+        .into_iter()
+        .map(|choice| (choice.value, choice.label))
+        .collect();
+    let expected = [
+        ("catalog::Exercise", "catalog · Exercise"),
+        ("exercises::Exercise", "exercises · Exercise"),
+        ("Workout", "workouts · Workout"),
+    ]
+    .map(|(value, label)| (value.to_string(), label.to_string()));
+    assert_eq!(values, expected);
+
+    match found.named("Exercise") {
+        Err(NameStop::Ambiguous { spellings }) => {
+            assert_eq!(spellings, ["catalog::Exercise", "exercises::Exercise"])
+        }
+        other => panic!("{:?}", other.map(|found| &found.name)),
+    }
+    assert_eq!(found.named("catalog::Exercise").unwrap().feature, "catalog");
+    assert!(matches!(found.named("Nope"), Err(NameStop::Unknown { .. })));
+}
+
+#[test]
+fn a_path_to_the_feature_settles_a_shared_name() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/catalog/domain/exercise.rs",
+        "pub struct Exercise { id: ExerciseId }\n",
+    );
+    let text = WORKOUT_RS.replace(
+        "    exercise: ExerciseId,",
+        "    exercise: crate::features::exercises::domain::exercise::ExerciseId,",
+    );
+    write_file(dir.path(), WORKOUT_PATH, &text);
+    let model = found_in(dir.path()).named("Workout").unwrap().json();
+    assert_eq!(model["all_references"][0]["target_feature"], "exercises");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn same_owned_name_in_two_files_is_each_roots_own() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/routines/domain/routine.rs",
+        r#"pub struct Routine { id: RoutineId, entries: Vec<Entry> }
+
+pub struct Entry { note: String }
+
+impl Routine { pub fn from_parts() -> Self { todo!() } }
+impl Entry { pub fn from_parts() -> Self { todo!() } }
+"#,
+    );
+    let found = found_in(dir.path());
+    let routine = found.named("Routine").unwrap().json();
+    assert_eq!(names(&type_of(&routine, "Entry")["fields"]), ["note"]);
+    let workout = found.named("Workout").unwrap().json();
+    assert_eq!(
+        names(&type_of(&workout, "Entry")["fields"]),
+        ["exercise", "sets"]
+    );
+}
+
+#[test]
+fn reference_to_a_type_not_yet_written() {
+    let dir = model_project();
+    std::fs::remove_file(dir.path().join("src/features/exercises/domain/exercise.rs")).unwrap();
+    let found = found_in(dir.path());
+    let workout = found.named("Workout").unwrap();
+    let model = workout.json();
+    let reference = &model["all_references"][0];
+    assert_eq!(reference["written"], false);
+    assert_eq!(reference["target_feature"], "");
+    assert!(
+        read_back_text(workout)
+            .iter()
+            .any(|line| line.ends_with("refers exercise → Exercise   (not written yet)")),
+        "{:#?}",
+        read_back_text(workout)
+    );
+    assert!(problems(&model).is_empty());
+}
+
+#[test]
+fn missing_from_parts_is_flagged() {
+    let text = WORKOUT_RS.replace(
+        "impl Entry {\n    pub(crate) fn from_parts(exercise: ExerciseId, sets: Vec<Set>) -> Self {\n        Entry { exercise, sets }\n    }\n}\n",
+        "",
+    );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    assert_eq!(
+        problems(&model),
+        ["Entry.: Entry has no from_parts: generated code cannot rebuild it"]
+    );
+}
+
+#[test]
+fn read_back_text_matches_the_design_screen() {
+    let dir = model_project();
+    let found = found_in(dir.path());
+    let workout: &Aggregate = found.named("Workout").unwrap();
+    assert_eq!(
+        read_back_text(workout),
+        [
+            "Root        Workout                 src/features/workouts/domain/workout.rs",
+            "  fields    performed_on: time::Date, notes: Option<String>",
+            "  owner     owner → User",
+            "  owns      entries: many Entry (ordered)",
+            "              refers exercise → Exercise   (exercises · not generated yet)",
+            "              owns   sets: many Set (ordered)",
+            "                fields reps: u32",
+            "                owns   weight: Weight",
+            "                  fields value: f64",
+            "                  owns   unit: one of Kg, Lb",
+            "  methods   add_entry(exercise)   log_set(entry, reps, weight)",
+        ]
+    );
+    let exercise = found.named("Exercise").unwrap();
+    assert_eq!(
+        read_back_text(exercise),
+        [
+            "Root        Exercise                src/features/exercises/domain/exercise.rs",
+            "  fields    name: String, muscle_group: Option<String>",
+            "  owner     none (shared)",
+            "  methods   rename(name)",
+        ]
+    );
+}
+
+#[test]
+fn model_toml_unknown_key_is_refused_with_file_and_key() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &MODEL_TOML.replace("roots     =", "rots      ="),
+    );
+    let why = project_model_conventions(dir.path()).unwrap_err();
+    assert_eq!(
+        why,
+        "model.toml: `rots` is not a key; did you mean `roots`?"
+    );
+
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    let problem = generators_in(&vendored_project(dir.path()))
+        .into_iter()
+        .next()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(problem.file, "model.toml");
+    assert_eq!(problem.why, "`rots` is not a key; did you mean `roots`?");
+}
+
+#[test]
+fn model_toml_names_a_kinds_table_tables_toml_has() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &MODEL_TOML.replace("table = \"kinds\"", "table = \"sorts\""),
+    );
+    assert_eq!(
+        project_model_conventions(dir.path()).unwrap_err(),
+        "model.toml: kinds names the table `sorts`, which tables.toml does not have"
+    );
+}
+
+#[test]
+fn excluded_folders_are_not_roots() {
+    let dir = model_project();
+    let found = found_in(dir.path());
+    assert!(matches!(found.named("User"), Err(NameStop::Unknown { .. })));
+    let not: Vec<String> = found
+        .not_aggregates()
+        .into_iter()
+        .map(|(file, _)| file.display().to_string())
+        .collect();
+    assert!(not.is_empty(), "{not:?}");
+    let why = found
+        .at_path(Path::new("src/features/accounts/domain/user.rs"))
+        .unwrap_err();
+    assert!(matches!(why, NotAnAggregate::Excluded { .. }));
+    assert_eq!(
+        not_an_aggregate_text(&why),
+        "model.toml excludes it (\"src/features/accounts/**\")"
+    );
+    assert_eq!(
+        not_an_aggregate_text(&found.at_path(Path::new("src/main.rs")).unwrap_err()),
+        "it is not where aggregates live (model.toml roots = \"src/features/{feature}/domain/*.rs\")"
+    );
+}
+
+#[test]
+fn an_owned_type_that_holds_its_holder_is_a_problem() {
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        r#"pub struct Plan { id: PlanId, steps: Vec<Step> }
+
+pub struct Step { inner: Option<Plan> }
+
+impl Plan { pub fn from_parts() -> Self { todo!() } }
+impl Step { pub fn from_parts() -> Self { todo!() } }
+"#,
+        "Plan",
+    );
+    assert_eq!(names(&model["types"]), ["Plan", "Step"]);
+    assert_eq!(
+        problems(&model),
+        ["Step.inner: Plan holds the type that holds it: an owned type cannot hold its owner"]
+    );
+}
+
+#[test]
+fn the_datum_drives_a_template_loop() {
+    use sorcerer_core::domain::template_blocks::{Bindings, Expanded, expand, parse_body};
+
+    let dir = model_project();
+    let found = found_in(dir.path());
+    let bindings = Bindings::default().with("root", found.named("Workout").unwrap().datum());
+    let template = "{= for t in root.types =}{= t.name =}({= for f in t.fields =}{= f.name =}{= if not loop.last =} {= end =}{= end =}) {= end =}";
+    let nodes = parse_body(template).unwrap();
+    let written: String = expand(&nodes, &bindings, template)
+        .unwrap()
+        .into_iter()
+        .map(|part| match part {
+            Expanded::Text(text) => text,
+            Expanded::Hole { .. } => unreachable!(),
+        })
+        .collect();
+    assert_eq!(
+        written,
+        "Workout(id owner performed_on notes entries) Entry(exercise sets) Set(reps weight) Weight(value unit) Unit() "
+    );
+}
+
+// ---- a root as an input: `one_of = "roots"`, its datum in templates ----
+
+fn plan_stop(rig: &PlanRig, id: &str, inputs: &[(&str, &str)]) -> String {
+    match rig.plan(id, inputs) {
+        Ok(plan) => panic!("planned {:?}", plan.files),
+        Err(stop) => spellbook::domain::plan::plan_stop_text(&stop),
+    }
+}
+
+fn load_problem(root: &Path) -> String {
+    let problem = generators_in(&vendored_project(root))
+        .into_iter()
+        .find_map(Result::err)
+        .expect("a generator is refused");
+    format!("{}: {}", problem.file, problem.why)
+}
+
+#[test]
+fn root_input_offers_every_aggregate() {
+    use spellbook::domain::inputs::Given;
+    use spellbook::usecases::choices_for::{InputSources, choices_for};
+
+    let dir = model_project_with_peek();
+    write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
+    let rig = PlanRig::new(dir.path());
+    let sources = InputSources::new(&rig.view, &rig.shapes);
+    let choices = choices_for(&sources, &rig.generator("peek"), &Given::default(), "root");
+    assert_eq!(choices.unwrap(), ["Exercise", "Workout"]);
+}
+
+#[test]
+fn root_input_binds_the_datum_for_a_body_loop() {
+    let dir = model_project_with_peek();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].path, "peek/workout.txt");
+    assert_eq!(plan.files[0].text, "workout: WorkoutEntrySetWeightUnit\n");
+    assert_eq!(plan.inputs["root"], "Workout");
+}
+
+#[test]
+fn ambiguous_root_stops_with_spellings() {
+    let dir = model_project_with_peek();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(
+        plan_stop(&rig, "peek", &[("root", "Exercise")]),
+        "\"Exercise\" is a root in catalog and exercises: write catalog::Exercise or exercises::Exercise."
+    );
+    let plan = rig.plan("peek", &[("root", "catalog::Exercise")]).unwrap();
+    assert_eq!(plan.files[0].text, "exercise: Exercise\n");
+}
+
+#[test]
+fn root_whose_file_has_two_roots_stops() {
+    let dir = model_project_with_peek();
+    write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(
+        plan_stop(&rig, "peek", &[("root", "Plan")]),
+        "root: src/features/plans/domain/plan.rs: holds two roots, Plan and \
+         Routine: keep one aggregate per file"
+    );
+    assert_eq!(
+        plan_stop(&rig, "peek", &[("root", "Nope")]),
+        "root: no aggregate is named \"Nope\" (spellbook model lists them)"
+    );
+}
+
+#[test]
+fn template_path_outside_the_schema_is_refused_at_load() {
+    let dir = model_project();
+    let template =
+        "{= for t in root.types =}\n{= for f in t.fields =}\n{= t.colour =}\n{= end =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `t.colour` (line 3): a type of `root` has depth, fields, form, \
+         many, name, optional, owns, parent, parent_field, references, values, variants"
+    );
+
+    let template = "{= for f in root.name =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= for f in root.name =}` (line 1): `root.name` is not a list"
+    );
+
+    let template = "{= for t in root.types =}{= for f in t.fields =}{= f.kind =}{= f.target.name =}{= end =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `f.target.name` (line 1): `f.target` is text, it has no parts"
+    );
+}
+
+#[test]
+fn bare_root_in_a_body_is_refused_at_load() {
+    let dir = model_project();
+    write_generator(
+        dir.path(),
+        "peek",
+        PEEK_TOML,
+        &[("peek.txt.dt", "struct {= root =};\n")],
+    );
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= root =}` (line 1): write `root.name`: `root` is a model"
+    );
+}
+
+#[test]
+fn roots_without_model_toml_is_refused_at_load() {
+    let dir = model_project_with_peek();
+    std::fs::remove_file(dir.path().join(".sorcerer/spellbook/model.toml")).unwrap();
+    assert_eq!(
+        load_problem(dir.path()),
+        "generator.toml: [inputs.root] one_of = \"roots\" reads the aggregates, and this project \
+         has no .sorcerer/spellbook/model.toml: the pack declares where aggregates live"
+    );
+}
+
+#[test]
+fn a_query_named_roots_is_refused_at_load() {
+    let dir = model_project();
+    let toml = format!("{PEEK_TOML}\n[query.roots]\nglob = \"src/*.rs\"\nvalue = \"stem\"\n");
+    write_generator(dir.path(), "peek", &toml, &[("peek.txt.dt", PEEK_TXT)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "generator.toml: [query.roots]: `roots` is spellbook's own query (the aggregates \
+         model.toml finds); name yours something else"
+    );
+}
+
+#[test]
+fn the_model_schema_has_every_part_of_the_datum() {
+    use spellbook::domain::model_schema::{ROOT, Schema};
+
+    fn check(datum: &Value, schema: &Schema, place: &str) {
+        let Value::Object(entries) = datum else {
+            panic!("{place} is not a record")
+        };
+        let written: Vec<&str> = entries.keys().map(String::as_str).collect();
+        assert_eq!(written, schema.part_names(), "{place}");
+        for (name, value) in entries {
+            if let (Some(inner), Value::Array(items)) = (schema.list_of(name), value) {
+                items
+                    .iter()
+                    .for_each(|item| check(item, inner, &format!("{place}.{name}")));
+            }
+        }
+    }
+    let dir = model_project();
+    let found = found_in(dir.path());
+    check(&found.named("Workout").unwrap().json(), &ROOT, "root");
+}
+
+// ---- children with their own ids, and id newtypes written as structs ----
+
+#[test]
+fn an_owned_child_with_its_own_id_is_not_a_second_root() {
+    let text = WORKOUT_RS
+        .replace(
+            "pub struct Entry {\n    exercise",
+            "pub struct Entry {\n    id: EntryId,\n    exercise",
+        )
+        .replace(
+            "    pub fn total_sets",
+            "    pub fn remove_entry(&mut self, entry: EntryId) {}\n\n    pub fn total_sets",
+        )
+        .replace(
+            "crate::id_newtype!(WorkoutId);",
+            "crate::id_newtype!(WorkoutId);\n\npub struct EntryId(u64);",
+        );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    assert_eq!(
+        names(&model["types"]),
+        ["Workout", "Entry", "Set", "Weight", "Unit"]
+    );
+    assert_eq!(field_of(&model, "Entry", "id")["role"], "id");
+    let remove = &model["methods"][2];
+    assert_eq!(remove["name"], "remove_entry");
+    assert_eq!(remove["params"][0]["role"], "reference");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn a_child_holding_the_root_id_newtype_refers_to_the_root() {
+    let text = WORKOUT_RS
+        .replace(
+            "crate::id_newtype!(WorkoutId);",
+            "pub struct WorkoutId(Uuid);",
+        )
+        .replace(
+            "pub struct Entry {\n    exercise",
+            "pub struct Entry {\n    workout: WorkoutId,\n    exercise",
+        );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    assert_eq!(
+        names(&model["types"]),
+        ["Workout", "Entry", "Set", "Weight", "Unit"]
+    );
+    assert_eq!(field_of(&model, "Workout", "id")["role"], "id");
+    let back = field_of(&model, "Entry", "workout");
+    assert_eq!(back["role"], "reference");
+    assert_eq!(back["target"], "Workout");
+    assert_eq!(back["target_feature"], "workouts");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn a_qualified_root_writes_its_own_name_into_paths() {
+    let dir = model_project_with_peek();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "catalog::Exercise")]).unwrap();
+    assert_eq!(plan.files[0].path, "peek/exercise.txt");
+    assert_eq!(plan.inputs["root"], "catalog::Exercise");
+}
+
+#[test]
+fn uses_passes_a_qualified_root_on_as_given() {
+    let dir = model_project_with_peek();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    let outer = r#"name     = "Outer"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+help   = "The aggregate to read"
+
+[[uses]]
+generator = "peek"
+with      = { root = "{= root =}" }
+"#;
+    write_generator(dir.path(), "outer", outer, &[]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("outer", &[("root", "catalog::Exercise")]).unwrap();
+    assert_eq!(plan.files[0].path, "peek/exercise.txt");
+}
+
+#[test]
+fn a_list_or_a_flag_written_as_text_is_refused_at_load() {
+    let dir = model_project();
+    let template = "{= root.types =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= root.types =}` (line 1): `root.types` is a list; walk it \
+         with `{= for … in root.types =}`"
+    );
+
+    let template = "{= for t in root.types =}{= t.many =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= t.many =}` (line 1): `t.many` is a flag; test it with \
+         `{= if t.many =}`"
+    );
+
+    // tested, a list and a flag are fine
+    let template = "{= if root.types =}{= for t in root.types =}{= if t.many =}many{= end =}{= end =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert!(
+        generators_in(&vendored_project(dir.path()))
+            .into_iter()
+            .all(|loaded| loaded.is_ok())
+    );
+}
+
+#[test]
+fn an_import_settles_a_shared_reference_name() {
+    let dir = model_project();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    // the fixture imports exercises' ExerciseId
+    let model = found_in(dir.path()).named("Workout").unwrap().json();
+    assert_eq!(model["all_references"][0]["target_feature"], "exercises");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+
+    let text = WORKOUT_RS.replace(
+        "use crate::features::exercises::domain::exercise::ExerciseId;\n",
+        "",
+    );
+    write_file(dir.path(), WORKOUT_PATH, &text);
+    let model = found_in(dir.path()).named("Workout").unwrap().json();
+    assert_eq!(
+        problems(&model),
+        [
+            "Entry.exercise: Exercise is a root in catalog and exercises: import ExerciseId from \
+             the one you mean, or write its path"
+        ]
+    );
+}
+
+#[test]
+fn a_broken_model_toml_refuses_only_the_generators_that_read_roots() {
+    let dir = model_project_with_peek();
+    write_generator(
+        dir.path(),
+        "plain",
+        "name = \"Plain\"\nlanguage = \"rust\"\n\n[inputs.name]\ntype = \"ident\"\nprompt = \"Name\"\n\n[[edits]]\ncreate = \"plain/{= name =}.txt\"\ntemplate = \"plain.txt.dt\"\n",
+        &[("plain.txt.dt", "plain\n")],
+    );
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &MODEL_TOML.replace("roots     =", "rots      ="),
+    );
+    let loaded = generators_in(&vendored_project(dir.path()));
+    let refused: Vec<String> = loaded
+        .iter()
+        .filter_map(|loaded| loaded.as_ref().err())
+        .map(|problem| format!("{} {}", problem.generator, problem.file))
+        .collect();
+    assert_eq!(refused, ["peek model.toml"]);
+    assert!(loaded.iter().any(|loaded| {
+        loaded
+            .as_ref()
+            .is_ok_and(|generator| generator.id == "plain")
+    }));
+}
+
+#[test]
+fn common_receiver_and_parameter_forms_are_read() {
+    let text = WORKOUT_RS.replace(
+        "    pub fn total_sets",
+        "    pub fn rename2<'a>(&'a mut self, mut name: String) {}\n\n    \
+         pub fn bump(self: &mut Self) {}\n\n    \
+         pub fn retitle(&mut self, title: impl Into<String>) {}\n\n    \
+         pub fn note(&mut self, text: &str) {}\n\n    \
+         pub fn total_sets",
+    );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    assert_eq!(
+        names(&model["methods"]),
+        ["add_entry", "log_set", "rename2", "bump", "retitle", "note"]
+    );
+    assert_eq!(model["methods"][5]["params"][0]["kind"], "text");
+    assert_eq!(names(&model["methods"][2]["params"]), ["name"]);
+    assert_eq!(model["methods"][2]["params"][0]["kind"], "text");
+    assert_eq!(model["methods"][3]["params"], json!([]));
+    assert_eq!(
+        problems(&model),
+        ["Workout.retitle: the parameter title: impl Into<String> is not understood"]
+    );
+}
+
+#[test]
+fn one_root_name_twice_in_a_feature_is_not_read() {
+    let dir = model_project();
+    const V2: &str = "src/features/exercises/domain/exercise_v2.rs";
+    write_file(dir.path(), V2, EXERCISE_RS);
+    let found = found_in(dir.path());
+    assert!(
+        found
+            .choices()
+            .iter()
+            .all(|choice| choice.value != "Exercise")
+    );
+    let why = |path: &str| match found.at_path(Path::new(path)) {
+        Ok(aggregate) => panic!("{path} read as {}", aggregate.name),
+        Err(why) => not_an_aggregate_text(&why),
+    };
+    assert_eq!(
+        why(V2),
+        "Exercise is also the root of src/features/exercises/domain/exercise.rs, in the same \
+         feature: keep one"
+    );
+    assert_eq!(
+        why("src/features/exercises/domain/exercise.rs"),
+        format!("Exercise is also the root of {V2}, in the same feature: keep one")
+    );
+    assert!(
+        found
+            .why_root_is_not_read("Exercise")
+            .is_some_and(|why| why.contains("in the same feature"))
+    );
+}
+
+#[test]
+fn a_reference_to_a_root_in_a_file_not_read_is_resolved() {
+    let dir = model_project();
+    write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
+    let text = WORKOUT_RS.replace(
+        "    notes: Option<String>,\n",
+        "    notes: Option<String>,\n    plan: PlanId,\n",
+    );
+    write_file(dir.path(), WORKOUT_PATH, &text);
+    let found = found_in(dir.path());
+    let workout = found.named("Workout").unwrap();
+    let model = workout.json();
+    let plan = field_of(&model, "Workout", "plan");
+    assert_eq!(plan["target_feature"], "plans");
+    assert_eq!(plan["written"], true);
+    assert!(
+        !read_back_text(workout)
+            .iter()
+            .any(|line| line.contains("Plan") && line.contains("not written yet")),
+        "{:#?}",
+        read_back_text(workout)
+    );
+}
+
+#[test]
+fn a_root_value_is_any_case_of_its_name() {
+    let dir = model_project_with_peek();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "workout")]).unwrap();
+    assert_eq!(plan.files[0].path, "peek/workout.txt");
+    assert_eq!(plan.files[0].text, "workout: WorkoutEntrySetWeightUnit\n");
+}
+
+#[test]
+fn must_exist_over_roots_takes_a_bare_name_shared_by_two_features() {
+    let dir = model_project();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    let links = r#"name     = "Links"
+language = "rust"
+
+[inputs.links]
+type  = "list"
+item  = "{target}"
+label = "Links"
+
+[inputs.links.parts.target]
+label      = "Root"
+must_exist = { query = "roots", made_by = "aggregate" }
+
+[[edits]]
+create   = "links.txt"
+template = "links.txt.dt"
+"#;
+    write_generator(dir.path(), "links", links, &[("links.txt.dt", "links\n")]);
+    let rig = PlanRig::new(dir.path());
+    assert!(rig.plan("links", &[("links", "exercise,workout")]).is_ok());
+    assert_eq!(
+        plan_stop(&rig, "links", &[("links", "nope")]),
+        "\"nope\" does not exist yet: make it first with aggregate."
+    );
+}
+
+#[test]
+fn an_optional_root_input_is_refused_at_load() {
+    let dir = model_project();
+    let toml = PEEK_TOML.replace("one_of = \"roots\"", "one_of = \"roots\"\noptional = true");
+    write_generator(dir.path(), "peek", &toml, &[("peek.txt.dt", PEEK_TXT)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "generator.toml: [inputs.root] one_of = \"roots\" cannot be optional: a template reads \
+         its model"
+    );
+}

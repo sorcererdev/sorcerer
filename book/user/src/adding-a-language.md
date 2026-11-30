@@ -179,6 +179,52 @@ list_separator = ","
 The shipped `lists.scm`, `docstrings.scm`, `placeholders.scm` and Rust's `calls.scm` are
 sorcerer's own and short; start from them for a new language.
 
+### What the domain model reads
+
+Spellbook reads a hand-written aggregate (see [the domain model](spellbook.md#the-domain-model))
+from the shape of a file's types: their names, their fields with each field's type as written,
+and the methods of their own impls. A language gets this with a `shapes.scm` and a `[shape]`
+table; a language without them reads nothing, and `spellbook model` says so for its files.
+
+| capture | what it marks |
+|---|---|
+| `@shape.type`, `@shape.name` | a type (a struct, a class, an enum) and its name |
+| `@shape.public`, `@shape.generics` | its visibility and its generic parameters, each only when written |
+| `@shape.variants` | an enum's list of variants: what makes the type an enum, even with none |
+| `@shape.variant`, `@shape.variant.name`, `@shape.variant.data` | one variant, its name, and the fields it holds when it holds some |
+| `@field`, `@field.name`, `@field.type` | a field, its name (leave it out for a field by position: they are named `0`, `1`, …), its type |
+| `@method`, `@method.of`, `@method.name` | a method of a type's own impl (not a trait's), the type it is for, its name |
+| `@method.public`, `@method.receiver`, `@method.generics`, `@method.returns` | its visibility, receiver, generic parameters and return type, each only when written |
+| `@param`, `@param.name`, `@param.type` | a parameter (the receiver left out), its name (for `mut name`, capture the name alone) and type |
+| `@import.path` | a path the file imports (`imports.scm`): a bare reference name shared by two features is settled by the import that ends in it |
+| `@shape.nested` | a part of the file that is not its top level (a module's body, a function's body): nothing inside it is read |
+
+A field belongs to the type around it, a parameter to the method around it, and a method to the
+type its impl names. Rust's file captures no trait impl and no impl that declares generics. A
+receiver written with its type (`self: &mut Self`) is captured as `@method.receiver` and is then
+not a parameter.
+
+The `[shape]` table says what the type text means. Rust ships:
+
+```toml
+[shape]
+# A pattern's `{}` is a type inside it; whitespace is squeezed out of a type before it is read.
+optional       = "Option<{}>"            # the value may be absent
+many           = "Vec<{}>"               # an ordered list of values
+result         = "Result<{}, {}>"        # a method that may fail: its value, then its error
+itself         = "Self"                  # the type a method belongs to
+path_separator = "::"                    # a type is matched by its last segment
+# a receiver that changes the value; `{}` stands for any name (a lifetime)
+changes        = ["&mut self", "&'{} mut self", "self: &mut Self", "self: &'{} mut Self"]
+# a receiver that takes the value and gives one back
+consumes       = ["self", "mut self", "self: Self", "mut self: Self"]
+public         = ["pub"]                 # what makes a type or method public
+```
+
+So `Option < Vec<a::Entry> >` reads as optional, many, `Entry`; `HashMap<String, Tag>` reads as
+`HashMap` with generic arguments it cannot read. A key left out matches nothing. Rust's
+`shapes.scm` is sorcerer's own and short; start from it for a new language.
+
 ### What lackey reads
 
 [Lackey](lackey.md) cuts a saved change into regions from the same captures: a comment from

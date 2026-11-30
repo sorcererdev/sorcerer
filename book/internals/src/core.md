@@ -339,7 +339,9 @@ one-line template with it (paths, `at`, `unless`, `with`, derives, notes, region
 A template *body* (a file a generator creates, an insert's `text`) has a second form that loops
 and branches, in `domain/template_blocks.rs`. `parse_body(template)` reads it into a tree of
 `Node`s: `Text`, `Value { path, filters }`, `Hole { name, kind, instruction, line }`,
-`For { item, list, line, body }` and `If { branches, otherwise, line }`. Paths
+`For { item, list, line, body }` and `If { branches, otherwise, line }`. A `For`'s `list` is a
+`Path`, so a loop walks `fields`, a record's part (`root.types`) or an outer item's part
+(`t.fields`); `loop_items` resolves it through the same `Lookup` as a value. Paths
 (`domain/template_paths.rs`: `Path { root, steps, line }`, `Step::Field` for `.name`,
 `Step::Key` for `[path]`) read into records, so `kinds[f.kind].rust` looks a row up by an item's
 part. Conditions (`domain/template_conditions.rs`: `Condition`, `Operand`, `parse_condition`)
@@ -354,7 +356,9 @@ included, so a loop over three items writes three lines. Structure mistakes (a `
 branch whose condition holds (a flag is itself; text and lists hold when not empty), values are
 filtered as `fill` does. The result is `Expanded::Text` and `Expanded::Hole` in order, which
 spellbook's `render` turns into text and placed holes. `walk_paths`, `loops_in` and
-`holes_in_loops` let spellbook check a body when it loads, before anything renders.
+`holes_in_loops` let spellbook check a body when it loads, before anything renders. `walk_paths`
+visits a loop's list path with the loops outside it, then the body with a `Scope` whose `loops`
+pair each item with its list's `Path`.
 
 The flat reader stays for one-line templates because they never need a loop, and keeping them
 on `pieces`/`fill` means a control tag in a path is refused rather than quietly read.

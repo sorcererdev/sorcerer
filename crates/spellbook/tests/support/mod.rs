@@ -9,6 +9,7 @@ mod fixed_clock;
 #[path = "../../../sorcerer-core/tests/support/language_corpora.rs"]
 mod language_corpora;
 mod list_fixtures;
+mod model_fixtures;
 mod plan_rig;
 mod project_fixtures;
 #[path = "../../../sorcerer-core/tests/support/test_grammars.rs"]
@@ -26,6 +27,8 @@ pub use fixed_clock::*;
 pub use language_corpora::*;
 #[allow(unused_imports)]
 pub use list_fixtures::*;
+#[allow(unused_imports)]
+pub use model_fixtures::*;
 #[allow(unused_imports)]
 pub use plan_rig::*;
 #[allow(unused_imports)]

@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Serialize;
-use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::finding::{Finding, REGION_NOT_SET_UP, REGION_STALE};
 use crate::domain::fix::{FixBuiltins, fix_inputs, fix_label};
@@ -14,7 +13,7 @@ use crate::domain::inputs::{Given, InputStop};
 use crate::domain::rule::Rule;
 use crate::domain::timestamp::Timestamp;
 use crate::ports::generators::Generators;
-use crate::usecases::choices_for::{Resolved, resolve_inputs};
+use crate::usecases::choices_for::{InputSources, Resolved, resolve_inputs};
 use crate::usecases::sync_regions::SYNC_GENERATOR;
 
 /// One fix offered for a finding: which of the rule's fixes (from 1), what it shows, its
@@ -37,7 +36,7 @@ pub struct FixOffer {
 /// project's root folder gives the built-in `project` a default may read, so an input whose
 /// default reads it is not asked.
 pub fn fixes_for(
-    view: &dyn CodebaseView,
+    sources: &InputSources,
     generators: &dyn Generators,
     project_root: &Path,
     rule: &Rule,
@@ -58,7 +57,11 @@ pub fn fixes_for(
                 index: at + 1,
                 label: fix_label(fix, &generator.name, &builtins).ok()?,
                 generator: fix.generator.clone(),
-                missing: missing_inputs(view, &generator, &given.with_project_folder(project_root)),
+                missing: missing_inputs(
+                    sources,
+                    &generator,
+                    &given.with_project_folder(project_root),
+                ),
                 inputs: given.0,
             })
         })
@@ -98,12 +101,12 @@ pub fn region_fix_offer(finding: &Finding) -> Option<FixOffer> {
 /// The inputs still to ask after the given ones, in the generator's order: each input the
 /// project does not decide (an enum with one choice is decided). Found by resolving, and when an
 /// input is missing, standing in its first choice (or a name) to find the next.
-fn missing_inputs(view: &dyn CodebaseView, generator: &Generator, given: &Given) -> Vec<String> {
+fn missing_inputs(sources: &InputSources, generator: &Generator, given: &Given) -> Vec<String> {
     // any time stands in for the plan's: only the inputs a person gives are asked
     let mut asked = given.with_timestamp(Timestamp::at(chrono::DateTime::UNIX_EPOCH));
     let mut missing = Vec::new();
     for _ in 0..generator.inputs.len() {
-        match resolve_inputs(view, generator, &asked) {
+        match resolve_inputs(sources, generator, &asked) {
             Resolved::Stop(InputStop::Missing { input, choices, .. }) => {
                 let stand_in = choices.first().cloned().unwrap_or_else(|| "x".into());
                 asked.0.insert(input.clone(), stand_in);

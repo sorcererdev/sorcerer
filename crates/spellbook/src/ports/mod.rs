@@ -11,5 +11,6 @@ pub mod issued_timestamps;
 pub mod pack_source;
 pub mod report_store;
 pub mod rule_runner;
+pub mod shapes;
 pub mod workspace;
 // spellbook:end ports-modules

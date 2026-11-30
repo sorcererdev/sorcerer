@@ -1,5 +1,5 @@
-//! The five commands the editor's pickers and its generator window run, and the capabilities
-//! that announce them.
+//! The six commands the editor's pickers, its generator window and its "what I read" screen
+//! run, and the capabilities that announce them.
 //!
 //! - `spellbook.generators []`
 //! - `spellbook.choices [generator, inputs, input]`
@@ -15,6 +15,11 @@
 //!   `written`, `skipped`, `refused`, `holes`, `first` (the first hole's file and line) and
 //!   `stops`, the holes this plan wrote in the order to walk them (each with the `generation`
 //!   that left it); the changed files open in the editor are landed by it first (`landing.rs`)
+//! - `spellbook.model [name or path, show?]`: what was read in an aggregate, from the files as
+//!   the editor has them: `{ aggregate, lines, problems }` (the model as JSON, the screen, the
+//!   problems), `{ not_aggregate, path }` for a file that is not one, or `{ stop }`. With
+//!   `show`, the server also shows the screen as a message, so an editor with no code of its
+//!   own for it (VS Code) shows it from the code action alone
 //!
 //! A reply is JSON the plugin reads; a refusal the person must hear is `{ "stop": "<sentence>" }`
 //! in the reply. An error answers only a malformed or unknown command.
@@ -38,15 +43,22 @@ use super::diagnostics::file_diagnostics_over;
 use super::landing::{CANNOT_EDIT, changed_since_text};
 use super::plans::KeptPlan;
 use super::{NOT_TRUSTED, Server, lock};
+use crate::adapters::generator_dir::{project_model_conventions, project_tables};
 use crate::adapters::wiring::{Wired, wired};
+use crate::domain::aggregate::Aggregate;
+use crate::domain::aggregate_text::{
+    no_model_toml_text, not_an_aggregate_text, problem_lines, read_back_text,
+    read_back_with_problems,
+};
 use crate::domain::config::{SPELLBOOK_IS_OFF, spellbook_config};
 use crate::domain::inputs::{Given, InputStop, input_stop_text};
 use crate::domain::plan::{Plan, PlanStop, plan_stop_text};
 use crate::ports::generators::Generators;
 use crate::ports::workspace::{WriteRefused, write_refused_text};
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
-use crate::usecases::choices_for::choices_for;
+use crate::usecases::choices_for::{InputSources, choices_for};
 use crate::usecases::describe_form::describe_form;
+use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates};
 use crate::usecases::list_generators::list_generators;
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
 use crate::usecases::plan_generation::{PlanDeps, plan_generation};
@@ -58,9 +70,10 @@ pub(super) const CHOICES: &str = "spellbook.choices";
 pub(super) const PLAN: &str = "spellbook.plan";
 pub(super) const APPLY: &str = "spellbook.apply";
 pub(super) const FORM: &str = "spellbook.form";
+pub(super) const MODEL: &str = "spellbook.model";
 
 /// Every command the server runs, as the capabilities announce them.
-const COMMANDS: [&str; 5] = [GENERATORS, CHOICES, FORM, PLAN, APPLY];
+const COMMANDS: [&str; 6] = [GENERATORS, CHOICES, FORM, PLAN, APPLY, MODEL];
 
 /// What a sync asked to set a region up without naming it is told.
 const INIT_NAMES_NO_REGION: &str =
@@ -69,7 +82,7 @@ const INIT_NAMES_NO_REGION: &str =
 /// What an apply of an unknown, expired or already applied plan is told.
 const PLAN_GONE: &str = "that plan is gone (plans last ten minutes); make it again";
 
-/// The five commands, and code actions (a finding's fixes).
+/// The six commands, and code actions (a finding's fixes, and what was read in an aggregate).
 pub(super) fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
@@ -103,8 +116,9 @@ impl Server {
         match command {
             GENERATORS => reply.send(Ok(self.generators(&wired))),
             CHOICES => reply.send(self.choices(&wired, arguments)),
-            FORM => reply.send(form(&wired, arguments)),
+            FORM => reply.send(self.form(&wired, arguments)),
             PLAN => reply.send(self.plan(&wired, arguments)),
+            MODEL => reply.send(self.model(&wired, arguments)),
             _ => self.apply(&wired, arguments, reply),
         }
     }
@@ -113,6 +127,12 @@ impl Server {
     pub(super) fn wired_for_commands(&self) -> Result<Wired, String> {
         let project: Project =
             (self.cfg.open)(&self.root).map_err(|e| format!("spellbook: {e:#}"))?;
+        self.wired_from(project)
+    }
+
+    /// The adapters of a project already opened, or the sentence that says why spellbook
+    /// cannot run in it (not trusted, turned off).
+    pub(super) fn wired_from(&self, project: Project) -> Result<Wired, String> {
         if !self.trusted(&project) {
             return Err(NOT_TRUSTED.to_string());
         }
@@ -149,10 +169,40 @@ impl Server {
             Ok(generator) => generator,
             Err(sentence) => return Ok(stop(&sentence)),
         };
-        Ok(match choices_for(&wired.view, &generator, &given, &input) {
+        let view = self.view_as_edited(wired);
+        let sources = InputSources::new(&view, &wired.shapes);
+        Ok(match choices_for(&sources, &generator, &given, &input) {
             Ok(choices) => json!({ "choices": choices }),
             Err(why) => stop(&input_stop_text(&why)),
         })
+    }
+
+    /// `[generator, inputs so far, here?]`: the generator's form, read over the files as the
+    /// editor has them, as the plan is. The inputs are those the person gave or edited; an
+    /// input left out gets the value the plan would take, so a default follows the inputs it
+    /// reads until the person edits it.
+    fn form(&self, wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
+        let name = text_argument(arguments, 0)?;
+        let given = given_argument(arguments, 1).with_project_folder(&wired.project.root);
+        let here = arguments.get(2).and_then(Value::as_str).map(PathBuf::from);
+        let generator = match generator_named(wired, &name) {
+            Ok(generator) => generator,
+            Err(sentence) => return Ok(stop(&sentence)),
+        };
+        let view = self.view_as_edited(wired);
+        let sources = InputSources::new(&view, &wired.shapes);
+        Ok(json!(describe_form(
+            &sources,
+            &generator,
+            &given,
+            here.as_deref()
+        )))
+    }
+
+    /// The project as the editor has it: an open file's unsaved text over the disk. What the
+    /// form, the choices, the plan and `spellbook.model` all read, so they agree.
+    fn view_as_edited<'w>(&self, wired: &'w Wired) -> PlannedView<'w> {
+        PlannedView::new(&wired.view, self.editor_documents(wired).texts)
     }
 
     /// `[generator, inputs, fix?]`: the plan, kept for its apply; nothing is written. With a
@@ -232,6 +282,34 @@ impl Server {
             versions: documents.versions_of(&plan),
             plan,
         })
+    }
+
+    /// `[name or path, show?]`: what was read in the aggregate of that name (`Workout`,
+    /// `workouts::Workout`) or in that file, from the files as the editor has them. With `show`,
+    /// the answer is also shown as a message.
+    fn model(&self, wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
+        let asked = text_argument(arguments, 0)?;
+        let show = arguments.get(1).and_then(Value::as_bool).unwrap_or(false);
+        let found = self.aggregates_as_edited(wired);
+        let answer = match &found {
+            Ok(found) => model_answer(found, &asked),
+            Err(sentence) => ModelAnswer::Stop(sentence.clone()),
+        };
+        if show {
+            self.client.say(MessageType::INFO, &answer.message());
+        }
+        Ok(answer.reply())
+    }
+
+    /// Every aggregate of the project, read from the files as the editor has them; or the
+    /// sentence that says why the model cannot be read (no `model.toml`, a broken one).
+    pub(super) fn aggregates_as_edited(&self, wired: &Wired) -> Result<FoundAggregates, String> {
+        let root = &wired.project.root;
+        let conventions = project_model_conventions(root)?.ok_or_else(no_model_toml_text)?;
+        let tables = project_tables(root)?;
+        let view = self.view_as_edited(wired);
+        find_aggregates(&view, &wired.shapes, &conventions, &tables)
+            .map_err(|e| format!("spellbook: {e:#}"))
     }
 
     /// `[plan id]`: lands the plan's changed files, writes its new files, marks each hole and
@@ -332,6 +410,56 @@ impl Server {
     }
 }
 
+/// What `spellbook.model` found for what was asked.
+enum ModelAnswer<'f> {
+    Read(&'f Aggregate),
+    NotAnAggregate { path: String, why: String },
+    Stop(String),
+}
+
+/// The aggregate asked for: by path when the text is one (it holds a `/` or a `.`, which a
+/// root's name never does), else by name.
+fn model_answer<'f>(found: &'f FoundAggregates, asked: &str) -> ModelAnswer<'f> {
+    if asked.contains(['/', '\\', '.']) {
+        return match found.at_path(Path::new(asked)) {
+            Ok(aggregate) => ModelAnswer::Read(aggregate),
+            Err(why) => ModelAnswer::NotAnAggregate {
+                path: asked.to_string(),
+                why: not_an_aggregate_text(&why),
+            },
+        };
+    }
+    match found.named(asked) {
+        Ok(aggregate) => ModelAnswer::Read(aggregate),
+        Err(why) => ModelAnswer::Stop(found.name_stop_sentence(asked, &why)),
+    }
+}
+
+impl ModelAnswer<'_> {
+    fn reply(&self) -> Value {
+        match self {
+            ModelAnswer::Read(aggregate) => json!({
+                "aggregate": aggregate.json(),
+                "lines": read_back_text(aggregate),
+                "problems": problem_lines(aggregate),
+            }),
+            ModelAnswer::NotAnAggregate { path, why } => {
+                json!({ "not_aggregate": why, "path": path })
+            }
+            ModelAnswer::Stop(sentence) => stop(sentence),
+        }
+    }
+
+    /// What the server shows when asked to: the screen and its problems, or the sentence.
+    fn message(&self) -> String {
+        match self {
+            ModelAnswer::Read(aggregate) => read_back_with_problems(aggregate).join("\n"),
+            ModelAnswer::NotAnAggregate { path, why } => format!("{path}: {why}"),
+            ModelAnswer::Stop(sentence) => sentence.clone(),
+        }
+    }
+}
+
 /// The stops of the holes `plan` wrote, in their order; the holes of earlier generations in the
 /// same files are left out.
 ///
@@ -406,25 +534,6 @@ fn planned_fix(wired: &Wired, fix: &FixArgument, given: &Given) -> Result<Plan, 
         index: fix.index,
     };
     plan_fix(&checking.fix_deps(), &at, given).map_err(|why| plan_stop_reply(&why))
-}
-
-/// `[generator, inputs so far, here?]`: the generator's form. The inputs are those the person
-/// gave or edited; an input left out gets the value the plan would take, so a default follows
-/// the inputs it reads until the person edits it.
-fn form(wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
-    let name = text_argument(arguments, 0)?;
-    let given = given_argument(arguments, 1).with_project_folder(&wired.project.root);
-    let here = arguments.get(2).and_then(Value::as_str).map(PathBuf::from);
-    let generator = match generator_named(wired, &name) {
-        Ok(generator) => generator,
-        Err(sentence) => return Ok(stop(&sentence)),
-    };
-    Ok(json!(describe_form(
-        &wired.view,
-        &generator,
-        &given,
-        here.as_deref()
-    )))
 }
 
 fn generator_named(
