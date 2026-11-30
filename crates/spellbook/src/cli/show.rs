@@ -11,6 +11,7 @@ use crate::adapters::wiring::Wired;
 use crate::cli::arguments::ShowArgs;
 use crate::domain::generator::{Edit, EditBody, Generator, InputKind, OnExists, OnMissing};
 use crate::domain::inputs::{Given, input_stop_text};
+use crate::domain::list_items::Choice;
 use crate::ports::generators::Generators;
 use crate::usecases::choices_for::choices_for;
 use crate::usecases::describe_form::{
@@ -104,6 +105,9 @@ fn generator_or_why(wired: &Wired, id: &str) -> std::result::Result<Generator, S
 ///   Plural   text  tasks    follows model
 /// help:
 ///   Feature  The feature it belongs to
+///   Fields   The columns
+/// format:
+///   Fields  Write each as name:kind[?], separated by commas.
 /// problems:
 ///   Feature is missing
 /// ```
@@ -114,6 +118,7 @@ fn form_text(generator: &Generator, form: &FormDescription) -> String {
         .iter()
         .map(|input| vec![input.label.clone(), input.help.clone()])
         .collect();
+    let formats: Vec<Vec<String>> = form.inputs.iter().filter_map(format_row).collect();
     let problems: String = form
         .inputs
         .iter()
@@ -128,6 +133,9 @@ fn form_text(generator: &Generator, form: &FormDescription) -> String {
         columns("  ", &rows),
         columns("  ", &help)
     );
+    if !formats.is_empty() {
+        text.push_str(&format!("format:\n{}", columns("  ", &formats)));
+    }
     if !problems.is_empty() {
         text.push_str(&format!("problems:\n{problems}"));
     }
@@ -154,6 +162,14 @@ fn form_row(input: &FormInput) -> Vec<String> {
     vec![input.label.clone(), control.to_string(), value, detail]
 }
 
+/// A list input's label and format line (how to write its value); none for another input.
+fn format_row(input: &FormInput) -> Option<Vec<String>> {
+    match &input.control {
+        Control::Rows { format, .. } => Some(vec![input.label.clone(), format.clone()]),
+        _ => None,
+    }
+}
+
 /// `follows model` for a default that reads other inputs; nothing otherwise.
 fn default_text(input: &FormInput) -> String {
     if input.default_uses.is_empty() {
@@ -164,7 +180,8 @@ fn default_text(input: &FormInput) -> String {
 }
 
 /// `accounts, billing, or a new name`, after `new · will be created ·` for a new value.
-fn menu_text(choices: &[String], allow_new: bool, new: bool) -> String {
+fn menu_text(choices: &[Choice], allow_new: bool, new: bool) -> String {
+    let choices = choice_values(choices);
     let listed = match (choices.is_empty(), allow_new) {
         (true, true) => "a new name".to_string(),
         (false, true) => format!("{}, or a new name", choices.join(", ")),
@@ -184,8 +201,8 @@ fn parts_text(parts: &[FormPart]) -> String {
         .map(|part| {
             let mark = if part.required { "" } else { "?" };
             let offered = match &part.control {
-                PartControl::Menu { choices } => choices.clone(),
-                PartControl::Text { suggest } => suggest.clone(),
+                PartControl::Menu { choices } => choice_values(choices),
+                PartControl::Text { suggest } => choice_values(suggest),
             };
             if offered.is_empty() {
                 format!("{}{mark}", part.name)
@@ -195,6 +212,10 @@ fn parts_text(parts: &[FormPart]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn choice_values(choices: &[Choice]) -> Vec<String> {
+    choices.iter().map(|choice| choice.value.clone()).collect()
 }
 
 fn header_text(generator: &Generator) -> String {

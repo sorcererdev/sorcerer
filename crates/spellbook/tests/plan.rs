@@ -648,24 +648,21 @@ fn a_bad_item_names_the_part_and_the_keys() {
     assert_eq!(stop.input(), Some("fields"));
     assert_eq!(
         input_stop_text(&stop),
-        "`fields`: `weight:flaot`: `flaot` is not a kind (one of: int, ref, text)"
+        "\"flaot\" is not a kind: choose int, ref or text."
     );
     assert_eq!(
         text("a:text,,b:int"),
-        "`fields`: an empty item (two commas together)"
+        "There is an empty item: remove the extra comma."
     );
     assert_eq!(
-        text("a"),
-        "`fields`: `a`: `a` has 1 part; an item is `{name}:{kind}:{target?}`"
+        text("a:text,"),
+        "There is an empty item: remove the extra comma."
     );
-    assert!(
-        text("a:text:x:y").contains("`a:text:x:y` has 4 parts; an item is"),
-        "{}",
-        text("a:text:x:y")
-    );
+    assert_eq!(text("a"), "Choose a kind for \"a\".");
+    assert_eq!(text("a:text:x:y"), "\"a:text:x:y\" has too many parts.");
     assert_eq!(
         text("Bad Name:text"),
-        "`fields`: `Bad Name:text`: `Bad Name` is not a name"
+        "\"Bad Name\" is not a name: use letters, digits and _."
     );
 }
 
@@ -1185,7 +1182,7 @@ fn reference_to_a_missing_table_stops_the_plan() {
     match plan_listing("name:text,exercise:ref:exercises") {
         Err(PlanStop::Input(stop)) => assert_eq!(
             input_stop_text(&stop),
-            "`exercises` does not exist yet: run `spellbook new crud` for it first"
+            "\"exercises\" does not exist yet: make it first with crud."
         ),
         other => panic!("{other:?}"),
     }
@@ -1285,4 +1282,158 @@ fn a_planned_folder_matches_whole_path_segments_only() {
     assert!(view.exists(Path::new("src/f")));
     assert!(!view.exists(Path::new("src/f/x")));
     assert!(!view.exists(Path::new("src/f/xy/a")));
+}
+
+// ---- Slice 1.1: word flags, applies_when and plain problems ----
+
+/// The `table` generator's inputs resolved over bistro with these fields.
+fn fields_values(fields: &str) -> Resolved {
+    let dir = bistro_with_fields();
+    let (project, view) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "table").unwrap().unwrap();
+    resolve_inputs(
+        &view,
+        &generator,
+        &given(&[("model", "task"), ("fields", fields)]),
+    )
+}
+
+/// The sentence the plan stops with for these fields.
+fn fields_problem(fields: &str) -> String {
+    input_stop_text(&stopped(fields_values(fields)))
+}
+
+#[test]
+fn word_flags_read_in_any_order_with_the_question_mark() {
+    let values = ready(fields_values(
+        "title:text:unique,count:int:unique?,owner:ref:booking?,notes:text",
+    ));
+    let items = items_of(&values, "fields");
+    let flag = |at: usize, name: &str| part(&items[at], name);
+    assert_eq!(flag(0, "unique"), Datum::Flag(true));
+    assert_eq!(flag(0, "optional"), Datum::Flag(false));
+    assert_eq!(
+        (flag(1, "unique"), flag(1, "optional")),
+        (Datum::Flag(true), Datum::Flag(true))
+    );
+    assert_eq!(part(&items[2], "target"), Datum::Text("booking".into()));
+    assert_eq!(
+        (flag(2, "unique"), flag(2, "optional")),
+        (Datum::Flag(false), Datum::Flag(true))
+    );
+    assert_eq!(flag(3, "unique"), Datum::Flag(false));
+}
+
+#[test]
+fn a_template_reads_a_word_flag() {
+    let dir = bistro_with_fields();
+    let plan = PlanRig::new(dir.path())
+        .plan(
+            "table",
+            &[("model", "task"), ("fields", "title:text:unique,due:int?")],
+        )
+        .unwrap();
+    assert_eq!(
+        plan.files[0].text,
+        "class Task:\n    title: str  # unique\n    due: int | None\n"
+    );
+}
+
+#[test]
+fn a_kind_left_out_asks_for_one() {
+    assert_eq!(fields_problem("date"), "Choose a kind for \"date\".");
+    assert_eq!(fields_problem("date:"), "Choose a kind for \"date\".");
+}
+
+#[test]
+fn an_unknown_kind_lists_the_kinds_by_their_labels() {
+    assert_eq!(
+        fields_problem("title:text,due:dat"),
+        "\"dat\" is not a kind: choose bool, int, reference or text."
+    );
+}
+
+#[test]
+fn a_reference_without_a_target_asks_what_it_points_to() {
+    assert_eq!(
+        fields_problem("project:ref"),
+        "Choose what \"project\" points to."
+    );
+}
+
+#[test]
+fn a_target_that_does_not_exist_names_the_generator_that_makes_it() {
+    assert_eq!(
+        fields_problem("owner:ref:people"),
+        "\"people\" does not exist yet: make it first with crud."
+    );
+}
+
+#[test]
+fn a_part_that_does_not_apply_is_a_problem() {
+    assert_eq!(
+        fields_problem("title:text:projects"),
+        "\"title\" is text, so it points to nothing: clear \"projects\"."
+    );
+}
+
+#[test]
+fn a_flag_that_does_not_apply_is_a_problem() {
+    assert_eq!(
+        fields_problem("done:bool:unique"),
+        "\"done\" is bool, so it cannot be unique: clear Unique."
+    );
+    assert_eq!(
+        fields_problem("owner:ref:booking:unique"),
+        "\"owner\" is reference, so it cannot be unique: clear Unique."
+    );
+}
+
+#[test]
+fn a_name_that_is_not_a_name_says_what_a_name_is() {
+    assert_eq!(
+        fields_problem("My Field!:text"),
+        "\"My Field!\" is not a name: use letters, digits and _."
+    );
+}
+
+#[test]
+fn the_plan_stops_with_the_first_items_problem() {
+    assert_eq!(
+        fields_problem("owner:ref:people,due:dat"),
+        "\"people\" does not exist yet: make it first with crud."
+    );
+}
+
+#[test]
+fn a_part_that_does_not_apply_is_not_required() {
+    ready(fields_values("title:text,done:bool"));
+}
+
+/// The sentence the plan stops with for these fields when `target` has no label: its name is
+/// no verb, so the sentences do not read it as one.
+fn unlabelled_target_problem(fields: &str) -> String {
+    let dir = bistro_with_fields();
+    let toml = FIELDS_TOML.replace("label        = \"Points to\"\n", "");
+    write_generator(dir.path(), "table", &toml, &[("table.py.dt", TABLE_PY)]);
+    let (project, view) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "table").unwrap().unwrap();
+    let resolved = resolve_inputs(
+        &view,
+        &generator,
+        &given(&[("model", "task"), ("fields", fields)]),
+    );
+    input_stop_text(&stopped(resolved))
+}
+
+#[test]
+fn an_unlabelled_typed_part_is_asked_for_by_its_name() {
+    assert_eq!(
+        unlabelled_target_problem("owner:ref"),
+        "Choose a target for \"owner\"."
+    );
+    assert_eq!(
+        unlabelled_target_problem("title:text:booking"),
+        "\"title\" is text, so it has no target: clear \"booking\"."
+    );
 }

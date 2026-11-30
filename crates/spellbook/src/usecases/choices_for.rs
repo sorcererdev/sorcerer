@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 use sorcerer_core::domain::templates::fill;
 use sorcerer_core::ports::view::CodebaseView;
 
-use crate::domain::generator::{Generator, Input, InputKind, NewValues, QueryValue, same_name};
+use crate::domain::generator::{
+    Generator, Input, InputKind, MustExist, NewValues, QueryValue, same_name,
+};
 use crate::domain::inputs::{
     EmptyQuery, Given, InputStop, Values, is_a_name, query_choice_holding, query_choices,
 };
-use crate::domain::list_items::ListItem;
+use crate::domain::list_items::{PartKeys, ReadItem, ReadItems};
 
 /// Every input had, then the derived names; or why not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +70,8 @@ pub fn choices_for(
     )
 }
 
-/// The first `count` inputs resolved, in order; a list input is read into its items too.
+/// The first `count` inputs resolved, in order; a list input is read into its items too, and
+/// stops with the first item's problem.
 fn resolve_up_to(
     view: &dyn CodebaseView,
     generator: &Generator,
@@ -79,90 +82,106 @@ fn resolve_up_to(
         .iter()
         .try_fold(Values::default(), |values, (name, input)| {
             let value = resolve_one(view, generator, given, &values, name, input)?;
-            let items = list_items(generator, name, input, &value)?;
-            if let Some(items) = &items {
-                targets_exist(view, generator, &values, name, input, items)?;
-            }
+            let read = list_read(view, generator, &values, input, &value)?;
             let values = values.with_input(name, &value);
-            match items {
-                Some(items) => Ok(values.with_list(name, items)),
-                None => Ok(values),
+            let Some(read) = read else {
+                return Ok(values);
+            };
+            match read.first_problem() {
+                Some(why) => Err(InputStop::BadItem {
+                    input: name.into(),
+                    why: why.to_string(),
+                }),
+                None => Ok(values.with_list(name, read.items())),
             }
         })
 }
 
-/// A list input's value read into its items by its pattern; `None` for another kind. An item
-/// that does not follow the pattern stops, naming the input, the item and why.
-pub(crate) fn list_items(
+/// A list input's value read into its items by its pattern, each with its problem, the targets
+/// its parts must name checked; `None` for another kind. Only a query that cannot be read
+/// stops.
+pub(crate) fn list_read(
+    view: &dyn CodebaseView,
     generator: &Generator,
-    name: &str,
+    before: &Values,
     input: &Input,
     value: &str,
-) -> Result<Option<Vec<ListItem>>, InputStop> {
+) -> Result<Option<ReadItems>, InputStop> {
     let InputKind::List {
         pattern, keys_of, ..
     } = &input.kind
     else {
         return Ok(None);
     };
-    pattern
-        .items(value, keys_of, &generator.tables)
-        .map(Some)
-        .map_err(|problem| InputStop::BadItem {
-            input: name.into(),
-            item: problem.item,
-            why: problem.why,
-        })
+    let keys = PartKeys {
+        keys_of,
+        tables: &generator.tables,
+    };
+    let read = pattern.read_items(value, keys);
+    targets_exist(view, generator, before, input, read).map(Some)
 }
 
-/// Every filled part a `must_exist` covers names a value its query finds, for the items whose
-/// other parts match its `when`; the first that does not stops, naming the generator that would
-/// make it. An empty part is not checked. Names are compared in snake form, so `Exercises`
-/// names the table `exercises`.
+/// The items with a problem added to each that has none yet and whose part a `must_exist`
+/// covers names a value its query does not find (only for the items whose other parts match
+/// its `when`; an empty part is not checked). Names are compared in snake form, so `Exercises`
+/// names the table `exercises`. A query is read only when some item needs it.
 ///
 /// Example: `exercise:ref:exercises` with `must_exist = { query = "tables", made_by = "crud",
-/// when = { kind = "ref" } }` and no `exercises` among the tables stops with
-/// `` `exercises` does not exist yet: run `spellbook new crud` for it first ``.
+/// when = { kind = "ref" } }` and no `exercises` among the tables gets the problem
+/// `"exercises" does not exist yet: make it first with crud.`
 pub(crate) fn targets_exist(
     view: &dyn CodebaseView,
     generator: &Generator,
     before: &Values,
-    name: &str,
     input: &Input,
-    items: &[ListItem],
-) -> Result<(), InputStop> {
+    read: ReadItems,
+) -> Result<ReadItems, InputStop> {
     let InputKind::List { parts, .. } = &input.kind else {
-        return Ok(());
+        return Ok(read);
     };
-    for (part, must) in parts
+    parts
         .iter()
         .filter_map(|(part, hints)| Some((part, hints.must_exist.as_ref()?)))
-    {
-        let checked: Vec<&str> = items
-            .iter()
-            .filter(|item| {
-                must.when
-                    .iter()
-                    .all(|(other, wanted)| item.part(other) == Some(wanted.as_str()))
-            })
-            .filter_map(|item| item.part(part).filter(|value| !value.is_empty()))
-            .collect();
-        if checked.is_empty() {
-            continue;
-        }
-        let found = query_values(view, generator, before, &must.query)?;
-        if let Some(missing) = checked
-            .into_iter()
-            .find(|value| !found.iter().any(|f| same_name(f, value)))
-        {
-            return Err(InputStop::DoesNotExist {
-                input: name.into(),
-                value: missing.into(),
-                made_by: must.made_by.clone(),
-            });
-        }
-    }
-    Ok(())
+        .try_fold(read, |read, (part, must)| {
+            let needs_query = read
+                .0
+                .iter()
+                .any(|read_item| target_to_check(read_item, part, must).is_some());
+            if !needs_query {
+                return Ok(read);
+            }
+            let found = query_values(view, generator, before, &must.query)?;
+            let missing = |value: &str| !found.iter().any(|f| same_name(f, value));
+            Ok(ReadItems(
+                read.0
+                    .into_iter()
+                    .map(|read_item| match target_to_check(&read_item, part, must) {
+                        Some(value) if missing(value) => {
+                            let problem = does_not_exist_text(value, &must.made_by);
+                            read_item.with_problem(problem)
+                        }
+                        _ => read_item,
+                    })
+                    .collect(),
+            ))
+        })
+}
+
+/// The value of the part a `must_exist` checks in an item, when the item has no problem yet,
+/// matches the `when` and has the part filled.
+fn target_to_check<'r>(read_item: &'r ReadItem, part: &str, must: &MustExist) -> Option<&'r str> {
+    let item = &read_item.item;
+    let wanted = must
+        .when
+        .iter()
+        .all(|(other, value)| item.part(other) == Some(value.as_str()));
+    let value = item.part(part).filter(|value| !value.is_empty())?;
+    (read_item.problem.is_none() && wanted).then_some(value)
+}
+
+/// `"people" does not exist yet: make it first with crud.`
+fn does_not_exist_text(value: &str, made_by: &str) -> String {
+    format!("\"{value}\" does not exist yet: make it first with {made_by}.")
 }
 
 /// One input resolved after the ones before it: the value given, checked, else what the input is

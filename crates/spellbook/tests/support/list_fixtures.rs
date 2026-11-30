@@ -106,3 +106,74 @@ pub fn bistro_with_shape() -> TempDir {
     write_file(dir.path(), "src/f/billing/routes.py", "import os\n");
     dir
 }
+
+/// A generator whose list of fields is written for the form: each part labelled, a `target` that
+/// only a `ref` has (and that must name an existing model), a word flag `unique` for the kinds
+/// that can be unique, and the built-in `optional` given words. Its kinds carry a `label` column.
+pub const FIELDS_TOML: &str = r#"name     = "Table"
+language = "python"
+
+[inputs.model]
+type  = "ident"
+label = "Model"
+
+[inputs.fields]
+type    = "list"
+item    = "{name}:{kind}:{target?}"
+keys_of = { kind = "kinds" }
+label   = "Fields"
+help    = "The fields each model has, one per row."
+
+[inputs.fields.parts.name]
+label = "Name"
+help  = "What the field is called, such as title or due_on."
+
+[inputs.fields.parts.kind]
+label = "Kind"
+help  = "What the field holds."
+
+[inputs.fields.parts.target]
+label        = "Points to"
+help         = "The table this field refers to, such as projects."
+applies_when = { kind = "ref" }
+must_exist   = { query = "tables", made_by = "crud", when = { kind = "ref" } }
+
+[inputs.fields.flags.unique]
+word         = "unique"
+label        = "Unique"
+help         = "No two of your rows may have the same value here."
+applies_when = { kind = ["text", "int"] }
+
+[inputs.fields.flags.optional]
+label = "Optional"
+help  = "The field may be left empty."
+
+[query.tables]
+glob    = "src/bistro/booking/models/*.py"
+exclude = ["src/bistro/booking/models/__init__.py"]
+value   = "stem"
+
+[[edits]]
+create   = "src/bistro/{= model|snake =}.py"
+template = "table.py.dt"
+"#;
+
+pub const TABLE_PY: &str = "class {= model|pascal =}:\n    {= for f in fields =}\n    {= f.name =}: {= kinds[f.kind].py =}{= if f.optional =} | None{= end =}{= if f.unique =}  # unique{= end =}\n    {= end =}\n";
+
+pub const LABELLED_TABLES_TOML: &str = "[kinds.text]\npy = \"str\"\nlabel = \"text: words\"\n\n\
+[kinds.int]\npy = \"int\"\nlabel = \"int: a whole number\"\n\n\
+[kinds.bool]\npy = \"bool\"\nlabel = \"bool: yes or no\"\n\n\
+[kinds.ref]\npy = \"int\"\nlabel = \"reference: points to a row in another table\"\n";
+
+/// bistro with the `table` generator and labelled kinds.
+pub fn bistro_with_fields() -> TempDir {
+    let dir = bistro_project();
+    write_generator(
+        dir.path(),
+        "table",
+        FIELDS_TOML,
+        &[("table.py.dt", TABLE_PY)],
+    );
+    write_file(dir.path(), TABLES_PATH, LABELLED_TABLES_TOML);
+    dir
+}

@@ -7,12 +7,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Serialize;
-use sorcerer_core::domain::name_forms::apply_filter;
 use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::generator::{Generator, Input, InputKind, ItemPartHints, NewValues, Suggestion};
 use crate::domain::inputs::{Given, InputStop, Values, input_stop_text};
-use crate::domain::list_items::{ItemPart, ListItem};
+use crate::domain::list_items::{
+    AppliesWhen, Choice, FlagSpelling, ItemFlag, ItemPart, ItemPattern, PartKeys, ReadItem,
+    ReadItems,
+};
 use crate::usecases::choices_for::{
     enum_choices, query_choice_holding_here, query_values, resolve_one, targets_exist,
 };
@@ -44,7 +46,8 @@ pub struct FormInput {
     /// edited gets a new value.
     pub default_uses: Vec<String>,
     pub optional: bool,
-    /// The sentence the plan would stop with for this input, or none.
+    /// The sentence the plan would stop with for this input, or none. For a list it is the first
+    /// item's problem.
     pub problem: Option<String>,
 }
 
@@ -57,15 +60,18 @@ pub enum Control {
     /// `new` is whether the value is one the project does not have yet (`allow_new`), which the
     /// plan creates.
     Menu {
-        choices: Vec<String>,
+        choices: Vec<Choice>,
         allow_new: bool,
         new: bool,
     },
-    /// One row per item, each part its own control; `flag` is the per-item toggle (`?` written
-    /// after an item), and the items are the value read so far.
+    /// One row per item, each part its own column, then each flag a checkbox column (the
+    /// declared ones, then `optional`). `format` is how to write the value as comma text, for
+    /// a typist; the window does not show it. The items are the value read, each with its
+    /// problem.
     Rows {
         parts: Vec<FormPart>,
-        flag: &'static str,
+        flags: Vec<FormFlag>,
+        format: String,
         items: Vec<FormItem>,
     },
 }
@@ -79,7 +85,29 @@ pub struct FormPart {
     pub help: Option<String>,
     #[serde(flatten)]
     pub control: PartControl,
+    /// Whether an item the part applies to must fill it: the pattern requires it, or it has an
+    /// `applies_when`.
     pub required: bool,
+    /// The items the cell is shown for (`{ "kind": ["ref"] }`); left out when it is every item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applies_when: Option<BTreeMap<String, Vec<String>>>,
+}
+
+/// One flag of a list's item, as a checkbox column of the row editor. `word` is how a set flag
+/// is written after the parts in the comma text (`:unique`); the built-in `optional` has none
+/// (it is the `?` at the end).
+///
+/// Example (JSON): `{ "name": "unique", "word": "unique", "label": "Unique", "help": "No two
+/// rows …", "applies_when": { "kind": ["text", "int"] } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FormFlag {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word: Option<String>,
+    pub label: String,
+    pub help: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub applies_when: Option<BTreeMap<String, Vec<String>>>,
 }
 
 /// A part's control: a menu of a lookup table's keys (`keys_of`), or text with suggestions
@@ -87,25 +115,29 @@ pub struct FormPart {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "control", rename_all = "lowercase")]
 pub enum PartControl {
+    /// `suggest` holds the values offered, in the same shape as a menu's choices
+    /// (`[{ "value": "projects" }]`), so an editor can pick from them and still take other text.
     Text {
         #[serde(skip_serializing_if = "Vec::is_empty")]
-        suggest: Vec<String>,
+        suggest: Vec<Choice>,
     },
     Menu {
-        choices: Vec<String>,
+        choices: Vec<Choice>,
     },
 }
 
-/// One item of a list as read: each part's text by name (a part left out is empty), and whether
-/// it was marked `?`.
+/// One item of a list as read: each part's text by name (a part left out is empty), each flag
+/// by name, and the first thing wrong with the item.
+///
+/// Example (JSON): `{ "parts": { "name": "owner", "kind": "ref", "target": "" },
+/// "flags": { "unique": false, "optional": false },
+/// "problem": "Choose what \"owner\" points to." }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FormItem {
     pub parts: BTreeMap<String, String>,
-    pub optional: bool,
+    pub flags: BTreeMap<String, bool>,
+    pub problem: Option<String>,
 }
-
-/// What the item flag of every list is called: the `?` after an item.
-const ITEM_FLAG: &str = "optional";
 
 /// Describes a generator's form for the inputs given so far, in the generator's order. Each input
 /// is described over the inputs before it as the plan would resolve them, but a problem does not
@@ -114,8 +146,9 @@ const ITEM_FLAG: &str = "optional";
 /// query with no default takes the choice whose match holds it.
 ///
 /// Example: with `model = task` given and `plural`'s default `{= model|plural =}`, `plural` is
-/// `tasks`; with `fields = "title:text,name:te"`, `fields` has the item `title` and the problem
-/// `` `fields`: `name:te`: `te` is not a kind (…) ``.
+/// `tasks`; with `fields = "title:text,name:te"`, `fields` has the items `title` and `name`,
+/// the second with the problem `"te" is not a kind: choose int, ref or text.`, which is also
+/// the input's problem.
 pub fn describe_form(
     view: &dyn CodebaseView,
     generator: &Generator,
@@ -149,15 +182,15 @@ struct FormContext<'a> {
 /// One input described, with its list items (for the inputs after it).
 struct Described {
     input: FormInput,
-    items: Option<Vec<ListItem>>,
+    read: Option<ReadItems>,
 }
 
 impl Described {
     /// The values the next input is described over: these, this input's value and its items.
     fn values_after(&self, before: Values, name: &str) -> Values {
         let values = before.with_input(name, &self.input.value);
-        match &self.items {
-            Some(items) => values.with_list(name, items.clone()),
+        match &self.read {
+            Some(read) => values.with_list(name, read.items()),
             None => values,
         }
     }
@@ -165,8 +198,8 @@ impl Described {
 
 impl FormContext<'_> {
     /// One input: (1) its choices now; (2) the value the plan would take, with `here` standing in
-    /// for an enum's missing default; (3) for a list, its items read so far and their targets
-    /// checked; (4) its control from its type; (5) the first problem met on the way.
+    /// for an enum's missing default; (3) for a list, its items read, each with its problem;
+    /// (4) its control from its type; (5) the first problem met on the way.
     fn described(
         &self,
         given: &Given,
@@ -193,13 +226,13 @@ impl FormContext<'_> {
                 name: name.to_string(),
                 label: input.label_text().to_string(),
                 help: input.help_text().to_string(),
-                control: self.control_of(input, choices_now, &value, &listed.items),
+                control: self.control_of(input, choices_now, &value, listed.read.as_ref()),
                 value,
                 default_uses: input.default_uses(),
                 optional: input.optional,
                 problem,
             },
-            items: listed.items,
+            read: listed.read,
         }
     }
 
@@ -228,8 +261,9 @@ impl FormContext<'_> {
         }
     }
 
-    /// A list input's items read up to the first that does not follow its pattern, then the
-    /// targets its parts must name checked; nothing for another kind.
+    /// A list input's items, each with its problem, the targets its parts must name checked
+    /// (a query that cannot be read is the input's problem, the items kept unchecked); nothing
+    /// for another kind.
     fn list_read(&self, name: &str, input: &Input, value: &str) -> ListRead {
         let InputKind::List {
             pattern, keys_of, ..
@@ -237,27 +271,24 @@ impl FormContext<'_> {
         else {
             return ListRead::default();
         };
-        let read = pattern.items_read_so_far(value, keys_of, &self.generator.tables);
-        let problem = read
-            .problem
-            .map(|problem| InputStop::BadItem {
+        let keys = PartKeys {
+            keys_of,
+            tables: &self.generator.tables,
+        };
+        let read = pattern.read_items(value, keys);
+        let checked = targets_exist(self.view, self.generator, self.before, input, read.clone());
+        let (read, stop) = match checked {
+            Ok(checked) => (checked, None),
+            Err(stop) => (read, Some(stop)),
+        };
+        let problem = stop.or_else(|| {
+            read.first_problem().map(|why| InputStop::BadItem {
                 input: name.into(),
-                item: problem.item,
-                why: problem.why,
+                why: why.to_string(),
             })
-            .or_else(|| {
-                targets_exist(
-                    self.view,
-                    self.generator,
-                    self.before,
-                    name,
-                    input,
-                    &read.items,
-                )
-                .err()
-            });
+        });
         ListRead {
-            items: Some(read.items),
+            read: Some(read),
             problem,
         }
     }
@@ -268,17 +299,17 @@ impl FormContext<'_> {
         input: &Input,
         choices: &[String],
         value: &str,
-        items: &Option<Vec<ListItem>>,
+        read: Option<&ReadItems>,
     ) -> Control {
         match &input.kind {
             InputKind::Ident | InputKind::Text => Control::Text,
             InputKind::Enum { allow_new, .. } => Control::Menu {
-                choices: choices.to_vec(),
+                choices: plain_choices(choices),
                 allow_new: *allow_new == NewValues::Allowed,
                 new: *allow_new == NewValues::Allowed && input.is_new(value, choices),
             },
             InputKind::Fixed { choices } => Control::Menu {
-                choices: choices.clone(),
+                choices: plain_choices(choices),
                 allow_new: false,
                 new: false,
             },
@@ -286,49 +317,67 @@ impl FormContext<'_> {
                 pattern,
                 keys_of,
                 parts,
-            } => Control::Rows {
-                parts: pattern
-                    .parts
-                    .iter()
-                    .map(|part| self.part_of(part, keys_of, parts.get(&part.name)))
-                    .collect(),
-                flag: ITEM_FLAG,
-                items: items.iter().flatten().map(form_item).collect(),
-            },
+            } => {
+                let keys = PartKeys {
+                    keys_of,
+                    tables: &self.generator.tables,
+                };
+                self.rows_of(pattern, keys, parts, read)
+            }
         }
     }
 
-    /// One part's column: a menu when `keys_of` ties it to a table, else text with the part's
-    /// suggestions (a `query:<name>` gives the values that query finds now).
-    fn part_of(
+    /// A list's row editor: a column per part, a checkbox per flag, the format line, the items.
+    fn rows_of(
         &self,
-        part: &ItemPart,
-        keys_of: &BTreeMap<String, String>,
-        hints: Option<&ItemPartHints>,
-    ) -> FormPart {
-        let table_keys = keys_of
-            .get(&part.name)
-            .and_then(|table| self.generator.tables.rows(table))
-            .map(|rows| rows.keys().cloned().collect::<Vec<_>>());
-        let control = match table_keys {
+        pattern: &ItemPattern,
+        keys: PartKeys,
+        parts: &BTreeMap<String, ItemPartHints>,
+        read: Option<&ReadItems>,
+    ) -> Control {
+        Control::Rows {
+            parts: pattern
+                .parts
+                .iter()
+                .map(|part| self.part_of(part, keys, parts.get(&part.name)))
+                .collect(),
+            flags: pattern.flags.iter().map(form_flag).collect(),
+            format: pattern.format_line(),
+            items: read
+                .iter()
+                .flat_map(|read| &read.0)
+                .map(form_item)
+                .collect(),
+        }
+    }
+
+    /// One part's column: a menu when `keys_of` ties it to a table (each choice with its row's
+    /// label), else text with the part's suggestions (a `query:<name>` gives the values that
+    /// query finds now).
+    fn part_of(&self, part: &ItemPart, keys: PartKeys, hints: Option<&ItemPartHints>) -> FormPart {
+        let control = match keys.choices(&part.name) {
             Some(choices) => PartControl::Menu { choices },
             None => PartControl::Text {
                 suggest: self.suggestions(hints),
             },
         };
         FormPart {
-            label: hints
-                .and_then(|hints| hints.label.clone())
-                .unwrap_or_else(|| sentence_case(&part.name)),
-            help: hints.and_then(|hints| hints.help.clone()),
             name: part.name.clone(),
+            label: part.label.clone(),
+            help: hints.and_then(|hints| hints.help.clone()),
             control,
-            required: part.required,
+            required: part.needed(),
+            applies_when: applies_when_shown(&part.applies_when),
         }
     }
 
-    /// A part's suggestions in order, each word once; a query that cannot be read adds nothing.
-    fn suggestions(&self, hints: Option<&ItemPartHints>) -> Vec<String> {
+    /// A part's suggestions in order, each word once, as choices with no label (a word or a
+    /// value a query finds says nothing more than itself); a query that cannot be read adds
+    /// nothing.
+    ///
+    /// Example: `suggest = ["query:features"]` in a project with the features `accounts` and
+    /// `projects` gives `[{ "value": "accounts" }, { "value": "projects" }]`.
+    fn suggestions(&self, hints: Option<&ItemPartHints>) -> Vec<Choice> {
         let words = hints
             .into_iter()
             .flat_map(|hints| &hints.suggest)
@@ -338,32 +387,53 @@ impl FormContext<'_> {
                     query_values(self.view, self.generator, self.before, query).unwrap_or_default()
                 }
             });
-        words.fold(Vec::new(), |mut kept, word| {
+        let words = words.fold(Vec::new(), |mut kept, word| {
             if !kept.contains(&word) {
                 kept.push(word);
             }
             kept
-        })
+        });
+        plain_choices(&words)
     }
 }
 
-/// A list's items read so far and the first problem met, or nothing for another kind of input.
+/// A list's items, each with its problem, and the input's first problem; nothing for another
+/// kind of input.
 #[derive(Default)]
 struct ListRead {
-    items: Option<Vec<ListItem>>,
+    read: Option<ReadItems>,
     problem: Option<InputStop>,
 }
 
-fn form_item(item: &ListItem) -> FormItem {
+fn form_item(read: &ReadItem) -> FormItem {
     FormItem {
-        parts: item.parts.iter().cloned().collect(),
-        optional: item.optional,
+        parts: read.item.parts.iter().cloned().collect(),
+        flags: read.item.flags.iter().cloned().collect(),
+        problem: read.problem.clone(),
     }
 }
 
-/// A part's name as a label: `due_on` is `Due on`.
-fn sentence_case(name: &str) -> String {
-    apply_filter("sentence", name).unwrap_or_else(|_| name.to_string())
+fn form_flag(flag: &ItemFlag) -> FormFlag {
+    FormFlag {
+        name: flag.name.clone(),
+        word: match &flag.spelling {
+            FlagSpelling::Word(word) => Some(word.clone()),
+            FlagSpelling::QuestionMark => None,
+        },
+        label: flag.label.clone(),
+        help: flag.help.clone(),
+        applies_when: applies_when_shown(&flag.applies_when),
+    }
+}
+
+/// An `applies_when` as the reply carries it: left out when it is every item.
+fn applies_when_shown(applies_when: &AppliesWhen) -> Option<BTreeMap<String, Vec<String>>> {
+    (!applies_when.is_always()).then(|| applies_when.0.clone())
+}
+
+/// An enum's choices, which carry no labels.
+fn plain_choices(choices: &[String]) -> Vec<Choice> {
+    choices.iter().map(|choice| Choice::plain(choice)).collect()
 }
 
 /// The sentence of the first stop met describing an input: its choices, then its value, then

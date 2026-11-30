@@ -209,7 +209,7 @@ fn a_bad_item_stops_with_the_input_named() {
     assert_eq!(code, 2);
     assert_eq!(
         err,
-        "spellbook: `fields`: `weight_kg:flaot`: `flaot` is not a kind (one of: int, ref, text)\n  give it with --set fields=VALUE\n"
+        "spellbook: \"flaot\" is not a kind: choose int, ref or text.\n  give it with --set fields=VALUE\n  Write each as name:kind[:target][?], separated by commas.\n"
     );
     assert!(out.is_empty());
     let (code, out, _) = run(dir.path(), &[&words[..], &["--json"]].concat());
@@ -357,6 +357,45 @@ fn show_form_prints_labels_controls_and_values() {
     );
     assert!(out.contains("help:\n"), "{out}");
     assert!(out.contains("problems:\n  Feature is missing\n"), "{out}");
+    assert!(
+        out.contains(
+            "format:\n  Fields  Write each as name:kind[:extra][?], separated by commas.\n"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_missing_list_input_prints_its_format_line() {
+    let dir = bistro_with_fields();
+    let (code, _, err) = run(dir.path(), &["new", "table", "--set", "model=task"]);
+    assert_eq!(code, 2);
+    assert_eq!(
+        err,
+        "spellbook: Fields is missing\n  give it with --set fields=VALUE\n  Write each as name:kind[:target][:unique][?], separated by commas.\n"
+    );
+}
+
+#[test]
+fn the_comma_text_keeps_working_with_word_flags() {
+    let dir = bistro_with_fields();
+    let (code, _, err) = run(
+        dir.path(),
+        &[
+            "new",
+            "table",
+            "--set",
+            "model=task",
+            "--set",
+            "fields=title:text:unique,owner:ref:booking,notes:text?",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let written = std::fs::read_to_string(dir.path().join("src/bistro/task.py")).unwrap();
+    assert_eq!(
+        written,
+        "class Task:\n    title: str  # unique\n    owner: int\n    notes: str | None\n"
+    );
 }
 
 fn bistro_with_a_sqlite_command() -> tempfile::TempDir {

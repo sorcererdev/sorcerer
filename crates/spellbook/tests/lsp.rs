@@ -2165,12 +2165,18 @@ fn form_describes_controls_from_input_types() {
     assert_eq!(feature["control"], "menu");
     assert_eq!(feature["label"], "Feature");
     assert_eq!(feature["help"], "The feature it belongs to");
-    assert_eq!(feature["choices"], json!(["accounts", "billing"]));
+    assert_eq!(
+        feature["choices"],
+        json!([{ "value": "accounts" }, { "value": "billing" }])
+    );
     assert_eq!(feature["allow_new"], true);
     assert_eq!(form_input(&reply, "model")["control"], "text");
     let style = form_input(&reply, "style");
     assert_eq!(style["control"], "menu");
-    assert_eq!(style["choices"], json!(["plain", "fancy"]));
+    assert_eq!(
+        style["choices"],
+        json!([{ "value": "plain" }, { "value": "fancy" }])
+    );
     assert_eq!(style["allow_new"], false);
     assert_eq!(style["value"], "plain");
     assert_eq!(
@@ -2179,16 +2185,25 @@ fn form_describes_controls_from_input_types() {
     );
     let fields = form_input(&reply, "fields");
     assert_eq!(fields["control"], "rows");
-    assert_eq!(fields["flag"], "optional");
+    assert_eq!(
+        fields["flags"],
+        json!([{ "name": "optional", "label": "Optional", "help": null }])
+    );
+    assert_eq!(
+        fields["format"],
+        "Write each as name:kind[:extra][?], separated by commas."
+    );
     assert_eq!(
         fields["parts"],
         json!([
             { "name": "name", "label": "Name", "help": null, "control": "text", "required": true },
             { "name": "kind", "label": "Kind", "help": null, "control": "menu",
-              "choices": ["int", "ref", "text"], "required": true },
+              "choices": [{ "value": "int" }, { "value": "ref" }, { "value": "text" }],
+              "required": true },
             { "name": "extra", "label": "Extra",
               "help": "unique, or for a ref the table it points to", "control": "text",
-              "suggest": ["unique", "accounts", "billing"], "required": false }
+              "suggest": [{ "value": "unique" }, { "value": "accounts" }, { "value": "billing" }],
+              "required": false }
         ])
     );
     s.stop();
@@ -2276,11 +2291,76 @@ fn form_reports_a_half_typed_item_as_a_problem() {
     assert_eq!(fields["value"], "title:text,name:te");
     assert_eq!(
         fields["items"],
-        json!([{ "parts": { "name": "title", "kind": "text", "extra": "" }, "optional": false }])
+        json!([
+            { "parts": { "name": "title", "kind": "text", "extra": "" },
+              "flags": { "optional": false }, "problem": null },
+            { "parts": { "name": "name", "kind": "te", "extra": "" },
+              "flags": { "optional": false },
+              "problem": "\"te\" is not a kind: choose int, ref or text." }
+        ])
     );
     assert_eq!(
         fields["problem"],
-        "`fields`: `name:te`: `te` is not a kind (one of: int, ref, text)"
+        "\"te\" is not a kind: choose int, ref or text."
     );
+    s.stop();
+}
+
+// ---- Slice 1.1: the form in full words ----
+
+#[test]
+fn form_describes_flags_applies_when_label_choices_and_item_problems() {
+    let dir = support::bistro_with_fields();
+    let s = served(dir.path());
+    let reply = s.command(
+        "spellbook.form",
+        json!([
+            "table",
+            { "model": "task", "fields": "title:text:unique,owner:ref,notes:text?" },
+            null
+        ]),
+    );
+    let fields = form_input(&reply, "fields");
+    assert_eq!(fields["help"], "The fields each model has, one per row.");
+    assert_eq!(
+        fields["format"],
+        "Write each as name:kind[:target][:unique][?], separated by commas."
+    );
+    assert_eq!(
+        fields["flags"],
+        json!([
+            { "name": "unique", "word": "unique", "label": "Unique",
+              "help": "No two of your rows may have the same value here.",
+              "applies_when": { "kind": ["text", "int"] } },
+            { "name": "optional", "label": "Optional", "help": "The field may be left empty." }
+        ])
+    );
+    let parts = fields["parts"].as_array().unwrap();
+    assert_eq!(
+        parts[1]["choices"],
+        json!([
+            { "value": "bool", "label": "bool: yes or no" },
+            { "value": "int", "label": "int: a whole number" },
+            { "value": "ref", "label": "reference: points to a row in another table" },
+            { "value": "text", "label": "text: words" }
+        ])
+    );
+    assert_eq!(parts[2]["label"], "Points to");
+    assert_eq!(parts[2]["applies_when"], json!({ "kind": ["ref"] }));
+    assert_eq!(parts[2]["required"], true);
+    assert_eq!(parts[0].get("applies_when"), None);
+    assert_eq!(
+        fields["items"],
+        json!([
+            { "parts": { "name": "title", "kind": "text", "target": "" },
+              "flags": { "unique": true, "optional": false }, "problem": null },
+            { "parts": { "name": "owner", "kind": "ref", "target": "" },
+              "flags": { "unique": false, "optional": false },
+              "problem": "Choose what \"owner\" points to." },
+            { "parts": { "name": "notes", "kind": "text", "target": "" },
+              "flags": { "unique": false, "optional": true }, "problem": null }
+        ])
+    );
+    assert_eq!(fields["problem"], "Choose what \"owner\" points to.");
     s.stop();
 }
