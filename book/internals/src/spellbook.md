@@ -1026,6 +1026,22 @@ the root, `inlined`), checked against `layout_schema.rs` (`LAYOUT`, `TABLE`, `CO
 is a `KindKey`) by `the_layout_schema_has_every_part_of_the_datum`. `table_layout_text.rs` draws
 the screen (`tables_text`) and the stops (`layout_stop_text`).
 
+### The record of an aggregate
+
+`domain/aggregate_record.rs`: `AggregateRecord { root, feature, shape: ShapeLines, tables:
+Option<ApprovedTables>, steps }`, read strictly by serde (`deny_unknown_fields` at every depth) in
+`read`, and written by hand in a stable order by `written` (`head_text`, `shape_text`,
+`tables_text`, `steps_text`). `ShapeLines::of` makes the sorted lines; `age` compares them with
+the model now (`changes_to`: `Set gained rpe`, `Set.reps is now i64`, `Entry lost notes`) into a
+`RecordAge`. `ApprovedTables::of(layout, changes)` is what a step approved; `changes()` gives
+them back to a proposal marked `ChangeOrigin::Record`, and `other_record` what another
+aggregate's proposal needs (`OtherRecord`). `record_path` and `RECORDS_DIR` place the file.
+
+`ports/records.rs` (`Records`: `read(feature, root)`, `all()`) is read by
+`adapters/toml_records.rs`: `TomlRecords { view, root }` reads each file through the view the
+plan uses (so the editor's unsaved text counts) and lists the folder on disk (the view's listing
+leaves hidden folders out). `Wired::records()` gives one over the wiring's view.
+
 ## Why a grammars port
 
 `scripts/layers` refuses `sorcerer_core::adapters` in `usecases/`, and loading a grammar

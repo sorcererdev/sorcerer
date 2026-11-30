@@ -9,6 +9,7 @@ pub mod grammars;
 pub mod holes_store;
 pub mod issued_timestamps;
 pub mod pack_source;
+pub mod records;
 pub mod report_store;
 pub mod rule_runner;
 pub mod shapes;

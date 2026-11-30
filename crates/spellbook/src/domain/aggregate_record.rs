@@ -1,0 +1,402 @@
+//! The record of one aggregate (design §6.8): a committed TOML file under
+//! `.sorcerer/spellbook/records/`, one per aggregate, that remembers what the code cannot say:
+//! the model's shape when a step last ran, the approved tables, and which step wrote which
+//! files when. It never says what is done: the project does.
+//!
+//! ```toml
+//! # Written by spellbook when a step runs for Workout. Commit it.
+//! # It remembers what the code cannot say. The project, not this file, decides what is done.
+//! root    = "Workout"
+//! feature = "workouts"
+//!
+//! [shape]
+//! lines = ["Entry.exercise: ExerciseId", "Entry.sets: Vec<Set>", …]
+//!
+//! [tables]
+//! changes = ["Workout.entries.sets.weight=inline"]
+//! [[tables.layout]]
+//! name    = "workouts"
+//! address = "Workout"
+//! columns = [{ name = "id", address = "Workout#id", kind = "ref", role = "id" }, …]
+//!
+//! [steps.persistence]
+//! at    = "2026-11-30T19:02:11-05:00"
+//! files = ["migrations/20261130190211_create_workouts.sql", …]
+//! ```
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+use sorcerer_core::domain::name_forms::apply_filter;
+
+use crate::domain::aggregate::{Aggregate, ModelForm, Presence};
+use crate::domain::file_shape::VariantData;
+use crate::domain::table_changes::TableChanges;
+use crate::domain::table_layout::{OtherRecord, TableLayout};
+
+/// The folder under `.sorcerer/spellbook/` that holds the records.
+pub const RECORDS_DIR: &str = "records";
+
+/// Where an aggregate's record is, from the project's root.
+///
+/// Example: `record_path("workouts", "Workout")` is
+/// `.sorcerer/spellbook/records/workouts.workout.toml`.
+pub fn record_path(feature: &str, root: &str) -> String {
+    let stem = apply_filter("snake", root).unwrap_or_else(|_| root.to_lowercase());
+    format!(".sorcerer/spellbook/{RECORDS_DIR}/{feature}.{stem}.toml")
+}
+
+/// One aggregate's record.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AggregateRecord {
+    pub root: String,
+    pub feature: String,
+    pub shape: ShapeLines,
+    #[serde(default)]
+    pub tables: Option<ApprovedTables>,
+    #[serde(default)]
+    pub steps: BTreeMap<String, StepRun>,
+}
+
+/// The model as one sorted line per field (`Set.reps: u32`) and per variant (`Unit.Kg`,
+/// `Load.Added.kg: f64`): readable in a diff, compared as a whole.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShapeLines {
+    pub lines: Vec<String>,
+}
+
+/// The tables a step approved: the changes the person made, and the tables in full.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovedTables {
+    #[serde(default)]
+    pub changes: Vec<String>,
+    #[serde(default)]
+    pub layout: Vec<ApprovedTable>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovedTable {
+    pub name: String,
+    pub address: String,
+    pub columns: Vec<ApprovedColumn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovedColumn {
+    pub name: String,
+    pub address: String,
+    pub kind: String,
+    /// Written only when true.
+    #[serde(default)]
+    pub nullable: bool,
+    pub role: String,
+}
+
+/// When a step last ran for the aggregate (an RFC 3339 time) and the files it created.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepRun {
+    pub at: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+/// Whether a record was written for the model as it is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordAge {
+    Current,
+    /// The shape changed since; `what_changed` says how (`Set gained rpe, Entry lost notes`).
+    Stale {
+        what_changed: String,
+    },
+}
+
+/// A record that cannot be read: the file (from the project's root) and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordProblem {
+    pub file: String,
+    pub why: String,
+}
+
+impl RecordProblem {
+    /// The problem, said of this file.
+    pub fn in_file(self, file: &str) -> RecordProblem {
+        RecordProblem {
+            file: file.to_string(),
+            ..self
+        }
+    }
+}
+
+/// "`.sorcerer/spellbook/records/workouts.workout.toml: unknown field `colour`, …`".
+pub fn record_problem_text(problem: &RecordProblem) -> String {
+    match problem.file.is_empty() {
+        true => problem.why.clone(),
+        false => format!("{}: {}", problem.file, problem.why),
+    }
+}
+
+impl AggregateRecord {
+    /// Reads a record, refusing any key it does not know, at any depth.
+    pub fn read(text: &str) -> Result<AggregateRecord, RecordProblem> {
+        toml::from_str(text).map_err(|e| RecordProblem {
+            file: String::new(),
+            why: e.message().trim().to_string(),
+        })
+    }
+
+    /// The record as its file holds it, in a stable order, after its header.
+    pub fn written(&self) -> String {
+        [
+            self.head_text(),
+            shape_text(&self.shape),
+            self.tables.as_ref().map(tables_text).unwrap_or_default(),
+            steps_text(&self.steps),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+    }
+
+    fn head_text(&self) -> String {
+        format!(
+            "# Written by spellbook when a step runs for {}. Commit it.\n\
+             # It remembers what the code cannot say. The project, not this file, decides what is done.\n\
+             root    = {}\n\
+             feature = {}\n",
+            self.root,
+            quoted(&self.root),
+            quoted(&self.feature)
+        )
+    }
+
+    /// Whether the record's shape is the model's now, and if not what changed.
+    pub fn age(&self, now: &Aggregate) -> RecordAge {
+        let what_changed = self.shape.changes_to(&ShapeLines::of(now));
+        match what_changed.is_empty() {
+            true => RecordAge::Current,
+            false => RecordAge::Stale {
+                what_changed: what_changed.join(", "),
+            },
+        }
+    }
+
+    /// What another aggregate's proposal needs of this record: its root table and every table
+    /// name (none when it has no tables).
+    pub fn other_record(&self, path: &str) -> OtherRecord {
+        let tables: Vec<String> = self
+            .tables
+            .iter()
+            .flat_map(|approved| approved.layout.iter().map(|table| table.name.clone()))
+            .collect();
+        OtherRecord {
+            path: path.to_string(),
+            root: self.root.clone(),
+            root_table: tables.first().cloned().unwrap_or_default(),
+            tables,
+        }
+    }
+
+    /// The approved changes, as the proposal reads them, marked as the record's.
+    pub fn changes(&self) -> TableChanges {
+        let pairs: Vec<&str> = self
+            .tables
+            .iter()
+            .flat_map(|approved| approved.changes.iter().map(String::as_str))
+            .collect();
+        TableChanges::of_pairs(&pairs)
+            .unwrap_or_default()
+            .from_the_record()
+    }
+}
+
+impl ShapeLines {
+    /// The aggregate's shape: a line per field of every type, and per variant of every enum,
+    /// sorted.
+    ///
+    /// Example: `Set { reps: u32, weight: Weight }` gives `Set.reps: u32` and
+    /// `Set.weight: Weight`; `enum Unit { Kg, Lb }` gives `Unit.Kg` and `Unit.Lb`.
+    pub fn of(aggregate: &Aggregate) -> ShapeLines {
+        let lines: BTreeSet<String> = aggregate
+            .types
+            .iter()
+            .flat_map(|found| {
+                let fields = found.fields.iter().map(|field| {
+                    format!("{}.{}: {}", found.name, field.name, field.type_text.written)
+                });
+                let variants: Vec<String> = match &found.form {
+                    ModelForm::Struct => Vec::new(),
+                    ModelForm::Enum(variants) => variants
+                        .iter()
+                        .flat_map(|variant| match variant.data {
+                            VariantData::None => vec![format!("{}.{}", found.name, variant.name)],
+                            VariantData::Fields => variant
+                                .fields
+                                .iter()
+                                .map(|field| {
+                                    format!(
+                                        "{}.{}.{}: {}",
+                                        found.name,
+                                        variant.name,
+                                        field.name,
+                                        field.type_text.written
+                                    )
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                };
+                fields.chain(variants).collect::<Vec<_>>()
+            })
+            .collect();
+        ShapeLines {
+            lines: lines.into_iter().collect(),
+        }
+    }
+
+    /// What changed from these lines to `now`, by member in order: `Set gained rpe`,
+    /// `Set.reps is now i64`, `Workout lost notes`. Empty when nothing did.
+    fn changes_to(&self, now: &ShapeLines) -> Vec<String> {
+        let before = members(&self.lines);
+        let after = members(&now.lines);
+        let keys: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+        keys.into_iter()
+            .filter_map(|key| match (before.get(key), after.get(key)) {
+                (Some(was), Some(is)) if was != is => Some(format!("{key} is now {is}")),
+                (Some(_), Some(_)) => None,
+                (None, Some(_)) => Some(member_change_text(key, "gained")),
+                (Some(_), None) => Some(member_change_text(key, "lost")),
+                (None, None) => None,
+            })
+            .collect()
+    }
+}
+
+/// Each line's member (`Set.reps`) and its type (`u32`, empty for a bare variant).
+fn members(lines: &[String]) -> BTreeMap<String, String> {
+    lines
+        .iter()
+        .map(|line| match line.split_once(": ") {
+            Some((member, type_text)) => (member.to_string(), type_text.to_string()),
+            None => (line.clone(), String::new()),
+        })
+        .collect()
+}
+
+/// `Set gained rpe`: the type, the word, the rest of the member.
+fn member_change_text(member: &str, word: &str) -> String {
+    match member.split_once('.') {
+        Some((type_name, rest)) => format!("{type_name} {word} {rest}"),
+        None => format!("{member} {word}"),
+    }
+}
+
+impl ApprovedTables {
+    /// The tables a layout holds, with the changes that made it.
+    pub fn of(layout: &TableLayout, changes: &TableChanges) -> ApprovedTables {
+        ApprovedTables {
+            changes: changes.pairs(),
+            layout: layout
+                .tables
+                .iter()
+                .map(|table| ApprovedTable {
+                    name: table.name.clone(),
+                    address: table.address.clone(),
+                    columns: table
+                        .columns
+                        .iter()
+                        .map(|column| ApprovedColumn {
+                            name: column.name.clone(),
+                            address: column.address.clone(),
+                            kind: column.kind.clone(),
+                            nullable: column.presence == Presence::Optional,
+                            role: column.role.word().to_string(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
+fn shape_text(shape: &ShapeLines) -> String {
+    format!("[shape]\nlines = {}", list_text(&shape.lines))
+}
+
+fn tables_text(tables: &ApprovedTables) -> String {
+    let head = format!("[tables]\nchanges = {}", inline_list_text(&tables.changes));
+    let layout: Vec<String> = tables
+        .layout
+        .iter()
+        .map(|table| {
+            let columns: Vec<String> = table.columns.iter().map(column_text).collect();
+            format!(
+                "[[tables.layout]]\nname    = {}\naddress = {}\ncolumns = [\n{}]\n",
+                quoted(&table.name),
+                quoted(&table.address),
+                columns.concat()
+            )
+        })
+        .collect();
+    [head, layout.join("\n")].join("\n")
+}
+
+/// `  { name = "notes", address = "Workout.notes", kind = "text", nullable = true, role = "value" },`
+fn column_text(column: &ApprovedColumn) -> String {
+    let nullable = match column.nullable {
+        true => ", nullable = true",
+        false => "",
+    };
+    format!(
+        "  {{ name = {}, address = {}, kind = {}{nullable}, role = {} }},\n",
+        quoted(&column.name),
+        quoted(&column.address),
+        quoted(&column.kind),
+        quoted(&column.role)
+    )
+}
+
+fn steps_text(steps: &BTreeMap<String, StepRun>) -> String {
+    steps
+        .iter()
+        .map(|(step, run)| {
+            format!(
+                "[steps.{step}]\nat    = {}\nfiles = {}",
+                quoted(&run.at),
+                list_text(&run.files)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A list one item per line, each ending in a comma: `[\n  "a",\n]\n`; `[]` when empty.
+fn list_text(items: &[String]) -> String {
+    match items.is_empty() {
+        true => "[]\n".into(),
+        false => {
+            let lines: String = items
+                .iter()
+                .map(|item| format!("  {},\n", quoted(item)))
+                .collect();
+            format!("[\n{lines}]\n")
+        }
+    }
+}
+
+/// A list on one line: `["a", "b"]`.
+fn inline_list_text(items: &[String]) -> String {
+    let quoted: Vec<String> = items.iter().map(|item| quoted(item)).collect();
+    format!("[{}]\n", quoted.join(", "))
+}
+
+/// Text as a TOML string, escaped.
+fn quoted(text: &str) -> String {
+    toml::Value::String(text.to_string()).to_string()
+}

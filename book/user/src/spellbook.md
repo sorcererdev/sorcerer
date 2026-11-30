@@ -2141,6 +2141,55 @@ init --pack`, spellbook writes only its own state under `.sorcerer/state/spellbo
 | `timestamp` | one line, the last `{= timestamp =}` spellbook gave a generation it applied (`20261128185719`), so the next one is later; delete it and the next is the clock's time again |
 | `report.json` | the findings of the last check (a baselined one with `"existing": true`), `{"version": 1, "data": {"checked": …, "findings": [...]}}`: rewritten whole by `spellbook check`, a file at a time by the editor's server |
 
+**Records.** A step that reads an aggregate (a generator with a root input, such as
+`persistence`) keeps a record of it, committed with the code, one file per aggregate:
+`.sorcerer/spellbook/records/<feature>.<root>.toml` (`workouts.workout.toml`). It remembers what
+the code cannot say:
+
+```toml
+# Written by spellbook when a step runs for Workout. Commit it.
+# It remembers what the code cannot say. The project, not this file, decides what is done.
+root    = "Workout"
+feature = "workouts"
+
+[shape]
+lines = [
+  "Entry.exercise: ExerciseId",
+  "Entry.sets: Vec<Set>",
+  "Set.reps: u32",
+  …
+]
+
+[tables]
+changes = ["Workout.entries.sets.weight=table"]
+[[tables.layout]]
+name    = "workouts"
+address = "Workout"
+columns = [
+  { name = "id", address = "Workout#id", kind = "ref", role = "id" },
+  { name = "notes", address = "Workout.notes", kind = "text", nullable = true, role = "value" },
+  …
+]
+
+[steps.persistence]
+at    = "2026-11-30T19:02:11-05:00"
+files = [
+  "migrations/20261130190211_create_workouts.sql",
+  …
+]
+```
+
+- `[shape]` is the model as one sorted line per field and per enum variant, readable in a diff.
+- `[tables]` holds the changes you approved and the tables in full; other aggregates read it to
+  point a reference at this root's table and to keep their table names apart.
+- `[steps.<generator>]` says when the step last ran and which files it created.
+
+The record never says what is done: the project does. It only seeds the next proposal, and
+only while its shape is the model's now. When the shape has changed the record is ignored and the
+form says what changed (`record from an earlier shape (Set gained rpe): the tables are proposed
+afresh`). Deleted, it is written again on the next step, and the window asks again for what it
+had remembered. Keys are strict: a key it does not know is refused, naming the file and the key.
+
 ## Settings
 
 `[spellbook]` in `.sorcerer/config.toml` has three keys, `enabled`, `exclude` and `sync_on_save`, and

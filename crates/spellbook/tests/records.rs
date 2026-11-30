@@ -1,0 +1,212 @@
+//! The record kept per aggregate: what it holds, how it is written and read back, and when it
+//! is too old to seed a proposal.
+
+mod support;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use spellbook::adapters::generator_dir::{project_model_conventions, project_tables};
+use spellbook::domain::aggregate::Aggregate;
+use spellbook::domain::aggregate_record::{
+    AggregateRecord, ApprovedTables, RecordAge, ShapeLines, StepRun, record_path,
+    record_problem_text,
+};
+use spellbook::domain::table_changes::TableChanges;
+use spellbook::domain::table_layout::{OtherTables, TableLayout};
+use spellbook::ports::records::Records;
+use spellbook::usecases::find_aggregates::find_aggregates;
+use support::*;
+
+const WORKOUT_PATH: &str = "src/features/workouts/domain/workout.rs";
+
+fn stored_project() -> tempfile::TempDir {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/exercises/ports/exercise_repo.rs",
+        "pub trait ExerciseRepo {}\n",
+    );
+    dir
+}
+
+fn aggregate_in(root: &Path, name: &str) -> Aggregate {
+    let wired = wired_at(root);
+    let conventions = project_model_conventions(root).unwrap().unwrap();
+    let tables = project_tables(root).unwrap();
+    let found = find_aggregates(&wired.view, &wired.shapes, &conventions, &tables).unwrap();
+    found.named(name).unwrap().clone()
+}
+
+/// Workout's record after a persistence step with `weight` given its own table.
+fn workout_record(root: &Path) -> AggregateRecord {
+    let aggregate = aggregate_in(root, "Workout");
+    let conventions = project_model_conventions(root).unwrap().unwrap();
+    let tables = project_tables(root).unwrap();
+    let changes = TableChanges::read("Workout.entries.sets.weight=table").unwrap();
+    let layout = TableLayout::propose(
+        &aggregate,
+        conventions.tables.as_ref().unwrap(),
+        tables.rows("kinds").unwrap(),
+        &changes,
+        &OtherTables::default(),
+    )
+    .unwrap();
+    AggregateRecord {
+        root: "Workout".into(),
+        feature: "workouts".into(),
+        shape: ShapeLines::of(&aggregate),
+        tables: Some(ApprovedTables::of(&layout, &changes)),
+        steps: BTreeMap::from([(
+            "persistence".to_string(),
+            StepRun {
+                at: "2026-11-30T19:02:11-05:00".into(),
+                files: vec![
+                    "migrations/20261130190211_create_workouts.sql".into(),
+                    "src/features/workouts/ports/workout_repo.rs".into(),
+                ],
+            },
+        )]),
+    }
+}
+
+#[test]
+fn record_round_trips_through_text() {
+    let dir = stored_project();
+    let record = workout_record(dir.path());
+    let text = record.written();
+    assert!(
+        text.starts_with(
+            "# Written by spellbook when a step runs for Workout. Commit it.\n\
+             # It remembers what the code cannot say. The project, not this file, decides what is done.\n\
+             root    = \"Workout\"\n\
+             feature = \"workouts\"\n\n\
+             [shape]\n\
+             lines = [\n  \"Entry.exercise: ExerciseId\",\n  \"Entry.sets: Vec<Set>\",\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("[tables]\nchanges = [\"Workout.entries.sets.weight=table\"]\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "[[tables.layout]]\nname    = \"workouts\"\naddress = \"Workout\"\ncolumns = [\n  { name = \"id\", address = \"Workout#id\", kind = \"ref\", role = \"id\" },\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("  { name = \"notes\", address = \"Workout.notes\", kind = \"text\", nullable = true, role = \"value\" },\n"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "[steps.persistence]\nat    = \"2026-11-30T19:02:11-05:00\"\nfiles = [\n  \"migrations/20261130190211_create_workouts.sql\",\n  \"src/features/workouts/ports/workout_repo.rs\",\n]\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(AggregateRecord::read(&text).unwrap(), record);
+    let other = record.other_record(".sorcerer/spellbook/records/workouts.workout.toml");
+    assert_eq!(other.root_table, "workouts");
+    assert_eq!(other.tables, ["workouts", "entries", "sets", "weights"]);
+}
+
+#[test]
+fn record_unknown_key_is_refused_with_file_and_key() {
+    let dir = stored_project();
+    let text = workout_record(dir.path()).written().replace(
+        "feature = \"workouts\"\n",
+        "feature = \"workouts\"\ncolour  = \"red\"\n",
+    );
+    let path = record_path("workouts", "Workout");
+    assert_eq!(path, ".sorcerer/spellbook/records/workouts.workout.toml");
+    write_file(dir.path(), &path, &text);
+    let wired = wired_at(dir.path());
+    let problem = wired.records().read("workouts", "Workout").unwrap_err();
+    let shown = record_problem_text(&problem);
+    assert!(
+        shown.starts_with(".sorcerer/spellbook/records/workouts.workout.toml: "),
+        "{shown}"
+    );
+    assert!(shown.contains("`colour`"), "{shown}");
+
+    let nested = workout_record(dir.path())
+        .written()
+        .replace("role = \"id\" }", "role = \"id\", width = 3 }");
+    write_file(dir.path(), &path, &nested);
+    let shown = record_problem_text(&wired.records().read("workouts", "Workout").unwrap_err());
+    assert!(shown.contains("`width`"), "{shown}");
+
+    assert_eq!(wired.records().read("workouts", "Nope").unwrap(), None);
+}
+
+#[test]
+fn shape_change_makes_the_record_stale_and_says_what() {
+    let dir = stored_project();
+    let record = workout_record(dir.path());
+    assert_eq!(
+        record.age(&aggregate_in(dir.path(), "Workout")),
+        RecordAge::Current
+    );
+    let changed = WORKOUT_RS
+        .replacen(
+            "    weight: Weight,\n}",
+            "    weight: Weight,\n    rpe: u32,\n}",
+            1,
+        )
+        .replacen("    notes: Option<String>,\n", "", 1)
+        .replacen("    reps: u32,\n", "    reps: i64,\n", 1);
+    write_file(dir.path(), WORKOUT_PATH, &changed);
+    assert_eq!(
+        record.age(&aggregate_in(dir.path(), "Workout")),
+        RecordAge::Stale {
+            what_changed: "Set.reps is now i64, Set gained rpe, Workout lost notes".into()
+        }
+    );
+}
+
+#[test]
+fn same_shape_in_another_field_order_is_current() {
+    let dir = stored_project();
+    let record = workout_record(dir.path());
+    let reordered = WORKOUT_RS.replacen(
+        "    reps: u32,\n    weight: Weight,\n",
+        "    weight: Weight,\n    reps: u32,\n",
+        1,
+    );
+    assert_ne!(reordered, WORKOUT_RS);
+    write_file(dir.path(), WORKOUT_PATH, &reordered);
+    assert_eq!(
+        record.age(&aggregate_in(dir.path(), "Workout")),
+        RecordAge::Current
+    );
+}
+
+#[test]
+fn records_all_skips_nothing_and_reports_broken_ones() {
+    let dir = stored_project();
+    let record = workout_record(dir.path());
+    write_file(
+        dir.path(),
+        &record_path("workouts", "Workout"),
+        &record.written(),
+    );
+    write_file(
+        dir.path(),
+        &record_path("exercises", "Exercise"),
+        "root = \"Exercise\"\nfeature = 3\n",
+    );
+    let wired = wired_at(dir.path());
+    let all = wired.records().all();
+    let paths: Vec<&str> = all.iter().map(|(path, _)| path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            ".sorcerer/spellbook/records/exercises.exercise.toml",
+            ".sorcerer/spellbook/records/workouts.workout.toml"
+        ]
+    );
+    assert!(all[0].1.is_err());
+    assert_eq!(all[1].1.as_ref().unwrap(), &record);
+}

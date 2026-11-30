@@ -20,6 +20,7 @@ use crate::adapters::query_shapes::QueryShapes;
 use crate::adapters::regions_toml::load_regions;
 use crate::adapters::system_clock::SystemClock;
 use crate::adapters::timestamp_file::TimestampFile;
+use crate::adapters::toml_records::TomlRecords;
 use crate::domain::region::DeclaredRegions;
 use crate::ports::clock::Clock;
 use crate::usecases::apply_plan::ApplyDeps;
@@ -46,6 +47,16 @@ pub struct Wired {
     pub clock: Arc<dyn Clock>,
     /// `regions.toml`, read when the wiring is made (once per command or server request).
     pub regions: DeclaredRegions,
+}
+
+impl Wired {
+    /// The aggregates' records, read through the wiring's view of the project.
+    pub fn records(&self) -> TomlRecords<'_> {
+        TomlRecords {
+            view: &self.view,
+            root: &self.project.root,
+        }
+    }
 }
 
 /// Builds the wiring for a project; the tests pass their own (vendored grammars, a fixed clock).
