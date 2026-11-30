@@ -365,7 +365,7 @@ impl FormContext<'_> {
         read: Option<&ReadItems>,
     ) -> Control {
         match &input.kind {
-            InputKind::Ident | InputKind::Text => Control::Text,
+            InputKind::Ident | InputKind::Text | InputKind::Tables { .. } => Control::Text,
             InputKind::Enum { .. } if input.is_root() => Control::Menu {
                 choices: self.labelled_root_choices(),
                 allow_new: false,

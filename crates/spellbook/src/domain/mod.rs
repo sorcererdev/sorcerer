@@ -28,6 +28,7 @@ pub mod open_hole_places;
 pub mod pack;
 pub mod path_pattern;
 pub mod plan;
+pub mod proposed_tables;
 pub mod record;
 pub mod region;
 pub mod report;

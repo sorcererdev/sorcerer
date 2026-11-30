@@ -21,7 +21,7 @@ fn given(pairs: &[(&str, &str)]) -> Given {
 
 /// The project as inputs read it: its files, and no shape reader (no input here is a root).
 fn sources(view: &FilesView) -> InputSources<'_> {
-    InputSources::new(view, &NoShapes)
+    InputSources::new(view, &NoShapes, &NoRecords)
 }
 
 /// The command generator and a view of the project at a directory.

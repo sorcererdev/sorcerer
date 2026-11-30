@@ -919,8 +919,7 @@ reviewed`, with the other choice shown. Inlined, a value's fields are columns na
 its `tag` column and every variant's fields, all nullable (`load_added_kg`). In its own table a
 value gets a key and a parent column, and no position.
 
-Over design §6.1's `Workout`, with no change, `spellbook tables Workout` (coming with the tables
-input) shows:
+Over design §6.1's `Workout`, with no change, the tables screen shows:
 
 ```text
 workouts   id ref, owner_id user → users, performed_on date, notes text NULL
@@ -951,12 +950,85 @@ among a table's columns. A change is refused with a sentence: `Workout.entries.s
 this address; the rows are …`, `Workout.entries.sets.weight=sideways: weight is inline columns or
 its own table: write inline or table`, `Workout.entries=sets: Workout.entries.sets is already the
 table sets; a table name is used once`. A reference to a root with no repository yet stops the
-layout: `Workout.entries.exercise refers to Exercise, which has no repository yet: run persistence
-for Exercise first`.
+layout, naming the generator being planned: `Workout.entries.exercise refers to Exercise, which
+has no repository yet: run persistence for Exercise first`.
 
 Each row's status is worked out every time: `rule`; `default · not reviewed`; `chosen` (a
 judgement picked, even the default); `renamed`; `from the record` (a change the aggregate's record
 gave, not this form).
+
+### A tables input
+
+A generator that writes tables takes them as an input of type `tables`, over a root input
+before it:
+
+```toml
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+
+[inputs.tables]
+type  = "tables"
+of    = "root"          # the root input whose aggregate it lays out
+label = "Tables"
+help  = "The tables the aggregate is kept in"
+```
+
+Its value is the changes, the comma list above, and empty means "as the rules and the record lay
+them out": `spellbook new persistence --set root=Workout --set
+tables="Workout.entries.sets.weight=table"`. The tables are laid out again on every plan: the
+rules, then the changes the aggregate's record approved (while its shape is the model's), then
+the changes given, which win address by address. A record that is stale or does not read is
+left aside, never a stop. A change no row has, a bad name or a reference to a root with no
+repository stops the plan with its sentence, and nothing is written.
+
+A tables input is checked when the generator loads: `of` must name a root input before it
+(`[inputs.tables] of = "aggregate": no root input of that name comes before it (a tables input
+lays out the aggregate a root input names)`), it cannot be `optional`, and `model.toml` must
+have `[tables]` (`[inputs.tables] lays out tables, and model.toml has no [tables] (the conventions
+that name tables and columns)`).
+
+**In a one-line template** the input is its changes as text. A root input also gives its feature,
+as `<input>_feature`: `create = "migrations/{= timestamp =}_create_{= root_feature =}.sql"` writes
+`…_create_workouts.sql` for `Workout`. **In a template body** it is the tables, parent first:
+
+| part | what it is |
+|---|---|
+| `tables` | each table, the root's first (below) |
+| `root_table` | the root table's name (`workouts`) |
+| `shared` | a flag, set when the root has no owner |
+
+A table has `name`, `address`, `type` (the model type a row holds, empty for a list of plain
+values), `parent` and `parent_column` (empty for the root's), the flag `many` (it has a position
+column), `depth` (`"0"` for the root's), `path` (the tables from the root down to its parent, each
+`name` and `parent_column`, so a template can join a grandchild to the root without recursion),
+`columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`). A
+column has `name`, `address`, `kind` (a key of the kinds table), the flag `nullable`, `role` (`id`,
+`surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant` or `tag`), `field` (its
+path inside the table's type: `reps`, `weight.value`; empty for a column the rules add) and
+`target` (the table a parent, reference or owner column points at).
+
+A migration-like loop:
+
+```text
+{= for t in tables.tables =}CREATE TABLE {= t.name =} (
+{= for c in t.columns =}  {= c.name =} {= kinds[c.kind].sqlite =}{= if c.nullable =}{= else =} NOT NULL{= end =}{= if c.target =} REFERENCES {= c.target =}(id){= end =}{= if loop.last =}{= else =},{= end =}
+{= end =});
+{= end =}
+```
+
+A path the tables do not have is refused when the generator loads: ``t.colour` (line 2): a table
+of `tables` has address, columns, depth, inlined, many, name, parent, parent_column, path, type``,
+and only `kind` is a key of the kinds table (``c.name` is not a kind``).
+
+**The plan writes the record.** A generator with a root input plans one more file, the
+aggregate's record (below, under "The files it writes"), listed like any other
+(`+ .sorcerer/spellbook/records/workouts.workout.toml`, or `~` when it is there). It is rewritten
+whole: the shape now, this step's `[steps.<generator>]` (its time and the files it creates), the
+approved tables when the generator has a tables input (else the tables it had), and the other
+steps as they were. Spellbook writes it past the fence on `.sorcerer/`, since it is spellbook's
+own; it holds no units for scry and is never a region.
 
 ## Holes and who fills them
 
@@ -2142,7 +2214,8 @@ init --pack`, spellbook writes only its own state under `.sorcerer/state/spellbo
 | `report.json` | the findings of the last check (a baselined one with `"existing": true`), `{"version": 1, "data": {"checked": …, "findings": [...]}}`: rewritten whole by `spellbook check`, a file at a time by the editor's server |
 
 **Records.** A step that reads an aggregate (a generator with a root input, such as
-`persistence`) keeps a record of it, committed with the code, one file per aggregate:
+`persistence`) keeps a record of it, planned with the step's files (see "A tables input"),
+committed with the code, one file per aggregate:
 `.sorcerer/spellbook/records/<feature>.<root>.toml` (`workouts.workout.toml`). It remembers what
 the code cannot say:
 

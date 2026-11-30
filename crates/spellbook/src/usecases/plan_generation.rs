@@ -29,9 +29,11 @@ use crate::ports::clock::Clock;
 use crate::ports::generators::Generators;
 use crate::ports::grammars::Grammars;
 use crate::ports::issued_timestamps::IssuedTimestamps;
+use crate::ports::records::Records;
 use crate::ports::shapes::Shapes;
 use crate::usecases::choices_for::{InputSources, Resolved, resolve_inputs};
 use crate::usecases::planned_view::PlannedView;
+use crate::usecases::record_step::{ThisStep, record_edits};
 use crate::usecases::sync_regions::refresh_regions;
 
 /// What planning reads: the project's files, its grammars and anchors, its fences and the clock.
@@ -43,6 +45,8 @@ pub struct PlanDeps<'a> {
     pub anchors: &'a dyn Anchors,
     /// The shape of a file's types, which a root input reads to find the aggregates.
     pub shapes: &'a dyn Shapes,
+    /// The aggregates' records, which seed a tables input and which the plan rewrites.
+    pub records: &'a dyn Records,
     /// Where a `[[uses]]` finds the generator it plans.
     pub generators: &'a dyn Generators,
     pub fences: &'a Fences,
@@ -65,6 +69,7 @@ impl<'a> PlanDeps<'a> {
             grammars: self.grammars,
             anchors: self.anchors,
             shapes: self.shapes,
+            records: self.records,
             generators: self.generators,
             fences: self.fences,
             clock: self.clock,
@@ -75,7 +80,7 @@ impl<'a> PlanDeps<'a> {
 
     /// Where the inputs read the project: the view these deps read, and their shapes.
     pub fn input_sources(&self) -> InputSources<'_> {
-        InputSources::new(self.view, self.shapes)
+        InputSources::new(self.view, self.shapes, self.records)
     }
 
     /// The `timestamp` a plan made now gets: the clock's time, or one second past the last one
@@ -118,7 +123,8 @@ pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Resu
     let given = issued_timestamp
         .map_or_else(|| given.clone(), |issued| given.with_timestamp(issued))
         .with_project_folder(deps.project_root);
-    let values = match resolve_inputs(&deps.input_sources(), generator, &given) {
+    let sources = deps.input_sources();
+    let values = match resolve_inputs(&sources, generator, &given) {
         Resolved::Ready(values) => values,
         Resolved::Stop(stop) => return Err(PlanStop::Input(stop)),
     };
@@ -130,6 +136,13 @@ pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Resu
     if (has_inserts(generator) || !generator.uses.is_empty()) && nothing_new {
         return Err(PlanStop::NothingToDo(Applied::Generation));
     }
+    let step = ThisStep {
+        generator,
+        at: deps.clock.now().to_rfc3339(),
+        created: planned.created(),
+    };
+    let records = record_edits(&sources, &values, &step).map_err(PlanStop::Input)?;
+    let planned = planned.with_records(records);
     let inputs = values.inputs();
     Ok(Plan {
         id: plan_id(&generator.id, &inputs, &deps.clock.now().to_rfc3339()),
@@ -235,6 +248,24 @@ impl PlanSoFar {
             holes: all_holes,
             notes,
         }
+    }
+
+    /// The paths of the files the plan so far creates.
+    fn created(&self) -> Vec<String> {
+        self.files
+            .iter()
+            .filter(|file| file.status == FileStatus::New)
+            .map(|file| file.path.clone())
+            .collect()
+    }
+
+    /// The plan so far with these records, each in place of any file at its path (a `[[uses]]`
+    /// over the same root planned its record before the generator's own).
+    fn with_records(self, records: Vec<PlannedFile>) -> PlanSoFar {
+        let replaced = |file: &PlannedFile| records.iter().any(|record| record.path == file.path);
+        let kept: Vec<PlannedFile> = self.files.into_iter().filter(|f| !replaced(f)).collect();
+        let files = kept.into_iter().chain(records).collect();
+        PlanSoFar { files, ..self }
     }
 
     /// These notes and then `more`, each line once, in the order first seen.

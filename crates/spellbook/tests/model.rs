@@ -680,7 +680,7 @@ fn root_input_offers_every_aggregate() {
     let dir = model_project_with_peek();
     write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
     let rig = PlanRig::new(dir.path());
-    let sources = InputSources::new(&rig.view, &rig.shapes);
+    let sources = InputSources::new(&rig.view, &rig.shapes, &rig.records);
     let choices = choices_for(&sources, &rig.generator("peek"), &Given::default(), "root");
     assert_eq!(choices.unwrap(), ["Exercise", "Workout"]);
 }

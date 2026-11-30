@@ -138,7 +138,8 @@ pub fn apply_plan(
 }
 
 /// The units the generation wrote whole in each kept file it wrote or changed, by path (see
-/// `units_written`, which also counts a unit an earlier generation wrote and this one grew). A
+/// `units_written`, which also counts a unit an earlier generation wrote and this one grew). An
+/// aggregate's record holds none: it is spellbook's own file, not code to review. A
 /// fix records none: its text can carry the code its finding was about. A file whose grammar
 /// cannot be had, or that does not parse, records none, and records that do not read name no
 /// earlier units. Recording too few only means scry reviews more.
@@ -150,6 +151,7 @@ fn units_written_in(deps: &ApplyDeps, plan: &Plan, kept: &[String]) -> UnitsWrit
     plan.files
         .iter()
         .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
+        .filter(|file| file.record_of.is_none())
         .filter(|file| kept.contains(&file.path))
         .map(|file| {
             (

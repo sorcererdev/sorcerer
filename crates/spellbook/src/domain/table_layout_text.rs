@@ -141,14 +141,14 @@ pub fn status_text(status: RowStatus) -> String {
     }
 }
 
-/// The sentence for a proposal that stopped.
+/// The sentence for a proposal that stopped, made while planning the step (generator) `step`.
 ///
-/// Example: "Workout.entries.exercise refers to Exercise, which has no repository yet: run
-/// persistence for Exercise first".
-pub fn layout_stop_text(stop: &LayoutStop) -> String {
+/// Example: with `step = "persistence"`, "Workout.entries.exercise refers to Exercise, which has
+/// no repository yet: run persistence for Exercise first".
+pub fn layout_stop_text(stop: &LayoutStop, step: &str) -> String {
     match stop {
         LayoutStop::NotStored { address, target } => format!(
-            "{address} refers to {target}, which has no repository yet: run persistence for \
+            "{address} refers to {target}, which has no repository yet: run {step} for \
              {target} first"
         ),
         LayoutStop::NotWritten { address, target } => {

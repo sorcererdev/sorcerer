@@ -80,3 +80,31 @@ impl spellbook::ports::shapes::Shapes for NoShapes {
         Ok(None)
     }
 }
+
+/// No aggregate records: for tests whose inputs read no tables.
+pub struct NoRecords;
+
+impl spellbook::ports::records::Records for NoRecords {
+    fn read(
+        &self,
+        _feature: &str,
+        _root: &str,
+    ) -> Result<
+        Option<spellbook::domain::aggregate_record::AggregateRecord>,
+        spellbook::domain::aggregate_record::RecordProblem,
+    > {
+        Ok(None)
+    }
+
+    fn all(
+        &self,
+    ) -> Vec<(
+        String,
+        Result<
+            spellbook::domain::aggregate_record::AggregateRecord,
+            spellbook::domain::aggregate_record::RecordProblem,
+        >,
+    )> {
+        Vec::new()
+    }
+}

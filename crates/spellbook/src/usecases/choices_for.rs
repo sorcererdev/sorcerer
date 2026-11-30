@@ -16,26 +16,35 @@ use crate::domain::inputs::{
     EmptyQuery, Given, InputStop, Values, is_a_name, query_choice_holding, query_choices,
 };
 use crate::domain::list_items::{PartKeys, ReadItem, ReadItems};
+use crate::ports::records::Records;
 use crate::ports::shapes::Shapes;
 use crate::usecases::find_aggregates::{
     FoundAggregates, NameStop, RootChoice, bare_root_name, find_aggregates, name_stop_text,
 };
+use crate::usecases::propose_tables::{TablesAsked, propose_tables};
 
-/// Where inputs read the project: its files, and the shape of each file's types (which an input
-/// over spellbook's own query `roots` reads, to find the aggregates). The aggregates are read
-/// once, the first time an input needs them, and kept for the rest of the request: build one
-/// `InputSources` per request, over the files as they are now.
+/// Where inputs read the project: its files, the shape of each file's types (which an input
+/// over spellbook's own query `roots` reads, to find the aggregates), and the aggregates'
+/// records (which seed a tables input). The aggregates are read once, the first time an input
+/// needs them, and kept for the rest of the request: build one `InputSources` per request, over
+/// the files as they are now.
 pub struct InputSources<'a> {
     pub view: &'a dyn CodebaseView,
     pub shapes: &'a dyn Shapes,
+    pub records: &'a dyn Records,
     aggregates: OnceLock<Result<FoundAggregates, InputStop>>,
 }
 
 impl<'a> InputSources<'a> {
-    pub fn new(view: &'a dyn CodebaseView, shapes: &'a dyn Shapes) -> InputSources<'a> {
+    pub fn new(
+        view: &'a dyn CodebaseView,
+        shapes: &'a dyn Shapes,
+        records: &'a dyn Records,
+    ) -> InputSources<'a> {
         InputSources {
             view,
             shapes,
+            records,
             aggregates: OnceLock::new(),
         }
     }
@@ -101,7 +110,8 @@ pub fn choices_for(
 }
 
 /// The first `count` inputs resolved, in order; a list input is read into its items too, and
-/// stops with the first item's problem.
+/// stops with the first item's problem; a tables input lays out its tables, and stops when they
+/// cannot be.
 fn resolve_up_to(
     sources: &InputSources,
     generator: &Generator,
@@ -115,6 +125,7 @@ fn resolve_up_to(
             let read = list_read(sources, generator, &values, input, &value)?;
             let values = with_model_of_root(sources, generator, values, name, input, &value)?
                 .with_input(name, &value);
+            let values = with_tables_laid_out(sources, generator, values, name, input)?;
             let Some(read) = read else {
                 return Ok(values);
             };
@@ -142,6 +153,28 @@ fn with_model_of_root(
     }
     let model = root_model(sources, generator, name, value)?;
     Ok(values.with_model(name, model))
+}
+
+/// These values and a tables input's tables, laid out for the root its `of` names (its value,
+/// the changes, is among the values already); the values as they are for another input.
+fn with_tables_laid_out(
+    sources: &InputSources,
+    generator: &Generator,
+    values: Values,
+    name: &str,
+    input: &Input,
+) -> Result<Values, InputStop> {
+    let InputKind::Tables { of } = &input.kind else {
+        return Ok(values);
+    };
+    let asked = TablesAsked {
+        input: name,
+        changes: values.get(name).unwrap_or_default(),
+        root_input: of,
+        root: values.get(of).unwrap_or_default(),
+    };
+    let proposed = propose_tables(sources, generator, &asked)?;
+    Ok(values.with_layout(name, proposed))
 }
 
 /// A list input's value read into its items by its pattern, each with its problem, the targets
@@ -248,6 +281,11 @@ pub(crate) fn resolve_one(
     input: &Input,
 ) -> Result<String, InputStop> {
     let choices = enum_choices(sources, generator, before, name, input)?;
+    if input.lays_out_tables() {
+        // The changes are read with the tables, which say what is wrong with them; none is a
+        // value too: the tables as the rules and the record lay them out.
+        return Ok(given.get(name).unwrap_or_default().to_string());
+    }
     match given.get(name) {
         Some("") => given_empty(name, input, choices),
         Some(value) if input.is_root() => {

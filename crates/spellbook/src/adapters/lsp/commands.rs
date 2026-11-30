@@ -44,6 +44,7 @@ use super::landing::{CANNOT_EDIT, changed_since_text};
 use super::plans::KeptPlan;
 use super::{NOT_TRUSTED, Server, lock};
 use crate::adapters::generator_dir::{project_model_conventions, project_tables};
+use crate::adapters::toml_records::TomlRecords;
 use crate::adapters::wiring::{Wired, wired};
 use crate::domain::aggregate::Aggregate;
 use crate::domain::aggregate_text::{
@@ -170,7 +171,8 @@ impl Server {
             Err(sentence) => return Ok(stop(&sentence)),
         };
         let view = self.view_as_edited(wired);
-        let sources = InputSources::new(&view, &wired.shapes);
+        let records = self.records_as_edited(wired);
+        let sources = InputSources::new(&view, &wired.shapes, &records);
         Ok(match choices_for(&sources, &generator, &given, &input) {
             Ok(choices) => json!({ "choices": choices }),
             Err(why) => stop(&input_stop_text(&why)),
@@ -190,7 +192,8 @@ impl Server {
             Err(sentence) => return Ok(stop(&sentence)),
         };
         let view = self.view_as_edited(wired);
-        let sources = InputSources::new(&view, &wired.shapes);
+        let records = self.records_as_edited(wired);
+        let sources = InputSources::new(&view, &wired.shapes, &records);
         Ok(json!(describe_form(
             &sources,
             &generator,
@@ -203,6 +206,15 @@ impl Server {
     /// form, the choices, the plan and `spellbook.model` all read, so they agree.
     fn view_as_edited<'w>(&self, wired: &'w Wired) -> PlannedView<'w> {
         PlannedView::new(&wired.view, self.editor_documents(wired).texts)
+    }
+
+    /// The aggregates' records as the editor has them: an open record's unsaved text over the
+    /// disk. A tables input reads them so the form, the plan and `spellbook tables` agree.
+    pub(super) fn records_as_edited<'w>(&self, wired: &'w Wired) -> TomlRecords<'w> {
+        TomlRecords {
+            view: Box::new(self.view_as_edited(wired)),
+            root: wired.project.root.clone(),
+        }
     }
 
     /// `[generator, inputs, fix?]`: the plan, kept for its apply; nothing is written. With a
@@ -272,8 +284,10 @@ impl Server {
         let generator = generator_named(wired, name).map_err(|sentence| stop(&sentence))?;
         let documents = self.editor_documents(wired);
         let view = PlannedView::new(&wired.view, documents.texts.clone());
+        let records = self.records_as_edited(wired);
         let deps = PlanDeps {
             view: &view,
+            records: &records,
             ..wired.plan_deps()
         };
         let plan =

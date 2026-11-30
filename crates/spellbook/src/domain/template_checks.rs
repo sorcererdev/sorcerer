@@ -9,6 +9,7 @@ use sorcerer_core::domain::template_blocks::{
 
 use crate::domain::generator::{Generator, InputKind};
 use crate::domain::generator_problems::function_style_text;
+use crate::domain::layout_schema::LAYOUT;
 use crate::domain::list_items::ItemPattern;
 use crate::domain::model_schema::{Part, ROOT, Schema};
 use crate::domain::tables::Rows;
@@ -216,15 +217,17 @@ enum ModelEnd {
     List(&'static Schema),
 }
 
-/// The model record a path's root names: a root input, or a loop item whose list (read with
-/// the loops outside that loop) ends on a list of a model.
+/// The model record a path's root names: a root input (its model), a tables input (its
+/// tables, see `layout_schema`), or a loop item whose list (read with the loops outside that
+/// loop) ends on a list of one.
 ///
-/// Example: inside `{= for t in root.types =}`, `t` is a type of `root`.
+/// Example: inside `{= for t in root.types =}`, `t` is a type of `root`; inside
+/// `{= for c in t.columns =}` over `tables.tables`, `c` is a column of `tables`.
 fn model_record(root: &str, scope: &Scope<'_, '_>, names: &BodyNames) -> Option<ModelRecord> {
-    if names.is_root_input(root) {
+    if let Some(schema) = names.record_schema_of(root) {
         return Some(ModelRecord {
             input: root.to_string(),
-            schema: &ROOT,
+            schema,
         });
     }
     let at = scope.loops.iter().rposition(|(item, _)| *item == root)?;
@@ -521,12 +524,19 @@ impl BodyNames<'_> {
             .map(|model| model.kinds.table.as_str())
     }
 
-    /// Whether the input with this name is a root input, whose template value is its model.
-    fn is_root_input(&self, name: &str) -> bool {
-        self.generator
+    /// The schema of the record an input's template value is: a root input's model, a tables
+    /// input's tables; `None` for another input, whose value is text.
+    fn record_schema_of(&self, name: &str) -> Option<&'static Schema> {
+        let (_, input) = self
+            .generator
             .inputs
             .iter()
-            .any(|(input, found)| input == name && found.is_root())
+            .find(|(input, _)| input == name)?;
+        match &input.kind {
+            InputKind::Tables { .. } => Some(&LAYOUT),
+            _ if input.is_root() => Some(&ROOT),
+            _ => None,
+        }
     }
 
     /// What a name already is, when a loop item may not take it: an input, a derived name or

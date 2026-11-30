@@ -3,7 +3,7 @@
 //! record counts. The folder is listed on disk (the view's listing leaves hidden folders out),
 //! so a record never saved is not listed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sorcerer_core::ports::view::CodebaseView;
 
@@ -11,9 +11,10 @@ use crate::domain::aggregate_record::{AggregateRecord, RECORDS_DIR, RecordProble
 use crate::ports::records::Records;
 
 pub struct TomlRecords<'v> {
-    pub view: &'v dyn CodebaseView,
+    /// The project as records are read from it: the disk, or the editor's buffers over it.
+    pub view: Box<dyn CodebaseView + 'v>,
     /// The project's root, where the records folder is listed.
-    pub root: &'v Path,
+    pub root: PathBuf,
 }
 
 impl TomlRecords<'_> {

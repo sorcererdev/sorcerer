@@ -243,3 +243,42 @@ pub const TWO_ROOTS_RS: &str =
 /// A second `Exercise` root, in the feature `catalog`.
 pub const CATALOG_EXERCISE_PATH: &str = "src/features/catalog/domain/exercise.rs";
 pub const CATALOG_EXERCISE_RS: &str = "pub struct Exercise { id: ExerciseId }\n\nimpl Exercise { pub fn from_parts() -> Self { todo!() } }\n";
+
+/// A generator that stores an aggregate: a root input, a tables input over it, and one template
+/// that walks the tables and their columns.
+pub const STOW_TOML: &str = r#"name     = "Stow"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+help   = "The aggregate to store"
+
+[inputs.tables]
+type  = "tables"
+of    = "root"
+label = "Tables"
+help  = "The tables the aggregate is kept in"
+
+[[edits]]
+create   = "stow/{= root_feature =}/{= root|snake =}.txt"
+template = "stow.txt.dt"
+"#;
+
+pub const STOW_TXT: &str = "{= for t in tables.tables =}{= t.name =}:{= for c in t.columns =} {= c.name =} {= kinds[c.kind].sqlite =}{= end =}\n{= end =}";
+
+/// Where Exercise's repository is, so a reference to Exercise can be laid out.
+pub const EXERCISE_REPO_PATH: &str = "src/features/exercises/ports/exercise_repo.rs";
+
+/// The sisyphus-like project with Exercise's repository written and the `stow` generator.
+pub fn model_project_with_stow() -> TempDir {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        EXERCISE_REPO_PATH,
+        "pub trait ExerciseRepo {}\n",
+    );
+    write_generator(dir.path(), "stow", STOW_TOML, &[("stow.txt.dt", STOW_TXT)]);
+    dir
+}

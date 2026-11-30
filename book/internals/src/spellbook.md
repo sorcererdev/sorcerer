@@ -329,7 +329,23 @@ one. A list
    and matching `when` must be among `query_values` (the same query reading as an enum's,
    `found_by_query`, read only when some item needs it), else that item gets the problem
    `"people" does not exist yet: make it first with crud.` (`does_not_exist_text`). The first
-   item's problem stops the plan as `InputStop::BadItem { input, why }`. Then
+   item's problem stops the plan as `InputStop::BadItem { input, why }`. A tables input
+   (`InputKind::Tables { of }`, `Input::lays_out_tables`) takes its value as given, empty when
+   none (`resolve_one` checks nothing: the tables say what is wrong), and `with_tables_laid_out`
+   then calls `propose_tables` (`usecases/propose_tables.rs`): the aggregate the `of` input names
+   (`aggregate_of`, through the same per-request `aggregates_for` cache), the record
+   (`record_of` over `InputSources::records`: a seed only when `RecordAge::Current`; stale or
+   broken it is a `RecordSeen` the form shows, never a stop), `TableChanges::read` of the value
+   `over` the record's changes, `OtherTables` from every other record (`other_tables`), then
+   `TableLayout::propose`. A stop is `InputStop::Layout { input, why }`, the sentence from
+   `changes_stop_text` or `layout_stop_text(stop, generator id)`. `Values::with_layout` keeps the
+   `ProposedTables { layout, changes }` (`domain/proposed_tables.rs`): `bindings` binds the input's
+   name to `layout.datum()`, `pairs` keeps the changes text. `Values::with_model` also keeps each
+   root's feature, which `pairs` gives as `<input>_feature` (`feature_name_of`; the load checks
+   know the name through `known_names`). Load checks: `tables_inputs_lay_out_an_earlier_root`
+   (in `generator_checks.rs`) and, for a body, `BodyNames::record_schema_of`, which checks a
+   tables input's paths against `layout_schema::LAYOUT` as a root input's against
+   `model_schema::ROOT`. Then
    `Values::with_built_ins` adds the timestamp, `with_tables` the lookup tables, and
    `Values::with_derived` adds `[derive]` in order.
 3. `plan_edits` (`own_edits`), for each edit: fill the path and keep it (`relative_path`, then
@@ -348,13 +364,22 @@ one. A list
    generator this one's timestamp, merges its files (`PlanSoFar::with_files_of`: a file planned new
    and changed again stays new with the later text, and the holes planned already in it move with
    the lines the later plan put above them, `holes_moved_by`) and appends its notes once each
-   (`PlanSoFar::with_notes`; the generator's own notes come first); then the id is made. Nothing is written. In an empty project this is the same: every shipped
+   (`PlanSoFar::with_notes`; the generator's own notes come first). Then, for a generator with a
+   root input, `record_edits` (`usecases/record_step.rs`) plans each root's record from
+   `ThisStep { generator, at, created }`: the record read now (kept when it reads), the shape
+   now, the tables a tables input of that root approved (`tables_approved_for`, else the
+   record's), this step's run beside the others, as a new file or a whole-file change marked
+   `PlannedFile::record_of`; `PlanSoFar::with_records` puts it in place of a record a `[[uses]]`
+   planned. Then the id is made. Nothing is written. In an empty project this is the same: every shipped
    language is in `Project.languages`, so `check_generator`'s language check passes with no file
    of the language there.
 4. `apply_plan` writes each new file's `PlannedFile::bytes()` through `Workspace::write_new` (`DiskWorkspace`
    refuses with `Fences::allows`, which follows links, and opens with `create_new`, so a file
-   that appeared since the plan is never overwritten), stops at the first refusal, appends the
-   record for what was written (with the units each file got whole, `units_written_in`), keeps the
+   that appeared since the plan is never overwritten; `DiskWorkspace::may_write` lets an
+   aggregate's record through the `.sorcerer/` fence, `is_a_record_path`, when no folder on the
+   way is a link), stops at the first refusal, appends the
+   record for what was written (with the units each file got whole, `units_written_in`, which
+   skips the aggregate records), keeps the
    plan's `issued_timestamp` through `IssuedTimestamps::keep`, and adds the placeholder places to `holes.json`. Rows kept for
    a file it has just written whole are dropped first (`remembered_outside`): that file replaces
    whatever was remembered at its path, so a file deleted by hand and generated again lists each
@@ -1038,9 +1063,11 @@ them back to a proposal marked `ChangeOrigin::Record`, and `other_record` what a
 aggregate's proposal needs (`OtherRecord`). `record_path` and `RECORDS_DIR` place the file.
 
 `ports/records.rs` (`Records`: `read(feature, root)`, `all()`) is read by
-`adapters/toml_records.rs`: `TomlRecords { view, root }` reads each file through the view the
-plan uses (so the editor's unsaved text counts) and lists the folder on disk (the view's listing
-leaves hidden folders out). `Wired::records()` gives one over the wiring's view.
+`adapters/toml_records.rs`: `TomlRecords { view, root }` reads each file through the view it
+owns (a boxed `CodebaseView`, so the editor's unsaved text counts when the server gives it the
+edited view) and lists the folder on disk (the view's listing leaves hidden folders out).
+`Wired::records` reads the disk; the server's `records_as_edited` reads the buffers.
+`InputSources::records` and `PlanDeps::records` carry it to the proposal and the plan.
 
 ## Why a grammars port
 

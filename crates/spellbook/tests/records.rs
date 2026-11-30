@@ -123,7 +123,7 @@ fn record_unknown_key_is_refused_with_file_and_key() {
     assert_eq!(path, ".sorcerer/spellbook/records/workouts.workout.toml");
     write_file(dir.path(), &path, &text);
     let wired = wired_at(dir.path());
-    let problem = wired.records().read("workouts", "Workout").unwrap_err();
+    let problem = wired.records.read("workouts", "Workout").unwrap_err();
     let shown = record_problem_text(&problem);
     assert!(
         shown.starts_with(".sorcerer/spellbook/records/workouts.workout.toml: "),
@@ -135,10 +135,10 @@ fn record_unknown_key_is_refused_with_file_and_key() {
         .written()
         .replace("role = \"id\" }", "role = \"id\", width = 3 }");
     write_file(dir.path(), &path, &nested);
-    let shown = record_problem_text(&wired.records().read("workouts", "Workout").unwrap_err());
+    let shown = record_problem_text(&wired.records.read("workouts", "Workout").unwrap_err());
     assert!(shown.contains("`width`"), "{shown}");
 
-    assert_eq!(wired.records().read("workouts", "Nope").unwrap(), None);
+    assert_eq!(wired.records.read("workouts", "Nope").unwrap(), None);
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn records_all_skips_nothing_and_reports_broken_ones() {
         "root = \"Exercise\"\nfeature = 3\n",
     );
     let wired = wired_at(dir.path());
-    let all = wired.records().all();
+    let all = wired.records.all();
     let paths: Vec<&str> = all.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!(
         paths,

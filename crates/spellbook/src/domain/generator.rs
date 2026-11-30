@@ -89,7 +89,7 @@ impl Generator {
                 }),
                 _ => false,
             };
-            input.is_root() || parts_read_roots
+            input.is_root() || input.lays_out_tables() || parts_read_roots
         })
     }
 }
@@ -159,6 +159,12 @@ impl Input {
         matches!(&self.kind, InputKind::Enum { one_of, .. } if one_of == ROOTS)
     }
 
+    /// Whether the input is a tables input, whose value is the changes to the tables laid out
+    /// for the root input it names (`of`).
+    pub fn lays_out_tables(&self) -> bool {
+        matches!(self.kind, InputKind::Tables { .. })
+    }
+
     /// Whether a value is a new one rather than one of the choices: no choice has the same
     /// snake form, so `Workouts` and `workouts` are the same value. An empty value is not new.
     ///
@@ -223,6 +229,13 @@ pub enum InputKind {
         /// `[inputs.X.parts.Y]`: what the editors show for each part, by part name.
         parts: BTreeMap<String, ItemPartHints>,
     },
+    /// The tables of the aggregate the root input `of` names, laid out by the rules of
+    /// `model.toml`'s `[tables]`. The value is the person's changes to them, a comma list of
+    /// `address=value` pairs (`Workout.entries=workout_entries,Workout.entries.sets.weight=table`);
+    /// a template body sees the tables themselves.
+    ///
+    /// Example: `[inputs.tables] type = "tables"`, `of = "root"`.
+    Tables { of: String },
 }
 
 /// Whether an enum from a query takes a value the query does not find (`allow_new = true`).
@@ -278,6 +291,7 @@ impl InputKind {
             InputKind::Enum { .. } | InputKind::Fixed { .. } => "enum",
             InputKind::Text => "text",
             InputKind::List { .. } => "list",
+            InputKind::Tables { .. } => "tables",
         }
     }
 }
@@ -472,6 +486,7 @@ const INPUT_KEYS: &[&str] = &[
     "keys_of",
     "parts",
     "flags",
+    "of",
     "label",
     "help",
     "prompt",
@@ -619,11 +634,12 @@ fn input(name: &str, table: &Table, flag_order: &[String]) -> Result<Input, Stri
         "text" => InputKind::Text,
         "enum" => enum_kind(&keys, table)?,
         "list" => list_kind(&keys, flag_order)?,
+        "tables" => tables_kind(&keys)?,
         other => {
             return Err(keys.at(&unknown_value_text(
                 "type",
                 other,
-                &["ident", "enum", "text", "list"],
+                &["ident", "enum", "text", "list", "tables"],
             )));
         }
     };
@@ -652,11 +668,21 @@ fn input(name: &str, table: &Table, flag_order: &[String]) -> Result<Input, Stri
     })
 }
 
-/// `one_of` and `choices` belong to an enum, `item` and `keys_of` to a list.
+/// A tables input's `of`, required: the root input whose aggregate it lays out.
+fn tables_kind(keys: &Keys) -> Result<InputKind, String> {
+    let of = keys.text("of")?.ok_or_else(|| {
+        keys.at("a tables input needs `of`, the root input whose tables it lays out (\"root\")")
+    })?;
+    Ok(InputKind::Tables { of })
+}
+
+/// `one_of` and `choices` belong to an enum, `item` and `keys_of` to a list, `of` to a tables
+/// input.
 fn refuse_keys_of_other_types(keys: &Keys, kind: &InputKind) -> Result<(), String> {
     let is_enum = matches!(kind, InputKind::Enum { .. } | InputKind::Fixed { .. });
     let is_list = matches!(kind, InputKind::List { .. });
     let is_query_enum = matches!(kind, InputKind::Enum { .. });
+    let is_tables = matches!(kind, InputKind::Tables { .. });
     let others = [
         ("one_of", "enum", is_enum),
         ("choices", "enum", is_enum),
@@ -665,6 +691,7 @@ fn refuse_keys_of_other_types(keys: &Keys, kind: &InputKind) -> Result<(), Strin
         ("keys_of", "list", is_list),
         ("parts", "list", is_list),
         ("flags", "list", is_list),
+        ("of", "tables", is_tables),
     ];
     match others
         .iter()

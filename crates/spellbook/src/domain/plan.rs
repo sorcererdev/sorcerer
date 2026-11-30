@@ -113,6 +113,11 @@ pub struct PlannedFile {
     /// image): its bytes, written instead of `text` (which is empty). JSON shows the byte count.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary: Option<BinaryBody>,
+    /// For an aggregate's record (`.sorcerer/spellbook/records/…`): the root it remembers.
+    /// Spellbook writes it itself, past the fence on `.sorcerer/`; it holds no units and is
+    /// never a region.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_of: Option<String>,
 }
 
 /// A binary file's bytes. It serializes as its length, so a plan's JSON says
@@ -146,6 +151,7 @@ impl PlannedFile {
             region: None,
             set_up: None,
             binary: None,
+            record_of: None,
         }
     }
 
@@ -193,6 +199,15 @@ impl PlannedFile {
             region: None,
             set_up: None,
             binary: None,
+            record_of: None,
+        }
+    }
+
+    /// This file as the record of a root's aggregate.
+    pub fn as_record_of(self, root: &str) -> PlannedFile {
+        PlannedFile {
+            record_of: Some(root.to_string()),
+            ..self
         }
     }
 
@@ -217,6 +232,7 @@ impl PlannedFile {
             region: None,
             set_up: None,
             binary: None,
+            record_of: None,
         }
     }
 }

@@ -46,6 +46,27 @@ pub fn record_path(feature: &str, root: &str) -> String {
     format!(".sorcerer/spellbook/{RECORDS_DIR}/{feature}.{stem}.toml")
 }
 
+/// Whether a path from the project's root is an aggregate's record: a `.toml` file right in
+/// `.sorcerer/spellbook/records/`, named plainly (no `..`, no folder below).
+///
+/// Example: `.sorcerer/spellbook/records/workouts.workout.toml` is; `.sorcerer/state/x.toml`
+/// and `.sorcerer/spellbook/records/../config.toml` are not.
+pub fn is_a_record_path(path: &std::path::Path) -> bool {
+    use std::path::Component;
+    let parts: Vec<Component> = path.components().collect();
+    let named =
+        |at: usize, name: &str| matches!(parts.get(at), Some(Component::Normal(n)) if *n == name);
+    let file_is_toml = match parts.get(3) {
+        Some(Component::Normal(file)) => file.to_string_lossy().ends_with(".toml"),
+        _ => false,
+    };
+    parts.len() == 4
+        && named(0, ".sorcerer")
+        && named(1, "spellbook")
+        && named(2, RECORDS_DIR)
+        && file_is_toml
+}
+
 /// One aggregate's record.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

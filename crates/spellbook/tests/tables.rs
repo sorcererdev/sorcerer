@@ -67,7 +67,7 @@ fn screen(layout: &TableLayout) -> String {
 fn stop(root: &Path, name: &str, changes: &str) -> String {
     match layout_with(root, name, changes, &OtherTables::default()) {
         Ok(found) => panic!("laid out:\n{}", screen(&found)),
-        Err(stop) => layout_stop_text(&stop),
+        Err(stop) => layout_stop_text(&stop, "persistence"),
     }
 }
 
@@ -486,7 +486,7 @@ fn name_used_by_another_record_is_refused() {
         &exercise_record("exercises"),
     ) {
         Ok(_) => panic!("laid out"),
-        Err(stop) => layout_stop_text(&stop),
+        Err(stop) => layout_stop_text(&stop, "persistence"),
     };
     assert_eq!(
         why,
@@ -655,4 +655,272 @@ fn the_layout_schema_has_every_part_of_the_datum() {
     }
     let dir = with_workout_changed("    weight: Weight,\n", "    weight: Option<Weight>,\n");
     check(&layout(dir.path(), "Workout", "").json(), &LAYOUT, "tables");
+}
+
+// ---- a tables input: resolved, bound for templates, and recorded by the plan ----
+
+const RECORD_PATH: &str = ".sorcerer/spellbook/records/workouts.workout.toml";
+const STOW_OUTPUT: &str = "stow/workouts/workout.txt";
+
+fn planned(rig: &PlanRig, tables: Option<&str>) -> spellbook::domain::plan::Plan {
+    let mut inputs = vec![("root", "Workout")];
+    inputs.extend(tables.map(|changes| ("tables", changes)));
+    rig.plan("stow", &inputs)
+        .unwrap_or_else(|stop| panic!("{}", spellbook::domain::plan::plan_stop_text(&stop)))
+}
+
+fn planned_file<'p>(plan: &'p spellbook::domain::plan::Plan, path: &str) -> &'p str {
+    &plan
+        .files
+        .iter()
+        .find(|file| file.path == path)
+        .unwrap_or_else(|| panic!("no {path} in {:?}", plan.files))
+        .text
+}
+
+fn stow_plan_stop(rig: &PlanRig, tables: &str) -> String {
+    match rig.plan("stow", &[("root", "Workout"), ("tables", tables)]) {
+        Ok(plan) => panic!("planned {:?}", plan.files),
+        Err(stop) => spellbook::domain::plan::plan_stop_text(&stop),
+    }
+}
+
+fn stow_load_problem(root: &Path) -> String {
+    let problem = spellbook::adapters::generator_dir::generators_in(&vendored_project(root))
+        .into_iter()
+        .find_map(Result::err)
+        .expect("a generator is refused");
+    format!("{}: {}", problem.file, problem.why)
+}
+
+fn record_on_disk(root: &Path) -> spellbook::domain::aggregate_record::AggregateRecord {
+    let text = std::fs::read_to_string(root.join(RECORD_PATH)).unwrap();
+    spellbook::domain::aggregate_record::AggregateRecord::read(&text).unwrap()
+}
+
+#[test]
+fn tables_input_binds_the_layout() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    let plan = planned(&rig, None);
+    assert_eq!(
+        planned_file(&plan, STOW_OUTPUT),
+        "workouts: id TEXT owner_id INTEGER performed_on TEXT notes TEXT
+entries: id TEXT workout_id TEXT position INTEGER exercise_id TEXT
+sets: id TEXT entry_id TEXT position INTEGER reps INTEGER weight_value REAL weight_unit TEXT
+"
+    );
+    assert_eq!(plan.inputs["tables"], "");
+}
+
+#[test]
+fn a_root_input_offers_its_feature_to_paths() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(planned(&rig, None).files[0].path, STOW_OUTPUT);
+}
+
+#[test]
+fn tables_input_takes_changes_from_the_command_line() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    let plan = planned(&rig, Some("Workout.entries.sets.weight=table"));
+    let output = planned_file(&plan, STOW_OUTPUT);
+    assert!(
+        output.contains("\nweights: id TEXT set_id TEXT value REAL unit TEXT\n"),
+        "{output}"
+    );
+    assert!(!output.contains("weight_value"), "{output}");
+    assert_eq!(plan.inputs["tables"], "Workout.entries.sets.weight=table");
+    assert!(
+        planned_file(&plan, RECORD_PATH)
+            .contains("changes = [\"Workout.entries.sets.weight=table\"]"),
+        "{}",
+        planned_file(&plan, RECORD_PATH)
+    );
+}
+
+#[test]
+fn plan_writes_the_record() {
+    use spellbook::domain::plan::FileStatus;
+
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    let plan = planned(&rig, None);
+    let record = plan.files.last().unwrap();
+    assert_eq!(record.path, RECORD_PATH);
+    assert_eq!(record.status, FileStatus::New);
+    assert_eq!(record.record_of.as_deref(), Some("Workout"));
+    assert!(
+        record
+            .text
+            .starts_with("# Written by spellbook when a step runs for Workout."),
+        "{}",
+        record.text
+    );
+
+    let applied = rig.apply(plan);
+    assert_eq!(applied.refused, None);
+    let written = record_on_disk(dir.path());
+    assert_eq!(written.root, "Workout");
+    assert_eq!(written.feature, "workouts");
+    assert_eq!(written.steps["stow"].files, [STOW_OUTPUT]);
+    assert_eq!(written.steps["stow"].at, "2026-11-22T12:00:00+00:00");
+    let tables: Vec<&str> = written
+        .tables
+        .as_ref()
+        .unwrap()
+        .layout
+        .iter()
+        .map(|table| table.name.as_str())
+        .collect();
+    assert_eq!(tables, ["workouts", "entries", "sets"]);
+    assert!(written.shape.lines.contains(&"Set.reps: u32".to_string()));
+}
+
+#[test]
+fn record_seeds_the_next_proposal() {
+    use spellbook::domain::plan::FileStatus;
+
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    rig.apply(planned(&rig, Some("Workout.entries.sets.weight=table")));
+    std::fs::remove_file(dir.path().join(STOW_OUTPUT)).unwrap();
+
+    let again = planned(&rig, None);
+    assert!(planned_file(&again, STOW_OUTPUT).contains("\nweights:"));
+    // Same step, same clock, same tables: the record is as it was.
+    assert_eq!(again.files.last().unwrap().status, FileStatus::Unchanged);
+    let kept = record_on_disk(dir.path());
+    assert_eq!(
+        kept.tables.unwrap().changes,
+        ["Workout.entries.sets.weight=table"]
+    );
+
+    let given_wins = planned(&rig, Some("Workout.entries.sets.weight=inline"));
+    assert!(planned_file(&given_wins, STOW_OUTPUT).contains("weight_value"));
+}
+
+#[test]
+fn stale_record_is_not_a_seed() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    rig.apply(planned(&rig, Some("Workout.entries.sets.weight=table")));
+    std::fs::remove_file(dir.path().join(STOW_OUTPUT)).unwrap();
+    write_file(
+        dir.path(),
+        WORKOUT_PATH,
+        &WORKOUT_RS.replacen(
+            "    weight: Weight,\n}",
+            "    weight: Weight,\n    rpe: u32,\n}",
+            1,
+        ),
+    );
+
+    let again = planned(&rig, None);
+    let output = planned_file(&again, STOW_OUTPUT);
+    assert!(!output.contains("weights:"), "{output}");
+    assert!(output.contains("weight_value"), "{output}");
+    let record = planned_file(&again, RECORD_PATH);
+    assert!(record.contains("\"Set.rpe: u32\""), "{record}");
+    assert!(
+        !record.contains("Workout.entries.sets.weight=table"),
+        "{record}"
+    );
+}
+
+#[test]
+fn broken_record_is_a_problem_not_a_stop() {
+    use spellbook::domain::plan::FileStatus;
+
+    let dir = model_project_with_stow();
+    write_file(
+        dir.path(),
+        RECORD_PATH,
+        "root = \"Workout\"\nfeature = \"workouts\"\ncolour = \"red\"\n[shape]\nlines = []\n",
+    );
+    let rig = PlanRig::new(dir.path());
+    let plan = planned(&rig, None);
+    assert!(planned_file(&plan, STOW_OUTPUT).contains("weight_value"));
+    let record = plan.files.last().unwrap();
+    assert_eq!(record.status, FileStatus::Changed);
+    assert!(!record.text.contains("colour"), "{}", record.text);
+}
+
+#[test]
+fn reference_without_repository_stops_the_plan() {
+    let dir = model_project_with_stow();
+    std::fs::remove_file(dir.path().join(EXERCISE_REPO_PATH)).unwrap();
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(
+        stow_plan_stop(&rig, ""),
+        "Workout.entries.exercise refers to Exercise, which has no repository yet: run stow for \
+         Exercise first"
+    );
+    assert!(!dir.path().join(RECORD_PATH).exists());
+}
+
+#[test]
+fn a_change_that_names_no_row_stops_the_plan() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    let stop = stow_plan_stop(&rig, "Workout.entries.sts=table");
+    assert!(
+        stop.starts_with("Workout.entries.sts: no row has this address; the rows are Workout, "),
+        "{stop}"
+    );
+}
+
+#[test]
+fn tables_input_without_a_root_input_is_refused_at_load() {
+    let dir = model_project();
+    let toml = STOW_TOML.replace("of    = \"root\"", "of    = \"aggregate\"");
+    write_generator(dir.path(), "stow", &toml, &[("stow.txt.dt", STOW_TXT)]);
+    assert_eq!(
+        stow_load_problem(dir.path()),
+        "generator.toml: [inputs.tables] of = \"aggregate\": no root input of that name comes \
+         before it (a tables input lays out the aggregate a root input names)"
+    );
+
+    let toml = STOW_TOML.replace(
+        "type  = \"tables\"\n",
+        "type  = \"tables\"\noptional = true\n",
+    );
+    write_generator(dir.path(), "stow", &toml, &[("stow.txt.dt", STOW_TXT)]);
+    assert_eq!(
+        stow_load_problem(dir.path()),
+        "generator.toml: [inputs.tables] cannot be optional: a template always reads its tables"
+    );
+}
+
+#[test]
+fn model_toml_without_tables_section_is_refused_for_a_tables_input() {
+    let dir = model_project_with_stow();
+    let without = MODEL_TOML.split("\n[tables]").next().unwrap().to_string() + "\n";
+    write_file(dir.path(), ".sorcerer/spellbook/model.toml", &without);
+    assert_eq!(
+        stow_load_problem(dir.path()),
+        "generator.toml: [inputs.tables] lays out tables, and model.toml has no [tables] (the \
+         conventions that name tables and columns)"
+    );
+}
+
+#[test]
+fn template_path_outside_the_layout_schema_is_refused() {
+    let dir = model_project_with_stow();
+    let template = "{= for t in tables.tables =}\n{= t.colour =}{= end =}\n";
+    write_generator(dir.path(), "stow", STOW_TOML, &[("stow.txt.dt", template)]);
+    assert_eq!(
+        stow_load_problem(dir.path()),
+        "templates/stow.txt.dt: `t.colour` (line 2): a table of `tables` has address, columns, \
+         depth, inlined, many, name, parent, parent_column, path, type"
+    );
+
+    let template = "{= for t in tables.tables =}{= for c in t.columns =}{= kinds[c.name].sqlite =}{= end =}{= end =}\n";
+    write_generator(dir.path(), "stow", STOW_TOML, &[("stow.txt.dt", template)]);
+    assert_eq!(
+        stow_load_problem(dir.path()),
+        "templates/stow.txt.dt: `{= kinds[c.name].sqlite =}` (line 1): `c.name` is not a kind; \
+         look up `f.kind`"
+    );
 }

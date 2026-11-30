@@ -15,6 +15,7 @@ use spellbook::adapters::query_anchors::QueryAnchors;
 use spellbook::adapters::query_shapes::QueryShapes;
 use spellbook::adapters::regions_toml::load_regions;
 use spellbook::adapters::timestamp_file::TimestampFile;
+use spellbook::adapters::toml_records::TomlRecords;
 use spellbook::domain::generator::Generator;
 use spellbook::domain::inputs::Given;
 use spellbook::domain::plan::{Plan, PlanStop};
@@ -35,6 +36,7 @@ pub struct PlanRig {
     pub clock: FixedClock,
     pub timestamps: TimestampFile,
     pub regions: DeclaredRegions,
+    pub records: TomlRecords<'static>,
 }
 
 impl PlanRig {
@@ -60,6 +62,10 @@ impl PlanRig {
                 path: project.state.join("spellbook/timestamp"),
             },
             regions: load_regions(&project),
+            records: TomlRecords {
+                view: Box::new(FilesView::new(project.clone(), test_cache())),
+                root: project.root.clone(),
+            },
             project,
             view,
         }
@@ -72,6 +78,7 @@ impl PlanRig {
             grammars: &self.grammars,
             anchors: &self.anchors,
             shapes: &self.shapes,
+            records: &self.records,
             generators: &self.generators,
             fences: &self.fences,
             clock: &self.clock,
