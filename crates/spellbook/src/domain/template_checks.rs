@@ -210,6 +210,8 @@ struct ModelRecord {
 enum ModelEnd {
     Record(&'static Schema),
     Value,
+    /// Text that is a key of the kinds table (see [`Part::KindKey`]).
+    KindKey,
     Flag,
     List(&'static Schema),
 }
@@ -251,7 +253,8 @@ fn model_path(path: &Path<'_>, used: PathUse, model: &ModelRecord) -> Result<(),
         (ModelEnd::Record(schema), _) => Err(bare_record_text(path, model, schema)),
         (ModelEnd::List(_), PathUse::Written) => Err(list_written_text(path)),
         (ModelEnd::Flag, PathUse::Written) => Err(flag_written_text(path)),
-        (ModelEnd::Value, _) | (ModelEnd::List(_) | ModelEnd::Flag, PathUse::Read) => Ok(()),
+        (ModelEnd::Value | ModelEnd::KindKey, _)
+        | (ModelEnd::List(_) | ModelEnd::Flag, PathUse::Read) => Ok(()),
     }
 }
 
@@ -278,12 +281,13 @@ fn model_end(path: &Path<'_>, model: &ModelRecord) -> Result<ModelEnd, String> {
         |end, (at, step)| match (end, step) {
             (ModelEnd::Record(schema), Step::Field(part)) => match schema.part(part) {
                 Some(Part::Value) => Ok(ModelEnd::Value),
+                Some(Part::KindKey) => Ok(ModelEnd::KindKey),
                 Some(Part::Flag) => Ok(ModelEnd::Flag),
                 Some(Part::List(inner)) => Ok(ModelEnd::List(inner)),
                 None => Err(no_such_part_text(path, model, schema)),
             },
             (ModelEnd::Record(schema), Step::Key(_)) => Err(no_such_part_text(path, model, schema)),
-            (ModelEnd::Value, _) => Err(format!(
+            (ModelEnd::Value | ModelEnd::KindKey, _) => Err(format!(
                 "`{path}` (line {}): `{}` is text, it has no parts",
                 path.line,
                 path.written_upto(at)
@@ -371,8 +375,8 @@ fn plain_name_path(path: &Path<'_>, names: &BodyNames) -> Result<(), String> {
     }
 }
 
-/// `kinds[f.kind].rust`: a lookup by a part `keys_of` checks against this table, then a column
-/// every row has.
+/// `kinds[f.kind].rust`: a lookup by a key every row answers (see `key_is_checked_against`),
+/// then a column every row has.
 fn table_path(
     path: &Path<'_>,
     rows: &Rows,
@@ -406,8 +410,12 @@ fn table_path(
     nothing_after(path, 2)
 }
 
-/// A lookup's key must be an item's part that `keys_of` checks against the table, so every key
-/// the template can meet is a row the table has.
+/// A lookup's key must be one every row of the table answers: an item's part that `keys_of`
+/// checks against the table, or a model part marked as a kind (`f.kind`) looked up in
+/// `model.toml`'s kinds table.
+///
+/// Example: `{= kinds[f.name].rust =}` over a model field is refused with "`f.name` is not a
+/// kind; look up `f.kind`".
 fn key_is_checked_against(
     key: &Path<'_>,
     table: &str,
@@ -415,24 +423,58 @@ fn key_is_checked_against(
     scope: &Scope<'_, '_>,
     names: &BodyNames,
 ) -> Result<(), String> {
+    if let Some(model) = model_record(key.root, scope, names) {
+        return model_key_is_a_kind(key, table, path, &model, names);
+    }
     let checked = match (list_walked_by(scope, key.root), key.steps.as_slice()) {
         (Some(list), [Step::Field(part)]) => names
             .keys_of(&list.to_string())
             .is_some_and(|keys_of| keys_of.get(*part).is_some_and(|known| known == table)),
         _ => false,
     };
-    if checked {
-        return Ok(());
+    match checked {
+        true => Ok(()),
+        false => Err(unchecked_key_text(key, table, path)),
     }
+}
+
+/// A key read from the model: it must end on a kind, and the table must be the kinds table.
+fn model_key_is_a_kind(
+    key: &Path<'_>,
+    table: &str,
+    path: &Path<'_>,
+    model: &ModelRecord,
+    names: &BodyNames,
+) -> Result<(), String> {
+    let is_a_kind = matches!(model_end(key, model), Ok(ModelEnd::KindKey));
+    match (is_a_kind, names.kinds_table()) {
+        (true, Some(kinds)) if kinds == table => Ok(()),
+        (true, _) => Err(unchecked_key_text(key, table, path)),
+        (false, _) => Err(not_a_kind_text(key, path)),
+    }
+}
+
+/// "`{= kinds[f.name].rust =}` (line 2): `f.name` is not a kind; look up `f.kind`".
+fn not_a_kind_text(key: &Path<'_>, path: &Path<'_>) -> String {
+    format!(
+        "`{{= {path} =}}` (line {}): `{key}` is not a kind; look up `f.kind`",
+        path.line
+    )
+}
+
+/// "`kinds[x]` (line 1): `x` is not checked against `kinds`; look up a part keys_of names, or a
+/// model field's kind".
+fn unchecked_key_text(key: &Path<'_>, table: &str, path: &Path<'_>) -> String {
     let named = match key.steps.last() {
         Some(Step::Field(part)) => (*part).to_string(),
         _ => key.to_string(),
     };
-    Err(format!(
-        "`{}` (line {}): `{named}` is not checked against `{table}`; look up a part keys_of names",
+    format!(
+        "`{}` (line {}): `{named}` is not checked against `{table}`; look up a part keys_of \
+         names, or a model field's kind",
         path.written_upto(1),
         path.line
-    ))
+    )
 }
 
 /// The steps from `from` on must not be there: what is before them is text.
@@ -469,6 +511,14 @@ impl BodyNames<'_> {
                 } => Some((pattern, keys_of)),
                 _ => None,
             })
+    }
+
+    /// The name of `model.toml`'s kinds table, when the project has a `model.toml`.
+    fn kinds_table(&self) -> Option<&str> {
+        self.generator
+            .model
+            .as_ref()
+            .map(|model| model.kinds.table.as_str())
     }
 
     /// Whether the input with this name is a root input, whose template value is its model.

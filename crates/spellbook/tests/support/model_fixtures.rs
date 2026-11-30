@@ -17,31 +17,37 @@ stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
 "#;
 
 pub const KINDS_TOML: &str = r#"[kinds.text]
+sqlite  = "TEXT"
 rust    = "String"
 accepts = "&str"
 sample  = "String::new()"
 
 [kinds.int]
+sqlite  = "INTEGER"
 rust    = "i64"
 accepts = "i32 u32 i16 u16 u8 u64 usize"
 sample  = "5"
 
 [kinds.float]
+sqlite  = "REAL"
 rust    = "f64"
 accepts = "f32"
 sample  = "82.5"
 
 [kinds.bool]
+sqlite  = "INTEGER"
 rust    = "bool"
 accepts = ""
 sample  = "true"
 
 [kinds.date]
+sqlite  = "TEXT"
 rust    = "time::Date"
 accepts = ""
 sample  = "time::macros::date!(2026 - 11 - 27)"
 
 [kinds.ref]
+sqlite  = "TEXT"
 rust    = ""
 accepts = ""
 sample  = ""

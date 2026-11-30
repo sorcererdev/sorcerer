@@ -811,13 +811,13 @@ body** it is the model that was read, a record; write its name as `{= root.name 
 | `types` | the root and every owned type, root first, each a type (below) |
 | `fields`, `values`, `owns`, `references` | the root's own fields: all, its kinds' values, its owned types, its references |
 | `all_references` | every reference at any depth, each a field with `in`, the type that holds it |
-| `methods` | the changing methods: `name`, `receiver` (`changes` or `consumes`), `params` (each `name`, `role`, `kind`, `type`, `core`), `returns`, `error` |
+| `methods` | the changing methods: `name`, `receiver` (`changes` or `consumes`), `params` (each `name`, `address` such as `Workout.log_set(reps)`, `role`, `kind`, `type`, `core`), `returns`, `error` |
 | `problems` | what was not understood: `type`, `field`, `why` |
 
 A type has `name`, `parent` and `parent_field` (the type and field that hold it, empty for the
 root), `many` and `optional` (flags: how its holder holds it), `depth` (`0` for the root), `form`
 (`struct` or `enum`), `variants` (each `name` and the flag `with_data`), and its `fields`, `values`,
-`owns` and `references`. A field has `name`, `role` (`id`, `owner`, `value`, `owned`, `reference`
+`owns` and `references`. A field has `name`, `address` (its type and name, `Set.reps`), `role` (`id`, `owner`, `value`, `owned`, `reference`
 or `unknown`), `kind` (a row of the kinds table, for a value), `type` (as written), `core` (the
 type inside its wrappers), `target` and `target_feature` (for a reference), and the flags `many`,
 `optional`, `written` (the target is written) and `stored` (its repository exists).
@@ -839,8 +839,21 @@ optional, owns, parent, parent_field, references, values, variants``; so are a p
 a list or a flag written as text: ``{= root.types =}` (line 1): `root.types` is a list; walk it
 with `{= for … in root.types =}`` and ``{= t.many =}` (line 1): `t.many` is a flag; test it with
 `{= if t.many =}``. A condition may test either.
-A table lookup by a model's part (`kinds[f.kind]`) is checked only against a list input's
-`keys_of`, so it is refused today.
+
+A field's or a parameter's `kind` is a key of `model.toml`'s kinds table, so a template may look
+its row up, as it does with a list item's part that `keys_of` checks:
+
+```text
+{= for f in root.values =}{= f.name =}: {= kinds[f.kind].sqlite =}
+{= end =}
+```
+
+Over `Workout`, with a kinds table whose `sqlite` column says `TEXT` for `date` and `text`, that
+writes `performed_on: TEXT` and `notes: TEXT`. Only `kind` is a key: ``{= kinds[f.name].rust =}`
+(line 2): `f.name` is not a kind; look up `f.kind`` is refused when the generator loads. An id,
+an owned type or a reference has no kind (its `kind` is empty), so looking one up stops the plan:
+``kinds[f.kind]` (line 2): `Workout.entries` has no kind: test `f.kind` first``. Loop over
+`t.values`, or test `{= if f.kind =}` (or `{= if f.role == "value" =}`) before the lookup.
 
 In the form, the root's menu labels each choice with its feature (`workouts · Workout`), takes
 the aggregate whose file the editor shows when nothing is given, and carries what was read in the

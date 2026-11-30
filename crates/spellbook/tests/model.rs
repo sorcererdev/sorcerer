@@ -1109,3 +1109,56 @@ fn an_optional_root_input_is_refused_at_load() {
          its model"
     );
 }
+
+// ---- a lookup over a model part: `kinds[f.kind]` ----
+
+#[test]
+fn kinds_lookup_over_a_model_field() {
+    let dir = model_project();
+    let template = "{= for f in root.values =}{= f.name =}: {= kinds[f.kind].sqlite =}\n{= end =}";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].text, "performed_on: TEXT\nnotes: TEXT\n");
+
+    let template = "{= for m in root.methods =}{= for p in m.params =}{= if p.kind =}{= p.name =}: {= kinds[p.kind].rust =} {= end =}{= end =}{= end =}";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].text, "entry: i64 reps: i64 ");
+}
+
+#[test]
+fn kinds_lookup_over_a_model_name_is_refused_at_load() {
+    let dir = model_project();
+    let template = "{= for f in root.values =}\n{= kinds[f.name].rust =}\n{= end =}";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= kinds[f.name].rust =}` (line 2): `f.name` is not a kind; \
+         look up `f.kind`"
+    );
+
+    let template = "{= kinds[root.name].rust =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= kinds[root.name].rust =}` (line 1): `root.name` is not a \
+         kind; look up `f.kind`"
+    );
+}
+
+#[test]
+fn kinds_lookup_over_an_empty_kind_stops() {
+    let dir = model_project();
+    let template = "{= for f in root.owns =}\n{= kinds[f.kind].rust =}\n{= end =}";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let stop = plan_stop(&rig, "peek", &[("root", "Workout")]);
+    assert!(
+        stop.contains(
+            "`kinds[f.kind]` (line 2): `Workout.entries` has no kind: test `f.kind` first"
+        ),
+        "{stop}"
+    );
+}

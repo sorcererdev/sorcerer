@@ -963,14 +963,21 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 ### The model in templates
 
 - `domain/model_schema.rs`: the datum's parts as constant tables, `Schema { called, parts }` with
-  `Part::{Value, Flag, List(&Schema)}`: `ROOT`, `TYPE`, `FIELD`, `REFERENCE`, `VARIANT`, `METHOD`,
-  `PARAM`, `PROBLEM`. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
+  `Part::{Value, Flag, List(&Schema), KindKey}`: `ROOT`, `TYPE`, `FIELD`, `REFERENCE`, `VARIANT`,
+  `METHOD`, `PARAM`, `PROBLEM`. `KindKey` marks text that is a key of `model.toml`'s kinds table
+  (`FIELD.kind`, `PARAM.kind`), so a template may look it up. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
   against it, so the two cannot drift.
 - `domain/template_checks.rs`: `model_record` names the record a path's root is (a root input, or
   a loop item whose list, read with the loops outside it, ends on a model list), `model_end`
   walks the steps through the schema, `model_path` refuses a bare record (`bare_record_text`),
   a list or a flag in a value node (`PathUse::Written`, from `written_paths`:
-  `list_written_text`, `flag_written_text`), and `no_such_part_text` a part the record lacks. `loops_walk_lists` finds each loop's list
+  `list_written_text`, `flag_written_text`), and `no_such_part_text` a part the record lacks.
+  `key_is_checked_against` accepts a lookup's key when it is a list item's part `keys_of` checks
+  against the table, or (`model_key_is_a_kind`) a model path ending on a `KindKey` part looked up
+  in the table `model.toml`'s `kinds.table` names; any other model key is `not_a_kind_text`.
+  At generation an empty key (an id's `kind`) stops in `sorcerer-core`'s
+  `Lookup::empty_key_text`, which names the record by its `address` part (`Workout.entries`):
+  `aggregate_datum.rs` gives every field and parameter one. `loops_walk_lists` finds each loop's list
   where `walk_paths` meets it (by address, so the loops around it are known) and accepts a list
   input or a path ending on a model list.
 - `domain/generator_checks.rs`: `no_query_is_named_roots`, `roots_have_a_model` (from

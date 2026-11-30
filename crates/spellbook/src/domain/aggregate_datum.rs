@@ -27,7 +27,9 @@ impl Aggregate {
         let all_references = self
             .all_references()
             .into_iter()
-            .map(|(found, field)| with_entry(field_datum(field), "in", text(&found.name)))
+            .map(|(found, field)| {
+                with_entry(field_datum(&found.name, field), "in", text(&found.name))
+            })
             .collect();
         record([
             ("name", text(&self.name)),
@@ -50,7 +52,12 @@ impl Aggregate {
             ("all_references", Datum::List(all_references)),
             (
                 "methods",
-                Datum::List(self.methods.iter().map(method_datum).collect()),
+                Datum::List(
+                    self.methods
+                        .iter()
+                        .map(|method| method_datum(&self.name, method))
+                        .collect(),
+                ),
             ),
             (
                 "problems",
@@ -67,13 +74,14 @@ impl Aggregate {
 }
 
 fn type_datum(found: &ModelType) -> Datum {
+    let field_of = |field: &ModelField| field_datum(&found.name, field);
     let fields_with = |role: Role| {
         Datum::List(
             found
                 .fields
                 .iter()
                 .filter(|field| field.role == role)
-                .map(field_datum)
+                .map(field_of)
                 .collect(),
         )
     };
@@ -96,7 +104,7 @@ fn type_datum(found: &ModelType) -> Datum {
         ("variants", Datum::List(variants)),
         (
             "fields",
-            Datum::List(found.fields.iter().map(field_datum).collect()),
+            Datum::List(found.fields.iter().map(field_of).collect()),
         ),
         ("values", fields_with(Role::Value)),
         ("owns", fields_with(Role::Owned)),
@@ -111,7 +119,8 @@ fn variant_datum((name, data): &(String, VariantData)) -> Datum {
     ])
 }
 
-fn field_datum(field: &ModelField) -> Datum {
+/// A field of the type named `holder`.
+fn field_datum(holder: &str, field: &ModelField) -> Datum {
     let target = field.target.as_ref();
     let target_feature = match target.map(|target| &target.found) {
         Some(TargetFound::In(feature)) => feature.as_str(),
@@ -121,6 +130,7 @@ fn field_datum(field: &ModelField) -> Datum {
     let stored = target.is_some_and(|target| target.stored == Stored::Yes);
     record([
         ("name", text(&field.name)),
+        ("address", text(&format!("{holder}.{}", field.name))),
         ("role", text(role_word(field.role))),
         ("kind", text(&field.kind)),
         ("type", text(&field.type_text.written)),
@@ -140,7 +150,8 @@ fn field_datum(field: &ModelField) -> Datum {
     ])
 }
 
-fn method_datum(method: &ModelMethod) -> Datum {
+/// A method of the root named `root`; each parameter's address is `Workout.log_set(reps)`.
+fn method_datum(root: &str, method: &ModelMethod) -> Datum {
     let receiver = match method.receiver {
         Receiver::Consumes => "consumes",
         _ => "changes",
@@ -151,6 +162,10 @@ fn method_datum(method: &ModelMethod) -> Datum {
         .map(|param| {
             record([
                 ("name", text(&param.name)),
+                (
+                    "address",
+                    text(&format!("{root}.{}({})", method.name, param.name)),
+                ),
                 ("role", text(role_word(param.role))),
                 ("kind", text(&param.kind)),
                 ("type", text(&param.type_text.written)),
