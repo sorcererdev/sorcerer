@@ -31,7 +31,10 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `edit_body` takes exactly one of `template`, `text` or `copy` (`copied_file`: a path under
   `FILES_DIR`, kept as its path there; `copy` is create-only). `Generator.files` (the bytes of
   `files/`, which `read_generator` leaves empty and `generator_dir.rs` fills) and
-  `Generator.notes_after` (`[notes] after`, read by `notes_after`) carry pack-shaped data, as does
+  `Generator.notes_after` (`[notes] after`, read by `notes_after`) carry pack-shaped data;
+  `Generator.holes` maps each `[holes.X]` to a `HoleSource`: `Derived { value }` or
+  `Filled { guide: Option<Guide> }` (`hole` reads `guide = "mapping"` as the `Guide` at
+  `guidance/mapping.md`); as does
   `Generator.tables` (the project's `tables.toml`, also left empty here and filled by the adapter)
   and `Generator.model` (its `model.toml`, read the same way, `None` without one). The
   workspace's `toml` sorts a table's keys, so the order of `[inputs.X]` headers and `[derive]`
@@ -92,11 +95,13 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   out and the query's `known` inputs it takes filled in, could be a file the query finds (a path
   with nothing left to fill is matched with the glob and the excludes; one with placeholders is
   compared a folder at a time, `could_be_the_same_name`), with those known inputs to suggest.
-- `template.rs`: `render(template, values, derived, placeholder_of)` → `Rendered { text, holes }`:
+- `template.rs`: `render(template, values, holes, placeholder_of)` → `Rendered { text, holes }`:
   the body read by core's `parse_body`, expanded by core's `expand` against `Values::bindings()`
   (every name as text, each list input as its items, each lookup table as a record), then each
   `Expanded::Hole` filled (`Writing::place_hole`); each hole's line is counted where its text
-  lands, so a block placeholder keeps the indentation the template gave the hole.
+  lands, so a block placeholder keeps the indentation the template gave the hole. A hole whose
+  `HoleSource::Filled` names a `Guide` gets the placeholder of `with_guide` (the instruction and
+  ` (guide: <path>)`), and its `HoleAt.guide` carries the path into the plan and the record.
   `Values` keeps a list input's text among the flat pairs (`with_input`) and its items beside them
   (`with_list`), so one-line templates and `[[uses]] with` pass the list on as typed.
 - `list_items.rs`: `ItemPattern { parts, flags }`. `ItemPattern::parse`
@@ -128,7 +133,9 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `loop.first/last/index` (`loop_path`), a plain name (`plain_name_path`), or
   `table[item.part].column` where `keys_of` maps that part to the table and every row has the
   column (`table_path`, `key_is_checked_against`).
-- `holes.rs`: `Hole { name, kind, instruction, source: HoleOrigin, places }`,
+- `holes.rs`: `Hole { name, kind, instruction, source: HoleOrigin, guide, places }` (`guide`, the
+  path of the guide `[holes.X]` names, also on `OpenHole` in `record.rs`, so `spellbook holes`
+  prints it under the row),
   `HolePlace { file, line, text }`, and `HoleBook`, which gathers one generation's holes file by
   file (one hole per name, every place).
 - `plan.rs`: `Plan { id, generator, inputs, files, holes, fix, notes, issued_timestamp }`
@@ -246,6 +253,8 @@ project with `.sorcerer/spellbook/` before fetching, fetch, copy what the projec
 it has, write the record).
 
 `adapters/`: `generator_dir.rs` (`GENERATORS_DIR`, `generators_in`, `generator_named`,
+`guides_are_there` (each `Guide` a hole names is a file under the generator's `guidance/`; then
+`Generator::with_guides_in` makes its path the project's),
 `tables_beside` (`tables.toml` in the folder above `generators/`, none when absent), `model_beside`
 (`model.toml` beside it, checked against the tables; a problem there is a `GeneratorProblem` with
 `file: "model.toml"` only for a generator whose `Generator::reads_roots()` holds (a root input, a

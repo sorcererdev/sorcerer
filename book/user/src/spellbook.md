@@ -100,7 +100,7 @@ class {= Command =}:
 | `[query.X]` | `glob`, a template over the inputs before the one that uses it; `exclude`, an optional list of such templates, paths the query leaves out (`["src/{= app =}/ports/mod.rs"]`); and `value`: `"parent folder"`, `"stem"` or `"path"` of each match. In the glob `*` stays inside one folder and `**` crosses folders; a glob may name folders as well as files |
 | `[derive]` | names computed from the inputs, in order; each may use the ones before it |
 | `[[edits]]` | `create` (the path, a template), then one of `template` (a file under `templates/`), `text` (written as it is) or `copy` (a file under the generator's `files/`, copied byte for byte, below), and `on_exists`: `"error"` (the default: the plan stops, nothing is written) or `"skip"`. Or `insert`: lines put in a file that is there (below) |
-| `[holes.X]` | `source = "derived"` and `value`: a hole filled from the inputs |
+| `[holes.X]` | `source = "derived"` and `value`: a hole filled from the inputs. Or, with no `source`, `guide = "<name>"`: the hole is filled by a person or a model, and `guidance/<name>.md` beside `generator.toml` is sent with it (see [Holes and who fills them](#holes-and-who-fills-them)) |
 | `[[uses]]` | another generator planned into the same plan after this one's edits: `generator` (its id) and `with` (its inputs, templates over this generator's values). Its files, changes and holes join the plan, and it sees the files planned before it (`add-port` uses `port`, then `use-port`, which finds the port `port` just planned). `unless = { exists = "<path>" }` (a template) skips it when that path is on disk or planned already (a folder is there when a file under it is); `first = true` plans it before this generator's own edits, so they may insert into the files it creates (below). A used generator that is missing, a `with` input it does not take, a chain deeper than four or a cycle is refused when the generator loads |
 | `[notes]` | `after = ["…", …]`: lines printed once the plan lands (and in `--json` as the plan's `notes`), each a template like a path: what to run next, a file to fill in. A `[[uses]]` chain prints every generator's notes in order, each line once |
 | `context` | olifant's key (files a filler reads); kept for a later milestone |
@@ -885,6 +885,30 @@ A hole's kind is checked against the generator's `language` when the generator l
 placeholder comes from the language of the file it lands in: a Rust generator that writes a `.sql`
 migration uses `stmt` (Rust has the kind) and gets SQL's placeholder.
 
+**A guide.** Some holes need more than one line of instruction: how to map a type to rows, how
+to lay a page out. A hole may name a guide, a Markdown file beside the generator's templates:
+
+```toml
+# .sorcerer/spellbook/generators/persistence/generator.toml
+[holes.to_rows]
+guide = "mapping"          # guidance/mapping.md, beside this file
+```
+
+The guide must be there when the generator loads (`[holes.to_rows] guide = "mapping": no
+guidance/mapping.md beside generator.toml`), and a derived hole takes none. The placeholder ends
+its instruction with the guide's path from the project's root, so whoever fills the hole finds
+it from the hole's own line:
+
+```rust
+todo!("hole to_rows: the rows of one Workout, children in order (guide: .sorcerer/spellbook/generators/persistence/guidance/mapping.md)")
+```
+
+`spellbook holes` shows the guide under the hole, `--json` as its `guide`, and conjure sends the
+file whole with that hole (see [Conjure](conjure.md#what-conjure-reads)). Where the knowledge goes,
+in order of preference: a table (`tables.toml`) where the answer is fixed; a guide where judgement
+is needed; a test as the judge. A guide that keeps growing is a hint that a convention in the
+code would serve better.
+
 Who fills them: you, by hand; an agent such as Claude Code, which reads `spellbook new --json`
 or `spellbook holes --json` and finds every hole with its file, line and instruction; or conjure
 in the editor. Conjure checks its fill against the project's rules before it lands, so a hole a fix
@@ -997,6 +1021,13 @@ type    src/bistro/booking/commands/cancel_table.py:10        type   that input'
 handle  src/bistro/booking/commands/cancel_table.py:30        block  its first case, from the test file beside it
 field   src/bistro/booking/commands/cancel_table__test.py:11  ident  its first input
 4 open holes
+```
+
+A hole whose `[holes.X]` names a guide has it on the line under it:
+
+```
+to_rows  src/features/workouts/adapters/workout_rows.rs:41  block  the rows of one Workout, children in order
+         guide: .sorcerer/spellbook/generators/persistence/guidance/mapping.md
 ```
 
 A hole stays open while its placeholder is in the file: a placeholder that says `hole <name>:`

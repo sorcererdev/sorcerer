@@ -9,7 +9,9 @@ use sorcerer_core::domain::template_blocks::{Node, holes_in, parse_body};
 
 use crate::adapters::wiring::Wired;
 use crate::cli::arguments::ShowArgs;
-use crate::domain::generator::{Edit, EditBody, Generator, InputKind, OnExists, OnMissing};
+use crate::domain::generator::{
+    Edit, EditBody, Generator, HoleSource, InputKind, OnExists, OnMissing,
+};
 use crate::domain::inputs::{Given, input_stop_text};
 use crate::domain::list_items::Choice;
 use crate::ports::generators::Generators;
@@ -306,17 +308,14 @@ fn hole_rows(generator: &Generator) -> Vec<Vec<String>> {
                 && !seen.iter().any(|known| known == name)
             {
                 seen.push(name.to_string());
-                let filled = if generator.holes.contains_key(name) {
-                    "filled from the inputs"
-                } else {
-                    ""
+                let filled = match generator.holes.get(name) {
+                    Some(HoleSource::Derived { .. }) => "filled from the inputs".to_string(),
+                    Some(HoleSource::Filled { guide: Some(guide) }) => {
+                        format!("guide: {}", guide.path)
+                    }
+                    Some(HoleSource::Filled { guide: None }) | None => String::new(),
                 };
-                rows.push(vec![
-                    name.into(),
-                    kind.into(),
-                    instruction.into(),
-                    filled.into(),
-                ]);
+                rows.push(vec![name.into(), kind.into(), instruction.into(), filled]);
             }
         }
     }

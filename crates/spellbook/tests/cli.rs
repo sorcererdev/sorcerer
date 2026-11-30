@@ -1201,3 +1201,27 @@ fn model_by_the_name_of_a_root_in_a_file_not_read_says_why() {
          aggregate per file\n"
     );
 }
+
+#[test]
+fn holes_list_shows_the_guide() {
+    let dir = bistro_project();
+    command_with_guide(dir.path(), true);
+    run(
+        dir.path(),
+        &["new", "command", "--set", "command=cancel_table"],
+    );
+    let (code, out, _) = run(dir.path(), &["holes"]);
+    assert_eq!(code, 0);
+    let at = out.find("handle ").expect(&out);
+    let after: Vec<&str> = out[at..].lines().take(2).collect();
+    assert_eq!(
+        after[1].trim(),
+        "guide: .sorcerer/spellbook/generators/command/guidance/handling.md",
+        "{out}"
+    );
+    let (_, out, _) = run(dir.path(), &["holes", "--json"]);
+    assert!(
+        out.contains("\"guide\": \".sorcerer/spellbook/generators/command/guidance/handling.md\""),
+        "{out}"
+    );
+}

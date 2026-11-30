@@ -1583,3 +1583,43 @@ fn except_naming_no_key_is_refused_at_load() {
         "[inputs.fields.parts.name] except: only a part keys_of ties to a table has a menu to leave keys out of"
     );
 }
+
+#[test]
+fn placeholder_carries_the_guide_path() {
+    let dir = bistro_project();
+    command_with_guide(dir.path(), true);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "command",
+            &[
+                ("app", "bistro"),
+                ("service", "booking"),
+                ("command", "cancel_table"),
+            ],
+        )
+        .unwrap();
+    let main = plan
+        .files
+        .iter()
+        .find(|file| file.path.ends_with("cancel_table.py"))
+        .unwrap();
+    assert!(
+        main.text.contains(
+            "raise NotImplementedError(\"hole handle: its first case, from the test file beside it \
+             (guide: .sorcerer/spellbook/generators/command/guidance/handling.md)\")"
+        ),
+        "{}",
+        main.text
+    );
+    let handle = plan
+        .holes
+        .iter()
+        .find(|hole| hole.name == "handle")
+        .unwrap();
+    assert_eq!(handle.guide.as_deref(), Some(HANDLING_GUIDE));
+    assert_eq!(
+        handle.instruction,
+        "its first case, from the test file beside it"
+    );
+}

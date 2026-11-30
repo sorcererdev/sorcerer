@@ -101,3 +101,28 @@ pub fn bistro_rs_with_regions() -> TempDir {
     copy_tree(&overlay, dir.path());
     dir
 }
+
+/// Where the `command` generator's guide for `handle` sits, from the project's root.
+pub const HANDLING_GUIDE: &str = ".sorcerer/spellbook/generators/command/guidance/handling.md";
+
+/// The `command` generator with `[holes.handle] guide = "handling"`, and that guide when
+/// `with_file` says so.
+pub fn command_with_guide(root: &Path, with_file: bool) {
+    let toml = format!("{COMMAND_TOML}\n[holes.handle]\nguide = \"handling\"\n");
+    write_generator(
+        root,
+        "command",
+        &toml,
+        &[
+            ("command.py.dt", COMMAND_PY),
+            ("command__test.py.dt", COMMAND_TEST_PY),
+        ],
+    );
+    if with_file {
+        write_file(
+            root,
+            HANDLING_GUIDE,
+            "# Handling\n\nReturn early on a failure.\n",
+        );
+    }
+}

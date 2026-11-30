@@ -41,6 +41,10 @@ pub struct Hole {
     pub kind: String,
     pub instruction: String,
     pub source: HoleOrigin,
+    /// The guide `[holes.X]` names, from the project's root with `/`; its placeholders end
+    /// their instruction with ` (guide: <path>)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<String>,
     pub places: Vec<HolePlace>,
 }
 
@@ -51,6 +55,8 @@ pub struct HoleAt {
     pub kind: String,
     pub instruction: String,
     pub source: HoleOrigin,
+    /// See [`Hole::guide`].
+    pub guide: Option<String>,
     pub line: u32,
     /// The code written in the hole's place.
     pub text: String,
@@ -98,6 +104,7 @@ impl HoleBook {
                     kind: hole.kind.clone(),
                     instruction: hole.instruction.clone(),
                     source: hole.source,
+                    guide: hole.guide.clone(),
                     places: vec![place],
                 }),
             }
@@ -121,6 +128,7 @@ mod tests {
             kind: kind.into(),
             instruction: "its first input".into(),
             source: HoleOrigin::Placeholder,
+            guide: None,
             line,
             text: format!("todo_{name}"),
             edges: String::new(),

@@ -194,9 +194,13 @@ fn names_and_values_are_plain(generator: &Generator) -> Result<(), String> {
         .derive
         .iter()
         .map(|(name, template)| (format!("[derive] {name}"), template.clone()));
-    let holes = generator.holes.iter().map(|(name, source)| match source {
-        HoleSource::Derived { value } => (format!("[holes.{name}] value"), value.clone()),
-    });
+    let holes = generator
+        .holes
+        .iter()
+        .filter_map(|(name, source)| match source {
+            HoleSource::Derived { value } => Some((format!("[holes.{name}] value"), value.clone())),
+            HoleSource::Filled { .. } => None,
+        });
     let notes = generator
         .notes_after
         .iter()

@@ -2,7 +2,7 @@
 //! scry's findings and the project's rules.
 
 use std::cmp::Reverse;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -11,10 +11,13 @@ use sorcerer_core::domain::unit::{Span, Unit, UnitKind};
 
 use super::{ChangeDeps, ChangeRefused, ChangeRequest, Site};
 use crate::domain::context_choice::{CONTEXT_BUDGET_TOKENS, Chosen, chosen_within, closest_first};
-use crate::domain::hole_here::HOLE_KIND;
+use crate::domain::hole_here::{HOLE_KIND, hole_here_at};
 use crate::domain::language_tables::tests_path;
 use crate::domain::scry_notes::{FindingsRead, ScryNote, StoredFinding, note_of, notes_near};
-use crate::domain::situation::{CursorIn, RelatedFile, Situation, session_text, situation_text};
+use crate::domain::situation::{
+    CursorIn, GUIDE_BYTES, GuideNotRead, GuideText, RelatedFile, Situation, session_text,
+    situation_text,
+};
 use crate::domain::spellbook_findings::rules_for_the_file_text;
 
 /// The situation text for a site: everything the writer is shown.
@@ -69,9 +72,40 @@ pub(super) fn situation_for(
         notes,
         rules: deps.context.rules(),
         left_out: without_repeats(left_out),
+        guide: guide_of_the_hole_at(site, request.line, deps),
     });
     let kept = rules_for_the_file_text(&deps.checker.rules_for(&site.file));
     Ok(format!("{situation}{kept}"))
+}
+
+/// The guide the hole on the cursor's line names, read whole when it is inside the project, there,
+/// at most 32 KB and not fenced; otherwise named with why not. Only the cursor's own line counts,
+/// so a guide reaches only the hole that names it.
+fn guide_of_the_hole_at(site: &Site, line: u32, deps: &ChangeDeps) -> Option<GuideText> {
+    let path = hole_here_at(&site.text, line)?.guide?;
+    let not_read = |why| {
+        Some(GuideText::NotRead {
+            path: path.clone(),
+            why,
+        })
+    };
+    if !is_inside_the_project(&path) {
+        return not_read(GuideNotRead::OutsideTheProject);
+    }
+    if !deps.fences.allows(&path) {
+        return not_read(GuideNotRead::Fenced);
+    }
+    match text_if_there(deps, &path) {
+        None => not_read(GuideNotRead::Missing),
+        Some(text) if text.len() > GUIDE_BYTES => not_read(GuideNotRead::TooLong),
+        Some(text) => Some(GuideText::Read { path, text }),
+    }
+}
+
+/// A relative path that never climbs out with `..`.
+fn is_inside_the_project(path: &Path) -> bool {
+    path.components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
 
 fn cursor_in(unit: &Unit) -> CursorIn {

@@ -14,6 +14,8 @@ use crate::domain::scry_notes::{MAX_NOTES, ScryNote};
 pub const RELATED_FILES: usize = 8;
 /// At most 4 files beside one related file (in its folder, using its names) come with it.
 pub const RELATED_FILES_BESIDE: usize = 4;
+/// A hole's guide is sent only when it is at most 32 KB.
+pub const GUIDE_BYTES: usize = 32 * 1024;
 /// At most 6 files beside related files go into a situation in all.
 pub const RELATED_FILES_BESIDE_IN_ALL: usize = 6;
 /// The session block is cut at 300 lines.
@@ -72,11 +74,34 @@ pub struct Situation {
     /// Files that belong in the situation but that models may not read (fenced); the text
     /// names them in one line.
     pub left_out: Vec<PathBuf>,
+    /// The guide the hole under the cursor names, when its placeholder names one.
+    pub guide: Option<GuideText>,
+}
+
+/// A hole's guide (a Markdown file a generator keeps beside its templates), read whole, or why
+/// it was not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GuideText {
+    Read { path: PathBuf, text: String },
+    NotRead { path: PathBuf, why: GuideNotRead },
+}
+
+/// Why a hole's guide is named and not shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuideNotRead {
+    /// The path leaves the project (`..`, or from the file system's root).
+    OutsideTheProject,
+    /// No file is there.
+    Missing,
+    /// It is over [`GUIDE_BYTES`].
+    TooLong,
+    /// Models may not read it.
+    Fenced,
 }
 
 /// The situation as the writer reads it, one line after another: the finding asked for (when
 /// there is one), the language, where the cursor is, the file, its test file (or where it would
-/// go), the related files, what the person has been doing, scry's findings, the project's rules.
+/// go), the guide of the hole under the cursor (when it names one), the related files, what the person has been doing, scry's findings, the project's rules.
 ///
 /// Example: for `Cancel.handle` at line 40 of `src/cancel.py` it begins
 /// `Project files are python (a top-level class or function name …).`, a blank line, then
@@ -87,6 +112,7 @@ pub fn situation_text(s: &Situation) -> String {
         head_lines(s),
         file_lines(s),
         test_file_lines(s),
+        guide_lines(s.guide.as_ref()),
         related_lines(s),
         left_for_room_lines(&s.left_for_room),
         generated_regions_lines(s),
@@ -185,6 +211,47 @@ fn test_file_lines(s: &Situation) -> Vec<String> {
         )],
         (None, _) => vec!["No test file is known for this language.".into()],
     }
+}
+
+/// The guide whole, under a fence longer than any run of backticks in it (a guide's own code
+/// blocks stay inside); or one line saying why it is not shown.
+///
+/// Example: `The guide for this hole, ../notes.md, is outside the project: not read.`
+fn guide_lines(guide: Option<&GuideText>) -> Vec<String> {
+    match guide {
+        None => vec![],
+        Some(GuideText::Read { path, text }) => {
+            let fence = "`".repeat(longest_backtick_run(text).max(2) + 1);
+            vec![
+                String::new(),
+                format!("The guide for this hole ({}):", forward_slashes(path)),
+                fence.clone(),
+                text.clone(),
+                fence,
+            ]
+        }
+        Some(GuideText::NotRead { path, why }) => vec![
+            String::new(),
+            format!(
+                "The guide for this hole, {}, {}: not read.",
+                forward_slashes(path),
+                guide_not_read_text(*why)
+            ),
+        ],
+    }
+}
+
+fn guide_not_read_text(why: GuideNotRead) -> &'static str {
+    match why {
+        GuideNotRead::OutsideTheProject => "is outside the project",
+        GuideNotRead::Missing => "is not there",
+        GuideNotRead::TooLong => "is over 32 KB",
+        GuideNotRead::Fenced => "is one models may not read",
+    }
+}
+
+fn longest_backtick_run(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
 }
 
 fn related_lines(s: &Situation) -> Vec<String> {

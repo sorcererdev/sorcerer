@@ -53,6 +53,7 @@ mod tests {
             name: "field".into(),
             kind: "ident".into(),
             instruction: "x".into(),
+            guide: None,
             placeholder: placeholder.into(),
             edges: String::new(),
             frame: Vec::new(),

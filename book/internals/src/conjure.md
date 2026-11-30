@@ -44,7 +44,10 @@ Conjure is in five layers (see [Architecture](architecture.md)).
 - `conjure_change/situation.rs`: `situation_for` gathers the test file (`tests_path`), the
   related files (`related_with_room`: `closest_first` over the unit's text, then `chosen_within`
   the budget), the session (`session_of`: `changed_since("HEAD")`, each diff, new files), scry's
-  notes and the finding asked for, and the rules, then `situation_text`.
+  notes and the finding asked for, the rules, and the guide of the hole on the cursor's line
+  (`guide_of_the_hole_at`: `hole_here_at`'s path, read through the view only when
+  `is_inside_the_project`, unfenced, there and at most `GUIDE_BYTES`; otherwise a
+  `GuideText::NotRead`), then `situation_text`.
 - `conjure_change/write.rs`: `write_once`, the one call to the writer.
 - `conjure_change/check.rs`: `checked_files`: each written path through `landing_of`
   (`lexical_relative`, `Fences::allows`, the `exclude` globs), the base text from the view, the
@@ -58,7 +61,10 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   `test_table`, `imports_table`, `tests_path`: the language file's `[test]` and `[imports]`,
   read strictly from `Language.rest`.
 - `change_prompt.rs`: `CHANGE_SYSTEM`. `situation.rs`: `Situation`, `RelatedFile` (path, whole
-  text, `closeness`, the `names` it defines), `situation_text` (`left_for_room_lines` names the
+  text, `closeness`, the `names` it defines), `GuideText` (`Read { path, text }` or
+  `NotRead { path, why: GuideNotRead }`, the hole's guide, `GUIDE_BYTES` 32 KB), `situation_text`
+  (`guide_lines` puts the guide after the test file under a fence longer than its own backtick
+  runs; `left_for_room_lines` names the
   related files left out for room; `generated_regions_lines` adds core's `GENERATED_REGIONS_LINE`
   when the file, its test file or a related file holds a `spellbook:region`), `session_text`, and the caps (`RELATED_FILES` 8,
   `RELATED_FILES_BESIDE` 4 and `RELATED_FILES_BESIDE_IN_ALL` 6, `SESSION_LINES` 300,
@@ -154,7 +160,9 @@ a new file, `a/` and `b/` paths, built by `file_patch_text` from the same `hunks
    `sorcerer-core/src/domain/broken_region.rs`), a `Unit` of kind `UnitKind::BrokenRegion`. Its
    situation (`where_the_cursor_is` in `domain/situation.rs`, from `Situation.cursor_in`, a
    `CursorIn`) says the code does not parse and is to be repaired. With no unit and no region,
-   `hole_unit_at` (`domain/hole_here.rs`) looks at the line's own text for `hole NAME:` (the word
+   `hole_unit_at` (`domain/hole_here.rs`, through `hole_here_at`, which also reads the
+   placeholder's trailing `(guide: <path>)` into `HoleHere { name, instruction, guide }`) looks at
+   the line's own text for `hole NAME:` (the word
    every language's hole placeholder carries, whatever its comment or string form): a hit is a
    `Unit` of kind `Other("hole")` (`HOLE_KIND`) over that one line, in any language that has files
    (`Languages::for_path`, so a template or a language without units counts; `unit_at` asks the

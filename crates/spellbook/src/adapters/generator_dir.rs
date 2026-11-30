@@ -153,14 +153,33 @@ fn load_alone(dir: &Path, languages: &Languages) -> Result<Generator, GeneratorP
         Err(why) if read.reads_roots() => return Err(problem(MODEL_FILE, why)),
         Err(_) => None,
     };
+    guides_are_there(dir, &read).map_err(|why| problem("generator.toml", why))?;
     let generator = Generator {
         files,
         tables,
         model,
         ..read
-    };
+    }
+    .with_guides_in(&format!("{GENERATORS_DIR}/{id}"));
     check_generator(&generator, languages).map_err(|found| problem(&found.file, found.why))?;
     Ok(generator)
+}
+
+/// Every guide a hole names is a file in the generator's `guidance/` folder.
+///
+/// Example: `[holes.to_rows] guide = "mapping"` with no such file is refused with
+/// "[holes.to_rows] guide = \"mapping\": no guidance/mapping.md beside generator.toml".
+fn guides_are_there(dir: &Path, generator: &Generator) -> Result<(), String> {
+    match generator
+        .guides()
+        .find(|(_, guide)| !dir.join(&guide.path).is_file())
+    {
+        Some((hole, guide)) => Err(format!(
+            "[holes.{hole}] guide = \"{}\": no {} beside generator.toml",
+            guide.name, guide.path
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The lookup tables in `tables.toml` beside the generators folder (`.sorcerer/spellbook/`);
