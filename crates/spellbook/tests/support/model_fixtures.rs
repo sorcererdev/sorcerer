@@ -1,0 +1,176 @@
+//! A project shaped like sisyphus for the domain model: a `workouts` feature whose aggregate is
+//! design §6.1's `Workout`, a shared `exercises` root, an excluded `accounts` feature, the pack's
+//! kinds and its `model.toml`.
+
+use tempfile::TempDir;
+
+use super::write_file;
+
+pub const MODEL_TOML: &str = r#"roots     = "src/features/{feature}/domain/*.rs"
+exclude   = ["src/features/accounts/**", "**/mod.rs", "**/*_test.rs"]
+id        = "{= name =}Id"
+reference = "{= target =}Id"
+owner     = "UserId"
+kinds     = { table = "kinds", type = "rust", also = "accepts" }
+rebuild   = "from_parts"
+stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
+"#;
+
+pub const KINDS_TOML: &str = r#"[kinds.text]
+rust    = "String"
+accepts = ""
+sample  = "String::new()"
+
+[kinds.int]
+rust    = "i64"
+accepts = "i32 u32 i16 u16 u8 u64 usize"
+sample  = "5"
+
+[kinds.float]
+rust    = "f64"
+accepts = "f32"
+sample  = "82.5"
+
+[kinds.bool]
+rust    = "bool"
+accepts = ""
+sample  = "true"
+
+[kinds.date]
+rust    = "time::Date"
+accepts = ""
+sample  = "time::macros::date!(2026 - 11 - 27)"
+
+[kinds.ref]
+rust    = ""
+accepts = ""
+sample  = ""
+"#;
+
+pub const WORKOUT_RS: &str = r#"use crate::features::accounts::domain::user::UserId;
+use crate::features::exercises::domain::exercise::ExerciseId;
+
+crate::id_newtype!(WorkoutId);
+
+pub struct Workout {
+    id: WorkoutId,
+    owner: UserId,
+    performed_on: time::Date,
+    notes: Option<String>,
+    entries: Vec<Entry>,
+}
+
+pub struct Entry {
+    exercise: ExerciseId,
+    sets: Vec<Set>,
+}
+
+pub struct Set {
+    reps: u32,
+    weight: Weight,
+}
+
+pub struct Weight {
+    value: f64,
+    unit: Unit,
+}
+
+pub enum Unit {
+    Kg,
+    Lb,
+}
+
+pub enum WorkoutError {
+    NoSuchEntry,
+}
+
+impl Workout {
+    pub(crate) fn from_parts(
+        id: WorkoutId,
+        owner: UserId,
+        performed_on: time::Date,
+        notes: Option<String>,
+        entries: Vec<Entry>,
+    ) -> Self {
+        Workout { id, owner, performed_on, notes, entries }
+    }
+
+    pub fn add_entry(&mut self, exercise: ExerciseId) -> Result<(), WorkoutError> {
+        todo!()
+    }
+
+    pub fn log_set(&mut self, entry: usize, reps: u32, weight: Weight) -> Result<(), WorkoutError> {
+        todo!()
+    }
+
+    pub fn total_sets(&self) -> usize {
+        0
+    }
+}
+
+impl Entry {
+    pub(crate) fn from_parts(exercise: ExerciseId, sets: Vec<Set>) -> Self {
+        Entry { exercise, sets }
+    }
+}
+
+impl Set {
+    pub(crate) fn from_parts(reps: u32, weight: Weight) -> Self {
+        Set { reps, weight }
+    }
+}
+
+impl Weight {
+    pub(crate) fn from_parts(value: f64, unit: Unit) -> Self {
+        Weight { value, unit }
+    }
+}
+"#;
+
+pub const EXERCISE_RS: &str = r#"crate::id_newtype!(ExerciseId);
+
+pub struct Exercise {
+    id: ExerciseId,
+    name: String,
+    muscle_group: Option<String>,
+}
+
+impl Exercise {
+    pub(crate) fn from_parts(id: ExerciseId, name: String, muscle_group: Option<String>) -> Self {
+        Exercise { id, name, muscle_group }
+    }
+
+    pub fn rename(&mut self, name: String) {
+        self.name = name;
+    }
+}
+"#;
+
+pub const USER_RS: &str = r#"crate::id_newtype!(UserId);
+
+pub struct User {
+    id: UserId,
+    email: String,
+}
+"#;
+
+/// The sisyphus-like project, as a temporary folder.
+pub fn model_project() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_file(root, ".sorcerer/spellbook/model.toml", MODEL_TOML);
+    write_file(root, ".sorcerer/spellbook/tables.toml", KINDS_TOML);
+    write_file(root, "src/features/workouts/domain/workout.rs", WORKOUT_RS);
+    write_file(
+        root,
+        "src/features/workouts/domain/mod.rs",
+        "pub mod workout;\n",
+    );
+    write_file(
+        root,
+        "src/features/exercises/domain/exercise.rs",
+        EXERCISE_RS,
+    );
+    write_file(root, "src/features/accounts/domain/user.rs", USER_RS);
+    dir
+}

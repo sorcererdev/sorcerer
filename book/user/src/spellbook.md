@@ -592,6 +592,120 @@ fails red, as the convention intends.
 5. Run `spellbook new job --set job=nightly_report --plan`: it prints the files and holes and writes
    nothing. Take off `--plan` when it reads right.
 
+## The domain model
+
+Spellbook can read a hand-written aggregate from plain code, with no annotation or macro: a root,
+the types it owns, the other roots it refers to, its owner, and its public methods that change
+it. Generators use what was read (a later release), and you can check it at any time. Where a
+type is and what its name says decide what it is; the pack says how in one file,
+`.sorcerer/spellbook/model.toml`:
+
+```toml
+roots     = "src/features/{feature}/domain/*.rs"   # where aggregates live, one per file
+exclude   = ["src/features/accounts/**", "**/mod.rs", "**/*_test.rs"]
+id        = "{= name =}Id"        # a root has a field of its own id type
+reference = "{= target =}Id"      # an id of a type defined in another file
+owner     = "UserId"              # a root with a field of this type is one person's
+kinds     = { table = "kinds", type = "rust", also = "accepts" }
+rebuild   = "from_parts"          # the function generated code rebuilds a type with
+stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
+```
+
+Key by key:
+
+- **`roots`** (required) is a path pattern, as a rule's `files`: `*` is part of one name, `**`
+  any folders, and `{feature}` (required) is the feature's folder. Every file it matches is read
+  as one aggregate.
+- **`exclude`** lists patterns of files `roots` matches that hold no aggregate.
+- **`id`** and **`reference`** (both required) are templates with one slot and no filter. They
+  are read both ways: `{= target =}Id` writes `ExerciseId` for `Exercise`, and reads `ExerciseId`
+  as a reference to `Exercise`.
+- **`owner`** is the type that makes a root one person's. Leave it out and every root is shared.
+- **`kinds`** (required) names the table in `tables.toml` that lists the field kinds, the column
+  holding each kind's type (`type`), and a column of other types it accepts, separated by spaces
+  (`also`). The table must exist.
+- **`rebuild`** is the function each type rebuilds itself with from stored values, without
+  re-running its rules. A type without it is flagged. Leave it out and nothing is checked.
+- **`stored`** is where a root's repository lives, filled with `feature` and `name`. A reference
+  to a root without one is shown "not generated yet".
+
+A key `model.toml` does not take is refused with the nearest one it does, naming the file:
+"model.toml: `rots` is not a key; did you mean `roots`?". Every generator of the project
+reports the same problem until it is fixed.
+
+### How a file is read
+
+The language's shape captures read the file's top-level types (see [adding a
+language](adding-a-language.md#what-the-domain-model-reads)); a type inside a module or a
+function is never read, so test helpers in `mod tests` never become part of the model.
+
+- **The root** is the one public struct with a field of its own id type (`id: WorkoutId` in
+  `Workout`). A file with none says so and names the id it looked for, from the file's name: "no
+  public struct has a field of its own id type (WorkoutId for Workout)". A file with two says
+  "holds two roots, Workout and Plan: keep one aggregate per file", and neither is offered. A
+  generic root (`struct Workout<T>`) is not a root: what `T` is cannot be read.
+- **Each field** is tested in this order, and the first test that holds decides:
+  1. its type is the type's own id;
+  2. its type is the owner type (so `UserId` is the owner, not a reference);
+  3. its type is a kind: the last path segment (`time::Date` is `Date`) matches the core of a
+     kind's `type` cell or a word of its `also` cell (`usize` is `int` when `int`'s `accepts`
+     lists it). When two kinds name a type, the first by key wins;
+  4. its type is defined in the same file: an **owned** type. In the language's `many` wrapper
+     (`Vec<Entry>`) it is many and ordered; plain or in `optional` (`Option<Entry>`) it is one;
+  5. its type follows `reference`: a **reference** to that root (`Option<ExerciseId>` is an
+     optional one).
+- **Owned types** are found by walking from the root's fields, depth first, so a type in the
+  file that no field reaches (an error enum) is not owned. An owned enum is shown with its
+  variants (`unit: one of Kg, Lb`); a variant that holds fields is marked `(…)`. Each root owns
+  the types in its own file: an `Entry` in `workout.rs` and another in `routine.rs` are two types.
+- **A reference** resolves against every root in the project. One whose root is not written yet
+  is still a reference, shown "(not written yet)". When two features have a root of that name,
+  a path naming the feature settles it (`crate::features::exercises::…::ExerciseId`); otherwise
+  it is a problem: "Exercise is a root in catalog and exercises: write catalog::ExerciseId or
+  exercises::ExerciseId".
+- **Changing methods** are the root's public methods whose receiver changes it (`&mut self`), or
+  consumes it and gives itself back (`self` returning `Self`, bare or in a `Result`). A method
+  taking `&self` is not one. Their parameters are read as fields are.
+
+A field that passes no test is **not understood**: it is listed among the problems, the file is
+still an aggregate, and a step that needs the field stops there. The cases with their own
+sentence:
+
+| written | why |
+|---|---|
+| `Option<Vec<Entry>>` | write Vec<Entry>: an empty list already says there are none |
+| `Vec<Option<Entry>>` | only one wrapper is read: write Vec<Entry> or Option<Entry> |
+| `Vec<ExerciseId>` | a list of references needs an owned type: Vec<Entry> with entry.exercise |
+| `HashMap<String, Tag>` | HashMap<String,Tag> has generic arguments that cannot be read |
+| `Vec<parts::Entry>`, `Entry` in `mod parts` | Entry is defined inside a module: move it to the top of the file |
+| a type the file does not define | Foo is not a kind, a type in this file or a reference (…Id) |
+| a method's `e: E` | the parameter e: E is not understood |
+
+A type without `rebuild`'s function is flagged "Entry has no from_parts: generated code cannot
+rebuild it", and an owned type holding the type above it "Plan holds the type that holds it".
+
+### What was read
+
+Design §6.1's file reads as:
+
+```text
+Root        Workout                 src/features/workouts/domain/workout.rs
+  fields    performed_on: time::Date, notes: Option<String>
+  owner     owner → User
+  owns      entries: many Entry (ordered)
+              refers exercise → Exercise   (exercises · not generated yet)
+              owns   sets: many Set (ordered)
+                owns   weight: Weight
+                  owns   unit: one of Kg, Lb
+  methods   add_entry(exercise)   log_set(entry, reps, weight)
+```
+
+A root's values are listed as written; each owned type's own owns and references sit under it,
+in written order. A root with no owner field shows `owner     none (shared)`.
+
+A root's name is how you name an aggregate: `Workout`, or `workouts::Workout` when two features
+have a root of that name. Menus label each as `workouts · Workout`.
+
 ## Holes and who fills them
 
 A hole that no `[holes.X]` fills becomes a **placeholder**: the code its kind gives in the

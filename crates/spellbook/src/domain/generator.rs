@@ -28,6 +28,7 @@ use toml::{Table, Value};
 use crate::domain::generator_problems::{unknown_key_text, unknown_value_text};
 use crate::domain::inputs::{PROJECT, TIMESTAMP};
 use crate::domain::list_items::{AppliesWhen, ItemFlag, ItemPattern, OPTIONAL};
+use crate::domain::model_conventions::ModelConventions;
 use crate::domain::tables::Tables;
 
 /// One generator, its file read and checked.
@@ -64,6 +65,9 @@ pub struct Generator {
     /// The project's lookup tables (`tables.toml` beside the generators), which a template reads
     /// as `{= kinds[f.kind].rust =}` and a list input's `keys_of` checks items against.
     pub tables: Tables,
+    /// The project's model conventions (`model.toml` beside the generators), when it has them:
+    /// where aggregates live and how their types are read.
+    pub model: Option<ModelConventions>,
 }
 
 /// `[[uses]]`: another generator planned into the same plan, its inputs templates over this
@@ -450,6 +454,7 @@ pub fn read_generator(
         files: BTreeMap::new(),
         notes_after: notes_after(&top)?,
         tables: Tables::default(),
+        model: None,
     })
 }
 

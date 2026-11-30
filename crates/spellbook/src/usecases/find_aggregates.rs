@@ -1,0 +1,257 @@
+//! Every aggregate of a project: each file `model.toml`'s `roots` matches (and no `exclude`
+//! does) read as an aggregate, or the reason it is not one. Reading takes two passes: the first
+//! finds every file's root, so the second can resolve each reference against all of them.
+
+use std::path::{Path, PathBuf};
+
+use sorcerer_core::Result;
+use sorcerer_core::domain::paths::forward_slashes;
+use sorcerer_core::ports::view::CodebaseView;
+
+use crate::domain::aggregate::{Aggregate, ModelRules, NotAnAggregate, RootIndex, root_of};
+use crate::domain::file_shape::FileShape;
+use crate::domain::model_conventions::{FEATURE_SLOT, ModelConventions};
+use crate::domain::tables::{Rows, Tables};
+use crate::ports::shapes::Shapes;
+
+/// How a root's name is written with its feature when two features share the name.
+///
+/// Example: `catalog::Exercise`.
+pub const FEATURE_SEPARATOR: &str = "::";
+
+/// Every file `roots` matches, each read as an aggregate or not, in path order.
+#[derive(Debug, Clone)]
+pub struct FoundAggregates {
+    files: Vec<FileRead>,
+    conventions: ModelConventions,
+}
+
+/// One matched file and what it was read as.
+#[derive(Debug, Clone)]
+struct FileRead {
+    path: PathBuf,
+    read: std::result::Result<Aggregate, NotAnAggregate>,
+}
+
+/// Why a name gives no single aggregate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameStop {
+    /// No aggregate has this name.
+    Unknown { name: String },
+    /// Aggregates in several features have this name: each spelling names one.
+    Ambiguous { spellings: Vec<String> },
+}
+
+/// One aggregate as a menu offers it: the value a generator takes, and the label shown.
+///
+/// Example: `{ value: "Workout", label: "workouts · Workout" }`; with `Exercise` in two
+/// features, `{ value: "catalog::Exercise", label: "catalog · Exercise" }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootChoice {
+    pub value: String,
+    pub label: String,
+}
+
+/// Reads every aggregate of the project, from the texts the view gives (an editor's view gives
+/// its unsaved buffers).
+///
+/// Example: in sisyphus with `workouts/domain/workout.rs` and `exercises/domain/exercise.rs`,
+/// the aggregates are `Workout` and `Exercise`, and `Workout`'s reference `ExerciseId` resolves
+/// to the feature `exercises`.
+pub fn find_aggregates(
+    view: &dyn CodebaseView,
+    shapes: &dyn Shapes,
+    conventions: &ModelConventions,
+    tables: &Tables,
+) -> Result<FoundAggregates> {
+    let matched = files_under_roots(view, conventions)?;
+    let shaped: Vec<ShapedFile> = matched
+        .into_iter()
+        .map(|(path, feature)| shaped_file(view, shapes, path, feature))
+        .collect();
+    let roots = RootIndex::of(shaped.iter().filter_map(|file| {
+        let shape = file.shape.as_ref().ok()?;
+        let root = root_of(&file.path, shape, conventions).ok()?;
+        Some((root.name.clone(), file.feature.clone()))
+    }));
+    let no_rows = Rows::new();
+    let is_file = |path: &Path| view.exists(path);
+    let rules = ModelRules {
+        conventions,
+        kinds: tables.rows(&conventions.kinds.table).unwrap_or(&no_rows),
+        roots: &roots,
+        is_file: &is_file,
+    };
+    let files = shaped
+        .into_iter()
+        .map(|file| FileRead {
+            read: file
+                .shape
+                .and_then(|shape| Aggregate::read(&file.path, &file.feature, &shape, &rules)),
+            path: file.path,
+        })
+        .collect();
+    Ok(FoundAggregates {
+        files,
+        conventions: conventions.clone(),
+    })
+}
+
+/// A matched file, its feature, and its shape or why it has none.
+struct ShapedFile {
+    path: PathBuf,
+    feature: String,
+    shape: std::result::Result<FileShape, NotAnAggregate>,
+}
+
+/// Each project file `roots` matches and no `exclude` does, with its `{feature}`.
+fn files_under_roots(
+    view: &dyn CodebaseView,
+    conventions: &ModelConventions,
+) -> Result<Vec<(PathBuf, String)>> {
+    Ok(view
+        .glob("**")?
+        .into_iter()
+        .filter_map(|path| {
+            let feature = feature_of(&path, conventions).ok()?;
+            Some((path, feature))
+        })
+        .collect())
+}
+
+/// The feature a path is an aggregate's file in, or why it is not where aggregates live.
+fn feature_of(
+    path: &Path,
+    conventions: &ModelConventions,
+) -> std::result::Result<String, NotAnAggregate> {
+    let written = forward_slashes(path);
+    let Some(slots) = conventions.roots.matches(&written) else {
+        return Err(NotAnAggregate::NotUnderRoots {
+            roots: conventions.roots.text().to_string(),
+        });
+    };
+    if let Some(pattern) = conventions
+        .exclude
+        .iter()
+        .find(|pattern| pattern.matches(&written).is_some())
+    {
+        return Err(NotAnAggregate::Excluded {
+            pattern: pattern.text().to_string(),
+        });
+    }
+    Ok(slots.get(FEATURE_SLOT).cloned().unwrap_or_default())
+}
+
+fn shaped_file(
+    view: &dyn CodebaseView,
+    shapes: &dyn Shapes,
+    path: PathBuf,
+    feature: String,
+) -> ShapedFile {
+    let shape = view
+        .text(&path)
+        .and_then(|text| shapes.read(&path, &text))
+        .map_err(|e| NotAnAggregate::Unreadable { why: e.to_string() })
+        .and_then(|shape| shape.ok_or(NotAnAggregate::NoShapes));
+    ShapedFile {
+        path,
+        feature,
+        shape,
+    }
+}
+
+impl FoundAggregates {
+    /// Every aggregate read, in path order.
+    pub fn aggregates(&self) -> Vec<&Aggregate> {
+        self.files
+            .iter()
+            .filter_map(|file| file.read.as_ref().ok())
+            .collect()
+    }
+
+    /// The aggregate with this name: a bare root name, or `feature::Name` when two features
+    /// share it.
+    ///
+    /// Example: with `Exercise` in `catalog` and `exercises`, `named("Exercise")` stops with the
+    /// spellings `catalog::Exercise` and `exercises::Exercise`, and `named("catalog::Exercise")`
+    /// is the first.
+    pub fn named(&self, name: &str) -> std::result::Result<&Aggregate, NameStop> {
+        let (feature, bare) = match name.split_once(FEATURE_SEPARATOR) {
+            Some((feature, bare)) => (Some(feature), bare),
+            None => (None, name),
+        };
+        let matching: Vec<&Aggregate> = self
+            .aggregates()
+            .into_iter()
+            .filter(|found| found.name == bare)
+            .filter(|found| feature.is_none_or(|feature| found.feature == feature))
+            .collect();
+        match matching.as_slice() {
+            [one] => Ok(one),
+            [] => Err(NameStop::Unknown {
+                name: name.to_string(),
+            }),
+            several => Err(NameStop::Ambiguous {
+                spellings: several
+                    .iter()
+                    .map(|found| spelled_with_feature(found))
+                    .collect(),
+            }),
+        }
+    }
+
+    /// The aggregate of the file at this path, or why the file is not one.
+    ///
+    /// Example: `src/main.rs` is `NotUnderRoots`; a file in an excluded folder is `Excluded`.
+    pub fn at_path(&self, path: &Path) -> std::result::Result<&Aggregate, NotAnAggregate> {
+        match self.files.iter().find(|file| file.path == path) {
+            Some(file) => file.read.as_ref().map_err(Clone::clone),
+            None => Err(feature_of(path, &self.conventions)
+                .err()
+                .unwrap_or_else(|| NotAnAggregate::Unreadable {
+                    why: "the project has no such file".into(),
+                })),
+        }
+    }
+
+    /// Whether `roots` matches the path and no `exclude` does: a file the editor offers to read.
+    pub fn is_under_roots(&self, path: &Path) -> bool {
+        feature_of(path, &self.conventions).is_ok()
+    }
+
+    /// Every aggregate as a menu offers it, by feature then name. A name two features share is
+    /// written with its feature.
+    pub fn choices(&self) -> Vec<RootChoice> {
+        let mut aggregates = self.aggregates();
+        aggregates.sort_by(|a, b| (&a.feature, &a.name).cmp(&(&b.feature, &b.name)));
+        aggregates
+            .iter()
+            .map(|found| {
+                let shared = aggregates
+                    .iter()
+                    .filter(|other| other.name == found.name)
+                    .count()
+                    > 1;
+                RootChoice {
+                    value: match shared {
+                        true => spelled_with_feature(found),
+                        false => found.name.clone(),
+                    },
+                    label: format!("{} · {}", found.feature, found.name),
+                }
+            })
+            .collect()
+    }
+
+    /// Each matched file that is not an aggregate, with why, in path order.
+    pub fn not_aggregates(&self) -> Vec<(&Path, &NotAnAggregate)> {
+        self.files
+            .iter()
+            .filter_map(|file| Some((file.path.as_path(), file.read.as_ref().err()?)))
+            .collect()
+    }
+}
+
+fn spelled_with_feature(found: &Aggregate) -> String {
+    format!("{}{FEATURE_SEPARATOR}{}", found.feature, found.name)
+}

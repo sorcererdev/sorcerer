@@ -32,7 +32,8 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `FILES_DIR`, kept as its path there; `copy` is create-only). `Generator.files` (the bytes of
   `files/`, which `read_generator` leaves empty and `generator_dir.rs` fills) and
   `Generator.notes_after` (`[notes] after`, read by `notes_after`) carry pack-shaped data, as does
-  `Generator.tables` (the project's `tables.toml`, also left empty here and filled by the adapter). The
+  `Generator.tables` (the project's `tables.toml`, also left empty here and filled by the adapter)
+  and `Generator.model` (its `model.toml`, read the same way, `None` without one). The
   workspace's `toml` sorts a table's keys, so the order of `[inputs.X]` headers and `[derive]`
   lines (which is the order inputs are asked and names derived) is read from the text with a
   regular expression (`section_order`, `derive_order`).
@@ -244,7 +245,10 @@ project with `.sorcerer/spellbook/` before fetching, fetch, copy what the projec
 it has, write the record).
 
 `adapters/`: `generator_dir.rs` (`GENERATORS_DIR`, `generators_in`, `generator_named`,
-`tables_beside` (`tables.toml` in the folder above `generators/`, none when absent), `files_in` (a
+`tables_beside` (`tables.toml` in the folder above `generators/`, none when absent), `model_beside`
+(`model.toml` beside it, checked against the tables; a problem there is a `GeneratorProblem` with
+`file: "model.toml"`), `project_tables` and `project_model_conventions` (the same two files for a
+command that has no generator, such as `spellbook model`), `files_in` (a
 folder's files as bytes: `files/` as is, `templates/` through `templates_in`, which refuses one that
 is not UTF-8),
 `load_generator`, which follows `[[uses]]` with `uses_agree`: each used generator there and
@@ -843,7 +847,9 @@ through the same seam as anchors: the language's query captures, never its node 
   matches add up) and drops whatever sits inside a `@shape.nested` node. A field belongs to the
   type around it unless a variant is around it too; a parameter and a receiver belong to the
   method around them; a method belongs to the type `@method.of` names.
-- `domain/file_shape.rs`: the language-free result, `FileShape { types }` with `TypeShape { name,
+- `domain/file_shape.rs`: the language-free result, `FileShape { types, nested, words }` (`nested`
+  names the types inside a module or function, so a field using one can say so; `words` is the
+  `[shape]` table, so a sentence can write `Vec<Entry>` in the file's language), with `TypeShape { name,
   public: Visibility, generic: Generics, form: TypeForm::{Struct, Enum}, methods }`,
   `FieldShape`, `MethodShape { receiver: Receiver::{Changes, Consumes, Reads, None}, params,
   returns, result, generic }`. `ShapeWords::of(language)` reads the `[shape]` table, squeezing
@@ -855,6 +861,48 @@ through the same seam as anchors: the language's query captures, never its node 
 
 The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYPE`, `FIELD`,
 `METHOD`, `PARAM`, …), with the table in that module's doc.
+
+### From shapes to an aggregate
+
+- `domain/model_conventions.rs`: `read_model_conventions(text)` reads `model.toml` (`MODEL_FILE`)
+  key by key, refusing an unknown one with `unknown_key_text`. `ModelConventions { roots,
+  exclude, id, reference, owner, kinds: KindColumns, rebuild, stored }`; `roots` and `exclude`
+  are `PathPattern`s, `roots` must have the `{feature}` slot (`FEATURE_SLOT`). `Convention` is a
+  one-slot template read both ways: `written(name)` and `matched(type_core)`.
+  `check_against(tables)` refuses a `kinds.table` that `tables.toml` lacks.
+- `domain/aggregate.rs`: `root_of(file, shape, conventions)` finds the one public, non-generic
+  struct with a field of its own id type, or says why not (`NotAnAggregate::{NoRoot, TwoRoots,
+  Generic, NoShapes, NotUnderRoots, Excluded, Unreadable}`). `Aggregate::read(file, feature,
+  shape, &ModelRules)` builds the rest; `ModelRules` carries the conventions, the kinds rows, the
+  `RootIndex` (every root's name → its features) and an `is_file` check for `stored`. Inside,
+  `Reader::type_reading` classifies one type: `wrapping` first (the generic-argument, optional
+  list and two-wrapper sentences), then own id, owner, kind (`KindIndex`, the kinds table read
+  backwards by the `type` cell's core and the `also` words, first key wins), owned, reference
+  (`reference_reading`, `target_found`: a name in several features is settled by a path segment
+  naming one), then a module's type or not understood. `walk_owned` walks depth first from the
+  root (`visit`, `follow`), so only types the fields reach are owned; a type on the path to its
+  holder is a problem, a type already read is not read again. `type_problems` adds an owned
+  generic type and a struct without `rebuild`'s function. `changing_methods` keeps public methods
+  whose receiver changes, or consumes and returns `itself`. A field problem is a `ModelProblem`;
+  it never makes the file "not an aggregate".
+- `Aggregate::datum()` is the model as templates read it (a `Datum` record: `name`, `feature`,
+  `file`, `id`, `owner`, `shared`, `types[]` root first with `parent`, `parent_field`, `many`,
+  `optional`, `depth`, `form`, `variants[]`, `fields[]`, `values[]`, `owns[]`, `references[]`; the
+  root's own `fields`, `values`, `owns`, `references`; `all_references[]` with `in`; `methods[]`
+  with `params[]`, `returns`, `error`; `problems[]`). Templates cannot recurse, so the nested
+  model is a flat `types` list whose items name their parent. `Aggregate::json()` is the same
+  record as JSON (`datum_json`), for `--json` and the editor.
+- `domain/aggregate_text.rs`: `read_back_text` (design §6.2's screen: `head_line`, `root_line`,
+  `held_lines` recursing into each owned type at `nested_line`'s indent), `problem_lines` and
+  `not_an_aggregate_text`.
+- `usecases/find_aggregates.rs`: `find_aggregates(view, shapes, conventions, tables)` takes every
+  file `roots` matches and no `exclude` does (`files_under_roots`, `feature_of`), reads its shape
+  from the view's text (an editor's view gives unsaved buffers), builds the `RootIndex` from every
+  file's `root_of` first, then reads each `Aggregate` against it. `FoundAggregates` answers
+  `aggregates()`, `named(name)` (a bare name, or `feature::Name` with `FEATURE_SEPARATOR`;
+  `NameStop::{Unknown, Ambiguous { spellings }}`), `at_path(path)`, `is_under_roots(path)`,
+  `choices()` (`RootChoice { value, label }` by feature then name, the value spelled with its
+  feature when two features share the name) and `not_aggregates()`.
 
 ## Why a grammars port
 

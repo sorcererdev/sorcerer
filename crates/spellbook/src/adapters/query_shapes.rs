@@ -118,7 +118,28 @@ impl<'r, 't> ShapeReading<'r, 't> {
             .iter()
             .map(|found| self.type_shape(found, &top))
             .collect();
-        FileShape { types }
+        FileShape {
+            types,
+            nested: self.nested_type_names(),
+            words: self.words.clone(),
+        }
+    }
+
+    /// The names of the types inside a nested part, in file order, each once.
+    fn nested_type_names(&self) -> Vec<String> {
+        let mut found: Vec<(usize, String)> = self
+            .matches
+            .iter()
+            .filter_map(|one_match| {
+                let (_, node) = one_match.iter().find(|(name, _)| name == SHAPE_TYPE)?;
+                let (_, name) = one_match.iter().find(|(name, _)| name == SHAPE_NAME)?;
+                self.is_nested(*node)
+                    .then(|| (node.start_byte(), self.node_text(*name).to_string()))
+            })
+            .collect();
+        found.sort();
+        found.dedup();
+        found.into_iter().map(|(_, name)| name).collect()
     }
 
     /// The nodes captured under `anchor` outside every nested part, in file order, each with

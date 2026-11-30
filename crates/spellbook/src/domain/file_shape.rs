@@ -21,10 +21,15 @@
 use sorcerer_core::domain::language::Language;
 
 /// The types a file defines at its top level, in file order. Types inside a module or a
-/// function are not here.
+/// function are not here: only their names are kept, so a field that uses one can say where it
+/// is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileShape {
     pub types: Vec<TypeShape>,
+    /// The names of the types defined inside a module or a function, in file order.
+    pub nested: Vec<String>,
+    /// The language's words the types were read by, to write a type back in a sentence.
+    pub words: ShapeWords,
 }
 
 /// One type the file defines: a struct with its fields, or an enum with its variants, and the
@@ -192,6 +197,13 @@ impl TypeText {
         }
     }
 
+    /// The type as written with its whitespace squeezed out, as sentences quote it.
+    ///
+    /// Example: `HashMap<String, Tag>` gives `HashMap<String,Tag>`.
+    pub fn squeezed(&self) -> String {
+        squeezed(&self.written)
+    }
+
     /// Whether the type is the language's `itself` word, with nothing wrapped around it.
     pub fn is_itself(&self) -> bool {
         self.names == Names::ItsOwnType
@@ -307,6 +319,20 @@ impl ShapeWords {
             Some(written) if self.public.contains(&written) => Visibility::Public,
             _ => Visibility::Private,
         }
+    }
+
+    /// A type written with the `many` wrapper around it.
+    ///
+    /// Example: with `many = "Vec<{}>"`, `Entry` gives `Vec<Entry>`.
+    pub fn many_of(&self, core: &str) -> String {
+        self.many.replace("{}", core)
+    }
+
+    /// A type written with the `optional` wrapper around it.
+    ///
+    /// Example: with `optional = "Option<{}>"`, `Entry` gives `Option<Entry>`.
+    pub fn optional_of(&self, core: &str) -> String {
+        self.optional.replace("{}", core)
     }
 
     /// The value and the error of a return type that is the language's `result`.

@@ -14,6 +14,15 @@ pub struct PathPattern {
     slots: Vec<String>,
 }
 
+/// Two patterns are the same when they are written the same.
+impl PartialEq for PathPattern {
+    fn eq(&self, other: &PathPattern) -> bool {
+        self.text == other.text
+    }
+}
+
+impl Eq for PathPattern {}
+
 impl PathPattern {
     /// Compiles a pattern.
     ///

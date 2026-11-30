@@ -8,6 +8,7 @@ pub mod check_since;
 pub mod check_texts;
 pub mod choices_for;
 pub mod describe_form;
+pub mod find_aggregates;
 pub mod fixes_for;
 pub mod install_pack;
 pub mod list_generators;
