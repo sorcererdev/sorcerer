@@ -83,9 +83,11 @@ Some paths are fenced: no model is shown them, and no citation may point at them
   `.env.example`, `.env.sample` and `.env.template`, which hold no secrets and are read like
   any file (`.env.local` and the rest stay fenced; a `not_evidence` entry can fence a template
   too). A tool that can only deny by glob (`claude -p`) still denies the templates;
-- `.sorcerer/` (what the tools remember, including other findings and costs) and `.git/`;
-  the one exception is `.sorcerer/notes/`, your notes and lackey's, which are read like
-  any file (a link in it onto a fenced path stays fenced, and so does a `.env` in it);
+- `.sorcerer/state/` (what the tools remember, including other findings, costs and task
+  journals) and `.git/`. The rest of `.sorcerer/` is your project's own committed config and
+  working files (`config.toml`, `scry.toml`, spellbook's generators, guides and records, your
+  notes) and is read like any file; a link in it onto `.sorcerer/state/` stays fenced, and so
+  does a `.env` in it;
 - anything outside the project, including through a symbolic link;
 - your `not_evidence` paths.
 
@@ -95,7 +97,7 @@ Claude Code enforces the fences with deny rules, including one for each symbolic
 that leads out of the project or onto a fenced path. The links are looked for in the whole
 project, ignored folders included (`.gitignore` and `.ignore` do not count: git checks out an
 ignored link that was added with `git add -f`, and a link made in an ignored folder is still
-there to read through). Only `.git/` and `.sorcerer/` (but its notes) are skipped, both fenced
+there to read through). Only `.git/` and `.sorcerer/state/` are skipped, both fenced
 whole. The first task in a large project walks it all once; later tasks walk only the folders
 that changed. This holds in a project that is not a git repository too. A hard link to a secret is not a symbolic link and
 is not found either: keep secrets out of the project. Claude Code cannot be told to refuse every path outside the

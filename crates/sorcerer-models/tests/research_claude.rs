@@ -72,7 +72,7 @@ fn claude_code_researcher_passes_fences_as_deny_rules() {
     for rule in [
         "Read(./**/.env*)",
         "Read(./.sorcerer/state/**)",
-        "Read(./.sorcerer/config.toml)",
+        "Read(./.sorcerer/state)",
         "Read(./.git/**)",
         "Read(./docs/plans/**)",
         "WebSearch",
@@ -80,12 +80,14 @@ fn claude_code_researcher_passes_fences_as_deny_rules() {
     ] {
         assert!(deny.contains(&rule.to_string()), "{rule} not in {deny:?}");
     }
+    // only the tools' memory is fenced in `.sorcerer/`: its config and notes may be read
     assert!(
-        !deny.contains(&"Read(./.sorcerer/**)".to_string()),
+        !deny.iter().any(|rule| rule.starts_with("Read(./.sorcerer/")
+            && !rule.starts_with("Read(./.sorcerer/state")),
         "{deny:?}"
     );
     assert!(at("--append-system-prompt").contains("docs/plans/**"));
-    assert!(at("--append-system-prompt").contains(".sorcerer/** (except .sorcerer/notes/)"));
+    assert!(at("--append-system-prompt").contains(".sorcerer/state/**"));
     assert!(
         f.env().contains(&format!("PWD={}", p.root.display())),
         "{}",

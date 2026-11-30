@@ -82,7 +82,7 @@ fn exclude_globs(deps: &ChangeDeps) -> Result<GlobSet, ChangeRefused> {
 }
 
 /// Whether a written path may land: inside the project after clean-up, past the fences
-/// (symlinks resolved), and matching no `exclude` glob.
+/// (symlinks resolved) and outside `.sorcerer/`, and matching no `exclude` glob.
 fn landing_of(written: &str, excluded: &GlobSet, deps: &ChangeDeps) -> Landing {
     let dropped = |why| Landing::Dropped {
         path: written.to_string(),
@@ -91,7 +91,7 @@ fn landing_of(written: &str, excluded: &GlobSet, deps: &ChangeDeps) -> Landing {
     let Some(relative) = lexical_relative(&deps.project.root, written) else {
         return dropped(DropReason::OutsideProject);
     };
-    if !deps.fences.allows(&relative) {
+    if !deps.fences.allows_writing(&relative) {
         return dropped(DropReason::Fenced);
     }
     // on the path as it resolves, so a link into an excluded folder does not dodge the glob

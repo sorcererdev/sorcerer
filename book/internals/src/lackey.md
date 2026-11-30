@@ -229,8 +229,8 @@ person's verdict on each command asked about, the `Cancel`.
 gate stays in front), `--settings` (the two hooks, `PostToolUse` and `Stop`, each `'<lackey>'
 hook <event>` (`helper_command`: POSIX single quotes, `'\''` for a quote in the path, since Claude Code runs a hook
 through a shell, Git Bash on Windows; `/` in the path on every system); then `permissions`: `deny` holds the five
-tools and every fence as `Read(./…)` (from `Fences::deny_patterns`, so `.sorcerer/` as each of its
-entries but the notes; a `dir/**` fence also as `Read(./dir)`, each rule once,
+tools and every fence as `Read(./…)` (from `Fences::patterns`; a `dir/**` fence also as
+`Read(./dir)`, each rule once,
 and `Read(./link)` with `Read(./link/**)` for each fenced link, from the project's
 `FencedLinksCache` given by `with_links_cache`, else a fresh `Fences::fenced_links` walk),
 which Claude Code applies to Read, Grep, Glob, `@`-mentions and the file commands it parses

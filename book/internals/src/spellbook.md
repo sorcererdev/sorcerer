@@ -367,18 +367,19 @@ one. A list
    (`PlanSoFar::with_notes`; the generator's own notes come first). Then, for a generator with a
    root input, `record_edits` (`usecases/record_step.rs`) plans each root's record from
    `ThisStep { generator, at, created }`: the record read now (one that does not read stops the plan with
-   `PlanStop::RecordUnreadable`, so its other steps are never lost silently), the shape
-   now, the tables a tables input of that root approved (`tables_approved_for`, else the
-   record's), this step's run beside the others, as a new file or a whole-file change marked
+   `PlanStop::RecordUnreadable`, so its other steps are never lost silently), the tables a
+   tables input of that root approved with the shape now (`tables_approved_for`), else the
+   record's tables with the shape they were approved for (`shape_and_tables`, so an earlier
+   approval never seeds a changed model), this step's run beside the others, as a new file or a whole-file change marked
    `PlannedFile::record_of`; `PlanSoFar::with_records` puts it in place of a record a `[[uses]]`
    planned. Then the id is made. Nothing is written. In an empty project this is the same: every shipped
    language is in `Project.languages`, so `check_generator`'s language check passes with no file
    of the language there.
 4. `apply_plan` writes each new file's `PlannedFile::bytes()` through `Workspace::write_new` (`DiskWorkspace`
    refuses with `Fences::allows`, which follows links, and opens with `create_new`, so a file
-   that appeared since the plan is never overwritten; `DiskWorkspace::may_write` lets an
-   aggregate's record through the `.sorcerer/` fence alone, `Fences::allows_own_file` with
-   `is_a_record_path`, when no folder on the way is a link), stops at the first refusal, appends the
+   that appeared since the plan is never overwritten; `DiskWorkspace::may_write` also
+   refuses anything in `.sorcerer/` but an aggregate's record, `is_in_sorcerer_dir` and
+   `is_a_record_path`; `kept_path` refuses a generator's output there at plan time), stops at the first refusal, appends the
    record for what was written (with the units each file got whole, `units_written_in`, which
    skips the aggregate records), keeps the
    plan's `issued_timestamp` through `IssuedTimestamps::keep`, and adds the placeholder places to `holes.json`. Rows kept for

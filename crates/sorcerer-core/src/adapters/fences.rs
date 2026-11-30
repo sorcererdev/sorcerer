@@ -5,7 +5,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use crate::adapters::platform::paths::canonical;
-use crate::domain::fences::{Fences, NOTES_DIR, SORCERER_DIR_FENCE};
+use crate::domain::fences::{Fences, STATE_DIR, is_in_sorcerer_dir};
 use crate::domain::project::Project;
 use crate::{Error, Result};
 
@@ -23,6 +23,21 @@ impl Fences {
             Some(rel) => self.allows_relative(&rel),
             None => false,
         }
+    }
+
+    /// Whether a model's or a generator's file may be written at a path: the fences allow it,
+    /// and neither the path as given nor as it resolves is in `.sorcerer/`, which only the tools
+    /// write, each its own files.
+    ///
+    /// Example: `src/shop/cart.py` may be; `.sorcerer/config.toml`,
+    /// `.sorcerer/spellbook/generators/x/generator.toml` and a link onto either may not.
+    pub fn allows_writing(&self, path: &Path) -> bool {
+        let given = path.strip_prefix(&self.root).unwrap_or(path);
+        self.allows(path)
+            && !is_in_sorcerer_dir(given)
+            && self
+                .relative(path)
+                .is_some_and(|rel| !is_in_sorcerer_dir(&rel))
     }
 
     /// The symlinks in the project that lead out of it or onto a fenced path, relative to the
@@ -43,47 +58,6 @@ impl Fences {
             .collect()
     }
 
-    /// The patterns for a tool that matches paths by glob alone and cannot make an exception
-    /// (`claude`'s deny rules): [`Fences::patterns`] with `.sorcerer/**` replaced by each entry
-    /// of `.sorcerer/` but the notes, as it stands now, and the entries sorcerer always keeps
-    /// there (`state`, `config.toml`, `spellbook`, `scry.toml`, `scry.md`, `languages`), there
-    /// or not. Only an entry named exactly `notes` is left out. A directory is
-    /// named both as itself and as everything under it.
-    ///
-    /// Example: with `.sorcerer/` holding `config.toml`, `notes/` and `state/`, the patterns
-    /// hold `.sorcerer/config.toml`, `.sorcerer/config.toml/**`, `.sorcerer/state`,
-    /// `.sorcerer/state/**`, … and nothing that names `.sorcerer/notes`.
-    pub fn deny_patterns(&self) -> Vec<String> {
-        self.patterns()
-            .into_iter()
-            .flat_map(|pattern| match pattern.as_str() {
-                SORCERER_DIR_FENCE => self.sorcerer_entries_but_notes(),
-                _ => vec![pattern],
-            })
-            .collect()
-    }
-
-    /// Each entry of `.sorcerer/` but the notes (the kept ones always), as `.sorcerer/<name>`
-    /// and `.sorcerer/<name>/**`, in name order, each once.
-    fn sorcerer_entries_but_notes(&self) -> Vec<String> {
-        let notes = NOTES_DIR.trim_start_matches(".sorcerer/");
-        let on_disk = std::fs::read_dir(self.root.join(".sorcerer"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| entry.file_name().to_str().map(str::to_string));
-        let names: std::collections::BTreeSet<String> = KEPT_IN_SORCERER_DIR
-            .iter()
-            .map(|name| name.to_string())
-            .chain(on_disk)
-            .filter(|name| name != notes)
-            .collect();
-        names
-            .into_iter()
-            .flat_map(|name| [format!(".sorcerer/{name}"), format!(".sorcerer/{name}/**")])
-            .collect()
-    }
-
     /// The path relative to the root once symlinks and `..` are resolved; `None` when it ends
     /// up outside the root or cannot be resolved for certain.
     pub fn relative(&self, path: &Path) -> Option<PathBuf> {
@@ -100,21 +74,11 @@ impl Fences {
     }
 }
 
-/// The entries sorcerer keeps in `.sorcerer/`, denied by name to a glob-only tool even before
-/// they are made.
-const KEPT_IN_SORCERER_DIR: [&str; 6] = [
-    "state",
-    "config.toml",
-    "spellbook",
-    "scry.toml",
-    "scry.md",
-    "languages",
-];
-
 /// The entries of the walk for fenced links: everything under the root that `keep` keeps (it is
 /// given each path relative to the root, and a directory it refuses is not entered), without
-/// following links, leaving out every `.git` and the root's `.sorcerer/` but its notes (fenced
-/// as a whole, so no link in them needs naming; the notes are walked like any directory).
+/// following links, leaving out every `.git` and the root's `.sorcerer/state/` (fenced as a
+/// whole, so no link in them needs naming; the rest of `.sorcerer/` is walked like any
+/// directory).
 ///
 /// No ignore file is read (`.gitignore`, `.ignore`, git's excludes): git checks out an ignored
 /// file that was added with `git add -f`, and a link made in an ignored directory is still there
@@ -138,19 +102,16 @@ pub(crate) fn link_walk(
             let Ok(rel) = e.path().strip_prefix(&root_for_filter) else {
                 return false;
             };
-            let fenced_whole = e.file_name() == ".git" || in_sorcerer_dir_but_not_notes(rel);
+            let fenced_whole = e.file_name() == ".git" || is_the_state_dir(rel);
             !fenced_whole && keep(rel)
         })
         .build()
 }
 
-/// Whether a walked path (relative to the root) is in the root's `.sorcerer/` and not the
-/// notes: `.sorcerer/state` is, `.sorcerer` itself and `.sorcerer/notes/a.md` are not.
-fn in_sorcerer_dir_but_not_notes(rel: &Path) -> bool {
-    let mut names = rel.components();
-    names.next() == Some(Component::Normal(".sorcerer".as_ref()))
-        && names.next().is_some()
-        && !crate::domain::fences::is_in_notes(rel)
+/// Whether a walked path (relative to the root) is the root's state directory,
+/// `.sorcerer/state`, which the walk leaves out whole.
+fn is_the_state_dir(rel: &Path) -> bool {
+    rel == Path::new(STATE_DIR)
 }
 
 /// The path with every symlink and `..` resolved; `None` when that cannot be done for certain.

@@ -184,19 +184,25 @@ fn project_with_notes() -> tempfile::TempDir {
 }
 
 #[test]
-fn the_notes_are_the_one_place_in_the_sorcerer_dir_that_is_not_fenced() {
+fn only_the_state_is_fenced_in_the_sorcerer_dir() {
     let d = project_with_notes();
+    support::write(d.path(), ".sorcerer/scry.toml", "context = \"c\"\n");
     let f = fences(d.path());
-    assert!(f.allows(Path::new(".sorcerer/notes/plan.md")));
-    assert!(f.allows(Path::new(".sorcerer/notes/new-one.md")));
-    assert!(f.allows(Path::new(".sorcerer/notes")));
-    for fenced in [
+    for open in [
+        ".sorcerer/notes/plan.md",
+        ".sorcerer/notes/new-one.md",
+        ".sorcerer/notes",
         ".sorcerer/config.toml",
-        ".sorcerer/state/ledger.jsonl",
+        ".sorcerer/scry.toml",
         ".sorcerer/notes2/x.md",
+    ] {
+        assert!(f.allows(Path::new(open)), "{open} is read");
+    }
+    for fenced in [
+        ".sorcerer/state",
+        ".sorcerer/state/ledger.jsonl",
         ".sorcerer/state/notes/x.md",
         ".sorcerer/notes/../state/ledger.jsonl",
-        ".sorcerer/notes/../config.toml",
         ".sorcerer/notes/missing/../../state/ledger.jsonl",
     ] {
         assert!(!f.allows(Path::new(fenced)), "{fenced} is fenced");
@@ -217,6 +223,23 @@ fn the_other_fences_still_hold_inside_the_notes() {
     assert!(!f.allows(Path::new(".sorcerer/notes/.env")));
     assert!(!f.allows(Path::new(".sorcerer/notes/private/p.md")));
     assert!(f.allows(Path::new(".sorcerer/notes/plan.md")));
+}
+
+#[test]
+fn a_link_onto_the_state_dir_itself_is_fenced_and_named() {
+    let d = project();
+    link_to(
+        &d.path().join(".sorcerer/state"),
+        &d.path().join("src/memory"),
+    )
+    .unwrap();
+    let f = fences(d.path());
+    assert!(!f.allows(Path::new("src/memory")));
+    assert!(!f.allows(Path::new("src/memory/ledger.jsonl")));
+    assert_eq!(
+        f.fenced_links(),
+        vec![Path::new("src/memory").to_path_buf()]
+    );
 }
 
 #[test]
@@ -272,124 +295,103 @@ fn a_notes_directory_that_is_a_link_into_the_state_or_out_is_fenced() {
 }
 
 #[test]
-fn deny_patterns_name_each_entry_of_the_sorcerer_dir_but_the_notes() {
-    let d = project_with_notes();
-    support::write(d.path(), ".sorcerer/inspect.md", "x\n");
-    let patterns = fences(d.path()).deny_patterns();
-    for wanted in [
-        "**/.env*",
-        ".git/**",
-        ".sorcerer/state",
-        ".sorcerer/state/**",
-        ".sorcerer/config.toml",
-        ".sorcerer/inspect.md",
-        ".sorcerer/spellbook/**",
-        ".sorcerer/scry.toml",
-    ] {
-        assert!(
-            patterns.contains(&wanted.to_string()),
-            "{wanted}: {patterns:?}"
-        );
-    }
-    assert!(
-        !patterns
-            .iter()
-            .any(|p| p == ".sorcerer/**" || p.starts_with(".sorcerer/notes")),
-        "{patterns:?}"
-    );
-}
-
-#[test]
-fn a_model_is_told_the_notes_are_the_exception() {
+fn a_model_is_told_the_fences() {
     let d = project();
     let described = fences(d.path()).described();
-    assert!(
-        described.contains(".sorcerer/** (except .sorcerer/notes/)"),
-        "{described}"
+    assert_eq!(
+        described,
+        "**/.env*, .sorcerer/state, .sorcerer/state/**, .git/**"
     );
 }
 
-/// lackey-notes-workable review N2: the exception is exact, so it never unfences more than
-/// `.sorcerer/notes/`.
-#[test]
-fn the_notes_exception_is_case_exact() {
-    let d = project();
-    let f = fences(d.path());
-    assert!(!f.allows(Path::new(".sorcerer/NOTES/x.md")));
-    assert!(!f.allows(Path::new(".sorcerer/Notes/x.md")));
-    assert!(f.allows(Path::new(".sorcerer/notes/x.md")));
-    // a directory on disk spelled otherwise is denied to claude by name
-    std::fs::create_dir_all(d.path().join(".sorcerer/NOTES")).unwrap();
-    let patterns = f.deny_patterns();
-    assert!(
-        patterns.contains(&".sorcerer/NOTES/**".to_string()),
-        "{patterns:?}"
-    );
-}
-
-/// review N1: `languages` (grammar config the trust check reads) is denied even before it exists.
-#[test]
-fn deny_patterns_always_name_languages() {
-    let d = project();
-    let patterns = fences(d.path()).deny_patterns();
-    for wanted in [".sorcerer/languages/**", ".sorcerer/scry.md"] {
-        assert!(
-            patterns.contains(&wanted.to_string()),
-            "{wanted}: {patterns:?}"
-        );
-    }
-}
-
-// ---- sorcerer's own files, read or written by name ----
+// ---- spellbook's folder: committed project config, read like any file ----
 
 const GUIDE: &str = ".sorcerer/spellbook/generators/page/guidance/tagline.md";
 
+fn project_with_spellbook() -> tempfile::TempDir {
+    let d = project();
+    support::write(d.path(), GUIDE, "# Taglines\n");
+    support::write(
+        d.path(),
+        ".sorcerer/spellbook/model.toml",
+        "roots = \"x\"\n",
+    );
+    d
+}
+
 #[test]
-fn a_spellbook_guide_is_named_plainly_under_its_generator() {
-    use sorcerer_core::domain::fences::is_a_spellbook_guide;
-    assert!(is_a_spellbook_guide(Path::new(GUIDE)));
-    for not_one in [
-        ".sorcerer/spellbook/generators/page/guidance/../generator.toml",
-        ".sorcerer/spellbook/generators/page/guidance/tagline.txt",
-        ".sorcerer/spellbook/generators/page/guidance/deeper/tagline.md",
-        ".sorcerer/state/guidance/tagline.md",
-        "./.sorcerer/spellbook/generators/page/guidance/tagline.md",
+fn the_spellbook_folder_is_read_like_any_file() {
+    let d = project_with_spellbook();
+    let f = fences(d.path());
+    assert!(f.allows(Path::new(GUIDE)));
+    assert!(f.allows(Path::new(".sorcerer/spellbook/model.toml")));
+    assert!(f.allows(Path::new(
+        ".sorcerer/spellbook/records/workouts.workout.toml"
+    )));
+    for fenced in [
+        ".sorcerer/state/ledger.jsonl",
+        ".sorcerer/spellbook/../state/ledger.jsonl",
+        ".sorcerer/spellbook/missing/../../state/ledger.jsonl",
     ] {
-        assert!(!is_a_spellbook_guide(Path::new(not_one)), "{not_one}");
+        assert!(!f.allows(Path::new(fenced)), "{fenced}");
     }
 }
 
 #[test]
-fn an_own_file_passes_only_the_sorcerer_fence() {
-    use sorcerer_core::domain::fences::is_a_spellbook_guide;
-    let d = project();
-    support::write(d.path(), GUIDE, "# Taglines\n");
-    let f = fences(d.path());
-    assert!(!f.allows(Path::new(GUIDE)));
-    assert!(f.allows_own_file(Path::new(GUIDE), is_a_spellbook_guide));
-    assert!(!f.allows_own_file(Path::new(".sorcerer/state/ledger.jsonl"), is_a_spellbook_guide));
-    assert!(!f.allows_own_file(&d.path().join(GUIDE), is_a_spellbook_guide));
-
+fn the_other_fences_still_hold_inside_the_spellbook_folder() {
+    let d = project_with_spellbook();
     support::write(
         d.path(),
         ".sorcerer/config.toml",
         "[model]\nnot_evidence = [\"**/guidance/**\"]\n",
     );
+    support::write(d.path(), ".sorcerer/spellbook/.env", "SECRET=z\n");
     let f = fences(d.path());
-    assert!(!f.allows_own_file(Path::new(GUIDE), is_a_spellbook_guide));
+    assert!(!f.allows(Path::new(".sorcerer/spellbook/.env")));
+    assert!(!f.allows(Path::new(GUIDE)));
+    assert!(f.allows(Path::new(".sorcerer/spellbook/model.toml")));
 }
 
 #[test]
-fn an_own_file_through_a_link_is_refused() {
-    use sorcerer_core::domain::fences::is_a_spellbook_guide;
-    let d = project();
-    support::write(d.path(), ".sorcerer/state/tagline.md", "# Taglines\n");
-    std::fs::create_dir_all(d.path().join(".sorcerer/spellbook/generators/page/guidance")).unwrap();
+fn a_link_in_the_spellbook_folder_onto_a_fenced_place_stays_fenced_and_is_named() {
+    let d = project_with_spellbook();
     link_to(
-        &d.path().join(".sorcerer/state/tagline.md"),
-        &d.path().join(GUIDE),
+        &d.path().join(".sorcerer/state/ledger.jsonl"),
+        &d.path()
+            .join(".sorcerer/spellbook/generators/page/guidance/ledger.md"),
+    )
+    .unwrap();
+    let outside = tempfile::TempDir::new().unwrap();
+    link_to(
+        outside.path(),
+        &d.path().join(".sorcerer/spellbook/records"),
     )
     .unwrap();
     let f = fences(d.path());
-    assert!(!f.allows_own_file(Path::new(GUIDE), is_a_spellbook_guide));
+    assert!(!f.allows(Path::new(
+        ".sorcerer/spellbook/generators/page/guidance/ledger.md"
+    )));
+    assert!(!f.allows(Path::new(
+        ".sorcerer/spellbook/records/workouts.workout.toml"
+    )));
+    let mut links = f.fenced_links();
+    links.sort();
+    assert_eq!(
+        links,
+        vec![
+            Path::new(".sorcerer/spellbook/generators/page/guidance/ledger.md").to_path_buf(),
+            Path::new(".sorcerer/spellbook/records").to_path_buf(),
+        ]
+    );
+}
+
+#[test]
+fn the_patterns_fence_only_the_state_in_the_sorcerer_dir() {
+    let d = project_with_spellbook();
+    let patterns = fences(d.path()).patterns();
+    let in_sorcerer_dir: Vec<&String> = patterns
+        .iter()
+        .filter(|pattern| pattern.starts_with(".sorcerer"))
+        .collect();
+    assert_eq!(in_sorcerer_dir, [".sorcerer/state", ".sorcerer/state/**"]);
 }

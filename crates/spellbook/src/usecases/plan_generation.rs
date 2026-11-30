@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use regex::Regex;
 use sorcerer_core::domain::facts::parse_errors_of;
-use sorcerer_core::domain::fences::Fences;
+use sorcerer_core::domain::fences::{Fences, is_in_sorcerer_dir};
 use sorcerer_core::domain::language::Loaded;
 use sorcerer_core::domain::template_blocks::{Node, holes_in, parse_body};
 use sorcerer_core::domain::templates::fill;
@@ -763,7 +763,7 @@ fn kept_path(fences: &Fences, create: &str, values: &Values) -> Result<String, P
         path: filled.clone(),
         why,
     })?;
-    if !fences.allows_relative(Path::new(&path)) {
+    if !fences.allows_relative(Path::new(&path)) || is_in_sorcerer_dir(Path::new(&path)) {
         return Err(PlanStop::PathRefused {
             path,
             why: fenced_text(),

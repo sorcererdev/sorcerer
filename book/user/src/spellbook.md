@@ -1056,14 +1056,15 @@ A pack's CI can run it over each aggregate to see every choice still `not review
 **The plan writes the record.** A generator with a root input plans one more file, the
 aggregate's record (below, under "The files it writes"), listed like any other
 (`+ .sorcerer/spellbook/records/workouts.workout.toml`, or `~` when it is there). It is rewritten
-whole: the shape now, this step's `[steps.<generator>]` (its time and the files it creates), the
-approved tables when the generator has a tables input (else the tables it had), and the other
+whole: this step's `[steps.<generator>]` (its time and the files it creates), the
+approved tables with the shape now when the generator has a tables input (else the tables it
+had, with the shape they were approved for), and the other
 steps as they were. A record that does not read stops the plan instead (`….workout.toml: unknown
 field `colour`, …: fix it or delete it (a step rewrites the record whole, and would lose what it
-says of the other steps)`). Spellbook writes it past the fence on `.sorcerer/`, since it is spellbook's
-own, and past no other: a `[model] not_evidence` entry that covers it refuses it. It holds no
-units for scry and is never a region. A records folder (or `.sorcerer/`
-on the way) that is a link is refused like any fenced path.
+says of the other steps)`). It is the one file a plan writes in `.sorcerer/`; the fences still
+hold for it, so a `[model] not_evidence` entry that covers it refuses it, and a records folder
+that is a link out of the project or onto `.sorcerer/state/` is refused. It holds no
+units for scry and is never a region.
 
 ## Holes and who fills them
 
@@ -2315,7 +2316,10 @@ files = [
 ]
 ```
 
-- `[shape]` is the model as one sorted line per field and per enum variant, readable in a diff.
+- `[shape]` is the model as one sorted line per field and per enum variant, readable in a diff:
+  the model the tables were approved for. A step without a tables input keeps the shape and the
+  tables as they were, so tables approved for an earlier model never pass for current; a record
+  without tables takes the model's shape now.
 - `[tables]` holds the changes you approved and the tables in full; other aggregates read it to
   point a reference at this root's table and to keep their table names apart.
 - `[steps.<generator>]` says when the step last ran and which files it created.
