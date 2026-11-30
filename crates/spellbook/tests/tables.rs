@@ -886,6 +886,37 @@ fn stale_record_is_not_a_seed() {
 }
 
 #[test]
+fn another_root_step_leaves_the_tables_with_their_own_shape() {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    let rig = PlanRig::new(dir.path());
+    rig.apply(planned(&rig, Some("Workout.notes=remarks")));
+    std::fs::remove_file(dir.path().join(STOW_OUTPUT)).unwrap();
+    write_file(
+        dir.path(),
+        WORKOUT_PATH,
+        &WORKOUT_RS.replace("    notes: Option<String>,\n", ""),
+    );
+
+    let peeked = rig.apply(rig.plan("peek", &[("root", "Workout")]).unwrap());
+    assert_eq!(peeked.refused, None);
+    // The tables stay with the shape they were approved for, so the record is stale for them.
+    let record = record_on_disk(dir.path());
+    assert!(record.tables.is_some());
+    assert!(
+        record
+            .shape
+            .lines
+            .contains(&"Workout.notes: Option<String>".to_string()),
+        "{record:?}"
+    );
+    assert!(record.steps.contains_key("stow") && record.steps.contains_key("peek"));
+
+    let again = planned(&rig, None);
+    assert!(!planned_file(&again, STOW_OUTPUT).contains("remarks"));
+}
+
+#[test]
 fn broken_record_stops_the_plan_and_is_left_as_it_is() {
     let dir = model_project_with_stow();
     let broken =

@@ -25,23 +25,6 @@ impl Fences {
         }
     }
 
-    /// Whether one of sorcerer's own files that a tool reads or writes by name, past the fence
-    /// on `.sorcerer/`, may be: `is_own` says the relative path is one by its shape (a
-    /// generator's guide, an aggregate's record), no link or `..` is on the way to it (the
-    /// path resolves to itself), and no other fence holds it (`.env*` and the user's
-    /// `not_evidence` globs still do). An absolute path never is one.
-    ///
-    /// Example: with `is_a_spellbook_guide`,
-    /// `.sorcerer/spellbook/generators/page/guidance/tagline.md` may be read; it may not when
-    /// `guidance/` is a link, or when `not_evidence` holds `**/guidance/**`.
-    pub fn allows_own_file(&self, path: &Path, is_own: impl Fn(&Path) -> bool) -> bool {
-        path.is_relative()
-            && is_own(path)
-            && self
-                .relative(path)
-                .is_some_and(|rel| rel == path && self.allows_relative_past_sorcerer_dir(&rel))
-    }
-
     /// The symlinks in the project that lead out of it or onto a fenced path, relative to the
     /// root. A researcher that cannot check each path itself (`claude -p`) is told to deny these
     /// by name. The walk is [`link_walk`]'s; a caller that asks at every task start keeps a

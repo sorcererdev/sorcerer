@@ -23,9 +23,10 @@ pub struct ThisStep<'a> {
 
 /// The record of each root input's aggregate, as the plan leaves it: (1) the record there now
 /// (one that does not read stops the plan, [`PlanStop::RecordUnreadable`]: rewriting it would
-/// lose its other steps); (2) its shape replaced by the
-/// model's; (3) its tables replaced by those a tables input of this root approved, else kept;
-/// (4) this step's run put in, the other steps' kept. Each is a new file, or the record
+/// lose its other steps); (2) its tables replaced by those a tables input of this root
+/// approved, with the model's shape, else kept with the shape they were approved for (a record
+/// without tables takes the model's shape);
+/// (3) this step's run put in, the other steps' kept. Each is a new file, or the record
 /// changed as a whole.
 ///
 /// Example: `persistence` with `root = Workout` and
@@ -78,7 +79,7 @@ fn record_file(
         .records
         .read(&aggregate.feature, &aggregate.name)
         .map_err(PlanStop::RecordUnreadable)?;
-    let tables = approved.or_else(|| earlier.as_ref().and_then(|record| record.tables.clone()));
+    let (shape, tables) = shape_and_tables(aggregate, approved, earlier.as_ref());
     let mut steps = earlier.map(|record| record.steps).unwrap_or_default();
     steps.insert(
         step.generator.id.clone(),
@@ -90,7 +91,7 @@ fn record_file(
     let record = AggregateRecord {
         root: aggregate.name.clone(),
         feature: aggregate.feature.clone(),
-        shape: ShapeLines::of(aggregate),
+        shape,
         tables,
         steps,
     };
@@ -100,4 +101,31 @@ fn record_file(
         Err(_) => PlannedFile::new_file(path, text),
     };
     Ok(file.as_record_of(&aggregate.name))
+}
+
+/// The shape a record keeps and its tables. The shape is the one the tables were approved for:
+/// the model's now when this step approves tables or the record has none; the earlier shape,
+/// with the earlier tables, when this step approves none. So a step without a tables input never
+/// makes old tables look current for a model that has changed since.
+///
+/// Example: `stow` approved `Workout.notes=remarks`, then `notes` is deleted and `peek` runs on
+/// Workout: the record keeps the shape with `Workout.notes` and the change, so it stays stale
+/// and the next `stow` proposes by rule.
+fn shape_and_tables(
+    aggregate: &Aggregate,
+    approved: Option<ApprovedTables>,
+    earlier: Option<&AggregateRecord>,
+) -> (ShapeLines, Option<ApprovedTables>) {
+    match (approved, earlier) {
+        (Some(approved), _) => (ShapeLines::of(aggregate), Some(approved)),
+        (
+            None,
+            Some(AggregateRecord {
+                shape,
+                tables: Some(tables),
+                ..
+            }),
+        ) => (shape.clone(), Some(tables.clone())),
+        (None, _) => (ShapeLines::of(aggregate), None),
+    }
 }

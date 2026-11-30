@@ -98,19 +98,6 @@ impl Fences {
             && (is_in_notes(rel) || !self.sorcerer_dir.is_match(rel))
     }
 
-    /// Whether a resolved path, relative to the root, is held by no fence but sorcerer's own
-    /// directory: the `.env*` secrets and the user's `not_evidence` globs still hold. For the few
-    /// files of sorcerer's own that a tool reads or writes by name (see
-    /// [`Fences::allows_own_file`]).
-    ///
-    /// Example: `.sorcerer/spellbook/records/workouts.workout.toml` is; with `not_evidence =
-    /// ["**/*.toml"]`, or as `.sorcerer/spellbook/.env`, it is not.
-    pub fn allows_relative_past_sorcerer_dir(&self, rel: &Path) -> bool {
-        !rel.as_os_str().is_empty()
-            && !self.globs.is_match(rel)
-            && (is_env_template(rel) || !self.env_files.is_match(rel))
-    }
-
     /// The fence patterns as text, to turn into `claude`'s deny rules (see
     /// `Fences::deny_patterns`, which carves the notes out of `.sorcerer/**`) and to tell one
     /// walk's fences from another's.
@@ -177,30 +164,6 @@ pub fn is_in_notes(rel: &Path) -> bool {
             .iter()
             .zip(notes)
             .all(|(name, wanted)| name.to_str() == Some(wanted))
-}
-
-/// Whether a path from the root is a guide of one of spellbook's generators, named plainly:
-/// `.sorcerer/spellbook/generators/<generator>/guidance/<name>.md`, with no `.`, `..` or folder
-/// more. Spellbook writes this path into the holes it makes, and conjure reads the guide a hole
-/// names only when it has this shape. Names are compared exactly.
-///
-/// Example: `.sorcerer/spellbook/generators/persistence/guidance/mapping.md` is;
-/// `.sorcerer/spellbook/generators/persistence/guidance/../generator.toml`,
-/// `.sorcerer/spellbook/generators/persistence/guidance/mapping.txt` and
-/// `.sorcerer/state/guidance/mapping.md` are not.
-pub fn is_a_spellbook_guide(rel: &Path) -> bool {
-    let names: Option<Vec<&str>> = rel
-        .components()
-        .map(|component| match component {
-            Component::Normal(name) => name.to_str(),
-            _ => None,
-        })
-        .collect();
-    matches!(
-        names.as_deref(),
-        Some([".sorcerer", "spellbook", "generators", generator, "guidance", file])
-            if !generator.is_empty() && file.len() > ".md".len() && file.ends_with(".md")
-    )
 }
 
 /// The patterns for one `not_evidence` entry. A glob stays as it is; a plain path (`docs/plans`,
