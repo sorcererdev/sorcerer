@@ -1747,6 +1747,15 @@ the list once the apply is done (an apply spellbook stops does not move it). `<C
 window and opens the plan in the full review float (every new file's text, every hunk), to apply
 from there with `<CR>`. `<Esc>` or `q` closes it, as does `:q` in any of its floats.
 
+A generator input that names an aggregate (a root) is a menu whose choices read
+`workouts · Workout`: the feature, then the name. It starts on the root of the file you are in,
+when that file reads as an aggregate. Under the menu, dimmed, the window shows what spellbook read
+of the chosen root: its fields, owner, owned types, references to other roots and public methods.
+Those lines are not a field of the form; `Tab` and `j`/`k` pass over them. If the chosen file does
+not read as an aggregate, the reason takes their place on the form's Problem line (for example
+"holds two roots, Plan and Routine: keep one aggregate per file"), and the plan waits until you
+pick another root.
+
 ### Without the window
 
 On a screen under 110 columns, with `spellbook.window = false`, or with a spellbook older than 0.9
