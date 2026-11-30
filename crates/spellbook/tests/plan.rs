@@ -652,7 +652,11 @@ fn a_bad_item_names_the_part_and_the_keys() {
     );
     assert_eq!(
         text("a:text,,b:int"),
-        "There is an empty item between two commas."
+        "There is an empty item: remove the extra comma."
+    );
+    assert_eq!(
+        text("a:text,"),
+        "There is an empty item: remove the extra comma."
     );
     assert_eq!(text("a"), "Choose a kind for \"a\".");
     assert_eq!(text("a:text:x:y"), "\"a:text:x:y\" has too many parts.");
@@ -1381,7 +1385,7 @@ fn a_flag_that_does_not_apply_is_a_problem() {
     );
     assert_eq!(
         fields_problem("owner:ref:booking:unique"),
-        "\"owner\" is ref, so it cannot be unique: clear Unique."
+        "\"owner\" is reference, so it cannot be unique: clear Unique."
     );
 }
 
@@ -1404,4 +1408,32 @@ fn the_plan_stops_with_the_first_items_problem() {
 #[test]
 fn a_part_that_does_not_apply_is_not_required() {
     ready(fields_values("title:text,done:bool"));
+}
+
+/// The sentence the plan stops with for these fields when `target` has no label: its name is
+/// no verb, so the sentences do not read it as one.
+fn unlabelled_target_problem(fields: &str) -> String {
+    let dir = bistro_with_fields();
+    let toml = FIELDS_TOML.replace("label        = \"Points to\"\n", "");
+    write_generator(dir.path(), "table", &toml, &[("table.py.dt", TABLE_PY)]);
+    let (project, view) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "table").unwrap().unwrap();
+    let resolved = resolve_inputs(
+        &view,
+        &generator,
+        &given(&[("model", "task"), ("fields", fields)]),
+    );
+    input_stop_text(&stopped(resolved))
+}
+
+#[test]
+fn an_unlabelled_typed_part_is_asked_for_by_its_name() {
+    assert_eq!(
+        unlabelled_target_problem("owner:ref"),
+        "Choose a target for \"owner\"."
+    );
+    assert_eq!(
+        unlabelled_target_problem("title:text:booking"),
+        "\"title\" is text, so it has no target: clear \"booking\"."
+    );
 }

@@ -115,9 +115,11 @@ pub struct FormFlag {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "control", rename_all = "lowercase")]
 pub enum PartControl {
+    /// `suggest` holds the values offered, in the same shape as a menu's choices
+    /// (`[{ "value": "projects" }]`), so an editor can pick from them and still take other text.
     Text {
         #[serde(skip_serializing_if = "Vec::is_empty")]
-        suggest: Vec<String>,
+        suggest: Vec<Choice>,
     },
     Menu {
         choices: Vec<Choice>,
@@ -369,8 +371,13 @@ impl FormContext<'_> {
         }
     }
 
-    /// A part's suggestions in order, each word once; a query that cannot be read adds nothing.
-    fn suggestions(&self, hints: Option<&ItemPartHints>) -> Vec<String> {
+    /// A part's suggestions in order, each word once, as choices with no label (a word or a
+    /// value a query finds says nothing more than itself); a query that cannot be read adds
+    /// nothing.
+    ///
+    /// Example: `suggest = ["query:features"]` in a project with the features `accounts` and
+    /// `projects` gives `[{ "value": "accounts" }, { "value": "projects" }]`.
+    fn suggestions(&self, hints: Option<&ItemPartHints>) -> Vec<Choice> {
         let words = hints
             .into_iter()
             .flat_map(|hints| &hints.suggest)
@@ -380,12 +387,13 @@ impl FormContext<'_> {
                     query_values(self.view, self.generator, self.before, query).unwrap_or_default()
                 }
             });
-        words.fold(Vec::new(), |mut kept, word| {
+        let words = words.fold(Vec::new(), |mut kept, word| {
             if !kept.contains(&word) {
                 kept.push(word);
             }
             kept
-        })
+        });
+        plain_choices(&words)
     }
 }
 

@@ -38,8 +38,19 @@ pub struct ItemPart {
     pub required: bool,
     /// What the form calls it: the pack's `label`, else the name in sentence case (`Due on`).
     pub label: String,
+    /// Whether the pack wrote the label, or it is the part's name.
+    pub label_from: LabelFrom,
     /// The items the part is for (`{ kind = ["ref"] }`); every item when empty.
     pub applies_when: AppliesWhen,
+}
+
+/// Where a part's label comes from. A typed part's label the pack wrote reads as what the part
+/// does (`Points to`: `Choose what "owner" points to.`); one made from the name is a noun
+/// (`Target`: `Choose a target for "owner".`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelFrom {
+    Pack,
+    Name,
 }
 
 /// A flag an item may have: on or off, written as a word after the parts (`:unique`) or, for
@@ -138,7 +149,10 @@ impl ItemPattern {
 
     /// This pattern with a part's label set.
     pub fn with_part_label(self, part: &str, label: String) -> ItemPattern {
-        self.with_part_changed(part, |found| found.label = label)
+        self.with_part_changed(part, |found| {
+            found.label = label;
+            found.label_from = LabelFrom::Pack;
+        })
     }
 
     /// This pattern with the items a part applies to. The parts `applies_when` names must be
@@ -332,7 +346,7 @@ impl ItemPattern {
             .or_else(|| {
                 self.flags
                     .iter()
-                    .find_map(|flag| self.flag_problem(flag, item))
+                    .find_map(|flag| self.flag_problem(flag, item, keys))
             })
     }
 
@@ -345,7 +359,7 @@ impl ItemPattern {
             return (applies && part.needed()).then(|| self.choose_text(part, item, keys));
         }
         if !applies {
-            return Some(self.part_does_not_apply_text(part, item, text));
+            return Some(self.part_does_not_apply_text(part, item, text, keys));
         }
         if !is_a_part_name(text) {
             return Some(not_a_name_text(text));
@@ -356,9 +370,9 @@ impl ItemPattern {
     }
 
     /// A flag set on an item it does not apply to.
-    fn flag_problem(&self, flag: &ItemFlag, item: &ListItem) -> Option<String> {
+    fn flag_problem(&self, flag: &ItemFlag, item: &ListItem, keys: PartKeys) -> Option<String> {
         (item.flag(&flag.name) && !flag.applies_when.holds_for(item))
-            .then(|| self.flag_does_not_apply_text(flag, item))
+            .then(|| self.flag_does_not_apply_text(flag, item, keys))
     }
 
     /// Refuses a flag named like a part or another flag, or whose word is not a name or is
@@ -429,43 +443,58 @@ impl ItemPattern {
             .map_or_else(|| name.to_string(), |part| part.label.clone())
     }
 
-    /// Asks for a needed part left empty: `Choose a kind for "date".` for a part with a menu,
-    /// `Choose what "project" points to.` for one typed, and for the first part, which names
-    /// the item, `Give every row a name.`
+    /// Asks for a needed part left empty: `Choose a kind for "date".` for a part with a menu or
+    /// a label made from its name, `Choose what "project" points to.` for one typed whose label
+    /// the pack wrote, and for the first part, which names the item, `Give every row a name.`
     fn choose_text(&self, part: &ItemPart, item: &ListItem, keys: PartKeys) -> String {
         let name = item.name();
         let label = lowercase_label(&part.label);
-        match (name.is_empty(), keys.choices(&part.name).is_some()) {
+        match (name.is_empty(), part.label_reads_as_a_verb(keys)) {
             (true, _) => format!("Give every row {}.", with_article(&label)),
-            (false, true) => format!("Choose {} for \"{name}\".", with_article(&label)),
-            (false, false) => format!("Choose what \"{name}\" {label}."),
+            (false, false) => format!("Choose {} for \"{name}\".", with_article(&label)),
+            (false, true) => format!("Choose what \"{name}\" {label}."),
         }
     }
 
-    /// `"title" is text, so it points to nothing: clear "projects".`
-    fn part_does_not_apply_text(&self, part: &ItemPart, item: &ListItem, text: &str) -> String {
+    /// `"title" is text, so it points to nothing: clear "projects".`, or with a label that is
+    /// a noun, `… so it has no target: clear "projects".`
+    fn part_does_not_apply_text(
+        &self,
+        part: &ItemPart,
+        item: &ListItem,
+        text: &str,
+        keys: PartKeys,
+    ) -> String {
+        let label = lowercase_label(&part.label);
+        let lacks = match part.label_reads_as_a_verb(keys) {
+            true => format!("{label} nothing"),
+            false => format!("has no {label}"),
+        };
         format!(
-            "{}, so it {} nothing: clear \"{text}\".",
-            self.why_not_text(&part.applies_when, item),
-            lowercase_label(&part.label)
+            "{}, so it {lacks}: clear \"{text}\".",
+            self.why_not_text(&part.applies_when, item, keys)
         )
     }
 
     /// `"done" is bool, so it cannot be unique: clear Unique.`
-    fn flag_does_not_apply_text(&self, flag: &ItemFlag, item: &ListItem) -> String {
+    fn flag_does_not_apply_text(&self, flag: &ItemFlag, item: &ListItem, keys: PartKeys) -> String {
         format!(
             "{}, so it cannot be {}: clear {}.",
-            self.why_not_text(&flag.applies_when, item),
+            self.why_not_text(&flag.applies_when, item, keys),
             lowercase_label(&flag.label),
             flag.label
         )
     }
 
-    /// Why something does not apply to an item: `"title" is text`, or `"title" has no kind`.
-    fn why_not_text(&self, applies_when: &AppliesWhen, item: &ListItem) -> String {
+    /// Why something does not apply to an item: `"title" is text`, or `"title" has no kind`. A
+    /// value of a menu is called by its choice's short name, as the form shows it
+    /// (`"owner" is reference`, not `ref`).
+    fn why_not_text(&self, applies_when: &AppliesWhen, item: &ListItem, keys: PartKeys) -> String {
         let name = item.name();
         match applies_when.first_unmet(item) {
-            Some((_, value)) if !value.is_empty() => format!("\"{name}\" is {value}"),
+            Some((part, value)) if !value.is_empty() => {
+                format!("\"{name}\" is {}", keys.short_name(part, value))
+            }
             Some((part, _)) => format!(
                 "\"{name}\" has no {}",
                 lowercase_label(&self.part_label(part))
@@ -486,6 +515,12 @@ impl ItemPart {
     /// `applies_when` (it exists for those items).
     pub fn needed(&self) -> bool {
         self.required || !self.applies_when.is_always()
+    }
+
+    /// Whether a sentence may use the label as what the part does (`Points to`): a typed part
+    /// whose label the pack wrote. A menu's label, or one made from the name, is a noun.
+    fn label_reads_as_a_verb(&self, keys: PartKeys) -> bool {
+        self.label_from == LabelFrom::Pack && keys.choices(&self.name).is_none()
     }
 }
 
@@ -608,6 +643,19 @@ impl PartKeys<'_> {
                 .collect(),
         )
     }
+
+    /// What a sentence calls a part's value: its choice's short name when the part has a menu
+    /// and the value is one of it, else the value.
+    ///
+    /// Example: `kind` = `ref`, labelled `reference: points to …`, is `reference`.
+    fn short_name(&self, part: &str, value: &str) -> String {
+        self.choices(part)
+            .and_then(|choices| choices.into_iter().find(|choice| choice.value == value))
+            .map_or_else(
+                || value.to_string(),
+                |choice| choice.short_name().to_string(),
+            )
+    }
 }
 
 impl Choice {
@@ -654,6 +702,7 @@ fn pattern_part(written: &str) -> Result<ItemPart, String> {
         name: name.to_string(),
         required,
         label: sentence_case(name),
+        label_from: LabelFrom::Name,
         applies_when: AppliesWhen::default(),
     })
 }
@@ -692,7 +741,7 @@ fn sentence_case(name: &str) -> String {
 }
 
 fn empty_item_text() -> String {
-    "There is an empty item between two commas.".to_string()
+    "There is an empty item: remove the extra comma.".to_string()
 }
 
 fn too_many_parts_text(written: &str) -> String {

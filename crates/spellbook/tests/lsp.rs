@@ -2202,7 +2202,8 @@ fn form_describes_controls_from_input_types() {
               "required": true },
             { "name": "extra", "label": "Extra",
               "help": "unique, or for a ref the table it points to", "control": "text",
-              "suggest": ["unique", "accounts", "billing"], "required": false }
+              "suggest": [{ "value": "unique" }, { "value": "accounts" }, { "value": "billing" }],
+              "required": false }
         ])
     );
     s.stop();

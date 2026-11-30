@@ -516,7 +516,8 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   (`Input::is_new` of the value); `"rows"` (a list, `rows_of`) has `parts` (each `FormPart { name,
   label (the pattern part's), help, control: "menu" with choices (`PartKeys::choices`: the
   `keys_of` table's keys, each with its row's `label` column) or "text" with suggest (words, and a
-  `query:<name>`'s values now, each once), required (`ItemPart::needed`), applies_when? }`),
+  `query:<name>`'s values now, each once, as `Choice` objects with no label, so an editor picks
+  from them the way it picks from a menu), required (`ItemPart::needed`), applies_when? }`),
   `flags` (each `FormFlag { name, word?, label, help, applies_when? }`, the declared flags then
   `optional`, which has no `word`: it is written `?`), `format` (`ItemPattern::format_line`, for typists; the window does not show it)
   and `items` (every item of the value, `FormItem { parts: { part: text }, flags: { flag: bool },

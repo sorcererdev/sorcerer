@@ -202,7 +202,7 @@ fn parts_text(parts: &[FormPart]) -> String {
             let mark = if part.required { "" } else { "?" };
             let offered = match &part.control {
                 PartControl::Menu { choices } => choice_values(choices),
-                PartControl::Text { suggest } => suggest.clone(),
+                PartControl::Text { suggest } => choice_values(suggest),
             };
             if offered.is_empty() {
                 format!("{}{mark}", part.name)

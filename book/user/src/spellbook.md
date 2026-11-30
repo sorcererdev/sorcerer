@@ -371,13 +371,17 @@ The sentences, for `item = "{name}:{kind}:{target?}"` with the labels below:
 | `owner:ref:people` | `"people" does not exist yet: make it first with crud.` (`must_exist`) |
 | `title:text:projects` | `"title" is text, so it points to nothing: clear "projects".` (`applies_when`) |
 | `done:bool:unique` | `"done" is bool, so it cannot be unique: clear Unique.` |
+| `owner:ref:people:unique` | `"owner" is reference, so it cannot be unique: clear Unique.` (a menu's value is called by its label's words) |
 | `My Field!:text` | `"My Field!" is not a name: use letters, digits and _.` |
-| `a:text,,b:int` | `There is an empty item between two commas.` |
+| `a:text,,b:int` or `a:text,` | `There is an empty item: remove the extra comma.` |
 | `a:text:x:y` | `"a:text:x:y" has too many parts.` |
 
 An empty part a row needs is asked for with its label: `Choose a <label> for "<name>".` for a part
-with a menu (`keys_of`), `Choose what "<name>" <label>.` for a typed one, so a typed part's label
-reads best as a verb phrase (`Points to`). The choices of a menu are listed by their `label`
+with a menu (`keys_of`), `Choose what "<name>" <label>.` for a typed one whose `label` you wrote,
+so a typed part's label reads best as a verb phrase (`Points to`). A typed part with no `label` is
+called by its name, as a noun: `Choose a target for "owner".` and `"title" is text, so it has no
+target: clear "projects".` A flag word is read as the flag wherever it ends an item, so a target
+cannot be named like one (a table called `unique` cannot be pointed to). The choices of a menu are listed by their `label`
 column's words before the `:` (`reference: points to a row in another table` is `reference`),
 else by their keys. The line `Write each as …` is built from the pattern and the flags; it also
 follows `Fields is missing` when the list is not given. An `optional = true` list may be left out:
@@ -388,7 +392,8 @@ used generator reads it again with its own pattern.
 **Each part** may be described for the editors' row editor by `[inputs.X.parts.Y]`: `label` (the
 column's name, and the word the problems use), `help` (a sentence shown while the part is
 focused), `suggest`, words to offer and `query:<name>` for every value a `[query.<name>]` of the
-generator finds, and `applies_when`. Suggestions are offered, never enforced (`keys_of` is what
+generator finds (the Neovim window offers them in a picker, with `other…` for any other text), and
+`applies_when`. Suggestions are offered, never enforced (`keys_of` is what
 enforces); a part that is not in `item` is refused when the generator loads.
 
 `applies_when = { <part> = "<value>" }` (or a list, `{ kind = ["text", "int"] }`) says which rows
@@ -1416,22 +1421,22 @@ across the top, the form and the plan side by side under them, and a key line at
 key line lists only the keys that work on what the cursor is on.
 
 ```
-╭ generators ─────────────────────────────────────────────────────────────────────────────╮
-│> cr                                                                                     │
-│▸ crud       A whole resource from its fields: domain type, migration, …                 │
-╰─────────────────────────────────────────────────────────────────────────────────────────╯
-╭ CRUD ──────────────────────────────────────────────╮╭ preview ───────────────────────────╮
-│Feature    projects ▾  new · will be created        ││+ src/features/projects/mod.rs     │
-│Model      project                                  ││+ migrations/…_create_projects.sql │
-│Plural     projects  follows model                  ││~ src/app.rs (+3 −0)                │
-│Fields     Name   Kind  Points to  Unique  Optional  ││1 hole to fill                      │
-│           title  text             [x]     [ ]      ││                                    │
-│           owner  ref                      [ ]      ││                                    │
-│           + add a field (a)                        ││                                    │
-│Page size  50                                       ││                                    │
-│                                                    ││                                    │
-│Problem: Choose what "owner" points to.             ││                                    │
-╰────────────────────────────────────────────────────╯╰────────────────────────────────────╯
+╭ generators ─────────────────────────────────────────────────────────────────────────────────╮
+│> cr                                                                                         │
+│▸ crud       A whole resource from its fields: domain type, migration, …                     │
+╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ CRUD ──────────────────────────────────────────────────╮╭ preview ───────────────────────────╮
+│Feature    projects ▾  new · will be created            ││+ src/features/projects/mod.rs     │
+│Model      project                                      ││+ migrations/…_create_projects.sql │
+│Plural     projects  follows model                      ││~ src/app.rs (+3 −0)                │
+│Fields     Name   Kind       Points to  Unique  Optional││1 hole to fill                      │
+│           title  text                  [x]     [ ]     ││                                    │
+│           owner  reference                     [ ]     ││                                    │
+│           + add a field (a)                            ││                                    │
+│Page size  50                                           ││                                    │
+│                                                        ││                                    │
+│Problem: Choose what "owner" points to.                 ││                                    │
+╰────────────────────────────────────────────────────────╯╰────────────────────────────────────╯
  type to edit · Enter edit · c clear · Tab/h/l next cell · j/k row · a add a field · dd remove · C-s apply · …
 ```
 
@@ -1460,7 +1465,8 @@ first field goes to the generators.
 | field | keys |
 |---|---|
 | text (Model, a row's Name) | any printable key starts typing, that key first; `<CR>` or `i` types after the value, `c` over it. `<CR>` or `<Tab>` keeps it and moves on, `<Esc>` keeps it and stays |
-| menu (Feature, a row's Kind) | `<CR>`, `<Space>` or `i` opens `vim.ui.select`, each choice shown with its label (`reference: points to a row in another table`). Arriving at a menu by finishing the field before it opens it. With `allow_new` the last item is `new…`, which asks a name, and a new value shows `new · will be created` |
+| menu (Feature, a row's Kind) | `<CR>`, `<Space>` or `i` opens `vim.ui.select`, each choice shown with its label (`reference: points to a row in another table`). Arriving at a menu by finishing the field before it opens it. With `allow_new` the last item is `new…`, which asks a name, and a new value shows `new · will be created`. A Kind cell shows its label's words before the `:` (`reference`); the text gets the value (`ref`) |
+| suggested (a row's Points to) | `<CR>`, `<Space>` or `i` opens `vim.ui.select` over the part's suggestions (the features the project has) and `other…`, which asks for any other name. Arriving at an empty one opens it, so picking `reference` goes straight to it. A printable key still types in place. With nothing to suggest it is a text cell |
 | checkbox (Unique, Optional) | `<Space>` or `<CR>` toggles it |
 | `+ add a field` | `<CR>` or `a` adds a row |
 
@@ -1469,11 +1475,12 @@ each headed by its label (`Name  Kind  Points to  Unique  Optional`). A cell tha
 to its row (`applies_when`: Points to on a text field, Unique on a reference) is blank and
 skipped. `<Tab>`, `h`/`l` and the arrows move cell to cell, on to the next row's Name, then to
 `+ add a field`, then to the next input; `j`/`k` move row to row. `a` anywhere in the table adds a
-row and walks it: type the Name, `<CR>` opens Kind, picking `reference` goes on to Points to, and
+row and walks it: type the Name, `<CR>` opens Kind, picking `reference` opens Points to's picker, and
 then the cursor waits on `+ add a field`, where `<CR>` adds the next one and `<Tab>` or `j` leaves
 the table. Finishing an empty Name on a new row removes it and leaves the table. `dd` removes the
 row under the cursor. A row with a problem has its Name underlined. Picking a kind clears a cell
-that no longer applies. Columns are as wide as their widest cell and change only when you finish a
+that stops applying. A cell takes no `,`, `:` or `?` (they would split the comma text), and
+leaving the form while typing keeps what you typed. Columns are as wide as their widest cell and change only when you finish a
 cell; the cell you type in grows in place.
 
 The table and the comma text are one value: the rows above are
