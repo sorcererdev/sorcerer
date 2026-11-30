@@ -1437,7 +1437,7 @@ key line lists only the keys that work on what the cursor is on.
 │                                                        ││                                    │
 │Problem: Choose what "owner" points to.                 ││                                    │
 ╰────────────────────────────────────────────────────────╯╰────────────────────────────────────╯
- type to edit · Enter edit · c clear · Tab/h/l next cell · j/k row · a add a field · dd remove · C-s apply · …
+ i/Enter edit · c clear · Tab/h/l next cell · j/k row · a add a field · dd remove · C-s apply · …
 ```
 
 - **Generators**, top: the project's generators, the ones you applied lately in this project
@@ -1464,11 +1464,11 @@ first field goes to the generators.
 
 | field | keys |
 |---|---|
-| text (Model, a row's Name) | any printable key starts typing, that key first; `<CR>` or `i` types after the value, `c` over it. `<CR>` or `<Tab>` keeps it and moves on, `<Esc>` keeps it and stays |
+| text (Model, a row's Name) | typing starts only on an explicit key, as in a normal buffer: `<CR>` or `i` types after the value (so does `A`), `c`, `cc` or `S` clears it and types; any other printable key does nothing. Arriving at a text cell that wants a value leaves it in normal mode, so press `i` or `<CR>`. `<CR>` or `<Tab>` keeps it and moves on, `<Esc>` keeps it and stays |
 | menu (Feature, a row's Kind) | `<CR>`, `<Space>` or `i` opens `vim.ui.select`, each choice shown with its label (`reference: points to a row in another table`). Arriving at a menu by finishing the field before it opens it. With `allow_new` the last item is `new…`, which asks a name, and a new value shows `new · will be created`. A Kind cell shows its label's words before the `:` (`reference`); the text gets the value (`ref`) |
-| suggested (a row's Points to) | `<CR>`, `<Space>` or `i` opens `vim.ui.select` over the part's suggestions (the features the project has) and `other…`, which asks for any other name. Arriving at an empty one opens it, so picking `reference` goes straight to it. A printable key still types in place. With nothing to suggest it is a text cell |
+| suggested (a row's Points to) | `<CR>`, `<Space>` or `i` opens `vim.ui.select` over the part's suggestions (the features the project has) and `other…`, which asks for any other name. Arriving at an empty one opens it, so picking `reference` goes straight to it. With nothing to suggest it is a text cell |
 | checkbox (Unique, Optional) | `<Space>` or `<CR>` toggles it |
-| `+ add a field` | `<CR>` or `a` adds a row |
+| `+ add a field` | `<CR>` or `a` adds a row and starts typing its Name at once |
 
 **The fields table.** A list input is a table: a column per part, then a checkbox column per flag,
 each headed by its label (`Name  Kind  Points to  Unique  Optional`). A cell that does not apply
