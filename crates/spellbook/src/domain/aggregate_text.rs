@@ -42,6 +42,27 @@ pub fn read_back_text(aggregate: &Aggregate) -> Vec<String> {
     .concat()
 }
 
+/// The screen, then `problems:` and each problem indented under it when there are any: what
+/// the command line prints and what VS Code shows.
+pub fn read_back_with_problems(aggregate: &Aggregate) -> Vec<String> {
+    let problems = problem_lines(aggregate);
+    let under: Vec<String> = match problems.is_empty() {
+        true => Vec::new(),
+        false => [
+            vec!["problems:".to_string()],
+            problems.iter().map(|line| format!("  {line}")).collect(),
+        ]
+        .concat(),
+    };
+    [read_back_text(aggregate), under].concat()
+}
+
+/// What a command that reads the model says in a project without `model.toml`.
+pub fn no_model_toml_text() -> String {
+    "this project has no .sorcerer/spellbook/model.toml: the pack declares where aggregates live"
+        .into()
+}
+
 /// One line per problem: where it is, then why.
 ///
 /// Example: `Plan.entries: write Vec<Entry>: an empty list already says there are none`, or

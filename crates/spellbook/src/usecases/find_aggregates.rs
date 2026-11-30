@@ -8,7 +8,7 @@ use sorcerer_core::Result;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::ports::view::CodebaseView;
 
-use crate::domain::aggregate::{Aggregate, ModelRules, NotAnAggregate, RootIndex, root_of};
+use crate::domain::aggregate::{Aggregate, ModelRules, NotAnAggregate, RootIndex, joined, root_of};
 use crate::domain::file_shape::FileShape;
 use crate::domain::model_conventions::{FEATURE_SLOT, ModelConventions};
 use crate::domain::tables::{Rows, Tables};
@@ -157,6 +157,51 @@ fn shaped_file(
         path,
         feature,
         shape,
+    }
+}
+
+/// What one file holds, read alone (the editor asks this of the file it shows): its root's
+/// name, or why it is not an aggregate. `None` when `roots` does not match the file or an
+/// `exclude` does. A reference is not resolved here; [`find_aggregates`] does that.
+///
+/// Example: `src/features/workouts/domain/workout.rs` gives `Some(Ok("Workout"))`; `src/main.rs`
+/// gives `None`.
+pub fn root_in_file(
+    view: &dyn CodebaseView,
+    shapes: &dyn Shapes,
+    conventions: &ModelConventions,
+    path: &Path,
+) -> Option<std::result::Result<String, NotAnAggregate>> {
+    let feature = feature_of(path, conventions).ok()?;
+    let file = shaped_file(view, shapes, path.to_path_buf(), feature);
+    Some(
+        file.shape
+            .and_then(|shape| root_of(path, &shape, conventions).map(|root| root.name.clone())),
+    )
+}
+
+/// Why a name gives no single aggregate, as one sentence.
+///
+/// Example: `"Exercise" is a root in catalog and exercises: write catalog::Exercise or
+/// exercises::Exercise.`
+pub fn name_stop_text(stop: &NameStop) -> String {
+    match stop {
+        NameStop::Unknown { name } => {
+            format!("no aggregate is named \"{name}\" (spellbook model lists them)")
+        }
+        NameStop::Ambiguous { spellings } => {
+            let (features, names): (Vec<String>, Vec<String>) = spellings
+                .iter()
+                .filter_map(|spelling| spelling.split_once(FEATURE_SEPARATOR))
+                .map(|(feature, name)| (feature.to_string(), name.to_string()))
+                .unzip();
+            let name = names.first().cloned().unwrap_or_default();
+            format!(
+                "\"{name}\" is a root in {}: write {}.",
+                joined(&features, "and"),
+                joined(spellings, "or")
+            )
+        }
     }
 }
 

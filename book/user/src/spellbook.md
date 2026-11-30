@@ -1533,6 +1533,14 @@ display back (`conjure.sign` for the star).
 | `spellbook.window` | `true` | `:Spellbook new` opens the spellbook window on a screen of 110 columns or more; `false` asks with Neovim's pickers, one input at a time |
 | `fixes_first` | `true` | the code-action menu lists each server's quick fixes together, its preferred one first and the servers with a preferred fix before the others, then the rest (conjure's rewrites, other servers' refactors) in the servers' order, so another server's fix (Ruff's `Organize imports`) never sits between spellbook's two; `false` leaves Neovim's order (the servers' answers as they come) |
 
+### What spellbook read, in Neovim
+
+In a file where aggregates live (`model.toml`'s `roots`), `vim.lsp.buf.code_action()` offers
+`Spellbook: what I read in Workout` wherever the cursor is. It shows the screen of [what was
+read](#what-was-read), from the buffer as it is now, saved or not. In a file there that is not
+an aggregate, the action is `Spellbook: why workout.rs is not read as an aggregate`, and picking
+it says why ("holds two roots, Workout and Plan: keep one aggregate per file").
+
 ### The spellbook window
 
 `:Spellbook new [generator] [input=value…]` (`<leader>mg`) opens one window: the generators
@@ -1754,6 +1762,11 @@ in the folder of the file you are in (with no file open and several folders, it 
 The command also takes arguments, so a keybinding can skip questions:
 `{ "key": "ctrl+alt+g", "command": "spellbook.new", "args": { "generator": "command", "inputs":
 { "service": "booking" } } }`.
+
+In a file where aggregates live, the lightbulb offers `Spellbook: what I read in Workout`
+(or `Spellbook: why workout.rs is not read as an aggregate`). Picking it shows what was read as
+a message, the screen's lines then any problems; the server sends it, so the extension needs
+nothing for it.
 
 `ctrl+m b k` (or **spellbook: Check the project's rules**) runs `spellbook check --json` in the folder's root and puts
 the findings in Problems, each on its line with VS Code's error, warning or hint squiggle (source

@@ -492,7 +492,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 - `server_config.rs`: `ServerConfig { open, cache, trust, clock }` (`live(env)`; tests give the
   vendored grammars and a clock they move; there is no `wire`, spellbook has no writer).
   `server_state.rs`: `Server` (`publish`, `republish`, `closed`, `trusted`) and `NOT_TRUSTED`.
-- `commands.rs`: the five commands, all through `workspace/executeCommand`, which the product
+- `commands.rs`: the six commands, all through `workspace/executeCommand`, which the product
   takes through `Product::request_later` so an apply can answer once the editor has landed its
   changes (`Server::execute(params, reply)`). Each opens the project
   afresh (config edits need no restart), refuses an untrusted one with a `{ "stop": … }` reply,
@@ -504,6 +504,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
   | `spellbook.form` | generator, inputs given or edited, `here` (the current file relative to the root, or null) | `FormDescription` (`usecases/describe_form.rs`), below; `{ stop }` only for a generator that does not load |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
+  | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_text`) |
   | `spellbook.apply` | plan id | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
 
   `spellbook.form`'s reply is `{ inputs: [FormInput] }`, one per input in the generator's order,
@@ -555,7 +556,23 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   version of each open document it was planned against: a fix's document, a sync's or a
   generation's open files), dropped after ten minutes by the clock; `take`
   removes the plan, so a plan is applied once.
-- `code_actions.rs`: `Server::code_actions`, a finding's fixes as quick fixes (below).
+- `code_actions.rs`: `Server::code_actions`, a finding's fixes as quick fixes (below), then the
+  model action (`model_actions`).
+
+  **What I read.** `Server::model` (`commands.rs`) reads every aggregate from the files as the
+  editor has them (`aggregates_as_edited`: `project_model_conventions`, `project_tables`, a
+  `PlannedView` over `editor_documents`, then `find_aggregates`), so an unsaved field shows at
+  once and nothing is cached across edits. It answers by name or path (`model_answer`, a
+  `ModelAnswer::{Read, NotAnAggregate, Stop}` with `reply()` and `message()`); with `show` the
+  server also sends `window/showMessage` (Info) holding `read_back_with_problems` or the
+  sentence. The code action (`model_actions`) is offered anywhere in a file `roots` matches and
+  no `exclude` does, when the editor's `only` is absent or holds `""` or `source`: `Spellbook:
+  what I read in Workout`, or `Spellbook: why workout.rs is not read as an aggregate` (`root_in_file`
+  reads the one file, so the action costs one parse), kind `""`, command `spellbook.model [file,
+  true]`. It is a **server** command (in `executeCommandProvider`), unlike `spellbook.fix`, so VS
+  Code runs it from the action with no code of its own and shows the message; sorcerer.nvim
+  registers its own `spellbook.model` handler, calls the command with `show = false` and draws
+  the lines in a float.
 - `landing.rs`: who lands which file and the edit that does it. `Server::editor_documents` gives
   the project's files as the editor has them (`EditorDocuments`: each open file's text and
   version, and the unsaved landings), which a generation's and a sync's plan are made over;

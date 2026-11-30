@@ -19,9 +19,9 @@ use sorcerer_lsp::uri_of;
 use spellbook::adapters::lsp::{ServerConfig, serve};
 use spellbook::ports::clock::Clock;
 use support::{
-    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, bistro_project, bistro_rs_project,
-    bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix, test_cache, use_corpus_rules,
-    vendored_project, write_file,
+    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, WORKOUT_RS, bistro_project,
+    bistro_rs_project, bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix,
+    model_project, test_cache, use_corpus_rules, vendored_project, write_file,
 };
 use tempfile::TempDir;
 
@@ -273,16 +273,17 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 5] = [
+const COMMANDS: [&str; 6] = [
     "spellbook.generators",
     "spellbook.choices",
     "spellbook.form",
     "spellbook.plan",
     "spellbook.apply",
+    "spellbook.model",
 ];
 
 #[test]
-fn the_handshake_announces_the_five_commands_code_actions_and_full_text_sync() {
+fn the_handshake_announces_the_six_commands_code_actions_and_full_text_sync() {
     let dir = bistro_project();
     let s = served(dir.path());
     let caps = s.handshake.borrow()["capabilities"].clone();
@@ -2362,5 +2363,210 @@ fn form_describes_flags_applies_when_label_choices_and_item_problems() {
         ])
     );
     assert_eq!(fields["problem"], "Choose what \"owner\" points to.");
+    s.stop();
+}
+
+// ---- the domain model: spellbook.model and the what-I-read action ----
+
+const WORKOUT: &str = "src/features/workouts/domain/workout.rs";
+const WORKOUT_HEAD: &str =
+    "Root        Workout                 src/features/workouts/domain/workout.rs";
+
+/// The titles and commands of the code actions on a file's first line.
+fn action_titles(s: &Served, relative: &str) -> Vec<String> {
+    code_actions(s, relative, 0)
+        .iter()
+        .map(|action| action["title"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn model_command_replies_the_datum_and_lines() {
+    let dir = model_project();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.model", json!(["Workout"]));
+    assert_eq!(reply["aggregate"]["name"], "Workout");
+    assert_eq!(reply["aggregate"]["owner"], "owner");
+    assert_eq!(reply["lines"][0], WORKOUT_HEAD);
+    assert_eq!(reply["problems"], json!([]));
+
+    let by_path = s.command("spellbook.model", json!([WORKOUT, false]));
+    assert_eq!(by_path["aggregate"]["name"], "Workout");
+
+    let unknown = s.command("spellbook.model", json!(["Nope"]));
+    assert_eq!(
+        unknown["stop"],
+        "no aggregate is named \"Nope\" (spellbook model lists them)"
+    );
+    s.stop();
+}
+
+#[test]
+fn model_command_without_model_toml_says_so() {
+    let dir = bistro_project();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.model", json!(["Workout"]));
+    assert_eq!(
+        reply["stop"],
+        "this project has no .sorcerer/spellbook/model.toml: the pack declares where aggregates live"
+    );
+    s.stop();
+}
+
+#[test]
+fn model_command_with_show_sends_show_message() {
+    let dir = model_project();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.model", json!([WORKOUT, true]));
+    assert_eq!(reply["lines"][0], WORKOUT_HEAD);
+    let shown = s
+        .wait_for(
+            WAIT,
+            |m| matches!(m, Message::Notification(n) if n.method == "window/showMessage"),
+        )
+        .expect("the screen shown");
+    let Message::Notification(note) = shown else {
+        unreachable!()
+    };
+    assert_eq!(note.params["type"], 3);
+    let message = note.params["message"].as_str().unwrap();
+    assert!(message.starts_with(WORKOUT_HEAD), "{message}");
+    assert!(
+        message.contains("  methods   add_entry(exercise)"),
+        "{message}"
+    );
+
+    let quiet = s.command("spellbook.model", json!([WORKOUT, false]));
+    assert_eq!(quiet["lines"][0], WORKOUT_HEAD);
+    assert!(
+        s.wait_for(
+            QUIET,
+            |m| matches!(m, Message::Notification(n) if n.method == "window/showMessage")
+        )
+        .is_none()
+    );
+    s.stop();
+}
+
+#[test]
+fn model_command_reads_the_unsaved_buffer() {
+    let dir = model_project();
+    let s = served(dir.path());
+    s.open(WORKOUT);
+    let edited = WORKOUT_RS.replace(
+        "    notes: Option<String>,\n",
+        "    notes: Option<String>,\n    rating: u32,\n",
+    );
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(WORKOUT), "version": 2 },
+                "contentChanges": [{ "text": edited }] }),
+    );
+    let reply = s.command("spellbook.model", json!(["Workout"]));
+    let values: Vec<&str> = reply["aggregate"]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(values, ["performed_on", "notes", "rating"]);
+    s.stop();
+}
+
+#[test]
+fn code_action_in_an_aggregate_file_offers_what_i_read() {
+    let dir = model_project();
+    let s = served(dir.path());
+    let actions = code_actions(&s, WORKOUT, 12);
+    assert_eq!(actions.len(), 1, "{actions:#?}");
+    assert_eq!(actions[0]["title"], "Spellbook: what I read in Workout");
+    assert_eq!(actions[0]["kind"], "");
+    assert_eq!(actions[0]["command"]["command"], "spellbook.model");
+    assert_eq!(actions[0]["command"]["arguments"], json!([WORKOUT, true]));
+
+    let asking_for = |only: Value| {
+        let id = s.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": s.uri(WORKOUT) },
+                "range": { "start": { "line": 0, "character": 0 },
+                           "end": { "line": 0, "character": 0 } },
+                "context": { "diagnostics": [], "only": only },
+            }),
+        );
+        let reply = s.response(id).response_result.unwrap();
+        reply.as_array().unwrap().len()
+    };
+    assert_eq!(asking_for(json!(["source"])), 1);
+    assert_eq!(asking_for(json!([""])), 1);
+    assert_eq!(asking_for(json!(["quickfix"])), 0);
+    s.stop();
+}
+
+#[test]
+fn code_action_in_a_file_with_two_roots_says_why() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        WORKOUT,
+        &format!("{WORKOUT_RS}\npub struct Plan {{ id: PlanId }}\n"),
+    );
+    let s = served(dir.path());
+    let actions = code_actions(&s, WORKOUT, 0);
+    assert_eq!(
+        actions[0]["title"],
+        "Spellbook: why workout.rs is not read as an aggregate"
+    );
+    assert_eq!(actions[0]["command"]["arguments"], json!([WORKOUT, true]));
+    let reply = s.command("spellbook.model", json!([WORKOUT, false]));
+    assert_eq!(
+        reply["not_aggregate"],
+        "holds two roots, Workout and Plan: keep one aggregate per file"
+    );
+    assert_eq!(reply["path"], WORKOUT);
+    s.stop();
+}
+
+#[test]
+fn code_actions_outside_the_roots_glob_offer_no_model_action() {
+    let dir = model_project();
+    write_file(dir.path(), "src/main.rs", "fn main() {}\n");
+    let s = served(dir.path());
+    assert!(action_titles(&s, "src/features/workouts/domain/mod.rs").is_empty());
+    assert!(action_titles(&s, "src/features/accounts/domain/user.rs").is_empty());
+    assert!(action_titles(&s, "src/main.rs").is_empty());
+    s.stop();
+    let bare = bistro_project();
+    let s = served(bare.path());
+    assert!(action_titles(&s, MAIN).is_empty());
+    s.stop();
+}
+
+#[test]
+fn quick_fixes_still_come_first() {
+    let dir = bistro_with_the_fix();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        "roots = \"src/bistro/{feature}/commands/*.py\"\nid = \"{= name =}Id\"\nreference = \"{= target =}Id\"\nkinds = { table = \"kinds\", type = \"python\" }\n",
+    );
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/tables.toml",
+        "[kinds.text]\npython = \"str\"\n",
+    );
+    let s = served_with_the_finding(dir.path());
+    let titles: Vec<String> = code_actions(&s, CLOSE_TABLE_PATH, 3)
+        .iter()
+        .map(|action| action["title"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "spellbook: Use a port the service has",
+            "spellbook: Add a port and use it",
+            "Spellbook: why close_table.py is not read as an aggregate",
+        ]
+    );
     s.stop();
 }
