@@ -245,20 +245,32 @@ pub struct ModelRules<'a> {
 }
 
 /// The one root of a file's shape: the public, non-generic struct with a field of its own id
-/// type.
+/// type that no other type in the file reaches. A type the root's fields reach may have its own
+/// id too (a child addressed by its id); it is owned, not a second root.
 ///
 /// Example: in `workout.rs` with no such struct, the answer is
-/// `NoRoot { expected_root: "Workout", expected_id: "WorkoutId" }`.
+/// `NoRoot { expected_root: "Workout", expected_id: "WorkoutId" }`; with `Workout { id:
+/// WorkoutId, entries: Vec<Entry> }` and `Entry { id: EntryId }`, the root is `Workout`.
 pub fn root_of<'s>(
     file: &Path,
     shape: &'s FileShape,
     conventions: &ModelConventions,
 ) -> Result<&'s TypeShape, NotAnAggregate> {
-    let candidates: Vec<&TypeShape> = shape
+    let with_own_id: Vec<&TypeShape> = shape
         .types
         .iter()
         .filter(|found| has_its_own_id(found, conventions))
         .collect();
+    let unreached: Vec<&TypeShape> = with_own_id
+        .iter()
+        .copied()
+        .filter(|found| !is_reached_from_another(shape, &found.name))
+        .collect();
+    // Types that all reach each other leave none unreached: each then counts as a root.
+    let candidates = match unreached.is_empty() {
+        true => with_own_id,
+        false => unreached,
+    };
     let plain: Vec<&TypeShape> = candidates
         .iter()
         .copied()
@@ -287,6 +299,18 @@ fn has_its_own_id(found: &TypeShape, conventions: &ModelConventions) -> bool {
             .any(|field| field.type_text.wrappers.is_empty() && field.type_text.core == own_id)
 }
 
+/// Whether a field of a type other than the named one holds the named type, in any wrapper.
+fn is_reached_from_another(shape: &FileShape, name: &str) -> bool {
+    shape
+        .types
+        .iter()
+        .filter(|holder| holder.name != name)
+        .any(|holder| match &holder.form {
+            TypeForm::Struct(fields) => fields.iter().any(|field| field.type_text.core == name),
+            TypeForm::Enum(_) => false,
+        })
+}
+
 /// The root a file's name suggests, for the sentence that says none was found.
 fn no_root(file: &Path, conventions: &ModelConventions) -> NotAnAggregate {
     let stem = file
@@ -313,7 +337,7 @@ impl Aggregate {
         rules: &ModelRules,
     ) -> Result<Aggregate, NotAnAggregate> {
         let root = root_of(file, shape, rules.conventions)?;
-        let reader = Reader::new(shape, rules);
+        let reader = Reader::new(shape, feature, rules);
         let walk = reader.walk_owned(root);
         let (methods, method_problems) = reader.changing_methods(root);
         Ok(Aggregate {
@@ -430,6 +454,8 @@ struct Reached<'s> {
 /// One file's shape and the rules, reading its fields, types and methods.
 struct Reader<'r> {
     shape: &'r FileShape,
+    /// The feature the file is in.
+    feature: &'r str,
     rules: &'r ModelRules<'r>,
     words: &'r ShapeWords,
     kinds: KindIndex,
@@ -446,9 +472,10 @@ struct TypeReading {
 }
 
 impl<'r> Reader<'r> {
-    fn new(shape: &'r FileShape, rules: &'r ModelRules<'r>) -> Reader<'r> {
+    fn new(shape: &'r FileShape, feature: &'r str, rules: &'r ModelRules<'r>) -> Reader<'r> {
         Reader {
             shape,
+            feature,
             rules,
             words: &shape.words,
             kinds: KindIndex::of(rules.kinds, rules.conventions, &shape.words),
@@ -596,7 +623,9 @@ impl<'r> Reader<'r> {
     }
 
     /// What a type is to its holder: first its wrappers, then, in order, the holder's own id,
-    /// the owner, a kind, a type in the file, a reference.
+    /// the owner, a kind, a type in the file, a reference. An id newtype written in the file
+    /// (`pub struct WorkoutId(Uuid);`) is never owned: held by another type, it is a reference
+    /// to the type it identifies.
     fn type_reading(&self, holder: &TypeShape, type_text: &TypeText) -> TypeReading {
         let (held, presence) = match self.wrapping(type_text) {
             Ok(wrapping) => wrapping,
@@ -622,7 +651,7 @@ impl<'r> Reader<'r> {
         if let Some(kind) = self.kinds.kind_of(core) {
             return reading(Role::Value, kind);
         }
-        if self.type_named(core).is_some() {
+        if self.type_named(core).is_some() && !self.is_id_of_a_type_here(core) {
             return reading(Role::Owned, "");
         }
         if let Some(target) = conventions.reference.matched(core) {
@@ -694,9 +723,13 @@ impl<'r> Reader<'r> {
         }
     }
 
-    /// Where the root a reference names is. A name that is a root in several features is
-    /// settled when exactly one of them is a segment of the type's written path.
+    /// Where the root a reference names is. A type in this file (the root, or a child with its
+    /// own id) is in this feature. A name that is a root in several features is settled when
+    /// exactly one of them is a segment of the type's written path.
     fn target_found(&self, type_text: &TypeText, target: &str) -> TargetFound {
+        if self.type_named(target).is_some() {
+            return TargetFound::In(self.feature.to_string());
+        }
         let features = self.rules.roots.features_of(target);
         let separator = &self.words.path_separator;
         let squeezed = type_text.squeezed();
@@ -803,6 +836,15 @@ impl<'r> Reader<'r> {
                 .map(|(_, error)| error.core.clone())
                 .unwrap_or_default(),
         }
+    }
+
+    /// Whether the core is the id type of a type in this file (`EntryId` beside `Entry`).
+    fn is_id_of_a_type_here(&self, core: &str) -> bool {
+        self.rules
+            .conventions
+            .id
+            .matched(core)
+            .is_some_and(|name| self.type_named(&name).is_some())
     }
 
     fn type_named(&self, name: &str) -> Option<&'r TypeShape> {

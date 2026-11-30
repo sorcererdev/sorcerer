@@ -129,8 +129,8 @@ fn built_ins_of(generator: &Generator, given: &Given) -> Vec<(String, String)> {
 /// kept as it was typed; a filter gives its other forms, so `CancelTable` and `cancel_table`
 /// fill `{= command|snake =}` the same. A list input is kept as typed among them (so a one-line
 /// template and `[[uses]] with` pass it on whole) and read into its items beside them. A root
-/// input is kept as its root's name (what a one-line template and a generation's record see)
-/// and its model beside it (what a template body sees).
+/// input is kept as it was given (what a generation's record and `[[uses]] with` see), and its
+/// model beside it: a template body sees the model, a one-line template the root's own name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Values {
     entries: Vec<(String, String)>,
@@ -202,12 +202,41 @@ impl Values {
             })
     }
 
-    /// Every name and value, as [`fill`] takes them.
+    /// Every name and value, as [`fill`] takes them for a one-line template (a path, a
+    /// default, a derived name). A root input gives its root's own name, never the feature it
+    /// was spelled with, so a path stays a path.
+    ///
+    /// Example: with `root = catalog::Exercise`, `peek/{= root|snake =}.txt` fills to
+    /// `peek/exercise.txt`.
     pub fn pairs(&self) -> Vec<(&str, &str)> {
+        self.entries
+            .iter()
+            .map(|(name, value)| {
+                let written = self.root_name_of(name).unwrap_or(value.as_str());
+                (name.as_str(), written)
+            })
+            .collect()
+    }
+
+    /// Every name and value as it was given, a root input with its feature when it was spelled
+    /// with one (`catalog::Exercise`): what `[[uses]] with` passes on to another generator.
+    pub fn given_pairs(&self) -> Vec<(&str, &str)> {
         self.entries
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect()
+    }
+
+    /// The root's own name in a root input's model; `None` for any other input.
+    fn root_name_of(&self, input: &str) -> Option<&str> {
+        let (_, model) = self.models.iter().find(|(name, _)| name == input)?;
+        match model {
+            Datum::Record(entries) => match entries.get("name") {
+                Some(Datum::Text(name)) => Some(name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// The inputs alone (not the derived names), by name: what a generation records.

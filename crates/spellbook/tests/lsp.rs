@@ -2622,3 +2622,40 @@ fn form_root_input_carries_what_was_read() {
     );
     s.stop();
 }
+
+#[test]
+fn form_and_choices_read_the_unsaved_buffers() {
+    let dir = model_project_with_peek();
+    let s = served(dir.path());
+    s.open(WORKOUT);
+    let edited = WORKOUT_RS.replace(
+        "    notes: Option<String>,\n",
+        "    notes: Option<String>,\n    rating: u32,\n",
+    );
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(WORKOUT), "version": 2 },
+                "contentChanges": [{ "text": edited }] }),
+    );
+    let reply = s.command(
+        "spellbook.form",
+        json!(["peek", { "root": "Workout" }, null]),
+    );
+    let lines = form_input(&reply, "root")["read"]["lines"].to_string();
+    assert!(lines.contains("rating"), "{lines}");
+
+    // an unsaved new aggregate is on the menu and preselected from its file
+    const PLAN: &str = "src/features/plans/domain/plan.rs";
+    write_file(dir.path(), PLAN, "");
+    s.open(PLAN);
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(PLAN), "version": 2 },
+                "contentChanges": [{ "text": "pub struct Plan { id: PlanId }\n" }] }),
+    );
+    let choices = s.command("spellbook.choices", json!(["peek", {}, "root"]));
+    assert_eq!(choices["choices"], json!(["Exercise", "Plan", "Workout"]));
+    let reply = s.command("spellbook.form", json!(["peek", {}, PLAN]));
+    assert_eq!(form_input(&reply, "root")["value"], "Plan");
+    s.stop();
+}

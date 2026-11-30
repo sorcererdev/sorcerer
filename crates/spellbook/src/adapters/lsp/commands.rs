@@ -56,7 +56,7 @@ use crate::domain::plan::{Plan, PlanStop, plan_stop_text};
 use crate::ports::generators::Generators;
 use crate::ports::workspace::{WriteRefused, write_refused_text};
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
-use crate::usecases::choices_for::choices_for;
+use crate::usecases::choices_for::{InputSources, choices_for};
 use crate::usecases::describe_form::describe_form;
 use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates, name_stop_text};
 use crate::usecases::list_generators::list_generators;
@@ -116,7 +116,7 @@ impl Server {
         match command {
             GENERATORS => reply.send(Ok(self.generators(&wired))),
             CHOICES => reply.send(self.choices(&wired, arguments)),
-            FORM => reply.send(form(&wired, arguments)),
+            FORM => reply.send(self.form(&wired, arguments)),
             PLAN => reply.send(self.plan(&wired, arguments)),
             MODEL => reply.send(self.model(&wired, arguments)),
             _ => self.apply(&wired, arguments, reply),
@@ -163,12 +163,46 @@ impl Server {
             Ok(generator) => generator,
             Err(sentence) => return Ok(stop(&sentence)),
         };
-        Ok(
-            match choices_for(wired.input_sources(), &generator, &given, &input) {
-                Ok(choices) => json!({ "choices": choices }),
-                Err(why) => stop(&input_stop_text(&why)),
-            },
-        )
+        let view = self.view_as_edited(wired);
+        let sources = InputSources {
+            view: &view,
+            shapes: &wired.shapes,
+        };
+        Ok(match choices_for(sources, &generator, &given, &input) {
+            Ok(choices) => json!({ "choices": choices }),
+            Err(why) => stop(&input_stop_text(&why)),
+        })
+    }
+
+    /// `[generator, inputs so far, here?]`: the generator's form, read over the files as the
+    /// editor has them, as the plan is. The inputs are those the person gave or edited; an
+    /// input left out gets the value the plan would take, so a default follows the inputs it
+    /// reads until the person edits it.
+    fn form(&self, wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
+        let name = text_argument(arguments, 0)?;
+        let given = given_argument(arguments, 1).with_project_folder(&wired.project.root);
+        let here = arguments.get(2).and_then(Value::as_str).map(PathBuf::from);
+        let generator = match generator_named(wired, &name) {
+            Ok(generator) => generator,
+            Err(sentence) => return Ok(stop(&sentence)),
+        };
+        let view = self.view_as_edited(wired);
+        let sources = InputSources {
+            view: &view,
+            shapes: &wired.shapes,
+        };
+        Ok(json!(describe_form(
+            sources,
+            &generator,
+            &given,
+            here.as_deref()
+        )))
+    }
+
+    /// The project as the editor has it: an open file's unsaved text over the disk. What the
+    /// form, the choices, the plan and `spellbook.model` all read, so they agree.
+    fn view_as_edited<'w>(&self, wired: &'w Wired) -> PlannedView<'w> {
+        PlannedView::new(&wired.view, self.editor_documents(wired).texts)
     }
 
     /// `[generator, inputs, fix?]`: the plan, kept for its apply; nothing is written. With a
@@ -273,8 +307,7 @@ impl Server {
         let root = &wired.project.root;
         let conventions = project_model_conventions(root)?.ok_or_else(no_model_toml_text)?;
         let tables = project_tables(root)?;
-        let documents = self.editor_documents(wired);
-        let view = PlannedView::new(&wired.view, documents.texts);
+        let view = self.view_as_edited(wired);
         find_aggregates(&view, &wired.shapes, &conventions, &tables)
             .map_err(|e| format!("spellbook: {e:#}"))
     }
@@ -501,25 +534,6 @@ fn planned_fix(wired: &Wired, fix: &FixArgument, given: &Given) -> Result<Plan, 
         index: fix.index,
     };
     plan_fix(&checking.fix_deps(), &at, given).map_err(|why| plan_stop_reply(&why))
-}
-
-/// `[generator, inputs so far, here?]`: the generator's form. The inputs are those the person
-/// gave or edited; an input left out gets the value the plan would take, so a default follows
-/// the inputs it reads until the person edits it.
-fn form(wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
-    let name = text_argument(arguments, 0)?;
-    let given = given_argument(arguments, 1).with_project_folder(&wired.project.root);
-    let here = arguments.get(2).and_then(Value::as_str).map(PathBuf::from);
-    let generator = match generator_named(wired, &name) {
-        Ok(generator) => generator,
-        Err(sentence) => return Ok(stop(&sentence)),
-    };
-    Ok(json!(describe_form(
-        wired.input_sources(),
-        &generator,
-        &given,
-        here.as_deref()
-    )))
 }
 
 fn generator_named(

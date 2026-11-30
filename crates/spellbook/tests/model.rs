@@ -824,3 +824,89 @@ fn the_model_schema_has_every_part_of_the_datum() {
     let found = found_in(dir.path());
     check(&found.named("Workout").unwrap().json(), &ROOT, "root");
 }
+
+// ---- children with their own ids, and id newtypes written as structs ----
+
+#[test]
+fn an_owned_child_with_its_own_id_is_not_a_second_root() {
+    let text = WORKOUT_RS
+        .replace(
+            "pub struct Entry {\n    exercise",
+            "pub struct Entry {\n    id: EntryId,\n    exercise",
+        )
+        .replace(
+            "    pub fn total_sets",
+            "    pub fn remove_entry(&mut self, entry: EntryId) {}\n\n    pub fn total_sets",
+        )
+        .replace(
+            "crate::id_newtype!(WorkoutId);",
+            "crate::id_newtype!(WorkoutId);\n\npub struct EntryId(u64);",
+        );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    assert_eq!(
+        names(&model["types"]),
+        ["Workout", "Entry", "Set", "Weight", "Unit"]
+    );
+    assert_eq!(field_of(&model, "Entry", "id")["role"], "id");
+    let remove = &model["methods"][2];
+    assert_eq!(remove["name"], "remove_entry");
+    assert_eq!(remove["params"][0]["role"], "reference");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn a_child_holding_the_root_id_newtype_refers_to_the_root() {
+    let text = WORKOUT_RS
+        .replace(
+            "crate::id_newtype!(WorkoutId);",
+            "pub struct WorkoutId(Uuid);",
+        )
+        .replace(
+            "pub struct Entry {\n    exercise",
+            "pub struct Entry {\n    workout: WorkoutId,\n    exercise",
+        );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    assert_eq!(
+        names(&model["types"]),
+        ["Workout", "Entry", "Set", "Weight", "Unit"]
+    );
+    assert_eq!(field_of(&model, "Workout", "id")["role"], "id");
+    let back = field_of(&model, "Entry", "workout");
+    assert_eq!(back["role"], "reference");
+    assert_eq!(back["target"], "Workout");
+    assert_eq!(back["target_feature"], "workouts");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn a_qualified_root_writes_its_own_name_into_paths() {
+    let dir = model_project_with_peek();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "catalog::Exercise")]).unwrap();
+    assert_eq!(plan.files[0].path, "peek/exercise.txt");
+    assert_eq!(plan.inputs["root"], "catalog::Exercise");
+}
+
+#[test]
+fn uses_passes_a_qualified_root_on_as_given() {
+    let dir = model_project_with_peek();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    let outer = r#"name     = "Outer"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+help   = "The aggregate to read"
+
+[[uses]]
+generator = "peek"
+with      = { root = "{= root =}" }
+"#;
+    write_generator(dir.path(), "outer", outer, &[]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("outer", &[("root", "catalog::Exercise")]).unwrap();
+    assert_eq!(plan.files[0].path, "peek/exercise.txt");
+}

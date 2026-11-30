@@ -353,7 +353,7 @@ fn with_used(
     let given = used
         .with
         .iter()
-        .map(|(name, template)| Ok((name.clone(), fill(template, &values.pairs())?)))
+        .map(|(name, template)| Ok((name.clone(), fill(template, &values.given_pairs())?)))
         .collect::<Result<_, String>>()
         .map(Given)
         .map_err(PlanStop::Template)?;
