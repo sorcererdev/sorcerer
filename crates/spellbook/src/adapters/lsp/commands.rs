@@ -58,7 +58,7 @@ use crate::ports::workspace::{WriteRefused, write_refused_text};
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::choices_for::{InputSources, choices_for};
 use crate::usecases::describe_form::describe_form;
-use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates, name_stop_text};
+use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates};
 use crate::usecases::list_generators::list_generators;
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
 use crate::usecases::plan_generation::{PlanDeps, plan_generation};
@@ -431,7 +431,7 @@ fn model_answer<'f>(found: &'f FoundAggregates, asked: &str) -> ModelAnswer<'f> 
     }
     match found.named(asked) {
         Ok(aggregate) => ModelAnswer::Read(aggregate),
-        Err(why) => ModelAnswer::Stop(name_stop_text(&why)),
+        Err(why) => ModelAnswer::Stop(found.name_stop_sentence(asked, &why)),
     }
 }
 

@@ -128,14 +128,20 @@ fn run_command(
             plan,
             json,
         } => {
-            let request = fix_request(&project, cwd, &at, (rule, fix, set), (plan, json));
-            match request {
-                Ok(request) => fix::fix(&wire(project)?, &request, out, err),
-                Err(sentence) => {
-                    writeln!(err, "{sentence}")?;
-                    Ok(2)
-                }
-            }
+            let Some((file, line)) = finding_at(&project, cwd, &at)? else {
+                writeln!(err, "spellbook: `{at}` is not FILE:LINE (a line from 1)")?;
+                return Ok(2);
+            };
+            let request = fix::FixRequest {
+                file,
+                line,
+                rule,
+                fix,
+                set,
+                only_plan: plan,
+                json,
+            };
+            fix::fix(&wire(project)?, &request, out, err)
         }
         Cmd::Sync {
             init,
@@ -180,27 +186,17 @@ fn run_command(
     }
 }
 
-/// What `spellbook fix FILE:LINE` asks, or the sentence for an argument that is not `FILE:LINE`.
-fn fix_request(
-    project: &Project,
-    cwd: &Path,
-    at: &str,
-    (rule, fix, set): (Option<String>, Option<String>, Vec<String>),
-    (only_plan, json): (bool, bool),
-) -> std::result::Result<fix::FixRequest, String> {
-    let (file, line) = at
+/// The file (relative to the root, with `/`) and line `spellbook fix FILE:LINE` names; `None`
+/// when the argument is not `FILE:LINE`.
+///
+/// Example: `src/a.py:4` run from the root gives `("src/a.py", 4)`; `src/a.py` gives `None`.
+fn finding_at(project: &Project, cwd: &Path, at: &str) -> Result<Option<(String, u32)>> {
+    let Some((file, line)) = at
         .rsplit_once(':')
         .and_then(|(file, line)| Some((file, line.parse::<u32>().ok()?)))
-        .ok_or_else(|| format!("spellbook: `{at}` is not FILE:LINE (a line from 1)"))?;
-    let file = relative_to_root(project, cwd, &[PathBuf::from(file)])
-        .map_err(|e| format!("spellbook: {e:#}"))?;
-    Ok(fix::FixRequest {
-        file: forward_slashes(&file[0]),
-        line,
-        rule,
-        fix,
-        set,
-        only_plan,
-        json,
-    })
+    else {
+        return Ok(None);
+    };
+    let file = relative_to_root(project, cwd, &[PathBuf::from(file)])?;
+    Ok(Some((forward_slashes(&file[0]), line)))
 }

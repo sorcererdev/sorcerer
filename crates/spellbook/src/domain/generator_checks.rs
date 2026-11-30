@@ -91,7 +91,13 @@ fn enums_name_queries_over_earlier_inputs(generator: &Generator) -> Result<(), S
             continue;
         };
         if one_of == ROOTS {
-            roots_have_a_model(generator, &format!("[inputs.{name}] one_of = \"{ROOTS}\""))?;
+            let place = format!("[inputs.{name}] one_of = \"{ROOTS}\"");
+            roots_have_a_model(generator, &place)?;
+            if input.optional {
+                return Err(format!(
+                    "{place} cannot be optional: a template reads its model"
+                ));
+            }
             continue;
         }
         let query = generator.queries.get(one_of).ok_or_else(|| {

@@ -11,6 +11,7 @@ use sorcerer_core::ports::view::CodebaseView;
 use crate::domain::aggregate::{Aggregate, ModelRules, NotAnAggregate, RootIndex, joined, root_of};
 use crate::domain::aggregate_text::not_an_aggregate_text;
 use crate::domain::file_shape::FileShape;
+use crate::domain::generator::same_name;
 use crate::domain::model_conventions::{FEATURE_SLOT, ModelConventions};
 use crate::domain::tables::{Rows, Tables};
 use crate::ports::shapes::Shapes;
@@ -271,7 +272,8 @@ impl FoundAggregates {
     }
 
     /// The aggregate with this name: a bare root name, or `feature::Name` when two features
-    /// share it.
+    /// share it. Names compare as every other enum's do, by their snake form, so `workout` is
+    /// `Workout`.
     ///
     /// Example: with `Exercise` in `catalog` and `exercises`, `named("Exercise")` stops with the
     /// spellings `catalog::Exercise` and `exercises::Exercise`, and `named("catalog::Exercise")`
@@ -284,8 +286,8 @@ impl FoundAggregates {
         let matching: Vec<&Aggregate> = self
             .aggregates()
             .into_iter()
-            .filter(|found| found.name == bare)
-            .filter(|found| feature.is_none_or(|feature| found.feature == feature))
+            .filter(|found| same_name(&found.name, bare))
+            .filter(|found| feature.is_none_or(|feature| same_name(&found.feature, feature)))
             .collect();
         match matching.as_slice() {
             [one] => Ok(one),
@@ -352,6 +354,20 @@ impl FoundAggregates {
         })
     }
 
+    /// Why a name gives no single aggregate, as one sentence: the file holding a root of that
+    /// name and why it is not read, when one does; else the stop's own sentence.
+    ///
+    /// Example: with `plan.rs` holding two roots, `Plan` gives the file and "holds two roots";
+    /// `Nope` gives `no aggregate is named "Nope" (spellbook model lists them)`.
+    pub fn name_stop_sentence(&self, name: &str, stop: &NameStop) -> String {
+        match stop {
+            NameStop::Unknown { .. } => self
+                .why_root_is_not_read(name)
+                .unwrap_or_else(|| name_stop_text(stop)),
+            NameStop::Ambiguous { .. } => name_stop_text(stop),
+        }
+    }
+
     /// Why no aggregate is named so though a file holds a root of that name: the file and its
     /// reason, as one sentence. `None` when no file holds such a root.
     ///
@@ -359,13 +375,11 @@ impl FoundAggregates {
     /// `src/features/plans/domain/plan.rs: holds two roots, Plan and Routine: keep one aggregate
     /// per file`.
     pub fn why_root_is_not_read(&self, name: &str) -> Option<String> {
-        let bare = name
-            .split_once(FEATURE_SEPARATOR)
-            .map_or(name, |(_, bare)| bare);
+        let bare = bare_root_name(name);
         let holds_it = |why: &NotAnAggregate| match why {
-            NotAnAggregate::TwoRoots { names } => names.iter().any(|root| root == bare),
-            NotAnAggregate::Generic { name } => name == bare,
-            NotAnAggregate::SameRootInFeature { name, .. } => name == bare,
+            NotAnAggregate::TwoRoots { names } => names.iter().any(|root| same_name(root, bare)),
+            NotAnAggregate::Generic { name } => same_name(name, bare),
+            NotAnAggregate::SameRootInFeature { name, .. } => same_name(name, bare),
             _ => false,
         };
         self.not_aggregates()
@@ -387,6 +401,15 @@ impl FoundAggregates {
 /// file`.
 fn file_not_read_text(path: &Path, why: &NotAnAggregate) -> String {
     format!("{}: {}", forward_slashes(path), not_an_aggregate_text(why))
+}
+
+/// A root's menu value without the feature it may be spelled with.
+///
+/// Example: `catalog::Exercise` gives `Exercise`; `Workout` gives `Workout`.
+pub fn bare_root_name(value: &str) -> &str {
+    value
+        .split_once(FEATURE_SEPARATOR)
+        .map_or(value, |(_, bare)| bare)
 }
 
 fn spelled_with_feature(found: &Aggregate) -> String {

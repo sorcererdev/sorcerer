@@ -1184,3 +1184,20 @@ fn model_json_lists_the_aggregates() {
         .collect();
     assert_eq!(names, ["Exercise", "Workout"]);
 }
+
+#[test]
+fn model_by_the_name_of_a_root_in_a_file_not_read_says_why() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/plans/domain/plan.rs",
+        "pub struct Plan { id: PlanId }\n\npub struct Routine { id: RoutineId }\n",
+    );
+    let (code, _, err) = run(dir.path(), &["model", "Plan"]);
+    assert_eq!(code, 1);
+    assert_eq!(
+        err,
+        "src/features/plans/domain/plan.rs: holds two roots, Plan and Routine: keep one \
+         aggregate per file\n"
+    );
+}

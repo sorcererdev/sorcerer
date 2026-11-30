@@ -278,7 +278,7 @@ impl FormContext<'_> {
             return (None, None);
         }
         let read = aggregates_for(self.sources, self.generator).and_then(|found| {
-            root_named(&found, name, value).map(|aggregate| ModelRead {
+            root_named(found, name, value).map(|aggregate| ModelRead {
                 lines: read_back_text(aggregate),
                 problems: problem_lines(aggregate),
             })

@@ -18,7 +18,7 @@ use crate::domain::inputs::{
 use crate::domain::list_items::{PartKeys, ReadItem, ReadItems};
 use crate::ports::shapes::Shapes;
 use crate::usecases::find_aggregates::{
-    FoundAggregates, NameStop, RootChoice, find_aggregates, name_stop_text,
+    FoundAggregates, NameStop, RootChoice, bare_root_name, find_aggregates, name_stop_text,
 };
 
 /// Where inputs read the project: its files, and the shape of each file's types (which an input
@@ -197,7 +197,13 @@ pub(crate) fn targets_exist(
                 return Ok(read);
             }
             let found = query_values(sources, generator, before, &must.query)?;
-            let missing = |value: &str| !found.iter().any(|f| same_name(f, value));
+            // A root shared by two features is found spelled with its feature
+            // (`catalog::Exercise`); a part may name it bare.
+            let names_it = |found: &String, value: &str| {
+                same_name(found, value)
+                    || (must.query == ROOTS && same_name(bare_root_name(found), value))
+            };
+            let missing = |value: &str| !found.iter().any(|f| names_it(f, value));
             Ok(ReadItems(
                 read.0
                     .into_iter()
@@ -268,7 +274,7 @@ pub fn root_model(
     value: &str,
 ) -> Result<Datum, InputStop> {
     let found = aggregates_for(sources, generator)?;
-    root_named(&found, input, value).map(Aggregate::datum)
+    root_named(found, input, value).map(Aggregate::datum)
 }
 
 /// The aggregate a root input's value names, or why it names none (see [`root_model`]).

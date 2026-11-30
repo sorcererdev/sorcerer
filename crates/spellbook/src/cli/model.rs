@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde_json::json;
+use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project::Project;
 
 use crate::adapters::generator_dir::{project_model_conventions, project_tables};
@@ -14,7 +15,6 @@ use crate::domain::aggregate::{Aggregate, NotAnAggregate};
 use crate::domain::aggregate_text::{
     no_model_toml_text, not_an_aggregate_text, read_back_with_problems,
 };
-use crate::usecases::find_aggregates::name_stop_text;
 use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates};
 
 use super::file_arguments::relative_to_root;
@@ -66,7 +66,7 @@ pub(super) fn model(
         Asked::Everything => print_list(&found, as_json, out),
         Asked::Name(name) => match found.named(name) {
             Ok(aggregate) => print_aggregate(aggregate, as_json, out),
-            Err(stop) => stop_with(&name_stop_text(&stop), err),
+            Err(stop) => stop_with(&found.name_stop_sentence(name, &stop), err),
         },
         Asked::File(path) => match found.at_path(path) {
             Ok(aggregate) => print_aggregate(aggregate, as_json, out),
@@ -133,7 +133,7 @@ fn list_text(found: &FoundAggregates) -> Vec<String> {
             .zip(&labels)
             .map(|(a, label)| {
                 let pad = " ".repeat(width - label.chars().count());
-                format!("{label}{pad}   {}", a.file.display())
+                format!("{label}{pad}   {}", forward_slashes(&a.file))
             })
             .collect(),
     };
@@ -141,21 +141,20 @@ fn list_text(found: &FoundAggregates) -> Vec<String> {
     if !not.is_empty() {
         lines.push(String::new());
         lines.push("not aggregates:".to_string());
-        lines.extend(
-            not.iter().map(|(path, why)| {
-                format!("  {}   {}", path.display(), not_an_aggregate_text(why))
-            }),
-        );
+        lines.extend(not.iter().map(|(path, why)| {
+            format!(
+                "  {}   {}",
+                forward_slashes(path),
+                not_an_aggregate_text(why)
+            )
+        }));
     }
     lines
 }
 
-/// `workouts · Workout`, or just the name when the roots pattern has no feature.
+/// `workouts · Workout` (`roots` always names a feature).
 fn label_of(aggregate: &Aggregate) -> String {
-    match aggregate.feature.is_empty() {
-        true => aggregate.name.clone(),
-        false => format!("{} · {}", aggregate.feature, aggregate.name),
-    }
+    format!("{} · {}", aggregate.feature, aggregate.name)
 }
 
 /// Why the file is not read as an aggregate, led by its path.
@@ -163,5 +162,5 @@ fn label_of(aggregate: &Aggregate) -> String {
 /// Example: `src/features/workouts/domain/plan.rs: holds two roots, A and B: keep one aggregate
 /// per file`.
 fn file_stop_text(path: &Path, why: &NotAnAggregate) -> String {
-    format!("{}: {}", path.display(), not_an_aggregate_text(why))
+    format!("{}: {}", forward_slashes(path), not_an_aggregate_text(why))
 }

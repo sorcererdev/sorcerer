@@ -1056,3 +1056,53 @@ fn a_reference_to_a_root_in_a_file_not_read_is_resolved() {
         read_back_text(workout)
     );
 }
+
+#[test]
+fn a_root_value_is_any_case_of_its_name() {
+    let dir = model_project_with_peek();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "workout")]).unwrap();
+    assert_eq!(plan.files[0].path, "peek/workout.txt");
+    assert_eq!(plan.files[0].text, "workout: WorkoutEntrySetWeightUnit\n");
+}
+
+#[test]
+fn must_exist_over_roots_takes_a_bare_name_shared_by_two_features() {
+    let dir = model_project();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    let links = r#"name     = "Links"
+language = "rust"
+
+[inputs.links]
+type  = "list"
+item  = "{target}"
+label = "Links"
+
+[inputs.links.parts.target]
+label      = "Root"
+must_exist = { query = "roots", made_by = "aggregate" }
+
+[[edits]]
+create   = "links.txt"
+template = "links.txt.dt"
+"#;
+    write_generator(dir.path(), "links", links, &[("links.txt.dt", "links\n")]);
+    let rig = PlanRig::new(dir.path());
+    assert!(rig.plan("links", &[("links", "exercise,workout")]).is_ok());
+    assert_eq!(
+        plan_stop(&rig, "links", &[("links", "nope")]),
+        "\"nope\" does not exist yet: make it first with aggregate."
+    );
+}
+
+#[test]
+fn an_optional_root_input_is_refused_at_load() {
+    let dir = model_project();
+    let toml = PEEK_TOML.replace("one_of = \"roots\"", "one_of = \"roots\"\noptional = true");
+    write_generator(dir.path(), "peek", &toml, &[("peek.txt.dt", PEEK_TXT)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "generator.toml: [inputs.root] one_of = \"roots\" cannot be optional: a template reads \
+         its model"
+    );
+}
