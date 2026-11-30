@@ -664,3 +664,163 @@ fn the_datum_drives_a_template_loop() {
         "Workout(id owner performed_on notes entries) Entry(exercise sets) Set(reps weight) Weight(value unit) Unit() "
     );
 }
+
+// ---- a root as an input: `one_of = "roots"`, its datum in templates ----
+
+fn plan_stop(rig: &PlanRig, id: &str, inputs: &[(&str, &str)]) -> String {
+    match rig.plan(id, inputs) {
+        Ok(plan) => panic!("planned {:?}", plan.files),
+        Err(stop) => spellbook::domain::plan::plan_stop_text(&stop),
+    }
+}
+
+fn load_problem(root: &Path) -> String {
+    let problem = generators_in(&vendored_project(root))
+        .into_iter()
+        .find_map(Result::err)
+        .expect("a generator is refused");
+    format!("{}: {}", problem.file, problem.why)
+}
+
+#[test]
+fn root_input_offers_every_aggregate() {
+    use spellbook::domain::inputs::Given;
+    use spellbook::usecases::choices_for::{InputSources, choices_for};
+
+    let dir = model_project_with_peek();
+    write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
+    let rig = PlanRig::new(dir.path());
+    let sources = InputSources {
+        view: &rig.view,
+        shapes: &rig.shapes,
+    };
+    let choices = choices_for(sources, &rig.generator("peek"), &Given::default(), "root");
+    assert_eq!(choices.unwrap(), ["Exercise", "Workout"]);
+}
+
+#[test]
+fn root_input_binds_the_datum_for_a_body_loop() {
+    let dir = model_project_with_peek();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].path, "peek/workout.txt");
+    assert_eq!(plan.files[0].text, "workout: WorkoutEntrySetWeightUnit\n");
+    assert_eq!(plan.inputs["root"], "Workout");
+}
+
+#[test]
+fn ambiguous_root_stops_with_spellings() {
+    let dir = model_project_with_peek();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(
+        plan_stop(&rig, "peek", &[("root", "Exercise")]),
+        "\"Exercise\" is a root in catalog and exercises: write catalog::Exercise or exercises::Exercise."
+    );
+    let plan = rig.plan("peek", &[("root", "catalog::Exercise")]).unwrap();
+    assert_eq!(plan.files[0].text, "exercise: Exercise\n");
+}
+
+#[test]
+fn root_whose_file_has_two_roots_stops() {
+    let dir = model_project_with_peek();
+    write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(
+        plan_stop(&rig, "peek", &[("root", "Plan")]),
+        "root: src/features/plans/domain/plan.rs: holds two roots, Plan and \
+         Routine: keep one aggregate per file"
+    );
+    assert_eq!(
+        plan_stop(&rig, "peek", &[("root", "Nope")]),
+        "root: no aggregate is named \"Nope\" (spellbook model lists them)"
+    );
+}
+
+#[test]
+fn template_path_outside_the_schema_is_refused_at_load() {
+    let dir = model_project();
+    let template =
+        "{= for t in root.types =}\n{= for f in t.fields =}\n{= t.colour =}\n{= end =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `t.colour` (line 3): a type of `root` has depth, fields, form, \
+         many, name, optional, owns, parent, parent_field, references, values, variants"
+    );
+
+    let template = "{= for f in root.name =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= for f in root.name =}` (line 1): `root.name` is not a list"
+    );
+
+    let template = "{= for t in root.types =}{= for f in t.fields =}{= f.kind =}{= f.target.name =}{= end =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `f.target.name` (line 1): `f.target` is text, it has no parts"
+    );
+}
+
+#[test]
+fn bare_root_in_a_body_is_refused_at_load() {
+    let dir = model_project();
+    write_generator(
+        dir.path(),
+        "peek",
+        PEEK_TOML,
+        &[("peek.txt.dt", "struct {= root =};\n")],
+    );
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= root =}` (line 1): write `root.name`: `root` is a model"
+    );
+}
+
+#[test]
+fn roots_without_model_toml_is_refused_at_load() {
+    let dir = model_project_with_peek();
+    std::fs::remove_file(dir.path().join(".sorcerer/spellbook/model.toml")).unwrap();
+    assert_eq!(
+        load_problem(dir.path()),
+        "generator.toml: [inputs.root] one_of = \"roots\" reads the aggregates, and this project \
+         has no .sorcerer/spellbook/model.toml: the pack declares where aggregates live"
+    );
+}
+
+#[test]
+fn a_query_named_roots_is_refused_at_load() {
+    let dir = model_project();
+    let toml = format!("{PEEK_TOML}\n[query.roots]\nglob = \"src/*.rs\"\nvalue = \"stem\"\n");
+    write_generator(dir.path(), "peek", &toml, &[("peek.txt.dt", PEEK_TXT)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "generator.toml: [query.roots]: `roots` is spellbook's own query (the aggregates \
+         model.toml finds); name yours something else"
+    );
+}
+
+#[test]
+fn the_model_schema_has_every_part_of_the_datum() {
+    use spellbook::domain::model_schema::{ROOT, Schema};
+
+    fn check(datum: &Value, schema: &Schema, place: &str) {
+        let Value::Object(entries) = datum else {
+            panic!("{place} is not a record")
+        };
+        let written: Vec<&str> = entries.keys().map(String::as_str).collect();
+        assert_eq!(written, schema.part_names(), "{place}");
+        for (name, value) in entries {
+            if let (Some(inner), Value::Array(items)) = (schema.list_of(name), value) {
+                items
+                    .iter()
+                    .for_each(|item| check(item, inner, &format!("{place}.{name}")));
+            }
+        }
+    }
+    let dir = model_project();
+    let found = found_in(dir.path());
+    check(&found.named("Workout").unwrap().json(), &ROOT, "root");
+}

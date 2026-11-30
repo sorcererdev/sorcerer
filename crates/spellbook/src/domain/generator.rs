@@ -126,6 +126,14 @@ impl Input {
         self.help.as_deref().unwrap_or(&self.prompt)
     }
 
+    /// Whether the input is a root: an enum over spellbook's own query [`ROOTS`], whose value is
+    /// an aggregate's name and whose template value is its model.
+    ///
+    /// Example: `[inputs.root] type = "enum"`, `one_of = "roots"`.
+    pub fn is_root(&self) -> bool {
+        matches!(&self.kind, InputKind::Enum { one_of, .. } if one_of == ROOTS)
+    }
+
     /// Whether a value is a new one rather than one of the choices: no choice has the same
     /// snake form, so `Workouts` and `workouts` are the same value. An empty value is not new.
     ///
@@ -159,6 +167,11 @@ impl Input {
             })
     }
 }
+
+/// Spellbook's own query: the aggregates `model.toml` finds, each by its root's name
+/// (`Workout`, or `catalog::Exercise` when two features share the name). A generator may not
+/// declare a query of this name.
+pub const ROOTS: &str = "roots";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputKind {
@@ -388,7 +401,14 @@ const INPUT_KEYS: &[&str] = &[
     "optional",
     "default",
 ];
-const PART_KEYS: &[&str] = &["label", "help", "suggest", "must_exist", "applies_when"];
+const PART_KEYS: &[&str] = &[
+    "label",
+    "help",
+    "suggest",
+    "must_exist",
+    "applies_when",
+    "except",
+];
 const FLAG_KEYS: &[&str] = &["word", "label", "help", "applies_when"];
 const OPTIONAL_FLAG_KEYS: &[&str] = &["label", "help"];
 const MUST_EXIST_KEYS: &[&str] = &["query", "made_by", "when"];
@@ -644,8 +664,8 @@ fn refuse_unknown_must_exist_when(
     }
 }
 
-/// `[inputs.X.parts.Y]`: the part's label and `applies_when` set on the pattern, and its help,
-/// suggestions (`query:<name>` names a query) and `must_exist` as hints.
+/// `[inputs.X.parts.Y]`: the part's label, `applies_when` and `except` set on the pattern, and
+/// its help, suggestions (`query:<name>` names a query) and `must_exist` as hints.
 fn part_read(
     input: &Keys,
     pattern: ItemPattern,
@@ -668,7 +688,8 @@ fn part_read(
     };
     let pattern = pattern
         .with_part_applies_when(part, keys.applies_when()?)
-        .map_err(|why| format!("{} {why}", keys.place))?;
+        .map_err(|why| format!("{} {why}", keys.place))?
+        .with_part_except(part, keys.texts("except")?);
     let hints = ItemPartHints {
         help: keys.text("help")?,
         suggest,

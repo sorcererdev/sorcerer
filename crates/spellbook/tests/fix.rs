@@ -39,7 +39,7 @@ fn the_finding_offers_use_port_asking_only_the_port() {
     let rules = load_rules(&wired.project).unwrap();
     let rule = rules.iter().find(|r| r.id == "commands-use-ports").unwrap();
     let offers = fixes_for(
-        &wired.view,
+        wired.input_sources(),
         &wired.generators,
         &wired.project.root,
         rule,
@@ -80,7 +80,7 @@ fn an_input_whose_default_reads_the_project_is_not_asked() {
     let rules = load_rules(&wired.project).unwrap();
     let rule = rules.iter().find(|r| r.id == "commands-use-ports").unwrap();
     let offers = fixes_for(
-        &wired.view,
+        wired.input_sources(),
         &wired.generators,
         &wired.project.root,
         rule,

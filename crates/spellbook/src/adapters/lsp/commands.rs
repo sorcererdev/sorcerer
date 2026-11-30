@@ -163,10 +163,12 @@ impl Server {
             Ok(generator) => generator,
             Err(sentence) => return Ok(stop(&sentence)),
         };
-        Ok(match choices_for(&wired.view, &generator, &given, &input) {
-            Ok(choices) => json!({ "choices": choices }),
-            Err(why) => stop(&input_stop_text(&why)),
-        })
+        Ok(
+            match choices_for(wired.input_sources(), &generator, &given, &input) {
+                Ok(choices) => json!({ "choices": choices }),
+                Err(why) => stop(&input_stop_text(&why)),
+            },
+        )
     }
 
     /// `[generator, inputs, fix?]`: the plan, kept for its apply; nothing is written. With a
@@ -513,7 +515,7 @@ fn form(wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
         Err(sentence) => return Ok(stop(&sentence)),
     };
     Ok(json!(describe_form(
-        &wired.view,
+        wired.input_sources(),
         &generator,
         &given,
         here.as_deref()

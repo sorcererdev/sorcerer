@@ -23,6 +23,7 @@ use crate::adapters::timestamp_file::TimestampFile;
 use crate::domain::region::DeclaredRegions;
 use crate::ports::clock::Clock;
 use crate::usecases::apply_plan::ApplyDeps;
+use crate::usecases::choices_for::InputSources;
 use crate::usecases::open_holes::HolesDeps;
 use crate::usecases::plan_generation::PlanDeps;
 
@@ -90,12 +91,21 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
 }
 
 impl Wired {
+    /// Where a generator's inputs read the project: its files on disk and their shapes.
+    pub fn input_sources(&self) -> InputSources<'_> {
+        InputSources {
+            view: &self.view,
+            shapes: &self.shapes,
+        }
+    }
+
     pub fn plan_deps(&self) -> PlanDeps<'_> {
         PlanDeps {
             view: &self.view,
             project_root: &self.project.root,
             grammars: &self.grammars,
             anchors: &self.anchors,
+            shapes: &self.shapes,
             generators: &self.generators,
             fences: &self.fences,
             clock: self.clock.as_ref(),

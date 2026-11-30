@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Serialize;
-use sorcerer_core::ports::view::CodebaseView;
 
+use crate::domain::aggregate_text::{problem_lines, read_back_text};
 use crate::domain::generator::{Generator, Input, InputKind, ItemPartHints, NewValues, Suggestion};
 use crate::domain::inputs::{Given, InputStop, Values, input_stop_text};
 use crate::domain::list_items::{
@@ -16,7 +16,8 @@ use crate::domain::list_items::{
     ReadItems,
 };
 use crate::usecases::choices_for::{
-    enum_choices, query_choice_holding_here, query_values, resolve_one, targets_exist,
+    InputSources, aggregates_for, enum_choices, query_choice_holding_here, query_values,
+    resolve_one, root_choices, root_named, targets_exist,
 };
 
 /// A generator's form, as `spellbook.form` replies and `spellbook show --form` prints it.
@@ -49,6 +50,25 @@ pub struct FormInput {
     /// The sentence the plan would stop with for this input, or none. For a list it is the first
     /// item's problem.
     pub problem: Option<String>,
+    /// For a root input with a value: what was read in its aggregate, as `spellbook model`
+    /// prints it. Left out of the JSON for other inputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read: Option<ModelRead>,
+    /// For a root input whose value names no aggregate: why, as one sentence. Left out of the
+    /// JSON otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_read: Option<String>,
+}
+
+/// What was read in a root input's aggregate: the read-back screen's lines and its problems,
+/// each one line.
+///
+/// Example (JSON): `{ "lines": ["Root        Workout …", "  fields    performed_on: …"],
+/// "problems": [] }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelRead {
+    pub lines: Vec<String>,
+    pub problems: Vec<String>,
 }
 
 /// The control an input is drawn with, from its type: `text` for an ident or a text, `menu` for
@@ -150,7 +170,7 @@ pub struct FormItem {
 /// the second with the problem `"te" is not a kind: choose int, ref or text.`, which is also
 /// the input's problem.
 pub fn describe_form(
-    view: &dyn CodebaseView,
+    sources: InputSources,
     generator: &Generator,
     given: &Given,
     here: Option<&Path>,
@@ -159,7 +179,7 @@ pub fn describe_form(
         (Values::default(), Vec::new()),
         |(before, mut inputs), (name, input)| {
             let form = FormContext {
-                view,
+                sources,
                 generator,
                 before: &before,
             };
@@ -174,7 +194,7 @@ pub fn describe_form(
 
 /// What one input is described over: the project, the generator and the inputs before it.
 struct FormContext<'a> {
-    view: &'a dyn CodebaseView,
+    sources: InputSources<'a>,
     generator: &'a Generator,
     before: &'a Values,
 }
@@ -207,9 +227,16 @@ impl FormContext<'_> {
         name: &str,
         input: &Input,
     ) -> Described {
-        let choices = enum_choices(self.view, self.generator, self.before, name, input);
+        let choices = enum_choices(self.sources, self.generator, self.before, name, input);
         let given = self.with_choice_holding(given, here, name, input);
-        let resolved = resolve_one(self.view, self.generator, &given, self.before, name, input);
+        let resolved = resolve_one(
+            self.sources,
+            self.generator,
+            &given,
+            self.before,
+            name,
+            input,
+        );
         let value = match &resolved {
             Ok(value) => value.clone(),
             Err(_) => given.get(name).unwrap_or_default().to_string(),
@@ -221,6 +248,7 @@ impl FormContext<'_> {
             resolved.as_ref().err(),
             listed.problem.as_ref(),
         ]);
+        let (read, not_read) = self.model_read(name, input, &value);
         Described {
             input: FormInput {
                 name: name.to_string(),
@@ -231,13 +259,42 @@ impl FormContext<'_> {
                 default_uses: input.default_uses(),
                 optional: input.optional,
                 problem,
+                read,
+                not_read,
             },
             read: listed.read,
         }
     }
 
+    /// For a root input with a value, what was read in its aggregate, or why its value names
+    /// none; nothing for another input.
+    fn model_read(
+        &self,
+        name: &str,
+        input: &Input,
+        value: &str,
+    ) -> (Option<ModelRead>, Option<String>) {
+        if !input.is_root() || value.is_empty() {
+            return (None, None);
+        }
+        let read = aggregates_for(self.sources, self.generator).and_then(|found| {
+            root_named(&found, name, value).map(|aggregate| ModelRead {
+                lines: read_back_text(aggregate),
+                problems: problem_lines(aggregate),
+            })
+        });
+        match read {
+            Ok(read) => (Some(read), None),
+            Err(InputStop::RootNotRead { why, .. } | InputStop::AmbiguousRoot { why, .. }) => {
+                (None, Some(why))
+            }
+            Err(stop) => (None, Some(input_stop_text(&stop))),
+        }
+    }
+
     /// The inputs given, and for an enum from a query that has no default and was not given,
-    /// the choice whose match holds the editor's current file (the feature under the cursor).
+    /// the choice whose match holds the editor's current file (the feature under the cursor,
+    /// or the aggregate whose file it is).
     fn with_choice_holding(
         &self,
         given: &Given,
@@ -251,7 +308,7 @@ impl FormContext<'_> {
         let (Some(here), None, None) = (here, given.get(name), &input.default) else {
             return given.clone();
         };
-        match query_choice_holding_here(self.view, self.generator, self.before, one_of, here) {
+        match query_choice_holding_here(self.sources, self.generator, self.before, one_of, here) {
             Ok(Some(choice)) => {
                 let mut with_choice = given.0.clone();
                 with_choice.insert(name.to_string(), choice);
@@ -276,7 +333,13 @@ impl FormContext<'_> {
             tables: &self.generator.tables,
         };
         let read = pattern.read_items(value, keys);
-        let checked = targets_exist(self.view, self.generator, self.before, input, read.clone());
+        let checked = targets_exist(
+            self.sources,
+            self.generator,
+            self.before,
+            input,
+            read.clone(),
+        );
         let (read, stop) = match checked {
             Ok(checked) => (checked, None),
             Err(stop) => (read, Some(stop)),
@@ -303,6 +366,11 @@ impl FormContext<'_> {
     ) -> Control {
         match &input.kind {
             InputKind::Ident | InputKind::Text => Control::Text,
+            InputKind::Enum { .. } if input.is_root() => Control::Menu {
+                choices: self.labelled_root_choices(),
+                allow_new: false,
+                new: false,
+            },
             InputKind::Enum { allow_new, .. } => Control::Menu {
                 choices: plain_choices(choices),
                 allow_new: *allow_new == NewValues::Allowed,
@@ -325,6 +393,19 @@ impl FormContext<'_> {
                 self.rows_of(pattern, keys, parts, read)
             }
         }
+    }
+
+    /// Every aggregate as a root input's menu offers it, each labelled with its feature
+    /// (`workouts · Workout`); none when the aggregates cannot be read.
+    fn labelled_root_choices(&self) -> Vec<Choice> {
+        root_choices(self.sources, self.generator)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|choice| Choice {
+                value: choice.value,
+                label: Some(choice.label),
+            })
+            .collect()
     }
 
     /// A list's row editor: a column per part, a checkbox per flag, the format line, the items.
@@ -352,10 +433,10 @@ impl FormContext<'_> {
     }
 
     /// One part's column: a menu when `keys_of` ties it to a table (each choice with its row's
-    /// label), else text with the part's suggestions (a `query:<name>` gives the values that
+    /// label, the part's `except` left out), else text with the part's suggestions (a `query:<name>` gives the values that
     /// query finds now).
     fn part_of(&self, part: &ItemPart, keys: PartKeys, hints: Option<&ItemPartHints>) -> FormPart {
-        let control = match keys.choices(&part.name) {
+        let control = match keys.offered(part) {
             Some(choices) => PartControl::Menu { choices },
             None => PartControl::Text {
                 suggest: self.suggestions(hints),
@@ -384,7 +465,8 @@ impl FormContext<'_> {
             .flat_map(|suggestion| match suggestion {
                 Suggestion::Word(word) => vec![word.clone()],
                 Suggestion::Query(query) => {
-                    query_values(self.view, self.generator, self.before, query).unwrap_or_default()
+                    query_values(self.sources, self.generator, self.before, query)
+                        .unwrap_or_default()
                 }
             });
         let words = words.fold(Vec::new(), |mut kept, word| {

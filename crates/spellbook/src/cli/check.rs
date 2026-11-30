@@ -221,7 +221,7 @@ fn offers_for(wired: &Wired, rules: &[Rule], finding: &Finding) -> Vec<FixOffer>
     }
     match rules.iter().find(|rule| rule.id == finding.rule) {
         Some(rule) if !rule.fixes.is_empty() => fixes_for(
-            &wired.view,
+            wired.input_sources(),
             &wired.generators,
             &wired.project.root,
             rule,

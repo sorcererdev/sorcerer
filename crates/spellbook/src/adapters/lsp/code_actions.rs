@@ -193,7 +193,7 @@ fn offers_for(wired: &Wired, checking: &Checking, finding: &Finding) -> Vec<FixO
         return Vec::new();
     };
     fixes_for(
-        &wired.view,
+        wired.input_sources(),
         &wired.generators,
         &wired.project.root,
         rule,

@@ -2,16 +2,31 @@
 
 use std::path::{Path, PathBuf};
 
+use sorcerer_core::domain::template_blocks::Datum;
 use sorcerer_core::domain::templates::fill;
 use sorcerer_core::ports::view::CodebaseView;
 
+use crate::domain::aggregate::Aggregate;
+use crate::domain::aggregate_text::no_model_toml_text;
 use crate::domain::generator::{
-    Generator, Input, InputKind, MustExist, NewValues, QueryValue, same_name,
+    Generator, Input, InputKind, MustExist, NewValues, QueryValue, ROOTS, same_name,
 };
 use crate::domain::inputs::{
     EmptyQuery, Given, InputStop, Values, is_a_name, query_choice_holding, query_choices,
 };
 use crate::domain::list_items::{PartKeys, ReadItem, ReadItems};
+use crate::ports::shapes::Shapes;
+use crate::usecases::find_aggregates::{
+    FoundAggregates, NameStop, RootChoice, find_aggregates, name_stop_text,
+};
+
+/// Where inputs read the project: its files, and the shape of each file's types (which an input
+/// over spellbook's own query `roots` reads, to find the aggregates).
+#[derive(Clone, Copy)]
+pub struct InputSources<'a> {
+    pub view: &'a dyn CodebaseView,
+    pub shapes: &'a dyn Shapes,
+}
 
 /// Every input had, then the derived names; or why not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,12 +40,13 @@ pub enum Resolved {
 /// names. Each input is the value given (an enum's checked against its choices, an ident's
 /// against what a name is); when none is given, an enum with one choice takes it, then the
 /// input's `default` (a template over the built-ins and the inputs before it), then empty for an
-/// optional one; otherwise the generation stops asking for it, with its choices.
+/// optional one; otherwise the generation stops asking for it, with its choices. A root input's
+/// value is a root's name, and its model is bound beside it for template bodies.
 ///
 /// Example: in bistro, with `service=booking` and `command=cancel_table` given, `app` is
 /// `bistro` (the only folder under `src/` holding `main.py`).
-pub fn resolve_inputs(view: &dyn CodebaseView, generator: &Generator, given: &Given) -> Resolved {
-    match resolve_up_to(view, generator, given, generator.inputs.len())
+pub fn resolve_inputs(sources: InputSources, generator: &Generator, given: &Given) -> Resolved {
+    match resolve_up_to(sources, generator, given, generator.inputs.len())
         .map(|values| values.with_built_ins(generator, given))
         .map(|values| values.with_tables(&generator.tables))
         .and_then(|values| values.with_derived(generator).map_err(InputStop::Template))
@@ -46,7 +62,7 @@ pub fn resolve_inputs(view: &dyn CodebaseView, generator: &Generator, given: &Gi
 /// Example: in bistro with a `kitchen/models/` folder added, `service` has
 /// `["booking", "kitchen"]`.
 pub fn choices_for(
-    view: &dyn CodebaseView,
+    sources: InputSources,
     generator: &Generator,
     given: &Given,
     input: &str,
@@ -60,9 +76,9 @@ pub fn choices_for(
         // The list is the generator's own: no earlier input is needed to know it.
         return Ok(choices.clone());
     }
-    let before = resolve_up_to(view, generator, given, position)?;
+    let before = resolve_up_to(sources, generator, given, position)?;
     enum_choices(
-        view,
+        sources,
         generator,
         &before,
         input,
@@ -73,7 +89,7 @@ pub fn choices_for(
 /// The first `count` inputs resolved, in order; a list input is read into its items too, and
 /// stops with the first item's problem.
 fn resolve_up_to(
-    view: &dyn CodebaseView,
+    sources: InputSources,
     generator: &Generator,
     given: &Given,
     count: usize,
@@ -81,9 +97,10 @@ fn resolve_up_to(
     generator.inputs[..count]
         .iter()
         .try_fold(Values::default(), |values, (name, input)| {
-            let value = resolve_one(view, generator, given, &values, name, input)?;
-            let read = list_read(view, generator, &values, input, &value)?;
-            let values = values.with_input(name, &value);
+            let value = resolve_one(sources, generator, given, &values, name, input)?;
+            let read = list_read(sources, generator, &values, input, &value)?;
+            let values = with_model_of_root(sources, generator, values, name, input, &value)?
+                .with_input(name, &value);
             let Some(read) = read else {
                 return Ok(values);
             };
@@ -97,11 +114,27 @@ fn resolve_up_to(
         })
 }
 
+/// These values and a root input's model, when the input is a root with a value.
+fn with_model_of_root(
+    sources: InputSources,
+    generator: &Generator,
+    values: Values,
+    name: &str,
+    input: &Input,
+    value: &str,
+) -> Result<Values, InputStop> {
+    if !input.is_root() || value.is_empty() {
+        return Ok(values);
+    }
+    let model = root_model(sources, generator, name, value)?;
+    Ok(values.with_model(name, model))
+}
+
 /// A list input's value read into its items by its pattern, each with its problem, the targets
 /// its parts must name checked; `None` for another kind. Only a query that cannot be read
 /// stops.
 pub(crate) fn list_read(
-    view: &dyn CodebaseView,
+    sources: InputSources,
     generator: &Generator,
     before: &Values,
     input: &Input,
@@ -118,7 +151,7 @@ pub(crate) fn list_read(
         tables: &generator.tables,
     };
     let read = pattern.read_items(value, keys);
-    targets_exist(view, generator, before, input, read).map(Some)
+    targets_exist(sources, generator, before, input, read).map(Some)
 }
 
 /// The items with a problem added to each that has none yet and whose part a `must_exist`
@@ -130,7 +163,7 @@ pub(crate) fn list_read(
 /// when = { kind = "ref" } }` and no `exercises` among the tables gets the problem
 /// `"exercises" does not exist yet: make it first with crud.`
 pub(crate) fn targets_exist(
-    view: &dyn CodebaseView,
+    sources: InputSources,
     generator: &Generator,
     before: &Values,
     input: &Input,
@@ -150,7 +183,7 @@ pub(crate) fn targets_exist(
             if !needs_query {
                 return Ok(read);
             }
-            let found = query_values(view, generator, before, &must.query)?;
+            let found = query_values(sources, generator, before, &must.query)?;
             let missing = |value: &str| !found.iter().any(|f| same_name(f, value));
             Ok(ReadItems(
                 read.0
@@ -187,22 +220,85 @@ fn does_not_exist_text(value: &str, made_by: &str) -> String {
 /// One input resolved after the ones before it: the value given, checked, else what the input is
 /// when nobody gives it (see [`resolve_inputs`]).
 pub(crate) fn resolve_one(
-    view: &dyn CodebaseView,
+    sources: InputSources,
     generator: &Generator,
     given: &Given,
     before: &Values,
     name: &str,
     input: &Input,
 ) -> Result<String, InputStop> {
-    let choices = enum_choices(view, generator, before, name, input)?;
+    let choices = enum_choices(sources, generator, before, name, input)?;
     match given.get(name) {
         Some("") => given_empty(name, input, choices),
+        Some(value) if input.is_root() => {
+            root_model(sources, generator, name, value).map(|_| value.to_string())
+        }
         Some(value) => checked(name, value, input, choices),
         None => {
             let default = before.default_of(generator, given, name, input)?;
             untold(name, input, default, choices)
         }
     }
+}
+
+/// The model of the root a root input names (`Workout`, or `catalog::Exercise` when two features
+/// share the name), or why it names none: the name is shared, or the file holding the root is
+/// not read as an aggregate, or no root has the name.
+///
+/// Example: with `Exercise` a root in `catalog` and `exercises`, `Exercise` stops with
+/// `"Exercise" is a root in catalog and exercises: write catalog::Exercise or
+/// exercises::Exercise.`
+pub fn root_model(
+    sources: InputSources,
+    generator: &Generator,
+    input: &str,
+    value: &str,
+) -> Result<Datum, InputStop> {
+    let found = aggregates_for(sources, generator)?;
+    root_named(&found, input, value).map(Aggregate::datum)
+}
+
+/// The aggregate a root input's value names, or why it names none (see [`root_model`]).
+pub(crate) fn root_named<'f>(
+    found: &'f FoundAggregates,
+    input: &str,
+    value: &str,
+) -> Result<&'f Aggregate, InputStop> {
+    found.named(value).map_err(|stop| match &stop {
+        NameStop::Ambiguous { spellings } => InputStop::AmbiguousRoot {
+            input: input.into(),
+            spellings: spellings.clone(),
+            why: name_stop_text(&stop),
+        },
+        NameStop::Unknown { .. } => InputStop::RootNotRead {
+            input: input.into(),
+            why: found
+                .why_root_is_not_read(value)
+                .unwrap_or_else(|| name_stop_text(&stop)),
+        },
+    })
+}
+
+/// The project's aggregates, read by `model.toml` (which the generator was loaded with) and
+/// its tables; a project without `model.toml` stops, as does one whose files cannot be listed.
+pub(crate) fn aggregates_for(
+    sources: InputSources,
+    generator: &Generator,
+) -> Result<FoundAggregates, InputStop> {
+    let conventions = generator
+        .model
+        .as_ref()
+        .ok_or_else(|| InputStop::Template(no_model_toml_text()))?;
+    find_aggregates(sources.view, sources.shapes, conventions, &generator.tables)
+        .map_err(|e| InputStop::Template(format!("the project's aggregates: {e}")))
+}
+
+/// The root input's choices as a menu shows them, each with its label (`workouts · Workout`).
+pub fn root_choices(
+    sources: InputSources,
+    generator: &Generator,
+) -> Result<Vec<RootChoice>, InputStop> {
+    aggregates_for(sources, generator).map(|found| found.choices())
 }
 
 /// A value given empty: empty for an optional input, even over its default or its only choice
@@ -300,7 +396,7 @@ fn missing(name: &str, input: &Input, choices: Vec<String>) -> InputStop {
 /// An enum's choices now (a fixed list as written); none for another kind. A query that finds
 /// nothing stops, unless the enum takes new names.
 pub(crate) fn enum_choices(
-    view: &dyn CodebaseView,
+    sources: InputSources,
     generator: &Generator,
     before: &Values,
     name: &str,
@@ -311,7 +407,7 @@ pub(crate) fn enum_choices(
         InputKind::Fixed { choices } => return Ok(choices.clone()),
         _ => return Ok(Vec::new()),
     };
-    let found = found_by_query(view, generator, before, one_of)?;
+    let found = found_by_query(sources, generator, before, one_of)?;
     if found.values.is_empty() && allow_new == NewValues::Refused {
         return Err(InputStop::NoChoices {
             input: name.into(),
@@ -327,12 +423,12 @@ pub(crate) fn enum_choices(
 
 /// The values a generator's query finds now, its globs filled with the inputs resolved so far.
 pub fn query_values(
-    view: &dyn CodebaseView,
+    sources: InputSources,
     generator: &Generator,
     before: &Values,
     query: &str,
 ) -> Result<Vec<String>, InputStop> {
-    found_by_query(view, generator, before, query).map(|found| found.values)
+    found_by_query(sources, generator, before, query).map(|found| found.values)
 }
 
 /// The choice of a generator's query whose match holds the path `here` (relative to the
@@ -341,13 +437,17 @@ pub fn query_values(
 /// Example: for `src/f/*/routes.py` read as the parent folder, `src/f/billing/models.py` is
 /// under the choice `billing`.
 pub fn query_choice_holding_here(
-    view: &dyn CodebaseView,
+    sources: InputSources,
     generator: &Generator,
     before: &Values,
     query: &str,
     here: &Path,
 ) -> Result<Option<String>, InputStop> {
-    let found = found_by_query(view, generator, before, query)?;
+    if query == ROOTS {
+        let found = aggregates_for(sources, generator)?;
+        return Ok(found.choice_in_file(here).map(|choice| choice.value));
+    }
+    let found = found_by_query(sources, generator, before, query)?;
     query_choice_holding(&found.files, &found.glob, &found.exclude, found.value, here)
         .map_err(|why| InputStop::Template(format!("[query.{query}] {why}")))
 }
@@ -362,11 +462,14 @@ struct Found {
 }
 
 fn found_by_query(
-    view: &dyn CodebaseView,
+    sources: InputSources,
     generator: &Generator,
     before: &Values,
     name: &str,
 ) -> Result<Found, InputStop> {
+    if name == ROOTS {
+        return found_roots(sources, generator);
+    }
     let query = generator
         .queries
         .get(name)
@@ -379,7 +482,8 @@ fn found_by_query(
         .map(|pattern| fill(pattern, &before.pairs()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|why| InputStop::Template(format!("[query.{name}] exclude: {why}")))?;
-    let files = view
+    let files = sources
+        .view
         .glob("**")
         .map_err(|e| InputStop::Template(format!("the project's files: {e}")))?;
     let values = query_choices(&files, &glob, &exclude, query.value)
@@ -390,5 +494,31 @@ fn found_by_query(
         values,
         files,
         value: query.value,
+    })
+}
+
+/// What spellbook's own query `roots` finds: every aggregate's menu value, with `model.toml`'s
+/// `roots` and `exclude` as the globs a stop shows when there are none. The files are left
+/// empty: the root holding a file is found by the aggregate's own file instead.
+fn found_roots(sources: InputSources, generator: &Generator) -> Result<Found, InputStop> {
+    let found = aggregates_for(sources, generator)?;
+    let conventions = generator
+        .model
+        .as_ref()
+        .ok_or_else(|| InputStop::Template(no_model_toml_text()))?;
+    Ok(Found {
+        glob: conventions.roots.text().to_string(),
+        exclude: conventions
+            .exclude
+            .iter()
+            .map(|pattern| pattern.text().to_string())
+            .collect(),
+        values: found
+            .choices()
+            .into_iter()
+            .map(|choice| choice.value)
+            .collect(),
+        files: Vec::new(),
+        value: QueryValue::Path,
     })
 }

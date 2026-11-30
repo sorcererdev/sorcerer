@@ -4,7 +4,7 @@
 
 use tempfile::TempDir;
 
-use super::write_file;
+use super::{write_file, write_generator};
 
 pub const MODEL_TOML: &str = r#"roots     = "src/features/{feature}/domain/*.rs"
 exclude   = ["src/features/accounts/**", "**/mod.rs", "**/*_test.rs"]
@@ -174,3 +174,37 @@ pub fn model_project() -> TempDir {
     write_file(root, "src/features/accounts/domain/user.rs", USER_RS);
     dir
 }
+
+/// A generator whose one input is a root, and whose template walks the root's types.
+pub const PEEK_TOML: &str = r#"name     = "Peek"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+help   = "The aggregate to read"
+
+[[edits]]
+create   = "peek/{= root|snake =}.txt"
+template = "peek.txt.dt"
+"#;
+
+pub const PEEK_TXT: &str =
+    "{= root.name|snake =}: {= for t in root.types =}{= t.name =}{= end =}\n";
+
+/// The sisyphus-like project with the `peek` generator.
+pub fn model_project_with_peek() -> TempDir {
+    let dir = model_project();
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    dir
+}
+
+/// A file holding two roots, so it is not an aggregate.
+pub const TWO_ROOTS_PATH: &str = "src/features/plans/domain/plan.rs";
+pub const TWO_ROOTS_RS: &str =
+    "pub struct Plan { id: PlanId }\n\npub struct Routine { id: RoutineId }\n";
+
+/// A second `Exercise` root, in the feature `catalog`.
+pub const CATALOG_EXERCISE_PATH: &str = "src/features/catalog/domain/exercise.rs";
+pub const CATALOG_EXERCISE_RS: &str = "pub struct Exercise { id: ExerciseId }\n\nimpl Exercise { pub fn from_parts() -> Self { todo!() } }\n";

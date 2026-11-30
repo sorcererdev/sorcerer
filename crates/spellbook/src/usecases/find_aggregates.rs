@@ -9,6 +9,7 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::aggregate::{Aggregate, ModelRules, NotAnAggregate, RootIndex, joined, root_of};
+use crate::domain::aggregate_text::not_an_aggregate_text;
 use crate::domain::file_shape::FileShape;
 use crate::domain::model_conventions::{FEATURE_SLOT, ModelConventions};
 use crate::domain::tables::{Rows, Tables};
@@ -288,6 +289,40 @@ impl FoundAggregates {
             .collect()
     }
 
+    /// The menu's choice for the aggregate whose file is at this path (relative to the root):
+    /// what a root input takes from the file the editor shows. `None` when the file is not an
+    /// aggregate's.
+    ///
+    /// Example: `src/features/workouts/domain/workout.rs` gives the choice `Workout`.
+    pub fn choice_in_file(&self, here: &Path) -> Option<RootChoice> {
+        let aggregate = self.at_path(here).ok()?;
+        self.choices().into_iter().find(|choice| {
+            self.named(&choice.value)
+                .is_ok_and(|found| std::ptr::eq(found, aggregate))
+        })
+    }
+
+    /// Why no aggregate is named so though a file holds a root of that name: the file and its
+    /// reason, as one sentence. `None` when no file holds such a root.
+    ///
+    /// Example: with `plan.rs` holding `Plan` and `Routine`, `Plan` gives
+    /// `src/features/plans/domain/plan.rs: holds two roots, Plan and Routine: keep one aggregate
+    /// per file`.
+    pub fn why_root_is_not_read(&self, name: &str) -> Option<String> {
+        let bare = name
+            .split_once(FEATURE_SEPARATOR)
+            .map_or(name, |(_, bare)| bare);
+        let holds_it = |why: &NotAnAggregate| match why {
+            NotAnAggregate::TwoRoots { names } => names.iter().any(|root| root == bare),
+            NotAnAggregate::Generic { name } => name == bare,
+            _ => false,
+        };
+        self.not_aggregates()
+            .into_iter()
+            .find(|(_, why)| holds_it(why))
+            .map(|(path, why)| file_not_read_text(path, why))
+    }
+
     /// Each matched file that is not an aggregate, with why, in path order.
     pub fn not_aggregates(&self) -> Vec<(&Path, &NotAnAggregate)> {
         self.files
@@ -295,6 +330,12 @@ impl FoundAggregates {
             .filter_map(|file| Some((file.path.as_path(), file.read.as_ref().err()?)))
             .collect()
     }
+}
+
+/// `src/features/plans/domain/plan.rs: holds two roots, Plan and Routine: keep one aggregate per
+/// file`.
+fn file_not_read_text(path: &Path, why: &NotAnAggregate) -> String {
+    format!("{}: {}", forward_slashes(path), not_an_aggregate_text(why))
 }
 
 fn spelled_with_feature(found: &Aggregate) -> String {

@@ -19,9 +19,10 @@ use sorcerer_lsp::uri_of;
 use spellbook::adapters::lsp::{ServerConfig, serve};
 use spellbook::ports::clock::Clock;
 use support::{
-    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, WORKOUT_RS, bistro_project,
-    bistro_rs_project, bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix,
-    model_project, test_cache, use_corpus_rules, vendored_project, write_file,
+    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, TWO_ROOTS_PATH, TWO_ROOTS_RS,
+    WORKOUT_RS, bistro_project, bistro_rs_project, bistro_rs_with_regions, bistro_with_listing,
+    bistro_with_the_fix, model_project, model_project_with_peek, test_cache, use_corpus_rules,
+    vendored_project, write_file,
 };
 use tempfile::TempDir;
 
@@ -2567,6 +2568,57 @@ fn quick_fixes_still_come_first() {
             "spellbook: Add a port and use it",
             "Spellbook: why close_table.py is not read as an aggregate",
         ]
+    );
+    s.stop();
+}
+
+// ---- a root input in the form ----
+
+#[test]
+fn form_preselects_the_root_of_here() {
+    let dir = model_project_with_peek();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.form", json!(["peek", {}, WORKOUT]));
+    let root = form_input(&reply, "root");
+    assert_eq!(root["control"], "menu");
+    assert_eq!(
+        root["choices"],
+        json!([
+            { "value": "Exercise", "label": "exercises · Exercise" },
+            { "value": "Workout", "label": "workouts · Workout" }
+        ])
+    );
+    assert_eq!(root["value"], "Workout");
+    assert_eq!(root["problem"], Value::Null);
+    s.stop();
+}
+
+#[test]
+fn form_root_input_carries_what_was_read() {
+    let dir = model_project_with_peek();
+    write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
+    let s = served(dir.path());
+    let reply = s.command(
+        "spellbook.form",
+        json!(["peek", { "root": "Workout" }, null]),
+    );
+    let root = form_input(&reply, "root");
+    assert_eq!(root["read"]["lines"][0], WORKOUT_HEAD);
+    assert_eq!(root["read"]["problems"], json!([]));
+    assert_eq!(root.get("not_read"), None);
+
+    let reply = s.command("spellbook.form", json!(["peek", { "root": "Plan" }, null]));
+    let root = form_input(&reply, "root");
+    assert_eq!(
+        root["not_read"],
+        "src/features/plans/domain/plan.rs: holds two roots, Plan and \
+         Routine: keep one aggregate per file"
+    );
+    assert_eq!(root.get("read"), None);
+    assert_eq!(
+        root["problem"],
+        "root: src/features/plans/domain/plan.rs: holds two roots, Plan \
+         and Routine: keep one aggregate per file"
     );
     s.stop();
 }

@@ -128,12 +128,15 @@ fn built_ins_of(generator: &Generator, given: &Given) -> Vec<(String, String)> {
 /// The inputs resolved, then the derived names, in order: what a template may use. An ident is
 /// kept as it was typed; a filter gives its other forms, so `CancelTable` and `cancel_table`
 /// fill `{= command|snake =}` the same. A list input is kept as typed among them (so a one-line
-/// template and `[[uses]] with` pass it on whole) and read into its items beside them.
+/// template and `[[uses]] with` pass it on whole) and read into its items beside them. A root
+/// input is kept as its root's name (what a one-line template and a generation's record see)
+/// and its model beside it (what a template body sees).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Values {
     entries: Vec<(String, String)>,
     inputs: usize,
     lists: Vec<(String, Vec<ListItem>)>,
+    models: Vec<(String, Datum)>,
     tables: Tables,
 }
 
@@ -161,6 +164,12 @@ impl Values {
         self
     }
 
+    /// These values and a root input's model (its name is among the inputs already).
+    pub fn with_model(mut self, name: &str, model: Datum) -> Values {
+        self.models.push((name.to_string(), model));
+        self
+    }
+
     /// These values and the lookup tables a template body may read.
     pub fn with_tables(self, tables: &Tables) -> Values {
         Values {
@@ -170,21 +179,24 @@ impl Values {
     }
 
     /// Everything a template body reads: every name as text, each list input as its items
-    /// (each a record of its parts and its flags, `optional` among them), and each lookup table
-    /// as a record of rows.
+    /// (each a record of its parts and its flags, `optional` among them), each root input as
+    /// its model, and each lookup table as a record of rows.
     ///
     /// Example: with `model = dish` and `fields = "name:text?"`, `model` is the text `dish` and
-    /// `fields` a list of one record `{ name: "name", kind: "text", optional: yes }`.
+    /// `fields` a list of one record `{ name: "name", kind: "text", optional: yes }`; with
+    /// `root = Workout`, `root` is the model whose `name` is `Workout`.
     pub fn bindings(&self) -> Bindings {
         let tables = self.tables.datum();
         let lists = self.lists.iter().map(|(name, items)| {
             let items = items.iter().map(ListItem::datum).collect();
             (name.clone(), Datum::List(items))
         });
+        let models = self.models.iter().cloned();
         tables
             .into_iter()
             .chain(Bindings::from_pairs(&self.pairs()).0)
             .chain(lists)
+            .chain(models)
             .fold(Bindings::default(), |bindings, (name, datum)| {
                 bindings.with(&name, datum)
             })
@@ -300,6 +312,16 @@ pub enum InputStop {
     /// form's words (`Choose a kind for "date".`). A part naming something that does not exist
     /// yet is one of these.
     BadItem { input: String, why: String },
+    /// A root input names no aggregate: no root has the name, or the file that holds it is not
+    /// read as an aggregate. `why` says which, as a sentence.
+    RootNotRead { input: String, why: String },
+    /// A root input names a root two features have: each spelling names one, and `why` says
+    /// so as a sentence.
+    AmbiguousRoot {
+        input: String,
+        spellings: Vec<String>,
+        why: String,
+    },
     /// A template over the inputs did not fill (a query's glob, a derived name).
     Template(String),
 }
@@ -312,7 +334,9 @@ impl InputStop {
             | InputStop::NotAChoice { input, .. }
             | InputStop::NoChoices { input, .. }
             | InputStop::NotAName { input, .. }
-            | InputStop::BadItem { input, .. } => Some(input),
+            | InputStop::BadItem { input, .. }
+            | InputStop::RootNotRead { input, .. }
+            | InputStop::AmbiguousRoot { input, .. } => Some(input),
             InputStop::Template(_) => None,
         }
     }
@@ -321,6 +345,7 @@ impl InputStop {
     pub fn choices(&self) -> &[String] {
         match self {
             InputStop::Missing { choices, .. } | InputStop::NotAChoice { choices, .. } => choices,
+            InputStop::AmbiguousRoot { spellings, .. } => spellings,
             _ => &[],
         }
     }
@@ -347,6 +372,8 @@ pub fn input_stop_text(stop: &InputStop) -> String {
             format!("{input}: \"{given}\" is not a name (letters, digits, _, - and spaces)")
         }
         InputStop::BadItem { why, .. } => why.clone(),
+        InputStop::RootNotRead { input, why } => format!("{input}: {why}"),
+        InputStop::AmbiguousRoot { why, .. } => why.clone(),
         InputStop::Template(why) => why.clone(),
     }
 }

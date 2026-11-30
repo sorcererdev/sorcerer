@@ -10,9 +10,10 @@ use sorcerer_core::domain::language::Languages;
 use sorcerer_core::domain::template_blocks::{Node, holes_in, parse_body};
 use sorcerer_core::domain::templates::{Piece, fill, pieces};
 
+use crate::domain::aggregate_text::no_model_toml_text;
 use crate::domain::anchor::Anchor;
 use crate::domain::generator::{
-    Edit, EditBody, FILES_DIR, Generator, HoleSource, InputKind, Suggestion,
+    Edit, EditBody, FILES_DIR, Generator, HoleSource, InputKind, ROOTS, Suggestion,
 };
 use crate::domain::generator_problems::function_style_text;
 use crate::domain::holes_table::{holes_table, missing_kind_text};
@@ -38,6 +39,7 @@ const GENERATOR_FILE: &str = "generator.toml";
 /// `[query.services] glob: a query naming an input not yet given (command, before service)`.
 pub fn check_generator(generator: &Generator, languages: &Languages) -> Result<(), CheckProblem> {
     in_generator_file(language_is_known(generator, languages))?;
+    in_generator_file(no_query_is_named_roots(generator))?;
     in_generator_file(enums_name_queries_over_earlier_inputs(generator))?;
     in_generator_file(defaults_name_earlier_inputs(generator))?;
     in_generator_file(edit_templates_exist(generator))?;
@@ -45,6 +47,7 @@ pub fn check_generator(generator: &Generator, languages: &Languages) -> Result<(
     in_generator_file(inserts_are_well_formed(generator))?;
     in_generator_file(keys_of_name_tables(generator))?;
     in_generator_file(flag_words_and_applies_when_fit_the_tables(generator))?;
+    in_generator_file(except_names_keys_of_the_menu(generator))?;
     in_generator_file(suggestions_name_queries(generator))?;
     tables_are_not_named_like_inputs(generator)?;
     templates_are_well_formed(generator)?;
@@ -69,11 +72,28 @@ fn language_is_known(generator: &Generator, languages: &Languages) -> Result<(),
     }
 }
 
+/// `roots` is spellbook's own query, so a generator's `[query.roots]` would hide it.
+fn no_query_is_named_roots(generator: &Generator) -> Result<(), String> {
+    match generator.queries.contains_key(ROOTS) {
+        true => Err(format!(
+            "[query.{ROOTS}]: `{ROOTS}` is spellbook's own query (the aggregates model.toml \
+             finds); name yours something else"
+        )),
+        false => Ok(()),
+    }
+}
+
+/// Every enum names a query of the generator whose globs use only the inputs before it, or
+/// spellbook's own `roots`, which needs the project's `model.toml`.
 fn enums_name_queries_over_earlier_inputs(generator: &Generator) -> Result<(), String> {
     for (position, (name, input)) in generator.inputs.iter().enumerate() {
         let InputKind::Enum { one_of, .. } = &input.kind else {
             continue;
         };
+        if one_of == ROOTS {
+            roots_have_a_model(generator, &format!("[inputs.{name}] one_of = \"{ROOTS}\""))?;
+            continue;
+        }
         let query = generator.queries.get(one_of).ok_or_else(|| {
             format!("[inputs.{name}] one_of = \"{one_of}\" names no [query.{one_of}]")
         })?;
@@ -94,6 +114,18 @@ fn enums_name_queries_over_earlier_inputs(generator: &Generator) -> Result<(), S
         }
     }
     Ok(())
+}
+
+/// What reads `roots` (at `place`) needs the project's `model.toml`, which says where
+/// aggregates live.
+fn roots_have_a_model(generator: &Generator, place: &str) -> Result<(), String> {
+    match generator.model {
+        Some(_) => Ok(()),
+        None => Err(format!(
+            "{place} reads the aggregates, and {}",
+            no_model_toml_text()
+        )),
+    }
 }
 
 /// A default is filled before the inputs after it are known, so it may name only the built-ins
@@ -259,9 +291,7 @@ fn suggestions_name_queries(generator: &Generator) -> Result<(), String> {
                 .suggest
                 .iter()
                 .find_map(|suggestion| match suggestion {
-                    Suggestion::Query(query) if !generator.queries.contains_key(query) => {
-                        Some(query)
-                    }
+                    Suggestion::Query(query) if !has_query(generator, query) => Some(query),
                     _ => None,
                 });
             if let Some(query) = unknown {
@@ -270,7 +300,7 @@ fn suggestions_name_queries(generator: &Generator) -> Result<(), String> {
                 ));
             }
             if let Some(must) = &hints.must_exist
-                && !generator.queries.contains_key(&must.query)
+                && !has_query(generator, &must.query)
             {
                 return Err(format!(
                     "[inputs.{name}.parts.{part}] must_exist: query = \"{}\" names no [query.{}]",
@@ -280,6 +310,12 @@ fn suggestions_name_queries(generator: &Generator) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether a generator has a query of this name: one of its own, or `roots` when the project
+/// has a `model.toml`.
+fn has_query(generator: &Generator, query: &str) -> bool {
+    generator.queries.contains_key(query) || (query == ROOTS && generator.model.is_some())
 }
 
 /// Every list input's `keys_of` names a table `tables.toml` has.
@@ -515,6 +551,42 @@ fn flag_words_and_applies_when_fit_the_tables(generator: &Generator) -> Result<(
         for part in &pattern.parts {
             let place = format!("[inputs.{name}.parts.{}]", part.name);
             applies_when_fits(keys, &part.applies_when, &place)?;
+        }
+    }
+    Ok(())
+}
+
+/// A part's `except` leaves keys out of a menu, so only a part `keys_of` ties to a table may
+/// have one, and each key it names must be a row of that table.
+///
+/// Example: `[inputs.fields.parts.kind] except = ["rf"]` with no row `rf` in `kinds` is refused
+/// with `[inputs.fields.parts.kind] except: "rf" is not a row of [kinds], which part kind
+/// takes`.
+fn except_names_keys_of_the_menu(generator: &Generator) -> Result<(), String> {
+    for (name, input) in &generator.inputs {
+        let InputKind::List {
+            pattern, keys_of, ..
+        } = &input.kind
+        else {
+            continue;
+        };
+        let keys = PartKeys {
+            keys_of,
+            tables: &generator.tables,
+        };
+        for part in pattern.parts.iter().filter(|part| !part.except.is_empty()) {
+            let place = format!("[inputs.{name}.parts.{}] except", part.name);
+            let (Some(rows), Some(table)) = (keys.rows(&part.name), keys_of.get(&part.name)) else {
+                return Err(format!(
+                    "{place}: only a part keys_of ties to a table has a menu to leave keys out of"
+                ));
+            };
+            if let Some(key) = part.except.iter().find(|key| !rows.contains_key(*key)) {
+                return Err(format!(
+                    "{place}: \"{key}\" is not a row of [{table}], which part {} takes",
+                    part.name
+                ));
+            }
         }
     }
     Ok(())

@@ -96,7 +96,7 @@ class {= Command =}:
 |---|---|
 | `name`, `summary`, `description`, `examples` | shown by `spellbook list` and `spellbook show` |
 | `language` | the language the generator is for; it must be one of the project's languages (every language sorcerer ships counts, so a generator runs in an empty project, see [Starting from nothing](#starting-from-nothing-or-from-a-pack)) |
-| `[inputs.X]` | `type`: `ident` (a name in any case style: `cancel_table`, `CancelTable` and `cancel-table` are the same name), `enum` (its values are `one_of` a query over the project's files, or a fixed list, `choices = ["command", "query"]`, whose `default` must be one of them; not both), `text`, or `list` (items in one line of text, read by its `item` pattern, a part checked against a table by `keys_of`, each part described by `[inputs.X.parts.Y]`, see [Loops, branches and lists](#loops-branches-and-lists)); `label`, a short name the editors show beside the input (`Feature`), and `help`, one plain sentence shown while it is focused (`prompt`, the older one-string question, stands in for either; an input needs `label` or `prompt`); `allow_new = true` on an enum with `one_of`: a name the query does not find is taken as a new value (below); `optional`; `default`, what the input is when nobody gives it, a template over the built-ins and the inputs before it (below). Inputs are asked in the order the file writes them |
+| `[inputs.X]` | `type`: `ident` (a name in any case style: `cancel_table`, `CancelTable` and `cancel-table` are the same name), `enum` (its values are `one_of` a query over the project's files, `one_of = "roots"` for the aggregates the project has (see [A root as an input](#a-root-as-an-input)), or a fixed list, `choices = ["command", "query"]`, whose `default` must be one of them; not both), `text`, or `list` (items in one line of text, read by its `item` pattern, a part checked against a table by `keys_of`, each part described by `[inputs.X.parts.Y]`, see [Loops, branches and lists](#loops-branches-and-lists)); `label`, a short name the editors show beside the input (`Feature`), and `help`, one plain sentence shown while it is focused (`prompt`, the older one-string question, stands in for either; an input needs `label` or `prompt`); `allow_new = true` on an enum with `one_of`: a name the query does not find is taken as a new value (below); `optional`; `default`, what the input is when nobody gives it, a template over the built-ins and the inputs before it (below). Inputs are asked in the order the file writes them |
 | `[query.X]` | `glob`, a template over the inputs before the one that uses it; `exclude`, an optional list of such templates, paths the query leaves out (`["src/{= app =}/ports/mod.rs"]`); and `value`: `"parent folder"`, `"stem"` or `"path"` of each match. In the glob `*` stays inside one folder and `**` crosses folders; a glob may name folders as well as files |
 | `[derive]` | names computed from the inputs, in order; each may use the ones before it |
 | `[[edits]]` | `create` (the path, a template), then one of `template` (a file under `templates/`), `text` (written as it is) or `copy` (a file under the generator's `files/`, copied byte for byte, below), and `on_exists`: `"error"` (the default: the plan stops, nothing is written) or `"skip"`. Or `insert`: lines put in a file that is there (below) |
@@ -394,7 +394,15 @@ column's name, and the word the problems use), `help` (a sentence shown while th
 focused), `suggest`, words to offer and `query:<name>` for every value a `[query.<name>]` of the
 generator finds (the Neovim window offers them in a picker, with `other…` for any other text), and
 `applies_when`. Suggestions are offered, never enforced (`keys_of` is what
-enforces); a part that is not in `item` is refused when the generator loads.
+enforces); a part that is not in `item` is refused when the generator loads. `query:roots` offers
+the aggregates' names.
+
+`except = ["ref"]` on a part `keys_of` ties to a table leaves those keys out of the part's menu,
+and an item naming one is refused with the menu's sentence, which lists only the keys offered:
+`"ref" is not a kind: choose bool, int or text.` One kinds table can so serve a generator that
+must not offer every kind. The keys must be rows of the table, and only a part with `keys_of` may
+have `except`, or the generator does not load (`[inputs.fields.parts.kind] except: "rf" is not a
+row of [kinds], which part kind takes`).
 
 `applies_when = { <part> = "<value>" }` (or a list, `{ kind = ["text", "int"] }`) says which rows
 the part is for: the form shows its cell only on those rows. On such a row the part is needed even
@@ -596,7 +604,8 @@ fails red, as the convention intends.
 
 Spellbook can read a hand-written aggregate from plain code, with no annotation or macro: a root,
 the types it owns, the other roots it refers to, its owner, and its public methods that change
-it. Generators use what was read (a later release), and you can check it at any time. Where a
+it. A generator takes an aggregate as an input and its templates walk what was read (see [A
+root as an input](#a-root-as-an-input)), and you can check it at any time. Where a
 type is and what its name says decide what it is; the pack says how in one file,
 `.sorcerer/spellbook/model.toml`:
 
@@ -730,6 +739,79 @@ not aggregates:
 something could not be read. A name that is nobody's, or two features' (it then lists the
 spellings), and a file that is not an aggregate, print their sentence and exit 1. A project
 without `model.toml` exits 2. A name holding a `/`, a `\` or a `.` is taken as a file.
+
+### A root as an input
+
+A generator takes an aggregate as an ordinary enum input over spellbook's own query `roots`:
+
+```toml
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+help   = "The aggregate to read"
+```
+
+Its choices are the aggregates `spellbook model` lists, by root name (`Workout`; `catalog::Exercise`
+and `exercises::Exercise` when two features have an `Exercise`), and it is given like any other:
+`spellbook new peek --set root=Workout`. A file that is not an aggregate offers nothing: a file
+with two roots is in no menu. A generator may not declare its own `[query.roots]`, and one that
+reads `roots` (as `one_of`, `query:roots` or `must_exist`'s `query`) needs the project's
+`model.toml`, or it does not load: `[inputs.root] one_of = "roots" reads the aggregates, and this
+project has no .sorcerer/spellbook/model.toml: the pack declares where aggregates live`.
+
+The plan stops when the name gives no single aggregate:
+
+| given | stop |
+|---|---|
+| a name two features share | `"Exercise" is a root in catalog and exercises: write catalog::Exercise or exercises::Exercise.` |
+| a root in a file that is not an aggregate | `root: src/features/plans/domain/plan.rs: holds two roots, Plan and Routine: keep one aggregate per file` |
+| a name no file has | `root: no aggregate is named "Nope" (spellbook model lists them)` |
+
+**In a one-line template** (a path, `[derive]`, a `[[uses]] with`, a default) the input is the
+name as given: `create = "src/features/{= root|snake =}.rs"` writes `workout.rs`. **In a template
+body** it is the model that was read, a record; write its name as `{= root.name =}`. A bare
+`{= root =}` in a body is refused when the generator loads: ``{= root =}` (line 1): write
+`root.name`: `root` is a model``. The record holds:
+
+| part | what it is |
+|---|---|
+| `name`, `feature`, `file`, `id` | `Workout`, `workouts`, its file, `WorkoutId` |
+| `owner`, `shared` | the owner field's name (`owner`), empty when there is none; `shared` is a flag, set when there is no owner |
+| `types` | the root and every owned type, root first, each a type (below) |
+| `fields`, `values`, `owns`, `references` | the root's own fields: all, its kinds' values, its owned types, its references |
+| `all_references` | every reference at any depth, each a field with `in`, the type that holds it |
+| `methods` | the changing methods: `name`, `receiver` (`changes` or `consumes`), `params` (each `name`, `role`, `kind`, `type`, `core`), `returns`, `error` |
+| `problems` | what was not understood: `type`, `field`, `why` |
+
+A type has `name`, `parent` and `parent_field` (the type and field that hold it, empty for the
+root), `many` and `optional` (flags: how its holder holds it), `depth` (`0` for the root), `form`
+(`struct` or `enum`), `variants` (each `name` and the flag `with_data`), and its `fields`, `values`,
+`owns` and `references`. A field has `name`, `role` (`id`, `owner`, `value`, `owned`, `reference`
+or `unknown`), `kind` (a row of the kinds table, for a value), `type` (as written), `core` (the
+type inside its wrappers), `target` and `target_feature` (for a reference), and the flags `many`,
+`optional`, `written` (the target is written) and `stored` (its repository exists).
+
+A loop walks a list of the record by its path, and a loop inside it walks a list of its item:
+
+```text
+{= for t in root.types =}
+table {= t.name|snake =}{= if t.parent =} (in {= t.parent|snake =}){= end =}
+{= for f in t.values =}  {= f.name =}: {= f.type =} ({= f.kind =})
+{= end =}{= end =}
+```
+
+Over the design example's `Workout` that writes a table each for `Workout`, `Entry`, `Set`,
+`Weight` and `Unit`. A path the record does not have is refused when the generator loads, naming
+what it has: ``t.colour` (line 3): a type of `root` has depth, fields, form, many, name,
+optional, owns, parent, parent_field, references, values, variants``; so are a part after a value
+(``f.target` is text, it has no parts``) and a loop over a value (``root.name` is not a list``).
+A table lookup by a model's part (`kinds[f.kind]`) is checked only against a list input's
+`keys_of`, so it is refused today.
+
+In the form, the root's menu labels each choice with its feature (`workouts · Workout`), takes
+the aggregate whose file the editor shows when nothing is given, and carries what was read in the
+chosen aggregate (the screen above, and its problems), or why the name gives none.
 
 ## Holes and who fills them
 

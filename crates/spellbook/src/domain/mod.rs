@@ -20,6 +20,7 @@ pub mod inputs;
 pub mod language_syntax;
 pub mod list_items;
 pub mod model_conventions;
+pub mod model_schema;
 pub mod open_hole_places;
 pub mod pack;
 pub mod path_pattern;

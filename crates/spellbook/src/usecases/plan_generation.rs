@@ -29,7 +29,8 @@ use crate::ports::clock::Clock;
 use crate::ports::generators::Generators;
 use crate::ports::grammars::Grammars;
 use crate::ports::issued_timestamps::IssuedTimestamps;
-use crate::usecases::choices_for::{Resolved, resolve_inputs};
+use crate::ports::shapes::Shapes;
+use crate::usecases::choices_for::{InputSources, Resolved, resolve_inputs};
 use crate::usecases::planned_view::PlannedView;
 use crate::usecases::sync_regions::refresh_regions;
 
@@ -40,6 +41,8 @@ pub struct PlanDeps<'a> {
     pub project_root: &'a Path,
     pub grammars: &'a dyn Grammars,
     pub anchors: &'a dyn Anchors,
+    /// The shape of a file's types, which a root input reads to find the aggregates.
+    pub shapes: &'a dyn Shapes,
     /// Where a `[[uses]]` finds the generator it plans.
     pub generators: &'a dyn Generators,
     pub fences: &'a Fences,
@@ -61,11 +64,20 @@ impl<'a> PlanDeps<'a> {
             project_root: self.project_root,
             grammars: self.grammars,
             anchors: self.anchors,
+            shapes: self.shapes,
             generators: self.generators,
             fences: self.fences,
             clock: self.clock,
             timestamps: self.timestamps,
             regions: self.regions,
+        }
+    }
+
+    /// Where the inputs read the project: the view these deps read, and their shapes.
+    pub fn input_sources(&self) -> InputSources<'_> {
+        InputSources {
+            view: self.view,
+            shapes: self.shapes,
         }
     }
 
@@ -109,7 +121,7 @@ pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Resu
     let given = issued_timestamp
         .map_or_else(|| given.clone(), |issued| given.with_timestamp(issued))
         .with_project_folder(deps.project_root);
-    let values = match resolve_inputs(deps.view, generator, &given) {
+    let values = match resolve_inputs(deps.input_sources(), generator, &given) {
         Resolved::Ready(values) => values,
         Resolved::Stop(stop) => return Err(PlanStop::Input(stop)),
     };

@@ -217,7 +217,7 @@ fn generation_or_nothing(
 
 fn values_of(deps: &PlanDeps, generator: &Generator, inputs: &Given) -> Result<Values, PlanStop> {
     match resolve_inputs(
-        deps.view,
+        deps.input_sources(),
         generator,
         &inputs
             .with_timestamp(deps.timestamp_to_issue())

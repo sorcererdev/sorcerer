@@ -224,8 +224,9 @@ the project's `.sorcerer/`, which the `Workspace` port fences off).
 
 `usecases/`: `list_generators.rs` (`GeneratorSummary`, also the editor's picker reply),
 `describe_form.rs` (`describe_form`, `FormDescription`: the form `spellbook.form` replies with),
-`choices_for.rs` (`resolve_inputs`, `choices_for`), `plan_generation.rs` (`PlanDeps`, which
-carries `anchors`, `regions` and `timestamps`, and whose `timestamp_to_issue` is
+`choices_for.rs` (`resolve_inputs`, `choices_for`, over `InputSources { view, shapes }`: the files and the
+shape reader a root input needs; `root_model`, `root_named`, `aggregates_for`, `root_choices`), `plan_generation.rs` (`PlanDeps`, which
+carries `anchors`, `shapes`, `regions` and `timestamps` (`input_sources()` pairs its view with its shapes), and whose `timestamp_to_issue` is
 `Timestamp::next(timestamps.last(), clock.now())`; `plan_generation` = `plan_edits` then `refresh_regions`; `plan_edits`'s `Insert` places an insert edit and its `with_used` plans each
 `[[uses]]` over a `PlannedView`), `sync_regions.rs` (`SyncMode`, `SyncPlan`, `plan_sync`,
 `refresh_regions`, `region_findings`, `instances`, `not_set_up_text`; the private `Keeper` does the
@@ -295,7 +296,15 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    checked against `choices_for`, an ident's against `is_a_name`), else an enum's only choice,
    else the default filled by `Values::default_of` (a template over the built-ins and the inputs
    before it; `generator_checks.rs::defaults_name_earlier_inputs` refuses one naming a later input
-   at load, and `Input::default_uses` lists the inputs it reads), else empty when optional, else `InputStop::Missing { input, label, choices }`. A value given empty (`given_empty`) is
+   at load, and `Input::default_uses` lists the inputs it reads), else empty when optional, else `InputStop::Missing { input, label, choices }`. A root input (`Input::is_root`: an enum whose
+   `one_of` is `ROOTS`, spellbook's own query) takes its choices from `find_aggregates`
+   (`found_by_query` → `found_roots`, the menu values of `FoundAggregates::choices`); a given value
+   goes through `root_named` instead of the choice check, so a shared name stops with
+   `InputStop::AmbiguousRoot { spellings, why }` and a root whose file is not an aggregate with
+   `InputStop::RootNotRead` (`FoundAggregates::why_root_is_not_read`). `with_model_of_root` then
+   keeps the aggregate's `datum()` in `Values::with_model`: `Values::bindings` binds the input's
+   name to it (after the text, so it wins in a body), while `pairs` (what `fill` reads) keeps the
+   name. A value given empty (`given_empty`) is
 empty for an optional input, over its default or its only choice, and `Missing` for a required
 one. A list
    input's value is read into items (`list_read`: `ItemPattern::read_items`, each item with its
@@ -519,9 +528,15 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   Every `choices` in the reply is a list of `Choice { value, label? }` objects (`label` left out
   when there is none). `"text"` (an ident or a text) has nothing more; `"menu"` (an enum) has
   `choices` (the query's values now, or the fixed list, no labels), `allow_new` and `new`
-  (`Input::is_new` of the value); `"rows"` (a list, `rows_of`) has `parts` (each `FormPart { name,
-  label (the pattern part's), help, control: "menu" with choices (`PartKeys::choices`: the
-  `keys_of` table's keys, each with its row's `label` column) or "text" with suggest (words, and a
+  (`Input::is_new` of the value); a root input's menu has the choices labelled
+  (`labelled_root_choices`: `workouts · Workout`), `allow_new` false, and the input carries `read:
+  { lines, problems }` (`ModelRead`: `read_back_text`, `problem_lines` of the chosen aggregate) or
+  `not_read: "<why>"` (`FormContext::model_read`), both left out for other inputs and for a root
+  input with no value; with no value given, `query_choice_holding_here` takes the aggregate whose
+  file is `here` (`FoundAggregates::choice_in_file`); `"rows"` (a list, `rows_of`) has `parts` (each `FormPart { name,
+  label (the pattern part's), help, control: "menu" with choices (`PartKeys::offered`: the
+  `keys_of` table's keys, each with its row's `label` column, less the part's `except`, which
+  `ItemPart.except` holds since reading an item refuses those keys too) or "text" with suggest (words, and a
   `query:<name>`'s values now, each once, as `Choice` objects with no label, so an editor picks
   from them the way it picks from a menu), required (`ItemPart::needed`), applies_when? }`),
   `flags` (each `FormFlag { name, word?, label, help, applies_when? }`, the declared flags then
@@ -920,6 +935,23 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   `NameStop::{Unknown, Ambiguous { spellings }}`), `at_path(path)`, `is_under_roots(path)`,
   `choices()` (`RootChoice { value, label }` by feature then name, the value spelled with its
   feature when two features share the name) and `not_aggregates()`.
+
+### The model in templates
+
+- `domain/model_schema.rs`: the datum's parts as constant tables, `Schema { called, parts }` with
+  `Part::{Value, List(&Schema)}`: `ROOT`, `TYPE`, `FIELD`, `REFERENCE`, `VARIANT`, `METHOD`,
+  `PARAM`, `PROBLEM`. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
+  against it, so the two cannot drift.
+- `domain/template_checks.rs`: `model_record` names the record a path's root is (a root input, or
+  a loop item whose list, read with the loops outside it, ends on a model list), `model_end`
+  walks the steps through the schema, `model_path` refuses a bare record (`bare_record_text`)
+  and `no_such_part_text` a part the record lacks. `loops_walk_lists` finds each loop's list
+  where `walk_paths` meets it (by address, so the loops around it are known) and accepts a list
+  input or a path ending on a model list.
+- `domain/generator_checks.rs`: `no_query_is_named_roots`, `roots_have_a_model` (from
+  `enums_name_queries_over_earlier_inputs`; `has_query` lets `query:roots` and
+  `must_exist.query = "roots"` through when `model.toml` is there), and
+  `except_names_keys_of_the_menu`.
 
 ## Why a grammars port
 
