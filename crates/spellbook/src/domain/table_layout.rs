@@ -38,6 +38,9 @@ pub struct TableLayout {
     pub judgements: Vec<JudgementPoint>,
     /// The word the screen shows for each kind (the kinds table's `shown` column), by kind.
     pub kind_words: BTreeMap<String, String>,
+    /// The name the rules gave each table and column, by address, before any rename: what an
+    /// editor puts back when a rename is undone.
+    pub proposed: BTreeMap<String, String>,
 }
 
 /// Whether the root is one person's (it has an owner column) or shared by everyone.
@@ -173,6 +176,14 @@ impl Judgement {
             "inline" => Some(Judgement::Inline),
             "table" => Some(Judgement::Table),
             _ => None,
+        }
+    }
+
+    /// The choice as a change's value writes it: `inline` or `table`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Judgement::Inline => "inline",
+            Judgement::Table => "table",
         }
     }
 
@@ -336,6 +347,23 @@ impl TableLayout {
         Ok(named.with_statuses(changes))
     }
 
+    /// The name the rules give the table or column at this address, before any rename; empty
+    /// when no table or column has it.
+    ///
+    /// Example: with `Workout.entries=workout_entries`, `Workout.entries` was proposed as
+    /// `entries`.
+    pub fn proposed_name(&self, address: &str) -> &str {
+        self.proposed.get(address).map_or("", String::as_str)
+    }
+
+    /// The word the screen shows for a kind: the kinds table's `shown` cell, else the kind's
+    /// own key.
+    ///
+    /// Example: with `shown = "sqlite"`, `ref` shows as `TEXT`; without it, as `ref`.
+    pub fn shown_kind<'k>(&'k self, kind: &'k str) -> &'k str {
+        self.kind_words.get(kind).map_or(kind, String::as_str)
+    }
+
     /// The table at this address.
     pub fn table_at(&self, address: &str) -> Option<&LaidTable> {
         self.tables.iter().find(|table| table.address == address)
@@ -397,6 +425,17 @@ impl TableLayout {
 
     /// The layout with every name a change gives, the links to a renamed table following it.
     fn named(self, changes: &TableChanges) -> TableLayout {
+        let proposed: BTreeMap<String, String> = self
+            .tables
+            .iter()
+            .flat_map(|table| {
+                let columns = table
+                    .columns
+                    .iter()
+                    .map(|column| (column.address.clone(), column.name.clone()));
+                std::iter::once((table.address.clone(), table.name.clone())).chain(columns)
+            })
+            .collect();
         let renamed = |address: &str, name: &str| match changes.at(address) {
             Some(change) if !change.is_a_choice() => change.value.clone(),
             _ => name.to_string(),
@@ -450,7 +489,11 @@ impl TableLayout {
                 ..table
             })
             .collect();
-        TableLayout { tables, ..self }
+        TableLayout {
+            tables,
+            proposed,
+            ..self
+        }
     }
 
     /// Every name is snake_case; table names are used once, and by no other record; column
@@ -539,10 +582,16 @@ impl TableLayout {
         }
     }
 
-    /// Each table, column and judgement point given its status from the changes.
+    /// Each table, column and judgement point given its status from the changes. A name changed
+    /// back to the one the rules give is the rule's again.
     fn with_statuses(self, changes: &TableChanges) -> TableLayout {
+        let proposed = self.proposed.clone();
         let name_status = |address: &str| match changes.at(address) {
-            Some(change) if !change.is_a_choice() => origin_status(change.origin),
+            Some(change)
+                if !change.is_a_choice() && proposed.get(address) != Some(&change.value) =>
+            {
+                origin_status(change.origin)
+            }
             _ => RowStatus::Rule,
         };
         let tables = self

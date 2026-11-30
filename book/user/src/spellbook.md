@@ -1022,6 +1022,31 @@ A path the tables do not have is refused when the generator loads: ``t.colour` (
 of `tables` has address, columns, depth, inlined, many, name, parent, parent_column, path, type``,
 and only `kind` is a key of the kinds table (``c.name` is not a kind``).
 
+**`spellbook tables`.** The same tables on the command line, as the first generator with a
+tables input lays them out (the record's changes, then `--set`'s):
+
+```
+spellbook tables Workout                                            the screen and the record's line
+spellbook tables Workout --set tables=Workout.entries.sets.weight=table
+spellbook tables Workout --json                                     the tables as a template reads them
+```
+
+```text
+workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
+sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
+           weight_value float, weight_unit text
+           weight: inline columns · default · not reviewed · alternative: own table
+
+record: .sorcerer/spellbook/records/workouts.workout.toml · none yet
+```
+
+The last line says `current` when the record seeded the tables, and for a stale or broken one
+why it was left aside (`stale · record from an earlier shape (Set gained rpe): the tables are
+proposed afresh`). A stop prints its sentence and exits 1; a project where no generator lays out
+tables (no tables input, or no `model.toml` or `[tables]`, which such a generator needs) exits 2.
+A pack's CI can run it over each aggregate to see every choice still `not reviewed`.
+
 **The plan writes the record.** A generator with a root input plans one more file, the
 aggregate's record (below, under "The files it writes"), listed like any other
 (`+ .sorcerer/spellbook/records/workouts.workout.toml`, or `~` when it is there). It is rewritten
@@ -1981,6 +2006,26 @@ cell; the cell you type in grows in place.
 The table and the comma text are one value: the rows above are
 `title:text:unique,owner:ref,notes:text?`, the same value `--set fields="…"` gives. A row edit
 keeps, at the end of the text, any item the server did not read into a row.
+
+**The tables.** When a generator asks for tables (`persistence`), the form shows them under a
+Tables label: one line per table, its name first, then its columns as `name KIND` (the kind as the
+pack's kinds table shows it) with `NULL` for one that may be empty and `→ table` for one that
+points at another table. Lines wrap at the width of the form pane. A choice the rules could not
+make alone, such as an owned value type (a `weight` kept as inline columns or in its own table),
+has a line of its own with its current choice and a note beside it: `default · not reviewed ·
+alternative: own table` until you pick, then `chosen`. Every row has such a note (`rule`,
+`renamed`, `from the record`), shown in the help line when the cursor is on it. The last line says
+which record the tables were seeded from (`workouts.workout.toml · current`), and why it was left
+aside when it is stale or broken. Tab visits the names and the choices only. `i`, Enter or `c` on
+a table or column name types a new snake_case name (no comma or equals sign; Enter finishes), and
+`u` puts back the name the rules propose; Enter on a choice opens a menu of the alternatives.
+Picking `own table` moves the value's columns into a table of their own, drawn under its holder.
+A pick is kept even when it is the default, because picking marks the row reviewed. A name or a
+choice the record gave is marked `from the record`; changing it here wins over the record.
+Kinds and nullability cannot be changed here: change the code. Each change is sent with the form
+as one `address=value` pair, and the preview is made again. If the model cannot be laid out as
+tables (a reference to a root with no repository, say), the input's problem shows the reason and
+no tables are drawn.
 
 An input you have not edited follows its default: `plural` shows `follows model` and changes as
 you type the model. Once you type over it, your text stays, whatever the model becomes. The

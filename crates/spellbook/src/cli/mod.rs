@@ -20,6 +20,7 @@ mod rules;
 mod run_cli;
 mod show;
 mod sync;
+mod tables;
 mod trust;
 // spellbook:end cli-modules
 

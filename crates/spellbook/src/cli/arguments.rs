@@ -131,6 +131,9 @@ pub(super) enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// The tables the project's tables input lays out for an aggregate: each table and its
+    /// columns, the choices not reviewed yet, and the record they were seeded from
+    Tables(TablesArgs),
     /// Whether spellbook can run here: generators, languages and their holes, conjure, trust,
     /// the records
     Doctor,
@@ -154,4 +157,17 @@ pub struct ShowArgs {
     /// An input's value for the form (repeat it for each input)
     #[arg(long = "set", value_name = "INPUT=VALUE", requires = "form")]
     pub set: Vec<String>,
+}
+
+/// `spellbook tables <root> [--set tables=…] [--json]`.
+#[derive(Args, Debug)]
+pub struct TablesArgs {
+    /// The aggregate's root (`Workout`, or `workouts::Workout` when two features have one)
+    pub root: String,
+    /// A change to the tables, as the tables input takes it (`tables=ADDRESS=VALUE,…`)
+    #[arg(long = "set", value_name = "INPUT=VALUE")]
+    pub set: Vec<String>,
+    /// Print the tables as a template reads them, as JSON
+    #[arg(long)]
+    pub json: bool,
 }

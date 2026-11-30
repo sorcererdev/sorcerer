@@ -1225,3 +1225,58 @@ fn holes_list_shows_the_guide() {
         "{out}"
     );
 }
+
+#[test]
+fn cli_tables_prints_the_screen() {
+    let dir = model_project_with_stow();
+    let (code, out, err) = run(dir.path(), &["tables", "Workout"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
+sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
+           weight_value float, weight_unit text
+           weight: inline columns · default · not reviewed · alternative: own table
+
+record: .sorcerer/spellbook/records/workouts.workout.toml · none yet
+"
+    );
+    let (code, out, _) = run(
+        dir.path(),
+        &[
+            "tables",
+            "Workout",
+            "--set",
+            "tables=Workout.entries.sets.weight=table",
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(out.contains("\nweights    "), "{out}");
+
+    std::fs::remove_file(dir.path().join(EXERCISE_REPO_PATH)).unwrap();
+    let (code, _, err) = run(dir.path(), &["tables", "Workout"]);
+    assert_eq!(code, 1);
+    assert_eq!(
+        err,
+        "Workout.entries.exercise refers to Exercise, which has no repository yet: run stow for \
+         Exercise first\n"
+    );
+
+    let bare = model_project();
+    let (code, _, err) = run(bare.path(), &["tables", "Workout"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("no generator lays out tables"), "{err}");
+}
+
+#[test]
+fn cli_tables_json_is_the_datum() {
+    let dir = model_project_with_stow();
+    let (code, out, _) = run(dir.path(), &["tables", "Workout", "--json"]);
+    assert_eq!(code, 0);
+    let datum: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(datum["root_table"], "workouts");
+    assert_eq!(datum["shared"], false);
+    assert_eq!(datum["tables"][2]["name"], "sets");
+    assert_eq!(datum["tables"][2]["path"][1]["name"], "entries");
+}

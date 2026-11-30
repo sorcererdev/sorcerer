@@ -86,10 +86,7 @@ fn judgement_at<'l>(layout: &'l TableLayout, address: &str) -> Option<&'l Judgem
 
 /// `entry_id ref → entries`, `notes text NULL`, `id ref (surrogate)`, `reps int · renamed`.
 fn cell_text(layout: &TableLayout, column: &Column) -> String {
-    let kind = layout
-        .kind_words
-        .get(&column.kind)
-        .map_or(column.kind.as_str(), String::as_str);
+    let kind = layout.shown_kind(&column.kind);
     let null = match column.presence {
         Presence::Optional => " NULL",
         Presence::Always => "",
@@ -120,10 +117,23 @@ fn judgement_text(point: &JudgementPoint) -> String {
     )
 }
 
-fn choice_text(choice: Judgement) -> &'static str {
+/// A judgement's choice as the screen and the form's menu label it.
+pub fn choice_text(choice: Judgement) -> &'static str {
     match choice {
         Judgement::Inline => "inline columns",
         Judgement::Table => "own table",
+    }
+}
+
+/// How a row came to be, in one word or two: `rule`, `not reviewed`, `chosen`, `renamed` or
+/// `from the record` (an editor colours a row by it; [`status_text`] is what it shows).
+pub fn status_word(status: RowStatus) -> &'static str {
+    match status {
+        RowStatus::Rule => "rule",
+        RowStatus::NotReviewed { .. } => "not reviewed",
+        RowStatus::Chosen => "chosen",
+        RowStatus::Renamed => "renamed",
+        RowStatus::FromRecord => "from the record",
     }
 }
 

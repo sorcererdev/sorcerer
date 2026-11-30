@@ -602,6 +602,42 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   prints the same line after a stop on a list input, so the command line still teaches the comma
   syntax the form never shows.
 
+  **A tables input** has `control: "tables"` (`Control::Tables(TablesShown)`, built by
+  `FormContext::tables_read` and `usecases/tables_form.rs`). `value` is the changes as given
+  (never the record's: those come back as rows marked `from the record`); `record` is
+  `FormRecord { path, age, why? }` from `record_seen` (`RecordSeen::age_word`: `none`,
+  `current`, `stale`, `broken`; `why` is `record_not_used_text`), null before the root has a
+  value; `tables` (left out on a stop, whose sentence is the input's `problem`) holds a
+  `FormTable { address, name, proposed, status, note, columns, judgements }` per table, parent
+  first. A column is `FormColumn { address, name, proposed, shown, nullable, role, target,
+  status, note }` (`shown` from `TableLayout::shown_kind`, `target` empty when it points at
+  none); a judgement, listed under its holder's table, is `FormJudgement { address, field, type,
+  choice, choices: [{value, label}], status, note }` (`Judgement::word`, `choice_text`).
+  `proposed` is the name the rules gave before any rename (`TableLayout::proposed_name`, kept by
+  `named`), what an editor puts back. `status` is `status_word` (`rule`, `not reviewed`,
+  `chosen`, `renamed`, `from the record`), `note` is `status_text` (`default · not reviewed ·
+  alternative: own table`), on every row. A rename back to the proposed name has status `rule`
+  (`with_statuses` compares with `proposed`), so a pair that undoes a record's rename reads as
+  the rule's. Example (one table, one column):
+
+  ```json
+  { "name": "tables", "label": "Tables", "help": "…", "control": "tables", "value": "",
+    "record": { "path": ".sorcerer/spellbook/records/workouts.workout.toml", "age": "none" },
+    "tables": [{ "address": "Workout.entries.sets", "name": "sets", "proposed": "sets",
+      "status": "rule", "note": "rule",
+      "columns": [{ "address": "Workout.entries.sets.weight.value", "name": "weight_value",
+        "proposed": "weight_value", "shown": "float", "nullable": false, "role": "value",
+        "target": "", "status": "rule", "note": "rule" }],
+      "judgements": [{ "address": "Workout.entries.sets.weight", "field": "weight",
+        "type": "Weight", "choice": "inline", "choices": [{ "value": "inline", "label":
+        "inline columns" }, { "value": "table", "label": "own table" }], "status":
+        "not reviewed", "note": "default · not reviewed · alternative: own table" }] }],
+    "default_uses": [], "optional": false, "problem": null }
+  ```
+
+  The form, the plan and `spellbook tables` read the records through the edited view too
+  (`Server::records_as_edited`).
+
   `saved_to_disk` is the part of `changed` the server wrote to disk itself
   (`AppliedGeneration::saved_to_disk`); the rest of `changed` the editor landed, and those are its
   buffers to save. A sync's reply carries the files it wrote the same way.

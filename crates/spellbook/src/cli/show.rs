@@ -155,6 +155,10 @@ fn form_row(input: &FormInput) -> Vec<String> {
             new,
         } => ("menu", menu_text(choices, *allow_new, *new)),
         Control::Rows { parts, .. } => ("rows", parts_text(parts)),
+        Control::Tables(_) => (
+            "tables",
+            "changes as address=value (spellbook tables)".into(),
+        ),
     };
     let value = if input.value.is_empty() {
         "(empty)".to_string()
