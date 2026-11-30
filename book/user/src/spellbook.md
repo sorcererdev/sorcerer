@@ -639,8 +639,9 @@ Key by key:
   to a root without one is shown "not generated yet".
 
 A key `model.toml` does not take is refused with the nearest one it does, naming the file:
-"model.toml: `rots` is not a key; did you mean `roots`?". Every generator of the project
-reports the same problem until it is fixed.
+"model.toml: `rots` is not a key; did you mean `roots`?". Every generator that reads the
+aggregates (a root input, `query:roots`, `must_exist` over `roots`) reports the same problem
+until it is fixed; the others load as usual.
 
 ### How a file is read
 
@@ -649,10 +650,15 @@ language](adding-a-language.md#what-the-domain-model-reads)); a type inside a mo
 function is never read, so test helpers in `mod tests` never become part of the model.
 
 - **The root** is the one public struct with a field of its own id type (`id: WorkoutId` in
-  `Workout`). A file with none says so and names the id it looked for, from the file's name: "no
-  public struct has a field of its own id type (WorkoutId for Workout)". A file with two says
-  "holds two roots, Workout and Plan: keep one aggregate per file", and neither is offered. A
-  generic root (`struct Workout<T>`) is not a root: what `T` is cannot be read.
+  `Workout`) that no other type in the file reaches. A type the root's fields reach may have its
+  own id too (`Entry { id: EntryId, … }` held in `entries: Vec<Entry>`): it is owned, a child
+  addressed by its id, not a second root. A file with no root says so and names the id it looked
+  for, from the file's name: "no public struct has a field of its own id type (WorkoutId for
+  Workout)". A file with two unrelated ones says "holds two roots, Workout and Plan: keep one
+  aggregate per file", and neither is offered. A generic root (`struct Workout<T>`) is not a
+  root: what `T` is cannot be read. Two files of one feature whose roots share a name are each
+  not read: "Exercise is also the root of src/features/exercises/domain/exercise_v2.rs, in the
+  same feature: keep one".
 - **Each field** is tested in this order, and the first test that holds decides:
   1. its type is the type's own id;
   2. its type is the owner type (so `UserId` is the owner, not a reference);
@@ -660,21 +666,26 @@ function is never read, so test helpers in `mod tests` never become part of the 
      kind's `type` cell or a word of its `also` cell (`usize` is `int` when `int`'s `accepts`
      lists it). When two kinds name a type, the first by key wins;
   4. its type is defined in the same file: an **owned** type. In the language's `many` wrapper
-     (`Vec<Entry>`) it is many and ordered; plain or in `optional` (`Option<Entry>`) it is one;
+     (`Vec<Entry>`) it is many and ordered; plain or in `optional` (`Option<Entry>`) it is one.
+     An id type written in the file (`pub struct WorkoutId(Uuid);`) is never owned: held by
+     another type (`workout: WorkoutId` in `Entry`) it goes on to the next test;
   5. its type follows `reference`: a **reference** to that root (`Option<ExerciseId>` is an
-     optional one).
+     optional one). An id of a type in the same file refers to that type, in this feature.
 - **Owned types** are found by walking from the root's fields, depth first, so a type in the
   file that no field reaches (an error enum) is not owned. An owned enum is shown with its
   variants (`unit: one of Kg, Lb`); a variant that holds fields is marked `(…)`. Each root owns
   the types in its own file: an `Entry` in `workout.rs` and another in `routine.rs` are two types.
-- **A reference** resolves against every root in the project. One whose root is not written yet
-  is still a reference, shown "(not written yet)". When two features have a root of that name,
-  a path naming the feature settles it (`crate::features::exercises::…::ExerciseId`); otherwise
-  it is a problem: "Exercise is a root in catalog and exercises: write catalog::ExerciseId or
-  exercises::ExerciseId".
-- **Changing methods** are the root's public methods whose receiver changes it (`&mut self`), or
-  consumes it and gives itself back (`self` returning `Self`, bare or in a `Result`). A method
-  taking `&self` is not one. Their parameters are read as fields are.
+- **A reference** resolves against every root in the project, a root in a file that is not
+  read included. One whose root is not written yet is still a reference, shown "(not written
+  yet)". When two features have a root of that name, a path naming the feature settles it, as
+  written (`crate::features::exercises::…::ExerciseId`) or as the file imports the bare name
+  (`use crate::features::exercises::domain::exercise::ExerciseId;`); otherwise it is a problem:
+  "Exercise is a root in catalog and exercises: import ExerciseId from the one you mean, or write
+  its path".
+- **Changing methods** are the root's public methods whose receiver changes it (`&mut self`,
+  `&'a mut self`, `self: &mut Self`), or consumes it and gives itself back (`self` or `self:
+  Self` returning `Self`, bare or in a `Result`). A method taking `&self` is not one. Their
+  parameters are read as fields are; `mut name: String` is the parameter `name`.
 
 A field that passes no test is **not understood**: it is listed among the problems, the file is
 still an aggregate, and a step that needs the field stops there. The cases with their own
@@ -685,10 +696,14 @@ sentence:
 | `Option<Vec<Entry>>` | write Vec<Entry>: an empty list already says there are none |
 | `Vec<Option<Entry>>` | only one wrapper is read: write Vec<Entry> or Option<Entry> |
 | `Vec<ExerciseId>` | a list of references needs an owned type: Vec<Entry> with entry.exercise |
-| `HashMap<String, Tag>` | HashMap<String,Tag> has generic arguments that cannot be read |
+| `HashMap<String, Tag>` | HashMap<String, Tag> has generic arguments that cannot be read |
 | `Vec<parts::Entry>`, `Entry` in `mod parts` | Entry is defined inside a module: move it to the top of the file |
 | a type the file does not define | Foo is not a kind, a type in this file or a reference (…Id) |
 | a method's `e: E` | the parameter e: E is not understood |
+| a method's `title: impl Into<String>` | the parameter title: impl Into<String> is not understood |
+
+A parameter written `&str` is a kind only when the kinds table lists `&str` (the pack's `text`
+accepts it).
 
 A type without `rebuild`'s function is flagged "Entry has no from_parts: generated code cannot
 rebuild it", and an owned type holding the type above it "Plan holds the type that holds it".
@@ -737,7 +752,9 @@ not aggregates:
 
 `spellbook model Workout` prints the screen above, then `problems:` and a line each when
 something could not be read. A name that is nobody's, or two features' (it then lists the
-spellings), and a file that is not an aggregate, print their sentence and exit 1. A project
+spellings), and a file that is not an aggregate, print their sentence and exit 1. A name whose
+root is in a file that is not read prints that file and why ("src/features/plans/domain/plan.rs:
+holds two roots, Plan and Routine: keep one aggregate per file"). A project
 without `model.toml` exits 2. A name holding a `/`, a `\` or a `.` is taken as a file.
 
 ### A root as an input
@@ -754,8 +771,11 @@ help   = "The aggregate to read"
 
 Its choices are the aggregates `spellbook model` lists, by root name (`Workout`; `catalog::Exercise`
 and `exercises::Exercise` when two features have an `Exercise`), and it is given like any other:
-`spellbook new peek --set root=Workout`. A file that is not an aggregate offers nothing: a file
-with two roots is in no menu. A generator may not declare its own `[query.roots]`, and one that
+`spellbook new peek --set root=Workout` (any case: `root=workout` is the same root). A file that
+is not an aggregate offers nothing: a file with two roots is in no menu. A root input cannot be
+`optional` (a template reads its model): `[inputs.root] one_of = "roots" cannot be optional: a
+template reads its model`. A list part with `must_exist = { query = "roots" }` takes a root's
+bare name even when two features share it. A generator may not declare its own `[query.roots]`, and one that
 reads `roots` (as `one_of`, `query:roots` or `must_exist`'s `query`) needs the project's
 `model.toml`, or it does not load: `[inputs.root] one_of = "roots" reads the aggregates, and this
 project has no .sorcerer/spellbook/model.toml: the pack declares where aggregates live`.
@@ -768,8 +788,11 @@ The plan stops when the name gives no single aggregate:
 | a root in a file that is not an aggregate | `root: src/features/plans/domain/plan.rs: holds two roots, Plan and Routine: keep one aggregate per file` |
 | a name no file has | `root: no aggregate is named "Nope" (spellbook model lists them)` |
 
-**In a one-line template** (a path, `[derive]`, a `[[uses]] with`, a default) the input is the
-name as given: `create = "src/features/{= root|snake =}.rs"` writes `workout.rs`. **In a template
+**In a one-line template** (a path, `[derive]`, a default) the input is the root's own name,
+never the feature it was spelled with: `create = "peek/{= root|snake =}.txt"` writes
+`peek/workout.txt`, and `peek/exercise.txt` for `catalog::Exercise` (give the feature its own
+input when a path needs it). A `[[uses]] with` passes the value on as given, so
+`catalog::Exercise` still names one root in the generator it calls. **In a template
 body** it is the model that was read, a record; write its name as `{= root.name =}`. A bare
 `{= root =}` in a body is refused when the generator loads: ``{= root =}` (line 1): write
 `root.name`: `root` is a model``. The record holds:
@@ -805,13 +828,19 @@ Over the design example's `Workout` that writes a table each for `Workout`, `Ent
 `Weight` and `Unit`. A path the record does not have is refused when the generator loads, naming
 what it has: ``t.colour` (line 3): a type of `root` has depth, fields, form, many, name,
 optional, owns, parent, parent_field, references, values, variants``; so are a part after a value
-(``f.target` is text, it has no parts``) and a loop over a value (``root.name` is not a list``).
+(``f.target` is text, it has no parts``), a loop over a value (``root.name` is not a list``), and
+a list or a flag written as text: ``{= root.types =}` (line 1): `root.types` is a list; walk it
+with `{= for … in root.types =}`` and ``{= t.many =}` (line 1): `t.many` is a flag; test it with
+`{= if t.many =}``. A condition may test either.
 A table lookup by a model's part (`kinds[f.kind]`) is checked only against a list input's
 `keys_of`, so it is refused today.
 
 In the form, the root's menu labels each choice with its feature (`workouts · Workout`), takes
 the aggregate whose file the editor shows when nothing is given, and carries what was read in the
-chosen aggregate (the screen above, and its problems), or why the name gives none.
+chosen aggregate (the screen above, and its problems), or why the name gives none. In an editor,
+the form, its menus and the plan all read the files as the editor has them, unsaved changes
+included: a field just typed shows in the root's lines, and an unsaved new aggregate is on the
+menu.
 
 ## Holes and who fills them
 

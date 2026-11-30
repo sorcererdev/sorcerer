@@ -195,11 +195,14 @@ table; a language without them reads nothing, and `spellbook model` says so for 
 | `@field`, `@field.name`, `@field.type` | a field, its name (leave it out for a field by position: they are named `0`, `1`, …), its type |
 | `@method`, `@method.of`, `@method.name` | a method of a type's own impl (not a trait's), the type it is for, its name |
 | `@method.public`, `@method.receiver`, `@method.generics`, `@method.returns` | its visibility, receiver, generic parameters and return type, each only when written |
-| `@param`, `@param.name`, `@param.type` | a parameter (the receiver left out), its name and type |
+| `@param`, `@param.name`, `@param.type` | a parameter (the receiver left out), its name (for `mut name`, capture the name alone) and type |
+| `@import.path` | a path the file imports (`imports.scm`): a bare reference name shared by two features is settled by the import that ends in it |
 | `@shape.nested` | a part of the file that is not its top level (a module's body, a function's body): nothing inside it is read |
 
 A field belongs to the type around it, a parameter to the method around it, and a method to the
-type its impl names. Rust's file captures no trait impl and no impl that declares generics.
+type its impl names. Rust's file captures no trait impl and no impl that declares generics. A
+receiver written with its type (`self: &mut Self`) is captured as `@method.receiver` and is then
+not a parameter.
 
 The `[shape]` table says what the type text means. Rust ships:
 
@@ -211,8 +214,10 @@ many           = "Vec<{}>"               # an ordered list of values
 result         = "Result<{}, {}>"        # a method that may fail: its value, then its error
 itself         = "Self"                  # the type a method belongs to
 path_separator = "::"                    # a type is matched by its last segment
-changes        = ["&mut self"]           # a receiver that changes the value
-consumes       = ["self", "mut self"]    # a receiver that takes the value and gives one back
+# a receiver that changes the value; `{}` stands for any name (a lifetime)
+changes        = ["&mut self", "&'{} mut self", "self: &mut Self", "self: &'{} mut Self"]
+# a receiver that takes the value and gives one back
+consumes       = ["self", "mut self", "self: Self", "mut self: Self"]
 public         = ["pub"]                 # what makes a type or method public
 ```
 
