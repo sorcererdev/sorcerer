@@ -16,6 +16,7 @@ use crate::adapters::json_holes::JsonHoles;
 use crate::adapters::json_report::JsonReport;
 use crate::adapters::jsonl_generation_store::JsonlGenerationStore;
 use crate::adapters::query_anchors::QueryAnchors;
+use crate::adapters::query_shapes::QueryShapes;
 use crate::adapters::regions_toml::load_regions;
 use crate::adapters::system_clock::SystemClock;
 use crate::adapters::timestamp_file::TimestampFile;
@@ -33,6 +34,8 @@ pub struct Wired {
     pub grammars: CachedGrammars,
     /// Where an `insert` edit's phrase points, over the same grammars.
     pub anchors: QueryAnchors<CachedGrammars>,
+    /// The shape of a file's types (for the domain model), over the same grammars.
+    pub shapes: QueryShapes<CachedGrammars>,
     pub fences: Fences,
     pub workspace: DiskWorkspace,
     pub generations: JsonlGenerationStore,
@@ -60,6 +63,10 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
         view: FilesView::new(project.clone(), cache.clone()),
         generators: GeneratorDirs::new(project.clone()),
         anchors: QueryAnchors::new(CachedGrammars {
+            languages: project.languages.clone(),
+            cache: cache.clone(),
+        }),
+        shapes: QueryShapes::new(CachedGrammars {
             languages: project.languages.clone(),
             cache: cache.clone(),
         }),

@@ -41,3 +41,21 @@ stmt = "todo!(\"hole {= name =}: {= instruction =}\");"
 # none, takes when an item is put into it (a longer list shows its own).
 [syntax]
 list_separator = ","
+
+# How spellbook's domain model reads a type written in this language (with `queries/shapes.scm`).
+# A pattern's `{}` is a type inside it; whitespace is squeezed out of a type before it is read.
+[shape]
+# The wrapper that makes a value optional, and the one that makes it many (ordered).
+optional       = "Option<{}>"
+many           = "Vec<{}>"
+# A method's return that may fail: its value, then its error.
+result         = "Result<{}, {}>"
+# The word a type uses for itself inside its own methods.
+itself         = "Self"
+# Joins a path's segments: a type is matched by its last one (`time::Date` is `Date`).
+path_separator = "::"
+# A method's receiver as written: one that changes the value, and one that consumes it.
+changes        = ["&mut self"]
+consumes       = ["self", "mut self"]
+# The visibility a type or method is public with.
+public         = ["pub"]

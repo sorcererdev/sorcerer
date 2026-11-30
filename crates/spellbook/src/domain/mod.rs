@@ -6,6 +6,7 @@ pub mod anchor;
 pub mod baseline;
 pub mod change;
 pub mod config;
+pub mod file_shape;
 pub mod finding;
 pub mod fix;
 pub mod generator;

@@ -259,7 +259,8 @@ refused; `GIT_TERMINAL_PROMPT=0` so it never waits; only `git` is run, the same 
 `write_baseline`), `rules_toml.rs` (`load_rules`, `RULES_FILE`; `check_fixes` checks every
 rule's fixes against `generator_named`), `query_rules.rs` (`QueryRules`, the `RuleRunner` over
 tree-sitter), `query_anchors.rs` (`QueryAnchors<G>`, the `Anchors` port over a language's query captures,
-read through core's `Captures`), `checking.rs` (`Wired::checking()`: the rules
+read through core's `Captures`), `query_shapes.rs` (`QueryShapes<G>`, the `Shapes` port the same way;
+see "Reading a model"), `checking.rs` (`Wired::checking()`: the rules
 read fresh with `[spellbook.rules]` over them, the baseline, the settings and the runner, then `Checking::deps()` and `Checking::fix_deps()`), `system_clock.rs`, `wiring.rs` (`Wired`, `live`, `wired`, and
 `plan_deps`/`apply_deps`/`holes_deps`; `Wired.regions` is `regions.toml` read once),
 `timestamp_file.rs` (`TimestampFile`, the `IssuedTimestamps` port as
@@ -827,6 +828,33 @@ absolute or climbs out; its findings offer no fixes) for `check`, and
 `--baseline` into `record_baseline`: `check_project`, `Baseline::of`, `change_to` the old one,
 `write_baseline`, and `baselined_text`. `is_blocking` (an error not existing) sets the exit code;
 `verdict_text` counts the existing; a whole-project check adds the paid-off line from `change_to`.
+
+## Reading a model
+
+Spellbook reads the domain model (a root, its owned types, its references) from plain code
+through the same seam as anchors: the language's query captures, never its node names.
+
+- `ports/shapes.rs`: `Shapes::read(file, text) -> Option<FileShape>`. `None` when no language
+  covers the file, or its language has no `@shape.type` capture or no `[shape]` table. The text
+  is passed in, so an editor's unsaved buffer reads the same as a saved file.
+- `adapters/query_shapes.rs`: `QueryShapes` over `Grammars` (the wiring's `Wired.shapes`). It
+  runs `Captures::of` and groups the captures by which node holds which (`ShapeReading`):
+  `anchored(capture)` merges every match holding the same node (so optional captures from two
+  matches add up) and drops whatever sits inside a `@shape.nested` node. A field belongs to the
+  type around it unless a variant is around it too; a parameter and a receiver belong to the
+  method around them; a method belongs to the type `@method.of` names.
+- `domain/file_shape.rs`: the language-free result, `FileShape { types }` with `TypeShape { name,
+  public: Visibility, generic: Generics, form: TypeForm::{Struct, Enum}, methods }`,
+  `FieldShape`, `MethodShape { receiver: Receiver::{Changes, Consumes, Reads, None}, params,
+  returns, result, generic }`. `ShapeWords::of(language)` reads the `[shape]` table, squeezing
+  whitespace out of every word. `TypeText::read(text, words)` squeezes the type, takes the
+  `optional` and `many` wrappers off from the outside in (`unwrapped`, by `pattern_holes`, which
+  fills each `{}` with a balanced stretch), and keeps the last path segment as `core`;
+  `GenericArgs::Unknown` marks a core that still has `<…>`. `ShapeWords::result_of` splits a
+  return type by the `result` pattern.
+
+The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYPE`, `FIELD`,
+`METHOD`, `PARAM`, …), with the table in that module's doc.
 
 ## Why a grammars port
 
