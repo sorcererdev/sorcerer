@@ -1,6 +1,7 @@
 //! The workspace on disk: new files only, inside the project, off the fences. The one exception
 //! is spellbook's own aggregate records, under `.sorcerer/spellbook/records/`, which a plan
-//! writes past the fence on `.sorcerer/` (never through a link).
+//! writes past the fence on `.sorcerer/` alone (never through a link, never past the person's
+//! `not_evidence`).
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
@@ -60,19 +61,10 @@ impl Workspace for DiskWorkspace {
 
 impl DiskWorkspace {
     /// Whether a path relative to the root may be written: the fences allow it, or it is an
-    /// aggregate's record and no folder on the way to it, nor the file, is a link.
+    /// aggregate's record reached through no link, which only the fence on `.sorcerer/` holds
+    /// (the `.env*` and `not_evidence` fences still do).
     fn may_write(&self, path: &Path) -> bool {
-        let full = self.root.join(path);
-        if self.fences.allows(&full) {
-            return true;
-        }
-        let is_a_link = |at: &Path| {
-            std::fs::symlink_metadata(at).is_ok_and(|meta| meta.file_type().is_symlink())
-        };
-        is_a_record_path(path)
-            && !full
-                .ancestors()
-                .take_while(|at| *at != self.root)
-                .any(is_a_link)
+        self.fences.allows(&self.root.join(path))
+            || self.fences.allows_own_file(path, is_a_record_path)
     }
 }

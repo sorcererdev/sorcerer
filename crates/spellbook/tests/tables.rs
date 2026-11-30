@@ -940,6 +940,22 @@ fn a_record_through_a_link_is_refused() {
 }
 
 #[test]
+fn a_record_under_the_persons_not_evidence_is_refused() {
+    let dir = model_project_with_stow();
+    write_file(
+        dir.path(),
+        ".sorcerer/config.toml",
+        "[model]\nnot_evidence = [\".sorcerer/spellbook/records\"]\n",
+    );
+    let rig = PlanRig::new(dir.path());
+    let applied = rig.apply(planned(&rig, None));
+    let (path, why) = applied.refused.expect("the record is refused");
+    assert_eq!(path, RECORD_PATH);
+    assert_eq!(why, spellbook::ports::workspace::WriteRefused::Fenced);
+    assert!(!dir.path().join(RECORD_PATH).exists());
+}
+
+#[test]
 fn reference_without_repository_stops_the_plan() {
     let dir = model_project_with_stow();
     std::fs::remove_file(dir.path().join(EXERCISE_REPO_PATH)).unwrap();

@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
+use sorcerer_core::domain::fences::is_a_spellbook_guide;
 use sorcerer_core::domain::language::Language;
 use sorcerer_core::domain::unit::{Span, Unit, UnitKind};
 
@@ -81,6 +82,11 @@ pub(super) fn situation_for(
 /// The guide the hole on the cursor's line names, read whole when it is inside the project, there,
 /// at most 32 KB and not fenced; otherwise named with why not. Only the cursor's own line counts,
 /// so a guide reaches only the hole that names it.
+///
+/// A guide that spellbook writes into a hole lives under `.sorcerer/`, which models may not
+/// read; exactly that path, a generator's `guidance/<name>.md` reached through no link, is let
+/// past that one fence (the `.env*` and `not_evidence` fences still hold). Example: the hole
+/// `(guide: .sorcerer/spellbook/generators/page/guidance/tagline.md)` sends that file.
 fn guide_of_the_hole_at(site: &Site, line: u32, deps: &ChangeDeps) -> Option<GuideText> {
     let path = hole_here_at(&site.text, line)?.guide?;
     let not_read = |why| {
@@ -92,7 +98,8 @@ fn guide_of_the_hole_at(site: &Site, line: u32, deps: &ChangeDeps) -> Option<Gui
     if !is_inside_the_project(&path) {
         return not_read(GuideNotRead::OutsideTheProject);
     }
-    if !deps.fences.allows(&path) {
+    let fences = &deps.fences;
+    if !fences.allows(&path) && !fences.allows_own_file(&path, is_a_spellbook_guide) {
         return not_read(GuideNotRead::Fenced);
     }
     match text_if_there(deps, &path) {

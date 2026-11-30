@@ -46,7 +46,8 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   the budget), the session (`session_of`: `changed_since("HEAD")`, each diff, new files), scry's
   notes and the finding asked for, the rules, and the guide of the hole on the cursor's line
   (`guide_of_the_hole_at`: `hole_here_at`'s path, read through the view only when
-  `is_inside_the_project`, unfenced, there and at most `GUIDE_BYTES`; otherwise a
+  `is_inside_the_project`, unfenced (or a spellbook guide that `Fences::allows_own_file` lets
+  past the `.sorcerer/` fence, `is_a_spellbook_guide`), there and at most `GUIDE_BYTES`; otherwise a
   `GuideText::NotRead`), then `situation_text`.
 - `conjure_change/write.rs`: `write_once`, the one call to the writer.
 - `conjure_change/check.rs`: `checked_files`: each written path through `landing_of`

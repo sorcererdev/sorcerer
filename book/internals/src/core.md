@@ -460,6 +460,15 @@ on the resolved path, so a link in the notes onto `.sorcerer/state/` (or `.sorce
 a link) resolves to a fenced path and is fenced, and `fenced_links` names it, since `link_walk`
 walks the notes. The other fences (`.env*`, `not_evidence`) still hold inside the notes.
 
+**Own files, by name.** A few files of sorcerer's own are read or written by name past the
+`.sorcerer/` fence and no other: a spellbook generator's guide, which conjure sends with the hole
+that names it (`is_a_spellbook_guide`: exactly
+`.sorcerer/spellbook/generators/<generator>/guidance/<name>.md`), and an aggregate's record, which
+spellbook writes (`is_a_record_path`, in spellbook). `Fences::allows_own_file(path, is_own)` (in
+`adapters/fences.rs`) takes a relative path that `is_own` accepts by its shape, resolves it, and
+lets it through only when it resolves to itself (no link or `..` on the way) and
+`allows_relative_past_sorcerer_dir` holds: the `.env*` and `not_evidence` fences still apply.
+
 The researcher's tools check every path they read, and every citation is checked before
 it is shown. `patterns()` gives the list as configured (and tells one walk's fences from
 another's); `described()` is what a prompt says, `.sorcerer/** (except .sorcerer/notes/)`; and

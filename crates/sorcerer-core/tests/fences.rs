@@ -339,3 +339,57 @@ fn deny_patterns_always_name_languages() {
         );
     }
 }
+
+// ---- sorcerer's own files, read or written by name ----
+
+const GUIDE: &str = ".sorcerer/spellbook/generators/page/guidance/tagline.md";
+
+#[test]
+fn a_spellbook_guide_is_named_plainly_under_its_generator() {
+    use sorcerer_core::domain::fences::is_a_spellbook_guide;
+    assert!(is_a_spellbook_guide(Path::new(GUIDE)));
+    for not_one in [
+        ".sorcerer/spellbook/generators/page/guidance/../generator.toml",
+        ".sorcerer/spellbook/generators/page/guidance/tagline.txt",
+        ".sorcerer/spellbook/generators/page/guidance/deeper/tagline.md",
+        ".sorcerer/state/guidance/tagline.md",
+        "./.sorcerer/spellbook/generators/page/guidance/tagline.md",
+    ] {
+        assert!(!is_a_spellbook_guide(Path::new(not_one)), "{not_one}");
+    }
+}
+
+#[test]
+fn an_own_file_passes_only_the_sorcerer_fence() {
+    use sorcerer_core::domain::fences::is_a_spellbook_guide;
+    let d = project();
+    support::write(d.path(), GUIDE, "# Taglines\n");
+    let f = fences(d.path());
+    assert!(!f.allows(Path::new(GUIDE)));
+    assert!(f.allows_own_file(Path::new(GUIDE), is_a_spellbook_guide));
+    assert!(!f.allows_own_file(Path::new(".sorcerer/state/ledger.jsonl"), is_a_spellbook_guide));
+    assert!(!f.allows_own_file(&d.path().join(GUIDE), is_a_spellbook_guide));
+
+    support::write(
+        d.path(),
+        ".sorcerer/config.toml",
+        "[model]\nnot_evidence = [\"**/guidance/**\"]\n",
+    );
+    let f = fences(d.path());
+    assert!(!f.allows_own_file(Path::new(GUIDE), is_a_spellbook_guide));
+}
+
+#[test]
+fn an_own_file_through_a_link_is_refused() {
+    use sorcerer_core::domain::fences::is_a_spellbook_guide;
+    let d = project();
+    support::write(d.path(), ".sorcerer/state/tagline.md", "# Taglines\n");
+    std::fs::create_dir_all(d.path().join(".sorcerer/spellbook/generators/page/guidance")).unwrap();
+    link_to(
+        &d.path().join(".sorcerer/state/tagline.md"),
+        &d.path().join(GUIDE),
+    )
+    .unwrap();
+    let f = fences(d.path());
+    assert!(!f.allows_own_file(Path::new(GUIDE), is_a_spellbook_guide));
+}

@@ -1061,7 +1061,8 @@ approved tables when the generator has a tables input (else the tables it had), 
 steps as they were. A record that does not read stops the plan instead (`….workout.toml: unknown
 field `colour`, …: fix it or delete it (a step rewrites the record whole, and would lose what it
 says of the other steps)`). Spellbook writes it past the fence on `.sorcerer/`, since it is spellbook's
-own; it holds no units for scry and is never a region. A records folder (or `.sorcerer/`
+own, and past no other: a `[model] not_evidence` entry that covers it refuses it. It holds no
+units for scry and is never a region. A records folder (or `.sorcerer/`
 on the way) that is a link is refused like any fenced path.
 
 ## Holes and who fills them

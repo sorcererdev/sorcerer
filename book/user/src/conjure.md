@@ -236,7 +236,10 @@ For the function at the line, in this order, each part cut as shown:
 - on a spellbook hole whose placeholder names a guide (`… (guide: <path>)`, see
   [Holes and who fills them](spellbook.md#holes-and-who-fills-them)), the guide, whole, under
   `The guide for this hole (<path>):`. Only the hole on the cursor's line counts, so a guide goes
-  with the hole that names it and no other. A guide outside the project, missing, fenced or over
+  with the hole that names it and no other. The guides spellbook names live under `.sorcerer/`,
+  which models may not read; exactly a generator's
+  `.sorcerer/spellbook/generators/<generator>/guidance/<name>.md` is let through, unless a
+  folder on the way is a link or your `not_evidence` fences it. A guide outside the project, missing, fenced or over
   32 KB is named in one line instead (`The guide for this hole, ../notes.md, is outside the
   project: not read.`), and the step still runs;
 - the files it imports, at most 8, each whole (`[imports]` and `imports.scm`);

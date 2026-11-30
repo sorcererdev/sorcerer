@@ -377,8 +377,8 @@ one. A list
 4. `apply_plan` writes each new file's `PlannedFile::bytes()` through `Workspace::write_new` (`DiskWorkspace`
    refuses with `Fences::allows`, which follows links, and opens with `create_new`, so a file
    that appeared since the plan is never overwritten; `DiskWorkspace::may_write` lets an
-   aggregate's record through the `.sorcerer/` fence, `is_a_record_path`, when no folder on the
-   way is a link), stops at the first refusal, appends the
+   aggregate's record through the `.sorcerer/` fence alone, `Fences::allows_own_file` with
+   `is_a_record_path`, when no folder on the way is a link), stops at the first refusal, appends the
    record for what was written (with the units each file got whole, `units_written_in`, which
    skips the aggregate records), keeps the
    plan's `issued_timestamp` through `IssuedTimestamps::keep`, and adds the placeholder places to `holes.json`. Rows kept for
