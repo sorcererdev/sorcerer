@@ -1411,56 +1411,88 @@ display back (`conjure.sign` for the star).
 
 ### The spellbook window
 
-`:Spellbook new [generator] [input=value…]` (`<leader>mg`) opens one window: three floats side
-by side and a key line under them, `Enter apply · Tab next · S-Tab previous · i edit · a add row ·
-dd remove · Space optional · C-o full review · Esc close`.
+`:Spellbook new [generator] [input=value…]` (`<leader>mg`) opens one window: the generators
+across the top, the form and the plan side by side under them, and a key line at the bottom. The
+key line lists only the keys that work on what the cursor is on.
 
 ```
-╭ generators ─────────╮╭ CRUD ──────────────────────────────╮╭ preview ───────────────────────╮
-│> cr                 ││Feature  projects ▾  new · will be …││+ src/features/projects/mod.rs  │
-│▸ crud     A whole … ││Model    task                       ││+ migrations/…_create_tasks.sql │
-│                     ││Plural   tasks  follows model       ││~ src/app.rs (+3 −0)            │
-│                     ││Fields   Name    Kind  Extra  ?     ││1 hole to fill                  │
-│                     ││         title   text         [ ]   ││                                │
-│                     ││         notes   text         [x]   ││                                │
-│                     ││         + add row (a)              ││                                │
-╰─────────────────────╯╰────────────────────────────────────╯╰────────────────────────────────╯
+╭ generators ─────────────────────────────────────────────────────────────────────────────╮
+│> cr                                                                                     │
+│▸ crud       A whole resource from its fields: domain type, migration, …                 │
+╰─────────────────────────────────────────────────────────────────────────────────────────╯
+╭ CRUD ──────────────────────────────────────────────╮╭ preview ───────────────────────────╮
+│Feature    projects ▾  new · will be created        ││+ src/features/projects/mod.rs     │
+│Model      project                                  ││+ migrations/…_create_projects.sql │
+│Plural     projects  follows model                  ││~ src/app.rs (+3 −0)                │
+│Fields     Name   Kind  Points to  Unique  Optional  ││1 hole to fill                      │
+│           title  text             [x]     [ ]      ││                                    │
+│           owner  ref                      [ ]      ││                                    │
+│           + add a field (a)                        ││                                    │
+│Page size  50                                       ││                                    │
+│                                                    ││                                    │
+│Problem: Choose what "owner" points to.             ││                                    │
+╰────────────────────────────────────────────────────╯╰────────────────────────────────────╯
+ type to edit · Enter edit · c clear · Tab/h/l next cell · j/k row · a add a field · dd remove · C-s apply · …
 ```
 
-- **Generators**, left: the project's generators, the ones you applied lately in this project
+- **Generators**, top: the project's generators, the ones you applied lately in this project
   first. That memory (`stdpath("state")/sorcerer/recent.json`) is a sort order only: a generator
   the project no longer has is not listed. Type on the `>` line to narrow the list by id, name or
   summary (`<C-n>`/`<C-p>` or the arrows move the `▸`); `<CR>` picks. Naming the generator skips
   this pane.
-- **The form**, middle: what `spellbook.form` describes ([The form an editor
-  draws](#the-form-an-editor-draws)), one line per input, its label left and its value right, and
-  the focused input's help under the form (with its problem, when it has one). A text value is
-  typed in place: `i` after it, `c` over it, `<Esc>` or `<CR>` keeps it. A menu (`i`) opens
-  `vim.ui.select`; with `allow_new` its last item is `new…`, which asks a name, and a new value
-  shows `new · will be created`. A list is a row editor: a column per part, `a` adds a row and asks
-  its first part, `i` on a part edits it (a part with a table's keys picks one, a part with
-  suggestions offers them, then free text), `dd` removes the row and `<Space>` toggles its `?`
-  (`[x]`: optional). The rows are the input's comma text, `title:text,notes:text?`, the same value
-  `--set fields="…"` gives. While the text holds an item cut mid-type (`name:te`), the rows are
-  the items before it; a row edit keeps that item and the ones after it at the end of the text. `<Tab>` and `<S-Tab>` move between the inputs.
-- **The plan**, right, made again 250 ms after each change, in the plan float's lines (`+ path (N
-  lines)`, `~ path (+3 −1)`, the holes to fill). While an input has a problem (a required input
-  empty, a row cut mid-type such as `name:te`) or the plan stops, the preview shows that sentence
-  instead, and `<CR>` says it rather than applying. Nothing pops up while you type. A `<CR>`
+- **The form**, below left: what `spellbook.form` describes ([The form an editor
+  draws](#the-form-an-editor-draws)), one line per input, its label left and its value right.
+  Under the form is the focused field's help, or `Problem: <sentence>` when the focused row (else
+  the input) has a problem.
+- **The plan**, below right, made again 250 ms after each change, in the plan float's lines
+  (`+ path (N lines)`, `~ path (+3 −1)`, the holes to fill). While an input has a problem (a
+  required input empty, a row with no kind) or the plan stops, the preview shows that sentence
+  instead, and `<C-s>` says it rather than applying. Nothing pops up while you type. A `<C-s>`
   pressed before the plan of your latest change has come waits for it; a change you make while it
-  waits drops that `<CR>`, so nothing is applied that you have not seen.
+  waits drops that `<C-s>`, so nothing is applied that you have not seen.
+
+**Moving.** The cursor moves field to field, never a character at a time, and the field it is on
+is highlighted. `<Tab>`/`<S-Tab>`, `j`/`k` and the arrows move between fields; `<S-Tab>` from the
+first field goes to the generators.
+
+**Filling a field.**
+
+| field | keys |
+|---|---|
+| text (Model, a row's Name) | any printable key starts typing, that key first; `<CR>` or `i` types after the value, `c` over it. `<CR>` or `<Tab>` keeps it and moves on, `<Esc>` keeps it and stays |
+| menu (Feature, a row's Kind) | `<CR>`, `<Space>` or `i` opens `vim.ui.select`, each choice shown with its label (`reference: points to a row in another table`). Arriving at a menu by finishing the field before it opens it. With `allow_new` the last item is `new…`, which asks a name, and a new value shows `new · will be created` |
+| checkbox (Unique, Optional) | `<Space>` or `<CR>` toggles it |
+| `+ add a field` | `<CR>` or `a` adds a row |
+
+**The fields table.** A list input is a table: a column per part, then a checkbox column per flag,
+each headed by its label (`Name  Kind  Points to  Unique  Optional`). A cell that does not apply
+to its row (`applies_when`: Points to on a text field, Unique on a reference) is blank and
+skipped. `<Tab>`, `h`/`l` and the arrows move cell to cell, on to the next row's Name, then to
+`+ add a field`, then to the next input; `j`/`k` move row to row. `a` anywhere in the table adds a
+row and walks it: type the Name, `<CR>` opens Kind, picking `reference` goes on to Points to, and
+then the cursor waits on `+ add a field`, where `<CR>` adds the next one and `<Tab>` or `j` leaves
+the table. Finishing an empty Name on a new row removes it and leaves the table. `dd` removes the
+row under the cursor. A row with a problem has its Name underlined. Picking a kind clears a cell
+that no longer applies. Columns are as wide as their widest cell and change only when you finish a
+cell; the cell you type in grows in place.
+
+The table and the comma text are one value: the rows above are
+`title:text:unique,owner:ref,notes:text?`, the same value `--set fields="…"` gives. A row edit
+keeps, at the end of the text, any item the server did not read into a row.
 
 An input you have not edited follows its default: `plural` shows `follows model` and changes as
 you type the model. Once you type over it, your text stays, whatever the model becomes. The
 `input=value` words of `:Spellbook new` count as typed. An input you empty (or set to `(none)`)
 is sent empty: an optional one stays empty, over its default or its only choice, and a required
-one shows `Label is missing`. The plan is made with every value the form shows, including the ones spellbook filled in
-itself: a feature preselected because the file you were in lies under it, a default.
+one shows `Label is missing`. The plan is made with every value the form shows, including the
+ones spellbook filled in itself: a feature preselected because the file you were in lies under
+it, a default.
 
-`<CR>` applies (step 4 below) and closes the window; the generator moves to the top of the list
-once the apply is done (an apply spellbook stops does not move it). `<C-o>` closes it and opens the plan in the
-full review float (every new file's text, every hunk), to apply from there with `<CR>`. `<Esc>` or
-`q` closes it, as does `:q` in any of its floats.
+`<C-s>` in the form, or `<CR>` in the preview, applies (step 4 below) and closes the window
+(`<CR>` in the form edits, so applying has its own key there). The generator moves to the top of
+the list once the apply is done (an apply spellbook stops does not move it). `<C-o>` closes the
+window and opens the plan in the full review float (every new file's text, every hunk), to apply
+from there with `<CR>`. `<Esc>` or `q` closes it, as does `:q` in any of its floats.
 
 ### Without the window
 
