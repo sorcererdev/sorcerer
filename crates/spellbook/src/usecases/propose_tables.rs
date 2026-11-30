@@ -9,8 +9,8 @@ use crate::domain::generator::Generator;
 use crate::domain::inputs::InputStop;
 use crate::domain::model_conventions::TableConventions;
 use crate::domain::proposed_tables::{ProposedTables, RecordSeen};
-use crate::domain::table_changes::{TableChanges, changes_stop_text};
-use crate::domain::table_layout::{OtherTables, TableLayout};
+use crate::domain::table_changes::{ChangeOrigin, TableChanges, changes_stop_text};
+use crate::domain::table_layout::{LayoutStop, OtherTables, TableLayout};
 use crate::domain::table_layout_text::layout_stop_text;
 use crate::domain::tables::Rows;
 use crate::ports::records::Records;
@@ -28,7 +28,8 @@ pub struct TablesAsked<'a> {
 /// The tables of the aggregate the root input names: (1) its aggregate, read once per request;
 /// (2) its record, a seed only while its shape is the model's; (3) the changes given, which win
 /// over the record's address by address; (4) the proposal, which may not take a table another
-/// aggregate's record holds.
+/// aggregate's record holds, and which drops a record's change no row takes any more (a rename
+/// of a table the person has turned back into columns) instead of stopping on it.
 ///
 /// Example: with `root = Workout`, no record and `Workout.entries.sets.weight=table` given, the
 /// tables are `workouts`, `entries`, `sets` and `weights`; with Exercise not stored yet it stops
@@ -46,12 +47,65 @@ pub fn propose_tables(
     };
     let given = TableChanges::read(asked.changes)
         .map_err(|stop| layout_stop(asked, changes_stop_text(&stop)))?;
-    let changes = given.over(&seed);
-    let other = other_tables(sources.records, aggregate);
     let (conventions, kinds) = conventions_of(generator).map_err(|why| layout_stop(asked, why))?;
-    let layout = TableLayout::propose(aggregate, conventions, kinds, &changes, &other)
-        .map_err(|stop| layout_stop(asked, layout_stop_text(&stop, &generator.id)))?;
-    Ok(ProposedTables { layout, changes })
+    let laying = Laying {
+        aggregate,
+        conventions,
+        kinds,
+        other: other_tables(sources.records, aggregate),
+    };
+    laying
+        .proposed(given.over(&seed), Vec::new())
+        .map_err(|stop| layout_stop(asked, layout_stop_text(&stop, &generator.id)))
+}
+
+/// What one aggregate's tables are laid out from, but the changes.
+struct Laying<'a> {
+    aggregate: &'a Aggregate,
+    conventions: &'a TableConventions,
+    kinds: &'a Rows,
+    other: OtherTables,
+}
+
+impl Laying<'_> {
+    /// The tables with these changes. When the layout stops on a change from the record that
+    /// no row takes, that change is dropped (and named in `dropped`) and the rest tried again;
+    /// a given change that no row takes still stops.
+    ///
+    /// Example: the record renames `Workout.entries.sets.weight#table`, and `…weight=inline` is
+    /// given: there is no such table now, so the rename is dropped and the weight is inlined.
+    fn proposed(
+        &self,
+        changes: TableChanges,
+        dropped: Vec<String>,
+    ) -> Result<ProposedTables, LayoutStop> {
+        match TableLayout::propose(
+            self.aggregate,
+            self.conventions,
+            self.kinds,
+            &changes,
+            &self.other,
+        ) {
+            Ok(layout) => Ok(ProposedTables {
+                layout,
+                changes,
+                dropped,
+            }),
+            Err(stop) => match record_change_with_no_row(&stop, &changes) {
+                Some(pair) => {
+                    let address = stop.change_with_no_row().unwrap_or_default();
+                    self.proposed(changes.without(address), [dropped, vec![pair]].concat())
+                }
+                None => Err(stop),
+            },
+        }
+    }
+}
+
+/// The record's change, as `address=value`, that the layout stopped on because no row takes it.
+fn record_change_with_no_row(stop: &LayoutStop, changes: &TableChanges) -> Option<String> {
+    let change = changes.at(stop.change_with_no_row()?)?;
+    (change.origin == ChangeOrigin::Record).then(|| format!("{}={}", change.address, change.value))
 }
 
 /// The aggregate's record as the proposal finds it: none, current, stale or broken.

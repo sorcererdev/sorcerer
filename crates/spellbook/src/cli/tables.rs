@@ -60,7 +60,7 @@ pub(super) fn tables(
         writeln!(
             out,
             "\n{}",
-            record_line_text(&record_seen(&sources, aggregate))
+            record_line_text(&record_seen(&sources, aggregate), &proposed.dropped)
         )?;
     }
     Ok(0)
@@ -93,12 +93,17 @@ fn no_tables_generator_text() -> String {
 }
 
 /// `record: .sorcerer/spellbook/records/workouts.workout.toml · current`; for a stale or broken
-/// record, why it was left aside.
-fn record_line_text(seen: &RecordSeen) -> String {
+/// record, why it was left aside; then the record's changes no row takes any more
+/// (` · from the record, dropped: Workout.entries.sets.weight#table=set_weights`).
+fn record_line_text(seen: &RecordSeen, dropped: &[String]) -> String {
     let age = match (seen, record_not_used_text(seen)) {
         (RecordSeen::None { .. }, _) => "none yet".to_string(),
         (_, Some(why)) => format!("{} · {why}", seen.age_word()),
         (_, None) => seen.age_word().to_string(),
     };
-    format!("record: {} · {age}", seen.path())
+    let dropped = match dropped {
+        [] => String::new(),
+        pairs => format!(" · from the record, dropped: {}", pairs.join(", ")),
+    };
+    format!("record: {} · {age}{dropped}", seen.path())
 }

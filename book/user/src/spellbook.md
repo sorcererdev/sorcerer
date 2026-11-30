@@ -2040,7 +2040,12 @@ a table or column name types a new snake_case name (no comma or equals sign; Ent
 Picking `own table` moves the value's columns into a table of their own, drawn under its holder;
 its name is renamed like any other (its address ends in `#table`), and the pick stays.
 A pick is kept even when it is the default, because picking marks the row reviewed. A name or a
-choice the record gave is marked `from the record`; changing it here wins over the record.
+choice the record gave is marked `from the record`; changing it here wins over the record. A
+record change that no row takes any more (the name of a value's own table once you put it back
+inline, a column the pack's conventions no longer make) is dropped rather than stopping the form,
+and the last line names it (`from the record, dropped:
+Workout.entries.sets.weight#table=set_weights`); the step's record leaves it out. A change you
+give that names no row still stops.
 Kinds and nullability cannot be changed here: change the code. Each change is sent with the form
 as one `address=value` pair, and the preview is made again. If the model cannot be laid out as
 tables (a reference to a root with no repository, say), the input's problem shows the reason and

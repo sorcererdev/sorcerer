@@ -20,7 +20,7 @@ use crate::usecases::choices_for::{
     resolve_one, root_choices, root_named, targets_exist,
 };
 use crate::usecases::propose_tables::{TablesAsked, aggregate_of, propose_tables, record_seen};
-use crate::usecases::tables_form::{TablesShown, form_record, form_tables};
+use crate::usecases::tables_form::{FormRecord, TablesShown, form_record, form_tables};
 
 /// A generator's form, as `spellbook.form` replies and `spellbook show --form` prints it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -393,7 +393,10 @@ impl FormContext<'_> {
         match propose_tables(self.sources, self.generator, &asked) {
             Ok(proposed) => TablesRead {
                 shown: TablesShown {
-                    record,
+                    record: record.map(|record| FormRecord {
+                        dropped: proposed.dropped.clone(),
+                        ..record
+                    }),
                     tables: Some(form_tables(&proposed.layout)),
                 },
                 problem: None,

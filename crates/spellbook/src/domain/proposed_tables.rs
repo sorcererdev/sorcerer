@@ -6,8 +6,9 @@ use crate::domain::aggregate_record::{RecordProblem, record_problem_text};
 use crate::domain::table_changes::TableChanges;
 use crate::domain::table_layout::TableLayout;
 
-/// The tables of one tables input: the layout, and the changes it was made with (those given,
-/// over the record's, address by address).
+/// The tables of one tables input: the layout, the changes it was made with (those given, over
+/// the record's, address by address), and the record's changes left out because no row takes
+/// them any more (`dropped`, as `address=value`).
 ///
 /// Example: with `Workout.entries.sets.weight=table` given and the record holding
 /// `Workout.entries=workout_entries`, `changes` holds both and the layout has the tables
@@ -16,6 +17,7 @@ use crate::domain::table_layout::TableLayout;
 pub struct ProposedTables {
     pub layout: TableLayout,
     pub changes: TableChanges,
+    pub dropped: Vec<String>,
 }
 
 /// The aggregate's record as the proposal found it, with its path from the project's root.

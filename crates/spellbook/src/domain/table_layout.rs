@@ -337,6 +337,20 @@ pub struct TakenElsewhere {
     pub record: String,
 }
 
+impl LayoutStop {
+    /// The address of the change that stopped the layout because no row takes it (no row has
+    /// the address, or the row takes a name and not a choice, or the other way round); `None`
+    /// for any other stop.
+    pub fn change_with_no_row(&self) -> Option<&str> {
+        match self {
+            LayoutStop::UnknownAddress { address, .. }
+            | LayoutStop::BadChoice { address, .. }
+            | LayoutStop::NotAJudgement { address, .. } => Some(address),
+            _ => None,
+        }
+    }
+}
+
 impl TableLayout {
     /// The tables of an aggregate: by rule, with the judgements and names the changes give,
     /// every name checked, and every row's status worked out.

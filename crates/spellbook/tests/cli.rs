@@ -1282,6 +1282,44 @@ record: .sorcerer/spellbook/records/workouts.workout.toml · none yet
 }
 
 #[test]
+fn cli_tables_names_a_record_change_it_dropped() {
+    let dir = model_project_with_stow();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/records/workouts.workout.toml",
+        &format!(
+            "root = \"Workout\"\nfeature = \"workouts\"\n[shape]\nlines = {}\n[tables]\nchanges = [\"Workout.entries.sets.weight=table\", \"Workout.entries.sets.weight#table=set_weights\"]\n",
+            shape_lines_of_workout(dir.path())
+        ),
+    );
+    let (code, out, err) = run(
+        dir.path(),
+        &[
+            "tables",
+            "Workout",
+            "--set",
+            "tables=Workout.entries.sets.weight=inline",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.ends_with(
+            "record: .sorcerer/spellbook/records/workouts.workout.toml · current · from the \
+             record, dropped: Workout.entries.sets.weight#table=set_weights\n"
+        ),
+        "{out}"
+    );
+}
+
+/// The model's shape lines as a record writes them, read from a plan of `stow`.
+fn shape_lines_of_workout(root: &Path) -> String {
+    let (_, out, err) = run(root, &["new", "stow", "--set", "root=Workout", "--plan"]);
+    let start = out.find("lines = [").unwrap_or_else(|| panic!("{out}{err}"));
+    let end = start + out[start..].find(']').unwrap();
+    out[start + "lines = ".len()..=end].to_string()
+}
+
+#[test]
 fn cli_tables_json_is_the_datum() {
     let dir = model_project_with_stow();
     let (code, out, _) = run(dir.path(), &["tables", "Workout", "--json"]);

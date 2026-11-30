@@ -24,13 +24,17 @@ pub struct TablesShown {
 }
 
 /// The aggregate's record as the proposal found it. `age` is `none`, `current`, `stale` or
-/// `broken`; `why` says why a stale or broken one was left aside.
+/// `broken`; `why` says why a stale or broken one was left aside; `dropped` holds the record's
+/// changes no row takes any more (`Workout.entries.sets.weight#table=set_weights` once the
+/// weight is inlined), left out of the proposal and of the record the step writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FormRecord {
     pub path: String,
     pub age: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<String>,
 }
 
 /// One table: its address, its name now and the name the rules give it (`proposed`, what a
@@ -81,6 +85,7 @@ pub fn form_record(seen: &RecordSeen) -> FormRecord {
         path: seen.path().to_string(),
         age: seen.age_word(),
         why: record_not_used_text(seen),
+        dropped: Vec::new(),
     }
 }
 

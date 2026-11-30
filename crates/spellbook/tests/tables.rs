@@ -858,6 +858,27 @@ fn record_seeds_the_next_proposal() {
 }
 
 #[test]
+fn a_record_rename_whose_row_is_gone_is_dropped_not_a_stop() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    rig.apply(planned(
+        &rig,
+        Some("Workout.entries.sets.weight=table,Workout.entries.sets.weight#table=set_weights"),
+    ));
+    std::fs::remove_file(dir.path().join(STOW_OUTPUT)).unwrap();
+
+    let inline = planned(&rig, Some("Workout.entries.sets.weight=inline"));
+    let output = planned_file(&inline, STOW_OUTPUT);
+    assert!(output.contains("weight_value"), "{output}");
+    assert!(!output.contains("set_weights"), "{output}");
+    let record = planned_file(&inline, RECORD_PATH);
+    assert!(
+        record.contains("changes = [\"Workout.entries.sets.weight=inline\"]"),
+        "{record}"
+    );
+}
+
+#[test]
 fn stale_record_is_not_a_seed() {
     let dir = model_project_with_stow();
     let rig = PlanRig::new(dir.path());

@@ -337,9 +337,12 @@ one. A list
    (`record_of` over `InputSources::records`: a seed only when `RecordAge::Current`; stale or
    broken it is a `RecordSeen` the form shows, never a stop), `TableChanges::read` of the value
    `over` the record's changes, `OtherTables` from every other record (`other_tables`), then
-   `TableLayout::propose`. A stop is `InputStop::Layout { input, why }`, the sentence from
+   `Laying::proposed`, which calls `TableLayout::propose` and, when it stops on a change from
+   the record that no row takes (`LayoutStop::change_with_no_row`, `ChangeOrigin::Record`),
+   drops that change (`TableChanges::without`) and tries again, naming it in
+   `ProposedTables::dropped` (the form's `record.dropped`, the CLI's record line). A stop is `InputStop::Layout { input, why }`, the sentence from
    `changes_stop_text` or `layout_stop_text(stop, generator id)`. `Values::with_layout` keeps the
-   `ProposedTables { layout, changes }` (`domain/proposed_tables.rs`): `bindings` binds the input's
+   `ProposedTables { layout, changes, dropped }` (`domain/proposed_tables.rs`): `bindings` binds the input's
    name to `layout.datum()`, `pairs` keeps the changes text. `Values::with_model` also keeps each
    root's feature, which `pairs` gives as `<input>_feature` (`feature_name_of`; the load checks
    know the name through `known_names`). Load checks: `tables_inputs_lay_out_an_earlier_root`

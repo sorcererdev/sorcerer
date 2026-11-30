@@ -129,6 +129,17 @@ impl TableChanges {
             .and_then(|change| Judgement::named(&change.value))
     }
 
+    /// The same changes without the one at this address.
+    pub fn without(&self, address: &str) -> TableChanges {
+        TableChanges(
+            self.0
+                .iter()
+                .filter(|change| change.address != address)
+                .cloned()
+                .collect(),
+        )
+    }
+
     /// Whether there are no changes.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
