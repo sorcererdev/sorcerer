@@ -9,8 +9,8 @@ use crate::domain::aggregate_record::{
     AggregateRecord, ApprovedTables, ShapeLines, StepRun, record_path,
 };
 use crate::domain::generator::{Generator, InputKind};
-use crate::domain::inputs::{InputStop, Values};
-use crate::domain::plan::PlannedFile;
+use crate::domain::inputs::Values;
+use crate::domain::plan::{PlanStop, PlannedFile};
 use crate::usecases::choices_for::{InputSources, aggregates_for, root_named};
 
 /// This step's run, as a record keeps it: the generator, when the plan was made (RFC 3339) and
@@ -21,8 +21,9 @@ pub struct ThisStep<'a> {
     pub created: Vec<String>,
 }
 
-/// The record of each root input's aggregate, as the plan leaves it: (1) the record there now,
-/// when it reads (a record that does not read is written afresh); (2) its shape replaced by the
+/// The record of each root input's aggregate, as the plan leaves it: (1) the record there now
+/// (one that does not read stops the plan, [`PlanStop::RecordUnreadable`]: rewriting it would
+/// lose its other steps); (2) its shape replaced by the
 /// model's; (3) its tables replaced by those a tables input of this root approved, else kept;
 /// (4) this step's run put in, the other steps' kept. Each is a new file, or the record
 /// changed as a whole.
@@ -35,16 +36,18 @@ pub fn record_edits(
     sources: &InputSources,
     values: &Values,
     step: &ThisStep,
-) -> Result<Vec<PlannedFile>, InputStop> {
+) -> Result<Vec<PlannedFile>, PlanStop> {
     step.generator
         .inputs
         .iter()
         .filter(|(_, input)| input.is_root())
         .filter_map(|(name, _)| Some((name, values.get(name).filter(|v| !v.is_empty())?)))
         .map(|(name, value)| {
-            let aggregate = root_named(aggregates_for(sources, step.generator)?, name, value)?;
+            let aggregate = aggregates_for(sources, step.generator)
+                .and_then(|found| root_named(found, name, value))
+                .map_err(PlanStop::Input)?;
             let approved = tables_approved_for(step.generator, values, name);
-            Ok(record_file(sources, aggregate, approved, step))
+            record_file(sources, aggregate, approved, step)
         })
         .collect()
 }
@@ -69,13 +72,12 @@ fn record_file(
     aggregate: &Aggregate,
     approved: Option<ApprovedTables>,
     step: &ThisStep,
-) -> PlannedFile {
+) -> Result<PlannedFile, PlanStop> {
     let path = record_path(&aggregate.feature, &aggregate.name);
     let earlier = sources
         .records
         .read(&aggregate.feature, &aggregate.name)
-        .ok()
-        .flatten();
+        .map_err(PlanStop::RecordUnreadable)?;
     let tables = approved.or_else(|| earlier.as_ref().and_then(|record| record.tables.clone()));
     let mut steps = earlier.map(|record| record.steps).unwrap_or_default();
     steps.insert(
@@ -97,5 +99,5 @@ fn record_file(
         Ok(before) => PlannedFile::changed(path, before, text),
         Err(_) => PlannedFile::new_file(path, text),
     };
-    file.as_record_of(&aggregate.name)
+    Ok(file.as_record_of(&aggregate.name))
 }

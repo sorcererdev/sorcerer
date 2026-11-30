@@ -983,8 +983,10 @@ Its value is the changes, the comma list above, and empty means "as the rules an
 them out": `spellbook new persistence --set root=Workout --set
 tables="Workout.entries.sets.weight=table"`. The tables are laid out again on every plan: the
 rules, then the changes the aggregate's record approved (while its shape is the model's), then
-the changes given, which win address by address. A record that is stale or does not read is
-left aside, never a stop. A change no row has, a bad name or a reference to a root with no
+the changes given, which win address by address. A stale record is left aside, never a stop. A
+record that does not read is left aside by the proposal (the form and `spellbook tables` show
+the tables and say why), but the plan stops on it, naming the file and the reason, and writes
+nothing: rewriting it would lose what it says of the other steps, so fix it or delete it. A change no row has, a bad name or a reference to a root with no
 repository stops the plan with its sentence, and nothing is written.
 
 A tables input is checked when the generator loads: `of` must name a root input before it
@@ -1056,8 +1058,11 @@ aggregate's record (below, under "The files it writes"), listed like any other
 (`+ .sorcerer/spellbook/records/workouts.workout.toml`, or `~` when it is there). It is rewritten
 whole: the shape now, this step's `[steps.<generator>]` (its time and the files it creates), the
 approved tables when the generator has a tables input (else the tables it had), and the other
-steps as they were. Spellbook writes it past the fence on `.sorcerer/`, since it is spellbook's
-own; it holds no units for scry and is never a region.
+steps as they were. A record that does not read stops the plan instead (`….workout.toml: unknown
+field `colour`, …: fix it or delete it (a step rewrites the record whole, and would lose what it
+says of the other steps)`). Spellbook writes it past the fence on `.sorcerer/`, since it is spellbook's
+own; it holds no units for scry and is never a region. A records folder (or `.sorcerer/`
+on the way) that is a link is refused like any fenced path.
 
 ## Holes and who fills them
 

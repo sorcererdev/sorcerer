@@ -366,7 +366,8 @@ one. A list
    the lines the later plan put above them, `holes_moved_by`) and appends its notes once each
    (`PlanSoFar::with_notes`; the generator's own notes come first). Then, for a generator with a
    root input, `record_edits` (`usecases/record_step.rs`) plans each root's record from
-   `ThisStep { generator, at, created }`: the record read now (kept when it reads), the shape
+   `ThisStep { generator, at, created }`: the record read now (one that does not read stops the plan with
+   `PlanStop::RecordUnreadable`, so its other steps are never lost silently), the shape
    now, the tables a tables input of that root approved (`tables_approved_for`, else the
    record's), this step's run beside the others, as a new file or a whole-file change marked
    `PlannedFile::record_of`; `PlanSoFar::with_records` puts it in place of a record a `[[uses]]`

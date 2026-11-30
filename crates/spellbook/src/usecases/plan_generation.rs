@@ -141,7 +141,7 @@ pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Resu
         at: deps.clock.now().to_rfc3339(),
         created: planned.created(),
     };
-    let records = record_edits(&sources, &values, &step).map_err(PlanStop::Input)?;
+    let records = record_edits(&sources, &values, &step)?;
     let planned = planned.with_records(records);
     let inputs = values.inputs();
     Ok(Plan {

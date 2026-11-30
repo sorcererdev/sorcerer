@@ -886,21 +886,57 @@ fn stale_record_is_not_a_seed() {
 }
 
 #[test]
-fn broken_record_is_a_problem_not_a_stop() {
-    use spellbook::domain::plan::FileStatus;
-
+fn broken_record_stops_the_plan_and_is_left_as_it_is() {
     let dir = model_project_with_stow();
-    write_file(
-        dir.path(),
-        RECORD_PATH,
-        "root = \"Workout\"\nfeature = \"workouts\"\ncolour = \"red\"\n[shape]\nlines = []\n",
-    );
+    let broken =
+        "root = \"Workout\"\nfeature = \"workouts\"\ncolour = \"red\"\n[shape]\nlines = []\n";
+    write_file(dir.path(), RECORD_PATH, broken);
     let rig = PlanRig::new(dir.path());
-    let plan = planned(&rig, None);
-    assert!(planned_file(&plan, STOW_OUTPUT).contains("weight_value"));
-    let record = plan.files.last().unwrap();
-    assert_eq!(record.status, FileStatus::Changed);
-    assert!(!record.text.contains("colour"), "{}", record.text);
+    let stop = stow_plan_stop(&rig, "");
+    assert!(
+        stop.starts_with(&format!("{RECORD_PATH}: unknown field `colour`")),
+        "{stop}"
+    );
+    assert!(
+        stop.ends_with(
+            ": fix it or delete it (a step rewrites the record whole, and would lose what it \
+             says of the other steps)"
+        ),
+        "{stop}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(RECORD_PATH)).unwrap(),
+        broken
+    );
+    assert!(!dir.path().join(STOW_OUTPUT).exists());
+
+    // the tables are still proposed (the form and `spellbook tables` show them)
+    let tables = layout(dir.path(), "Workout", "");
+    assert_eq!(tables.tables.len(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_record_through_a_link_is_refused() {
+    let dir = model_project_with_stow();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".sorcerer/spellbook")).unwrap();
+    std::os::unix::fs::symlink(
+        elsewhere.path(),
+        dir.path().join(".sorcerer/spellbook/records"),
+    )
+    .unwrap();
+    let rig = PlanRig::new(dir.path());
+    let applied = rig.apply(planned(&rig, None));
+    let (path, why) = applied.refused.expect("the record is refused");
+    assert_eq!(path, RECORD_PATH);
+    assert_eq!(why, spellbook::ports::workspace::WriteRefused::Fenced);
+    assert!(
+        std::fs::read_dir(elsewhere.path())
+            .unwrap()
+            .next()
+            .is_none()
+    );
 }
 
 #[test]
