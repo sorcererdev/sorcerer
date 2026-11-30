@@ -18,7 +18,7 @@ stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
 
 pub const KINDS_TOML: &str = r#"[kinds.text]
 rust    = "String"
-accepts = ""
+accepts = "&str"
 sample  = "String::new()"
 
 [kinds.int]

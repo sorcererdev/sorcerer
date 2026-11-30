@@ -70,6 +70,29 @@ pub struct Generator {
     pub model: Option<ModelConventions>,
 }
 
+impl Generator {
+    /// Whether the generator reads the aggregates: a root input, or a list part that must name
+    /// one (`must_exist = { query = "roots" }`) or suggests them (`suggest = ["query:roots"]`).
+    /// Only such a generator needs `model.toml` to load.
+    pub fn reads_roots(&self) -> bool {
+        self.inputs.iter().any(|(_, input)| {
+            let parts_read_roots = match &input.kind {
+                InputKind::List { parts, .. } => parts.values().any(|hints| {
+                    hints
+                        .must_exist
+                        .as_ref()
+                        .is_some_and(|must| must.query == ROOTS)
+                        || hints
+                            .suggest
+                            .contains(&Suggestion::Query(ROOTS.to_string()))
+                }),
+                _ => false,
+            };
+            input.is_root() || parts_read_roots
+        })
+    }
+}
+
 /// `[[uses]]`: another generator planned into the same plan, its inputs templates over this
 /// generator's values.
 ///

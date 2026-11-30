@@ -336,7 +336,7 @@ impl<T> Plan {
     assert_eq!(
         problems(&model),
         [
-            "Plan.tags: HashMap<String,Tag> has generic arguments that cannot be read",
+            "Plan.tags: HashMap<String, Tag> has generic arguments that cannot be read",
             "Plan.entries: only one wrapper is read: write Vec<Entry> or Option<Entry>",
             "Plan.add: the parameter e: E is not understood",
         ]
@@ -560,12 +560,7 @@ fn model_toml_unknown_key_is_refused_with_file_and_key() {
         "model.toml: `rots` is not a key; did you mean `roots`?"
     );
 
-    write_generator(
-        dir.path(),
-        "peek",
-        "name = \"peek\"\nlanguage = \"rust\"\n",
-        &[],
-    );
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
     let problem = generators_in(&vendored_project(dir.path()))
         .into_iter()
         .next()
@@ -950,5 +945,114 @@ fn an_import_settles_a_shared_reference_name() {
             "Entry.exercise: Exercise is a root in catalog and exercises: import ExerciseId from \
              the one you mean, or write its path"
         ]
+    );
+}
+
+#[test]
+fn a_broken_model_toml_refuses_only_the_generators_that_read_roots() {
+    let dir = model_project_with_peek();
+    write_generator(
+        dir.path(),
+        "plain",
+        "name = \"Plain\"\nlanguage = \"rust\"\n\n[inputs.name]\ntype = \"ident\"\nprompt = \"Name\"\n\n[[edits]]\ncreate = \"plain/{= name =}.txt\"\ntemplate = \"plain.txt.dt\"\n",
+        &[("plain.txt.dt", "plain\n")],
+    );
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &MODEL_TOML.replace("roots     =", "rots      ="),
+    );
+    let loaded = generators_in(&vendored_project(dir.path()));
+    let refused: Vec<String> = loaded
+        .iter()
+        .filter_map(|loaded| loaded.as_ref().err())
+        .map(|problem| format!("{} {}", problem.generator, problem.file))
+        .collect();
+    assert_eq!(refused, ["peek model.toml"]);
+    assert!(loaded.iter().any(|loaded| {
+        loaded
+            .as_ref()
+            .is_ok_and(|generator| generator.id == "plain")
+    }));
+}
+
+#[test]
+fn common_receiver_and_parameter_forms_are_read() {
+    let text = WORKOUT_RS.replace(
+        "    pub fn total_sets",
+        "    pub fn rename2<'a>(&'a mut self, mut name: String) {}\n\n    \
+         pub fn bump(self: &mut Self) {}\n\n    \
+         pub fn retitle(&mut self, title: impl Into<String>) {}\n\n    \
+         pub fn note(&mut self, text: &str) {}\n\n    \
+         pub fn total_sets",
+    );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    assert_eq!(
+        names(&model["methods"]),
+        ["add_entry", "log_set", "rename2", "bump", "retitle", "note"]
+    );
+    assert_eq!(model["methods"][5]["params"][0]["kind"], "text");
+    assert_eq!(names(&model["methods"][2]["params"]), ["name"]);
+    assert_eq!(model["methods"][2]["params"][0]["kind"], "text");
+    assert_eq!(model["methods"][3]["params"], json!([]));
+    assert_eq!(
+        problems(&model),
+        ["Workout.retitle: the parameter title: impl Into<String> is not understood"]
+    );
+}
+
+#[test]
+fn one_root_name_twice_in_a_feature_is_not_read() {
+    let dir = model_project();
+    const V2: &str = "src/features/exercises/domain/exercise_v2.rs";
+    write_file(dir.path(), V2, EXERCISE_RS);
+    let found = found_in(dir.path());
+    assert!(
+        found
+            .choices()
+            .iter()
+            .all(|choice| choice.value != "Exercise")
+    );
+    let why = |path: &str| match found.at_path(Path::new(path)) {
+        Ok(aggregate) => panic!("{path} read as {}", aggregate.name),
+        Err(why) => not_an_aggregate_text(&why),
+    };
+    assert_eq!(
+        why(V2),
+        "Exercise is also the root of src/features/exercises/domain/exercise.rs, in the same \
+         feature: keep one"
+    );
+    assert_eq!(
+        why("src/features/exercises/domain/exercise.rs"),
+        format!("Exercise is also the root of {V2}, in the same feature: keep one")
+    );
+    assert!(
+        found
+            .why_root_is_not_read("Exercise")
+            .is_some_and(|why| why.contains("in the same feature"))
+    );
+}
+
+#[test]
+fn a_reference_to_a_root_in_a_file_not_read_is_resolved() {
+    let dir = model_project();
+    write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
+    let text = WORKOUT_RS.replace(
+        "    notes: Option<String>,\n",
+        "    notes: Option<String>,\n    plan: PlanId,\n",
+    );
+    write_file(dir.path(), WORKOUT_PATH, &text);
+    let found = found_in(dir.path());
+    let workout = found.named("Workout").unwrap();
+    let model = workout.json();
+    let plan = field_of(&model, "Workout", "plan");
+    assert_eq!(plan["target_feature"], "plans");
+    assert_eq!(plan["written"], true);
+    assert!(
+        !read_back_text(workout)
+            .iter()
+            .any(|line| line.contains("Plan") && line.contains("not written yet")),
+        "{:#?}",
+        read_back_text(workout)
     );
 }

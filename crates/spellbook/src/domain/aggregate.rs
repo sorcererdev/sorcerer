@@ -198,6 +198,8 @@ pub enum NotAnAggregate {
     TwoRoots { names: Vec<String> },
     /// The only root declares generic parameters.
     Generic { name: String },
+    /// Another file of the same feature has a root of this name, so no name chooses one.
+    SameRootInFeature { name: String, other_file: PathBuf },
     /// The file's language has no shape captures or `[shape]` table.
     NoShapes,
     /// `roots` does not match the path.
@@ -667,7 +669,7 @@ impl<'r> Reader<'r> {
     /// How many and whether optional, from the wrappers; the sentence when they cannot be read.
     fn wrapping(&self, type_text: &TypeText) -> Result<(Held, Presence), String> {
         if type_text.generic_args == GenericArgs::Unknown {
-            return Err(generic_arguments_text(&type_text.squeezed()));
+            return Err(generic_arguments_text(&type_text.written));
         }
         let core = &type_text.core;
         match type_text.wrappers.as_slice() {

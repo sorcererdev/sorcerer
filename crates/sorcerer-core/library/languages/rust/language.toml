@@ -54,8 +54,9 @@ result         = "Result<{}, {}>"
 itself         = "Self"
 # Joins a path's segments: a type is matched by its last one (`time::Date` is `Date`).
 path_separator = "::"
-# A method's receiver as written: one that changes the value, and one that consumes it.
-changes        = ["&mut self"]
-consumes       = ["self", "mut self"]
+# A method's receiver as written: one that changes the value, and one that consumes it. A `{}`
+# stands for any name (a lifetime).
+changes        = ["&mut self", "&'{} mut self", "self: &mut Self", "self: &'{} mut Self"]
+consumes       = ["self", "mut self", "self: Self", "mut self: Self"]
 # The visibility a type or method is public with.
 public         = ["pub"]

@@ -2659,3 +2659,35 @@ fn form_and_choices_read_the_unsaved_buffers() {
     assert_eq!(form_input(&reply, "root")["value"], "Plan");
     s.stop();
 }
+
+#[test]
+fn model_command_shows_the_problems_under_the_screen() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        WORKOUT,
+        &WORKOUT_RS.replace(
+            "    notes: Option<String>,\n",
+            "    notes: Option<String>,\n    later: Option<Vec<Entry>>,\n",
+        ),
+    );
+    let s = served(dir.path());
+    let problem = "Workout.later: write Vec<Entry>: an empty list already says there are none";
+    let reply = s.command("spellbook.model", json!([WORKOUT, true]));
+    assert_eq!(reply["problems"], json!([problem]));
+    let shown = s
+        .wait_for(
+            WAIT,
+            |m| matches!(m, Message::Notification(n) if n.method == "window/showMessage"),
+        )
+        .expect("the screen shown");
+    let Message::Notification(note) = shown else {
+        unreachable!()
+    };
+    let message = note.params["message"].as_str().unwrap();
+    assert!(
+        message.ends_with(&format!("problems:\n  {problem}")),
+        "{message}"
+    );
+    s.stop();
+}

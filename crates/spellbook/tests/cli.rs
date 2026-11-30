@@ -1097,7 +1097,10 @@ fn model_by_path_outside_the_roots_says_so() {
         &["model", "src/features/accounts/domain/user.rs"],
     );
     assert_eq!(code, 1);
-    assert!(err.contains("user.rs: "), "{err}");
+    assert!(
+        err.contains("user.rs: model.toml excludes it (\"src/features/accounts/**\")"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -1120,9 +1123,51 @@ fn model_json_is_the_datum() {
     let (code, out, _) = run(dir.path(), &["model", "Workout", "--json"]);
     assert_eq!(code, 0);
     let datum: serde_json::Value = serde_json::from_str(&out).expect("JSON");
-    assert_eq!(datum["name"], "Workout");
-    assert_eq!(datum["feature"], "workouts");
-    assert!(datum["types"].as_array().unwrap().len() > 1);
+    let conventions = spellbook::adapters::generator_dir::project_model_conventions(dir.path())
+        .unwrap()
+        .unwrap();
+    let tables = spellbook::adapters::generator_dir::project_tables(dir.path()).unwrap();
+    let wired = wired_at(dir.path());
+    let found = spellbook::usecases::find_aggregates::find_aggregates(
+        &wired.view,
+        &wired.shapes,
+        &conventions,
+        &tables,
+    )
+    .unwrap();
+    assert_eq!(datum, found.named("Workout").unwrap().json());
+}
+
+#[test]
+fn model_prints_the_problems_under_the_screen() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/workouts/domain/workout.rs",
+        &WORKOUT_RS.replace(
+            "    notes: Option<String>,\n",
+            "    notes: Option<String>,\n    later: Option<Vec<Entry>>,\n",
+        ),
+    );
+    let (code, out, _) = run(dir.path(), &["model", "Workout"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains(
+            "problems:\n  Workout.later: write Vec<Entry>: an empty list already says there are none\n"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn model_from_a_subfolder_reads_a_path_from_there() {
+    let dir = model_project();
+    let (code, out, err) = run(
+        &dir.path().join("src/features/workouts"),
+        &["model", "domain/workout.rs"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("Root        Workout"), "{out}");
 }
 
 #[test]

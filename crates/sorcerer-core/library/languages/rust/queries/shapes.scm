@@ -45,8 +45,31 @@
   parameters: (parameters
     (self_parameter) @method.receiver))
 
+; `self: &mut Self` is a receiver written with its type
+(function_item
+  parameters: (parameters
+    (parameter
+      pattern: (self)) @method.receiver))
+
+; parameters: a name, or `mut name` (the name alone is kept), or any other pattern as written
+
 (parameter
-  pattern: (_) @param.name
+  pattern: (identifier) @param.name
+  type: (_) @param.type) @param
+
+(parameter
+  pattern: (mut_pattern (identifier) @param.name)
+  type: (_) @param.type) @param
+
+(parameter
+  pattern: [
+    (tuple_pattern)
+    (tuple_struct_pattern)
+    (struct_pattern)
+    (slice_pattern)
+    (reference_pattern)
+    (ref_pattern)
+  ] @param.name
   type: (_) @param.type) @param
 
 ; what is not at the top level: a module's items and a function's body

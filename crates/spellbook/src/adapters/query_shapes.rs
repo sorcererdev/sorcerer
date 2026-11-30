@@ -256,10 +256,16 @@ impl<'r, 't> ShapeReading<'r, 't> {
             .iter()
             .find(|receiver| holds(method.node, receiver.node))
             .map(|receiver| self.node_text(receiver.node));
+        // A receiver written with its type (`self: &mut Self`) is a parameter node too.
         let params = top
             .params
             .iter()
             .filter(|param| holds(method.node, param.node))
+            .filter(|param| {
+                !top.receivers
+                    .iter()
+                    .any(|receiver| receiver.node.id() == param.node.id())
+            })
             .map(|param| ParamShape {
                 name: self.part_text(param, PARAM_NAME).unwrap_or_default(),
                 type_text: self.type_text(param, PARAM_TYPE),

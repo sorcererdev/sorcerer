@@ -144,12 +144,20 @@ fn load_alone(dir: &Path, languages: &Languages) -> Result<Generator, GeneratorP
         templates_in(&dir.join("templates")).map_err(|why| problem("templates/", why))?;
     let files = files_in(&dir.join(FILES_DIR)).map_err(|why| problem("files/", why))?;
     let tables = tables_beside(dir).map_err(|why| problem(TABLES_FILE, why))?;
-    let model = model_beside(dir, &tables).map_err(|why| problem(MODEL_FILE, why))?;
+    let model = model_beside(dir, &tables);
+    let read =
+        read_generator(&id, &text, templates).map_err(|why| problem("generator.toml", why))?;
+    // A broken model.toml refuses only the generators that read the aggregates.
+    let model = match model {
+        Ok(model) => model,
+        Err(why) if read.reads_roots() => return Err(problem(MODEL_FILE, why)),
+        Err(_) => None,
+    };
     let generator = Generator {
         files,
         tables,
         model,
-        ..read_generator(&id, &text, templates).map_err(|why| problem("generator.toml", why))?
+        ..read
     };
     check_generator(&generator, languages).map_err(|found| problem(&found.file, found.why))?;
     Ok(generator)

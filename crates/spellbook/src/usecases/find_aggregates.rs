@@ -70,10 +70,10 @@ pub fn find_aggregates(
         .into_iter()
         .map(|(path, feature)| shaped_file(view, shapes, path, feature))
         .collect();
-    let roots = RootIndex::of(shaped.iter().filter_map(|file| {
-        let shape = file.shape.as_ref().ok()?;
-        let root = root_of(&file.path, shape, conventions).ok()?;
-        Some((root.name.clone(), file.feature.clone()))
+    let roots = RootIndex::of(shaped.iter().flat_map(|file| {
+        roots_named_in(file, conventions)
+            .into_iter()
+            .map(|name| (name, file.feature.clone()))
     }));
     let no_rows = Rows::new();
     let is_file = |path: &Path| view.exists(path);
@@ -93,9 +93,56 @@ pub fn find_aggregates(
         })
         .collect();
     Ok(FoundAggregates {
-        files,
+        files: one_root_name_per_feature(files),
         conventions: conventions.clone(),
     })
+}
+
+/// The root names a file holds, read or not: its root, both of its two roots, or its generic
+/// root. A reference to any of them is resolved, so it does not read as "not written yet".
+fn roots_named_in(file: &ShapedFile, conventions: &ModelConventions) -> Vec<String> {
+    let Ok(shape) = &file.shape else {
+        return Vec::new();
+    };
+    match root_of(&file.path, shape, conventions) {
+        Ok(root) => vec![root.name.clone()],
+        Err(NotAnAggregate::TwoRoots { names }) => names,
+        Err(NotAnAggregate::Generic { name }) => vec![name],
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The files read, each aggregate whose root name another file of its feature also has turned
+/// into a file not read: no name could choose between them.
+///
+/// Example: `exercises/domain/exercise.rs` and `exercises/domain/exercise_v2.rs` both holding
+/// `Exercise` are each "also the root of" the other.
+fn one_root_name_per_feature(files: Vec<FileRead>) -> Vec<FileRead> {
+    let same_root_elsewhere = |file: &FileRead| -> Option<NotAnAggregate> {
+        let aggregate = file.read.as_ref().ok()?;
+        let other = files.iter().find(|other| {
+            other.path != file.path
+                && other.read.as_ref().is_ok_and(|found| {
+                    found.name == aggregate.name && found.feature == aggregate.feature
+                })
+        })?;
+        Some(NotAnAggregate::SameRootInFeature {
+            name: aggregate.name.clone(),
+            other_file: other.path.clone(),
+        })
+    };
+    let reasons: Vec<Option<NotAnAggregate>> = files.iter().map(same_root_elsewhere).collect();
+    files
+        .into_iter()
+        .zip(reasons)
+        .map(|(file, reason)| match reason {
+            Some(why) => FileRead {
+                read: Err(why),
+                ..file
+            },
+            None => file,
+        })
+        .collect()
 }
 
 /// A matched file, its feature, and its shape or why it has none.
@@ -318,6 +365,7 @@ impl FoundAggregates {
         let holds_it = |why: &NotAnAggregate| match why {
             NotAnAggregate::TwoRoots { names } => names.iter().any(|root| root == bare),
             NotAnAggregate::Generic { name } => name == bare,
+            NotAnAggregate::SameRootInFeature { name, .. } => name == bare,
             _ => false,
         };
         self.not_aggregates()

@@ -98,6 +98,10 @@ pub fn not_an_aggregate_text(why: &NotAnAggregate) -> String {
         NotAnAggregate::Generic { name } => format!(
             "{name} is generic: a root cannot have generic parameters, since what they are cannot be read"
         ),
+        NotAnAggregate::SameRootInFeature { name, other_file } => format!(
+            "{name} is also the root of {}, in the same feature: keep one",
+            forward_slashes(other_file)
+        ),
         NotAnAggregate::NoShapes => {
             "spellbook cannot read types in this file's language (it has no queries/shapes.scm and [shape] table)".into()
         }

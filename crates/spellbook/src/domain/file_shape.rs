@@ -299,17 +299,24 @@ impl ShapeWords {
         })
     }
 
-    /// The receiver a method's receiver text is, or [`Receiver::None`] when it has none.
+    /// The receiver a method's receiver text is, or [`Receiver::None`] when it has none. Each
+    /// of `changes` and `consumes` is a pattern, whitespace squeezed out, whose `{}` stands for
+    /// any name.
     ///
-    /// Example: with `changes = ["&mut self"]`, `& mut self` is [`Receiver::Changes`] and
-    /// `&self` is [`Receiver::Reads`].
+    /// Example: with `changes = ["&mut self", "&'{} mut self"]`, `& mut self` and `&'a mut self`
+    /// are [`Receiver::Changes`] and `&self` is [`Receiver::Reads`].
     pub fn receiver(&self, written: Option<&str>) -> Receiver {
         let Some(written) = written.map(squeezed) else {
             return Receiver::None;
         };
-        if self.changes.contains(&written) {
+        let matches_one = |patterns: &[String]| {
+            patterns
+                .iter()
+                .any(|pattern| pattern_holes(pattern, &written).is_some())
+        };
+        if matches_one(&self.changes) {
             Receiver::Changes
-        } else if self.consumes.contains(&written) {
+        } else if matches_one(&self.consumes) {
             Receiver::Consumes
         } else {
             Receiver::Reads
