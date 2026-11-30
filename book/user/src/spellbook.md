@@ -1568,6 +1568,16 @@ read](#what-was-read), from the buffer as it is now, saved or not. In a file the
 an aggregate, the action is `Spellbook: why workout.rs is not read as an aggregate`, and picking
 it says why ("holds two roots, Workout and Plan: keep one aggregate per file").
 
+With sorcerer.nvim the screen opens in a float titled ` spellbook: what I read in Workout `:
+the root, its fields, its owner, what it owns and refers to, and its public methods, then anything
+spellbook could not understand under `problems:`, one line each as `Type.field: why`. `q` or
+`<Esc>` closes it. The float is read-only: fix the code and ask again. The reason a file is not an
+aggregate is said on the message line instead of a float.
+
+`:Spellbook model` does the same for the file you are in. `:Spellbook model Workout` reads an
+aggregate by name, from any file; write `workouts::Workout` when two features have a `Workout`.
+A project with no `model.toml` gets the server's sentence on the message line.
+
 ### The spellbook window
 
 `:Spellbook new [generator] [input=value…]` (`<leader>mg`) opens one window: the generators
