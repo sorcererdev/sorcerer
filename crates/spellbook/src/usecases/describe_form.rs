@@ -12,7 +12,8 @@ use sorcerer_core::ports::view::CodebaseView;
 use crate::domain::generator::{Generator, Input, InputKind, ItemPartHints, NewValues, Suggestion};
 use crate::domain::inputs::{Given, InputStop, Values, input_stop_text};
 use crate::domain::list_items::{
-    AppliesWhen, Choice, ItemFlag, ItemPart, ItemPattern, PartKeys, ReadItem, ReadItems,
+    AppliesWhen, Choice, FlagSpelling, ItemFlag, ItemPart, ItemPattern, PartKeys, ReadItem,
+    ReadItems,
 };
 use crate::usecases::choices_for::{
     enum_choices, query_choice_holding_here, query_values, resolve_one, targets_exist,
@@ -92,13 +93,17 @@ pub struct FormPart {
     pub applies_when: Option<BTreeMap<String, Vec<String>>>,
 }
 
-/// One flag of a list's item, as a checkbox column of the row editor.
+/// One flag of a list's item, as a checkbox column of the row editor. `word` is how a set flag
+/// is written after the parts in the comma text (`:unique`); the built-in `optional` has none
+/// (it is the `?` at the end).
 ///
-/// Example (JSON): `{ "name": "unique", "label": "Unique", "help": "No two rows …",
-/// "applies_when": { "kind": ["text", "int"] } }`.
+/// Example (JSON): `{ "name": "unique", "word": "unique", "label": "Unique", "help": "No two
+/// rows …", "applies_when": { "kind": ["text", "int"] } }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FormFlag {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word: Option<String>,
     pub label: String,
     pub help: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -403,6 +408,10 @@ fn form_item(read: &ReadItem) -> FormItem {
 fn form_flag(flag: &ItemFlag) -> FormFlag {
     FormFlag {
         name: flag.name.clone(),
+        word: match &flag.spelling {
+            FlagSpelling::Word(word) => Some(word.clone()),
+            FlagSpelling::QuestionMark => None,
+        },
         label: flag.label.clone(),
         help: flag.help.clone(),
         applies_when: applies_when_shown(&flag.applies_when),

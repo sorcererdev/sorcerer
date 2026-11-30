@@ -2328,7 +2328,7 @@ fn form_describes_flags_applies_when_label_choices_and_item_problems() {
     assert_eq!(
         fields["flags"],
         json!([
-            { "name": "unique", "label": "Unique",
+            { "name": "unique", "word": "unique", "label": "Unique",
               "help": "No two of your rows may have the same value here.",
               "applies_when": { "kind": ["text", "int"] } },
             { "name": "optional", "label": "Optional", "help": "The field may be left empty." }

@@ -517,15 +517,15 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   label (the pattern part's), help, control: "menu" with choices (`PartKeys::choices`: the
   `keys_of` table's keys, each with its row's `label` column) or "text" with suggest (words, and a
   `query:<name>`'s values now, each once), required (`ItemPart::needed`), applies_when? }`),
-  `flags` (each `FormFlag { name, label, help, applies_when? }`, the declared flags then
-  `optional`), `format` (`ItemPattern::format_line`, for typists; the window does not show it)
+  `flags` (each `FormFlag { name, word?, label, help, applies_when? }`, the declared flags then
+  `optional`, which has no `word`: it is written `?`), `format` (`ItemPattern::format_line`, for typists; the window does not show it)
   and `items` (every item of the value, `FormItem { parts: { part: text }, flags: { flag: bool },
   problem }`; the input's `problem` is the first item's, or the input's own such as `Fields is
   missing`). `applies_when` is `{ part: [values] }`, left out when the part or flag is for every
   item. A list's `must_exist` problem (`targets_exist`) lands on its item the same way. Example (a
   half typed row): `{ "name": "fields", "label": "Fields", "help": "The fields each model has,
-  one per row.", "control": "rows", "parts": [ … ], "flags": [{ "name": "unique", "label":
-  "Unique", "help": "…", "applies_when": { "kind": ["text", "int"] } }, { "name": "optional",
+  one per row.", "control": "rows", "parts": [ … ], "flags": [{ "name": "unique", "word": "unique",
+  "label": "Unique", "help": "…", "applies_when": { "kind": ["text", "int"] } }, { "name": "optional",
   "label": "Optional", "help": "…" }], "format": "Write each as name:kind[:target][:unique][?],
   separated by commas.", "items": [{ "parts": { "name": "owner", "kind": "ref", "target": "" },
   "flags": { "unique": false, "optional": false }, "problem": "Choose what \"owner\" points
