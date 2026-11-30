@@ -170,8 +170,8 @@ impl Values {
     }
 
     /// Everything a template body reads: every name as text, each list input as its items
-    /// (each a record of its parts and the `optional` flag), and each lookup table as a record
-    /// of rows.
+    /// (each a record of its parts and its flags, `optional` among them), and each lookup table
+    /// as a record of rows.
     ///
     /// Example: with `model = dish` and `fields = "name:text?"`, `model` is the text `dish` and
     /// `fields` a list of one record `{ name: "name", kind: "text", optional: yes }`.
@@ -296,19 +296,10 @@ pub enum InputStop {
     NoChoices { input: String, query: EmptyQuery },
     /// An ident that is not a name.
     NotAName { input: String, given: String },
-    /// An item of a list input that does not follow its pattern.
-    BadItem {
-        input: String,
-        item: String,
-        why: String,
-    },
-    /// A list item's part names a value its `must_exist` query does not find: the value, and
-    /// the generator that would make it.
-    DoesNotExist {
-        input: String,
-        value: String,
-        made_by: String,
-    },
+    /// The first item of a list input with a problem, and that problem as a sentence in the
+    /// form's words (`Choose a kind for "date".`). A part naming something that does not exist
+    /// yet is one of these.
+    BadItem { input: String, why: String },
     /// A template over the inputs did not fill (a query's glob, a derived name).
     Template(String),
 }
@@ -321,8 +312,7 @@ impl InputStop {
             | InputStop::NotAChoice { input, .. }
             | InputStop::NoChoices { input, .. }
             | InputStop::NotAName { input, .. }
-            | InputStop::BadItem { input, .. }
-            | InputStop::DoesNotExist { input, .. } => Some(input),
+            | InputStop::BadItem { input, .. } => Some(input),
             InputStop::Template(_) => None,
         }
     }
@@ -356,21 +346,8 @@ pub fn input_stop_text(stop: &InputStop) -> String {
         InputStop::NotAName { input, given } => {
             format!("{input}: \"{given}\" is not a name (letters, digits, _, - and spaces)")
         }
-        InputStop::BadItem { input, item, why } => bad_item_text(input, item, why),
-        InputStop::DoesNotExist { value, made_by, .. } => {
-            format!("`{value}` does not exist yet: run `spellbook new {made_by}` for it first")
-        }
+        InputStop::BadItem { why, .. } => why.clone(),
         InputStop::Template(why) => why.clone(),
-    }
-}
-
-/// Example: "`fields`: `weight_kg:flaot`: `flaot` is not a kind (one of: bool, int, text)";
-/// an empty item is not quoted ("`fields`: an empty item (two commas together)").
-fn bad_item_text(input: &str, item: &str, why: &str) -> String {
-    if item.is_empty() {
-        format!("`{input}`: {why}")
-    } else {
-        format!("`{input}`: `{item}`: {why}")
     }
 }
 

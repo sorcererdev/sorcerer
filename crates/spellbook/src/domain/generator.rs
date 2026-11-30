@@ -27,7 +27,7 @@ use toml::{Table, Value};
 
 use crate::domain::generator_problems::{unknown_key_text, unknown_value_text};
 use crate::domain::inputs::{PROJECT, TIMESTAMP};
-use crate::domain::list_items::ItemPattern;
+use crate::domain::list_items::{AppliesWhen, ItemFlag, ItemPattern, OPTIONAL};
 use crate::domain::tables::Tables;
 
 /// One generator, its file read and checked.
@@ -170,8 +170,9 @@ pub enum InputKind {
     Fixed { choices: Vec<String> },
     /// Any text.
     Text,
-    /// Items in one line of text (`name:text,price:int`), each read by the pattern; a part
-    /// `keys_of` names must be a row key of that table.
+    /// Items in one line of text (`name:text,price:int`), each read by the pattern (its parts,
+    /// their labels and `applies_when`, and its flags); a part `keys_of` names must be a row key
+    /// of that table.
     ///
     /// Example: `item = "{name}:{kind}"`, `keys_of = { kind = "kinds" }`.
     List {
@@ -189,14 +190,14 @@ pub enum NewValues {
     Allowed,
 }
 
-/// `[inputs.X.parts.Y]`: how the editors present one part of a list's item. Suggestions are
-/// offered, never enforced (`keys_of` is what enforces).
+/// `[inputs.X.parts.Y]`: how the editors present one part of a list's item, beyond its label
+/// and `applies_when` (which the pattern keeps, since reading an item needs them). Suggestions
+/// are offered, never enforced (`keys_of` is what enforces).
 ///
-/// Example: `label = "Extra"`, `help = "unique, or for a ref the table it points to"`,
-/// `suggest = ["unique", "query:features"]`.
+/// Example: `help = "The table this field refers to, such as projects."`,
+/// `suggest = ["query:tables"]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemPartHints {
-    pub label: Option<String>,
     pub help: Option<String>,
     pub suggest: Vec<Suggestion>,
     /// `must_exist`: the part, when filled, must name a value a query finds.
@@ -376,13 +377,16 @@ const INPUT_KEYS: &[&str] = &[
     "item",
     "keys_of",
     "parts",
+    "flags",
     "label",
     "help",
     "prompt",
     "optional",
     "default",
 ];
-const PART_KEYS: &[&str] = &["label", "help", "suggest", "must_exist"];
+const PART_KEYS: &[&str] = &["label", "help", "suggest", "must_exist", "applies_when"];
+const FLAG_KEYS: &[&str] = &["word", "label", "help", "applies_when"];
+const OPTIONAL_FLAG_KEYS: &[&str] = &["label", "help"];
 const MUST_EXIST_KEYS: &[&str] = &["query", "made_by", "when"];
 const QUERY_KEYS: &[&str] = &["glob", "exclude", "value"];
 const EDIT_KEYS: &[&str] = &[
@@ -423,7 +427,10 @@ pub fn read_generator(
         examples: top.texts("examples")?,
         inputs: in_file_order(&top.tables("inputs")?, &section_order(text, "inputs"))
             .into_iter()
-            .map(|(name, table)| Ok((name.clone(), input(&name, table)?)))
+            .map(|(name, table)| {
+                let flag_order = section_order(text, &format!("inputs\\.{name}\\.flags"));
+                Ok((name.clone(), input(&name, table, &flag_order)?))
+            })
             .collect::<Result<_, String>>()?,
         queries: top
             .tables("query")?
@@ -501,14 +508,15 @@ fn uses(top: &Keys) -> Result<Vec<Use>, String> {
         .collect()
 }
 
-fn input(name: &str, table: &Table) -> Result<Input, String> {
+/// One `[inputs.X]`; `flag_order` is the order the file writes a list's `[inputs.X.flags.Y]`.
+fn input(name: &str, table: &Table, flag_order: &[String]) -> Result<Input, String> {
     let keys = Keys::new(&format!("[inputs.{name}]"), table);
     keys.refuse_unknown(INPUT_KEYS)?;
     let kind = match keys.required_text("type")?.as_str() {
         "ident" => InputKind::Ident,
         "text" => InputKind::Text,
         "enum" => enum_kind(&keys, table)?,
-        "list" => list_kind(&keys)?,
+        "list" => list_kind(&keys, flag_order)?,
         other => {
             return Err(keys.at(&unknown_value_text(
                 "type",
@@ -554,6 +562,7 @@ fn refuse_keys_of_other_types(keys: &Keys, kind: &InputKind) -> Result<(), Strin
         ("item", "list", is_list),
         ("keys_of", "list", is_list),
         ("parts", "list", is_list),
+        ("flags", "list", is_list),
     ];
     match others
         .iter()
@@ -566,41 +575,27 @@ fn refuse_keys_of_other_types(keys: &Keys, kind: &InputKind) -> Result<(), Strin
     }
 }
 
-/// A list's item pattern (`item`, required) and the parts checked against tables (`keys_of`).
-fn list_kind(keys: &Keys) -> Result<InputKind, String> {
+/// A list's item pattern (`item`, required), the parts checked against tables (`keys_of`), each
+/// part's `[inputs.X.parts.Y]` and each flag's `[inputs.X.flags.Y]`, in `flag_order`.
+fn list_kind(keys: &Keys, flag_order: &[String]) -> Result<InputKind, String> {
     let written = keys.text("item")?.ok_or_else(|| {
         keys.at("a list needs `item`, the pattern of one item (\"{name}:{kind}\")")
     })?;
     let pattern = ItemPattern::parse(&written).map_err(|why| keys.at(&format!("item: {why}")))?;
     let keys_of = keys.text_table("keys_of")?;
-    if let Some(part) = keys_of.keys().find(|part| !pattern.has_part(part)) {
-        return Err(keys.at(&format!(
-            "keys_of names `{part}`, which is not a part of `{written}`"
-        )));
-    }
-    let parts = keys
-        .tables("parts")?
-        .into_iter()
-        .map(|(part, table)| {
-            if !pattern.has_part(part) {
-                return Err(keys.at(&format!(
-                    "parts names `{part}`, which is not a part of `{written}`"
-                )));
-            }
-            Ok((part.clone(), part_hints(keys, part, table)?))
-        })
-        .collect::<Result<BTreeMap<String, ItemPartHints>, String>>()?;
-    let unknown_when = parts.iter().find_map(|(part, hints)| {
-        let when = &hints.must_exist.as_ref()?.when;
-        when.keys()
-            .find(|other| !pattern.has_part(other))
-            .map(|other| (part, other))
-    });
-    if let Some((part, other)) = unknown_when {
-        return Err(keys.at(&format!(
-            "parts.{part}.must_exist when names `{other}`, which is not a part of `{written}`"
-        )));
-    }
+    refuse_parts_not_in(keys, &pattern, "keys_of", keys_of.keys())?;
+    let part_tables = keys.tables("parts")?;
+    refuse_parts_not_in(keys, &pattern, "parts", part_tables.keys().copied())?;
+    let (pattern, parts) = part_tables.into_iter().try_fold(
+        (pattern, BTreeMap::new()),
+        |(pattern, mut parts), (part, table)| {
+            let (pattern, hints) = part_read(keys, pattern, part, table)?;
+            parts.insert(part.clone(), hints);
+            Ok::<_, String>((pattern, parts))
+        },
+    )?;
+    refuse_unknown_must_exist_when(keys, &pattern, &parts)?;
+    let pattern = with_flags(keys, pattern, flag_order)?;
     Ok(InputKind::List {
         pattern,
         keys_of,
@@ -608,12 +603,51 @@ fn list_kind(keys: &Keys) -> Result<InputKind, String> {
     })
 }
 
-/// `[inputs.X.parts.Y]`: a part's label, help and suggestions (`query:<name>` names a query).
-fn part_hints(input: &Keys, part: &str, table: &Table) -> Result<ItemPartHints, String> {
-    let keys = Keys::new(
-        &format!("{}.parts.{part}]", input.place.trim_end_matches(']')),
-        table,
-    );
+/// Refuses a part name under `key` (`keys_of`, `parts`) that the pattern lacks.
+fn refuse_parts_not_in<'n>(
+    keys: &Keys,
+    pattern: &ItemPattern,
+    key: &str,
+    mut named: impl Iterator<Item = &'n String>,
+) -> Result<(), String> {
+    match named.find(|part| !pattern.has_part(part)) {
+        Some(part) => Err(keys.at(&format!(
+            "{key} names `{part}`, which is not a part of `{}`",
+            pattern.written()
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn refuse_unknown_must_exist_when(
+    keys: &Keys,
+    pattern: &ItemPattern,
+    parts: &BTreeMap<String, ItemPartHints>,
+) -> Result<(), String> {
+    let unknown_when = parts.iter().find_map(|(part, hints)| {
+        let when = &hints.must_exist.as_ref()?.when;
+        when.keys()
+            .find(|other| !pattern.has_part(other))
+            .map(|other| (part, other))
+    });
+    match unknown_when {
+        Some((part, other)) => Err(keys.at(&format!(
+            "parts.{part}.must_exist when names `{other}`, which is not a part of `{}`",
+            pattern.written()
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// `[inputs.X.parts.Y]`: the part's label and `applies_when` set on the pattern, and its help,
+/// suggestions (`query:<name>` names a query) and `must_exist` as hints.
+fn part_read(
+    input: &Keys,
+    pattern: ItemPattern,
+    part: &str,
+    table: &Table,
+) -> Result<(ItemPattern, ItemPartHints), String> {
+    let keys = Keys::new(&input.inner_place("parts", part), table);
     keys.refuse_unknown(PART_KEYS)?;
     let suggest = keys
         .texts("suggest")?
@@ -623,12 +657,59 @@ fn part_hints(input: &Keys, part: &str, table: &Table) -> Result<ItemPartHints, 
             None => Suggestion::Word(word),
         })
         .collect();
-    Ok(ItemPartHints {
-        label: keys.text("label")?,
+    let pattern = match keys.text("label")? {
+        Some(label) => pattern.with_part_label(part, label),
+        None => pattern,
+    };
+    let pattern = pattern
+        .with_part_applies_when(part, keys.applies_when()?)
+        .map_err(|why| format!("{} {why}", keys.place))?;
+    let hints = ItemPartHints {
         help: keys.text("help")?,
         suggest,
         must_exist: must_exist(&keys)?,
-    })
+    };
+    Ok((pattern, hints))
+}
+
+/// The pattern with each `[inputs.X.flags.Y]` in the file's order: a declared flag (its word,
+/// the name when left out), or the built-in `optional`'s label and help.
+fn with_flags(
+    input: &Keys,
+    pattern: ItemPattern,
+    flag_order: &[String],
+) -> Result<ItemPattern, String> {
+    let tables = input.tables("flags")?;
+    in_file_order(&tables, flag_order)
+        .into_iter()
+        .try_fold(pattern, |pattern, (name, table)| {
+            let keys = Keys::new(&input.inner_place("flags", &name), table);
+            if name == OPTIONAL {
+                return optional_flag_words(&keys, pattern);
+            }
+            keys.refuse_unknown(FLAG_KEYS)?;
+            let word = keys.text("word")?.unwrap_or_else(|| name.clone());
+            let declared = ItemFlag::word(&name, &word);
+            let flag = ItemFlag {
+                label: keys.text("label")?.unwrap_or(declared.label.clone()),
+                help: keys.text("help")?,
+                applies_when: keys.applies_when()?,
+                ..declared
+            };
+            pattern.with_flag(flag).map_err(|why| keys.at(&why))
+        })
+}
+
+/// `[inputs.X.flags.optional]`: only the words of the built-in flag; its spelling is `?`.
+fn optional_flag_words(keys: &Keys, pattern: ItemPattern) -> Result<ItemPattern, String> {
+    if keys
+        .table
+        .keys()
+        .any(|key| !OPTIONAL_FLAG_KEYS.contains(&key.as_str()))
+    {
+        return Err(keys.at("the built-in flag is written `?`; it takes only label and help"));
+    }
+    Ok(pattern.with_optional_words(keys.text("label")?, keys.text("help")?))
 }
 
 /// `must_exist = { query, made_by, when? }` of a part, when it has one.
@@ -968,6 +1049,40 @@ impl<'t> Keys<'t> {
                 _ => Err(shape()),
             })
             .collect()
+    }
+
+    /// Where a table inside this one is: `[inputs.fields]` and `parts`, `kind` give
+    /// `[inputs.fields.parts.kind]`.
+    fn inner_place(&self, key: &str, name: &str) -> String {
+        format!("{}.{key}.{name}]", self.place.trim_end_matches(']'))
+    }
+
+    /// `applies_when = { kind = "ref" }` or `{ kind = ["text", "int"] }`: each value one text or
+    /// a list of them; always when the key is absent.
+    fn applies_when(&self) -> Result<AppliesWhen, String> {
+        let Some(value) = self.table.get("applies_when") else {
+            return Ok(AppliesWhen::default());
+        };
+        let shape = || {
+            self.at(
+                "applies_when is a table, `{ part = \"value\" }` or `{ part = [\"a\", \"b\"] }`",
+            )
+        };
+        let values = |value: &Value| match value {
+            Value::String(one) => Some(vec![one.clone()]),
+            Value::Array(list) => list
+                .iter()
+                .map(|item| item.as_str().map(str::to_string))
+                .collect(),
+            _ => None,
+        };
+        value
+            .as_table()
+            .ok_or_else(shape)?
+            .iter()
+            .map(|(part, value)| Ok((part.clone(), values(value).ok_or_else(shape)?)))
+            .collect::<Result<_, String>>()
+            .map(AppliesWhen)
     }
 
     fn texts(&self, key: &str) -> Result<Vec<String>, String> {

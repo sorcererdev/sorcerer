@@ -18,8 +18,13 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `Edit::{Create, Insert}`/`EditBody::{Template, Text, Copy}`/`OnExists`/`OnMissing`, `HoleSource`,
   `Use { generator, with, unless_exists, order: UseOrder }`;
   `InputKind::Enum { one_of, allow_new: NewValues }`; `InputKind::List { pattern, keys_of, parts }`,
-  read by `list_kind`, `parts` the `[inputs.X.parts.Y]` hints as `ItemPartHints { label, help,
-  suggest: Vec<Suggestion> }` read by `part_hints`; `Input { label, help, prompt, … }` with
+  read by `list_kind`: `parts` the `[inputs.X.parts.Y]` hints as `ItemPartHints { help,
+  suggest: Vec<Suggestion>, must_exist }` read by `part_read`, which also sets the part's `label`
+  and `applies_when` on the pattern (`ItemPattern::with_part_label`, `with_part_applies_when`;
+  `Keys::applies_when` reads one text or a list per part), and `with_flags` adds each
+  `[inputs.X.flags.Y]` in the file's order (`section_order` of `inputs\.X\.flags`) as an
+  `ItemFlag` (`ItemPattern::with_flag`), the built-in `optional` taking only `label`/`help`
+  (`optional_flag_words`, `with_optional_words`); `Input { label, help, prompt, … }` with
   `label_text`/`help_text` (each falling back to `prompt`), `is_new(value, choices)` (no choice of the
   same snake form, `same_name`) and `default_uses`) and `read_generator(id, text, templates)`, which
   reads `generator.toml` key by key with errors naming the place (`[inputs.app] type: …`).
@@ -93,18 +98,32 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   lands, so a block placeholder keeps the indentation the template gave the hole.
   `Values` keeps a list input's text among the flat pairs (`with_input`) and its items beside them
   (`with_list`), so one-line templates and `[[uses]] with` pass the list on as typed.
-- `list_items.rs`: `ItemPattern::parse` (`{name}:{kind}:{target?}`: `ItemPart { name, required }`,
-  optional parts last, no part named `optional`), `ItemPattern::items(text, keys_of, tables)` →
-  `Vec<ListItem>` or `ItemProblem { item, why }` (items split on `,`, a trailing `?` sets
-  `optional`, parts split on `:`, each a name with no spaces, a `keys_of` part a row key of its
-  table), `ListItem::datum`. `choices_for.rs::list_items` calls it as each input resolves.
+- `list_items.rs`: `ItemPattern { parts, flags }`. `ItemPattern::parse`
+  (`{name}:{kind}:{target?}`: `ItemPart { name, required, label, applies_when }`, optional parts
+  last, no part named `optional`; `flags` starts as the built-in `optional`, an `ItemFlag` whose
+  `FlagSpelling` is `QuestionMark`), `with_flag` (a `FlagSpelling::Word` flag before `optional`;
+  refuses a name clash with a part or flag, a word that is not a name or is another flag's),
+  `format_line` (`Write each as name:kind[:target][:unique][?], separated by commas.`, from the
+  parts and flags), `item_parts` (parts then flags, what a template may read), and
+  `read_items(text, PartKeys { keys_of, tables })` → `ReadItems(Vec<ReadItem { item: ListItem {
+  parts, flags }, problem }>)`. `read_item` splits an item (`split_item`: `?` off the end, then
+  `trailing_flag_words`, never the first segment, then the parts) and finds its first problem in
+  part order, then flag order (`part_problem`: empty where `ItemPart::needed` and the part's
+  `AppliesWhen::holds_for` the item, filled where it does not apply, not a name, not one of
+  `PartKeys::choices`; `flag_problem`). Every sentence is a `…_text` function at the bottom or a
+  method beside its caller (`choose_text`, `part_does_not_apply_text`, `not_a_choice_text`, which
+  names choices by `Choice::short_name`, the `label` column's words before `:`). `ReadItems::
+  first_problem` is what the plan stops with and the form's input problem; `ListItem::datum` gives
+  a template the parts as text and every flag as a flag. `choices_for.rs::list_read` calls it as
+  each input resolves. `generator_checks.rs::flag_words_and_applies_when_fit_the_tables` refuses a
+  flag word that is a row of a table a part takes, and an `applies_when` value that is not a row.
 - `tables.rs`: `Tables` (table → row key → column → text), `read_tables` (every cell text, errors
   naming `tables.toml [table.row] column`), `Tables::datum` for the bindings. `TABLES_FILE`.
 - `template_checks.rs`: `check_body(nodes, BodyNames)`, the load-time checks of a body's tree,
   called by `generator_checks.rs::body_is_well_formed` for each template file and insert `text`:
   each loop (core's `loops_in`) walks a list input under a name that is not an input
   (`loops_walk_list_inputs`); no hole inside a loop (`holes_in_loops`); every path (core's
-  `walk_paths`, with the loops in force) is an item's part or `optional` (`item_path`),
+  `walk_paths`, with the loops in force) is an item's part or flag (`item_path`),
   `loop.first/last/index` (`loop_path`), a plain name (`plain_name_path`), or
   `table[item.part].column` where `keys_of` maps that part to the table and every row has the
   column (`table_path`, `key_is_checked_against`).
@@ -274,11 +293,13 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    at load, and `Input::default_uses` lists the inputs it reads), else empty when optional, else `InputStop::Missing { input, label, choices }`. A value given empty (`given_empty`) is
 empty for an optional input, over its default or its only choice, and `Missing` for a required
 one. A list
-   input's value is read into items (`list_items`, `InputStop::BadItem` on a typo), and each part
-   with a `must_exist` (`MustExist { query, made_by, when }` on `ItemPartHints`) is checked by
-   `targets_exist`: a filled part of an item matching `when` must be among `query_values` (the same
-   query reading as an enum's, `found_by_query`), else `InputStop::DoesNotExist { input, value,
-   made_by }`. Then
+   input's value is read into items (`list_read`: `ItemPattern::read_items`, each item with its
+   problem), and each part with a `must_exist` (`MustExist { query, made_by, when }` on
+   `ItemPartHints`) is checked by `targets_exist`: a filled part of an item with no problem yet
+   and matching `when` must be among `query_values` (the same query reading as an enum's,
+   `found_by_query`, read only when some item needs it), else that item gets the problem
+   `"people" does not exist yet: make it first with crud.` (`does_not_exist_text`). The first
+   item's problem stops the plan as `InputStop::BadItem { input, why }`. Then
    `Values::with_built_ins` adds the timestamp, `with_tables` the lookup tables, and
    `Values::with_derived` adds `[derive]` in order.
 3. `plan_edits` (`own_edits`), for each edit: fill the path and keep it (`relative_path`, then
@@ -489,23 +510,34 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   else `""`); `default_uses` (`Input::default_uses`); `optional`; and `problem`, the `InputStop`
   sentence the plan would stop with for this input (`input_stop_text`, so the form and the plan
   say the same), or null; an empty required input is `Feature is missing` (its label). By control:
-  `"text"` (an ident or a text) has nothing more; `"menu"` (an enum) has `choices` (the query's
-  values now, or the fixed list), `allow_new` and `new` (`Input::is_new` of the value); `"rows"`
-  (a list) has `parts` (each `FormPart { name, label, help, control: "menu" with choices (the
-  `keys_of` table's keys) or "text" with suggest (words, and a `query:<name>`'s values now, each
-  once), required }`), `flag: "optional"` (the toggle that writes `?` after an item) and `items`
-  (the value read so far by `ItemPattern::items_read_so_far`: each `{ parts: { part: text },
-  optional }`, up to the first item that does not follow the pattern, whose problem is the
-  input's). A list's `must_exist` problem (`targets_exist`) shows the same way. Example (a half
-  typed row): `{ "name": "fields", "label": "Fields", "help": "The columns, name:kind",
-  "control": "rows", "parts": [ … ], "flag": "optional", "items": [{ "parts": { "name":
-  "title", "kind": "text", "extra": "" }, "optional": false }], "value": "title:text,done:te",
-  "default_uses": [], "optional": false, "problem": "`fields`: `done:te`: `te` is not a kind (one
-  of: int, ref, text)" }`. The editor sends as given only the inputs the person edited, so a
+  Every `choices` in the reply is a list of `Choice { value, label? }` objects (`label` left out
+  when there is none). `"text"` (an ident or a text) has nothing more; `"menu"` (an enum) has
+  `choices` (the query's values now, or the fixed list, no labels), `allow_new` and `new`
+  (`Input::is_new` of the value); `"rows"` (a list, `rows_of`) has `parts` (each `FormPart { name,
+  label (the pattern part's), help, control: "menu" with choices (`PartKeys::choices`: the
+  `keys_of` table's keys, each with its row's `label` column) or "text" with suggest (words, and a
+  `query:<name>`'s values now, each once), required (`ItemPart::needed`), applies_when? }`),
+  `flags` (each `FormFlag { name, label, help, applies_when? }`, the declared flags then
+  `optional`), `format` (`ItemPattern::format_line`, for typists; the window does not show it)
+  and `items` (every item of the value, `FormItem { parts: { part: text }, flags: { flag: bool },
+  problem }`; the input's `problem` is the first item's, or the input's own such as `Fields is
+  missing`). `applies_when` is `{ part: [values] }`, left out when the part or flag is for every
+  item. A list's `must_exist` problem (`targets_exist`) lands on its item the same way. Example (a
+  half typed row): `{ "name": "fields", "label": "Fields", "help": "The fields each model has,
+  one per row.", "control": "rows", "parts": [ … ], "flags": [{ "name": "unique", "label":
+  "Unique", "help": "…", "applies_when": { "kind": ["text", "int"] } }, { "name": "optional",
+  "label": "Optional", "help": "…" }], "format": "Write each as name:kind[:target][:unique][?],
+  separated by commas.", "items": [{ "parts": { "name": "owner", "kind": "ref", "target": "" },
+  "flags": { "unique": false, "optional": false }, "problem": "Choose what \"owner\" points
+  to." }], "value": "owner:ref", "default_uses": [], "optional": false, "problem": "Choose what
+  \"owner\" points to." }`. The editor sends as given only the inputs the person edited, so a
   default keeps following the inputs it reads until it is typed over; `describe_form` walks the
   inputs with a fold, each `FormContext::described` over the values before it (`resolve_one`,
   `enum_choices`, `list_read`, `control_of`). `cli/show.rs::show_form` (`spellbook show
-  <generator> --form`) prints the same description as columns (`form_text`, `form_row`).
+  <generator> --form`) prints the same description as columns (`form_text`, `form_row`), with a
+  `format:` section of each list's format line (`format_row`). `cli/new.rs::list_format_text`
+  prints the same line after a stop on a list input, so the command line still teaches the comma
+  syntax the form never shows.
 
   `saved_to_disk` is the part of `changed` the server wrote to disk itself
   (`AppliedGeneration::saved_to_disk`); the rest of `changed` the editor landed, and those are its

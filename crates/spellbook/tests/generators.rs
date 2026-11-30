@@ -816,11 +816,11 @@ fn list_parts_load_their_label_help_and_suggestions() {
     );
     let project = vendored_project(dir.path());
     let generator = generator_named(&project, "listing").unwrap().unwrap();
-    let InputKind::List { parts, .. } = &generator.inputs[1].1.kind else {
+    let InputKind::List { pattern, parts, .. } = &generator.inputs[1].1.kind else {
         panic!("{:?}", generator.inputs[1]);
     };
+    assert_eq!(pattern.parts[2].label, "Target");
     let target = &parts["target"];
-    assert_eq!(target.label.as_deref(), Some("Target"));
     assert_eq!(target.help.as_deref(), Some("What it points to"));
     assert_eq!(
         target.suggest,
@@ -828,5 +828,106 @@ fn list_parts_load_their_label_help_and_suggestions() {
             Suggestion::Word("unique".into()),
             Suggestion::Query("apps".into())
         ]
+    );
+}
+
+// ---- Slice 1.1: word flags and applies_when ----
+
+/// The problem loading `table` once `from` is replaced by `to` in its file.
+fn fields_toml_problem(from: &str, to: &str) -> String {
+    assert!(FIELDS_TOML.contains(from), "{from}");
+    let dir = bistro_with_fields();
+    write_generator(
+        dir.path(),
+        "table",
+        &FIELDS_TOML.replacen(from, to, 1),
+        &[("table.py.dt", TABLE_PY)],
+    );
+    let project = vendored_project(dir.path());
+    generator_named(&project, "table")
+        .unwrap()
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn a_list_loads_its_flags_and_applies_when() {
+    let dir = bistro_with_fields();
+    let project = vendored_project(dir.path());
+    let generator = generator_named(&project, "table").unwrap().unwrap();
+    let InputKind::List { pattern, .. } = &generator.inputs[1].1.kind else {
+        panic!("{:?}", generator.inputs[1]);
+    };
+    let flags: Vec<(&str, &str)> = pattern
+        .flags
+        .iter()
+        .map(|flag| (flag.name.as_str(), flag.label.as_str()))
+        .collect();
+    assert_eq!(flags, [("unique", "Unique"), ("optional", "Optional")]);
+    assert_eq!(
+        pattern.item_parts(),
+        ["name", "kind", "target", "unique", "optional"]
+    );
+    let target = &pattern.parts[2];
+    assert_eq!(target.label, "Points to");
+    assert_eq!(target.applies_when.0["kind"], ["ref"]);
+    assert_eq!(
+        pattern.format_line(),
+        "Write each as name:kind[:target][:unique][?], separated by commas."
+    );
+}
+
+#[test]
+fn a_flag_word_that_is_a_kind_is_refused() {
+    let why = fields_toml_problem("word         = \"unique\"", "word         = \"text\"");
+    assert!(
+        why.contains("[inputs.fields.flags.unique]: word \"text\" is also a row of [kinds], which part kind takes; choose another word"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_flag_named_like_a_part_is_refused() {
+    let why = fields_toml_problem(
+        "[inputs.fields.flags.unique]",
+        "[inputs.fields.flags.target]",
+    );
+    assert!(
+        why.contains(
+            "[inputs.fields.flags.target]: a flag may not be named like the part `target`"
+        ),
+        "{why}"
+    );
+}
+
+#[test]
+fn the_optional_flag_takes_no_word() {
+    let why = fields_toml_problem(
+        "[inputs.fields.flags.optional]\n",
+        "[inputs.fields.flags.optional]\nword = \"maybe\"\n",
+    );
+    assert!(
+        why.contains("[inputs.fields.flags.optional]: the built-in flag is written `?`; it takes only label and help"),
+        "{why}"
+    );
+}
+
+#[test]
+fn applies_when_names_a_part_and_its_rows() {
+    let unknown = fields_toml_problem(
+        "applies_when = { kind = \"ref\" }",
+        "applies_when = { sort = \"ref\" }",
+    );
+    assert!(
+        unknown.contains("[inputs.fields.parts.target] applies_when names `sort`, which is not a part of `{name}:{kind}:{target?}`"),
+        "{unknown}"
+    );
+    let typo = fields_toml_problem(
+        "applies_when = { kind = \"ref\" }",
+        "applies_when = { kind = \"rf\" }",
+    );
+    assert!(
+        typo.contains("[inputs.fields.parts.target] applies_when: \"rf\" is not a row of [kinds], which part kind takes"),
+        "{typo}"
     );
 }

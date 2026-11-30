@@ -1,60 +1,125 @@
-//! A list input's items: the pattern one item follows (`item = "{name}:{kind}:{target?}"`), and
-//! a typed value (`name:text,dish:ref:dishes,notes:text?`) read into items by it.
+//! A list input's items: the pattern one item follows (`item = "{name}:{kind}:{target?}"`) with
+//! its flags, and a typed value (`title:text:unique,project:ref:projects,notes:text?`) read into
+//! items by it, each with the one problem a person would fix first.
 //!
-//! An item is split on `:` into its parts, named by the pattern in order; a part marked `?` in
-//! the pattern may be left out (at the end only). A `?` after an item sets its `optional` flag.
+//! Reading an item: a trailing `?` sets the built-in flag `optional`; then trailing `:<word>`
+//! segments that are declared flag words set those flags, in any order; the rest is split on `:`
+//! into the parts, named by the pattern in order. A part marked `?` in the pattern may be left
+//! off the end. So `title:text:unique?` is the parts `title` and `text` with both flags set.
+//!
+//! The problems are in the form's words (`Choose a kind for "date".`), so the window and the
+//! plan's stop say the same sentence, and neither quotes the comma syntax.
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+use sorcerer_core::domain::name_forms::apply_filter;
 use sorcerer_core::domain::template_blocks::Datum;
 
 use crate::domain::inputs::is_a_name;
-use crate::domain::tables::Tables;
+use crate::domain::tables::{Rows, Tables};
 
-/// The shape of one item: its parts, in order.
+/// The shape of one item: its parts in order, and its flags.
 ///
-/// Example: `{name}:{kind}:{target?}` has the parts `name`, `kind` (both required) and
-/// `target` (may be left out).
+/// Example: `{name}:{kind}:{target?}` with a flag `unique` has the parts `name`, `kind` (both
+/// required) and `target` (may be left out), and the flags `unique` and `optional`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemPattern {
     pub parts: Vec<ItemPart>,
+    /// The declared flags in the file's order, then the built-in `optional`.
+    pub flags: Vec<ItemFlag>,
 }
 
+/// One part of an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemPart {
     pub name: String,
+    /// Whether the part may not be left off the end of an item (`{kind}`, not `{target?}`).
     pub required: bool,
+    /// What the form calls it: the pack's `label`, else the name in sentence case (`Due on`).
+    pub label: String,
+    /// The items the part is for (`{ kind = ["ref"] }`); every item when empty.
+    pub applies_when: AppliesWhen,
 }
 
-/// One item read: each part's name and text, in the pattern's order (a part left out is empty),
-/// and whether the item was marked `?`.
+/// A flag an item may have: on or off, written as a word after the parts (`:unique`) or, for
+/// the built-in `optional`, as a `?` at the end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemFlag {
+    pub name: String,
+    pub spelling: FlagSpelling,
+    /// What the form calls it: the pack's `label`, else the name in sentence case.
+    pub label: String,
+    pub help: Option<String>,
+    /// The items the flag is for; every item when empty.
+    pub applies_when: AppliesWhen,
+}
+
+/// How a flag is written in the comma text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlagSpelling {
+    /// The built-in `optional`: a `?` after the item.
+    QuestionMark,
+    /// A declared flag: `:<word>` after the parts.
+    Word(String),
+}
+
+/// `applies_when = { kind = ["text", "int"] }`: the values another part must have for a part
+/// or a flag to apply to an item. Empty means it applies to every item.
+///
+/// Example: with `{ kind = ["ref"] }`, the item `owner:ref:people` has it and `title:text` does
+/// not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppliesWhen(pub BTreeMap<String, Vec<String>>);
+
+/// One item read: each part's name and text in the pattern's order (a part left out is empty),
+/// then each flag's name and whether it is set, in the pattern's order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListItem {
     pub parts: Vec<(String, String)>,
-    pub optional: bool,
+    pub flags: Vec<(String, bool)>,
 }
 
-/// The items of a typed value read up to the first that does not follow the pattern.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ItemsReadSoFar {
-    pub items: Vec<ListItem>,
-    /// The first item that does not follow the pattern, and why; the items after it are not read.
-    pub problem: Option<ItemProblem>,
-}
-
-/// Why an item did not read: the item as written and the reason.
+/// One item read, with the first thing wrong with it as a sentence, or none.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemProblem {
-    pub item: String,
-    pub why: String,
+pub struct ReadItem {
+    pub item: ListItem,
+    pub problem: Option<String>,
 }
 
-/// The flag an item's trailing `?` sets; no part may take its name.
+/// Every item of a typed value, each with its problem.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReadItems(pub Vec<ReadItem>);
+
+/// The lookup tables a list's parts are checked against (`keys_of = { kind = "kinds" }`), with
+/// the tables themselves.
+#[derive(Debug, Clone, Copy)]
+pub struct PartKeys<'a> {
+    pub keys_of: &'a BTreeMap<String, String>,
+    pub tables: &'a Tables,
+}
+
+/// One value a menu offers: the value written in the comma text, and the row's `label` column
+/// when its table has one.
+///
+/// Example (JSON): `{ "value": "ref", "label": "reference: points to a row in another table" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// The built-in flag an item's trailing `?` sets; no part or other flag may take its name.
 pub const OPTIONAL: &str = "optional";
+
+/// The column of a lookup table that labels its rows in a menu.
+const LABEL_COLUMN: &str = "label";
 
 impl ItemPattern {
     /// Reads a pattern: parts separated by `:`, each `{part}` or `{part?}`, the optional ones
-    /// last.
+    /// last. The pattern has the built-in flag `optional` and no other until
+    /// [`ItemPattern::with_flag`] adds one.
     ///
     /// Example: `ItemPattern::parse("{name}:{kind}")` has two required parts;
     /// `ItemPattern::parse("{a?}:{b}")` is refused (an optional part comes only at the end).
@@ -65,7 +130,60 @@ impl ItemPattern {
             .collect::<Result<Vec<_>, _>>()?;
         refuse_required_after_optional(&parts)?;
         refuse_repeated_parts(&parts)?;
-        Ok(ItemPattern { parts })
+        Ok(ItemPattern {
+            parts,
+            flags: vec![ItemFlag::optional()],
+        })
+    }
+
+    /// This pattern with a part's label set.
+    pub fn with_part_label(self, part: &str, label: String) -> ItemPattern {
+        self.with_part_changed(part, |found| found.label = label)
+    }
+
+    /// This pattern with the items a part applies to. The parts `applies_when` names must be
+    /// other parts of the pattern.
+    ///
+    /// Example: on `{name}:{kind}:{target?}`, `target` may apply when `{ kind = ["ref"] }`;
+    /// `{ colour = ["red"] }` is refused.
+    pub fn with_part_applies_when(
+        self,
+        part: &str,
+        applies_when: AppliesWhen,
+    ) -> Result<ItemPattern, String> {
+        self.refuse_unknown_applies_when(part, &applies_when)?;
+        Ok(self.with_part_changed(part, |found| found.applies_when = applies_when))
+    }
+
+    /// This pattern with one more declared flag, placed before the built-in `optional`. A flag
+    /// may not be named like a part or another flag, its word must be a name, and no two flags
+    /// share a word.
+    ///
+    /// Example: adding `unique` (word `unique`) to `{name}:{kind}` makes `title:text:unique`
+    /// read with `unique` set.
+    pub fn with_flag(self, flag: ItemFlag) -> Result<ItemPattern, String> {
+        self.refuse_flag_clash(&flag)?;
+        self.refuse_unknown_applies_when(&flag.name, &flag.applies_when)?;
+        let mut flags = self.flags;
+        flags.insert(flags.len() - 1, flag);
+        Ok(ItemPattern { flags, ..self })
+    }
+
+    /// This pattern with the built-in `optional` flag's label and help set.
+    pub fn with_optional_words(self, label: Option<String>, help: Option<String>) -> ItemPattern {
+        let flags = self
+            .flags
+            .into_iter()
+            .map(|flag| match flag.spelling {
+                FlagSpelling::QuestionMark => ItemFlag {
+                    label: label.clone().unwrap_or(flag.label),
+                    help: help.clone(),
+                    ..flag
+                },
+                FlagSpelling::Word(_) => flag,
+            })
+            .collect();
+        ItemPattern { flags, ..self }
     }
 
     /// The pattern as written: `{name}:{kind}:{target?}`.
@@ -80,124 +198,352 @@ impl ItemPattern {
             .join(":")
     }
 
+    /// How to write the value on the command line, built from the parts and the flags.
+    ///
+    /// Example: `{name}:{kind}:{target?}` with the flag `unique` gives
+    /// `Write each as name:kind[:target][:unique][?], separated by commas.`
+    pub fn format_line(&self) -> String {
+        let parts = self
+            .parts
+            .iter()
+            .enumerate()
+            .map(|(at, part)| match (at, part.required) {
+                (0, _) => part.name.clone(),
+                (_, true) => format!(":{}", part.name),
+                (_, false) => format!("[:{}]", part.name),
+            });
+        let flags = self.flags.iter().map(|flag| match &flag.spelling {
+            FlagSpelling::Word(word) => format!("[:{word}]"),
+            FlagSpelling::QuestionMark => "[?]".to_string(),
+        });
+        let one: String = parts.chain(flags).collect();
+        format!("Write each as {one}, separated by commas.")
+    }
+
     /// Whether the pattern has a part of this name.
     pub fn has_part(&self, name: &str) -> bool {
         self.parts.iter().any(|part| part.name == name)
     }
 
-    /// The parts an item has in a template: the pattern's, then `optional`.
+    /// The names an item has in a template: the pattern's parts, then its flags.
     ///
-    /// Example: `{name}:{kind}` gives `["name", "kind", "optional"]`.
+    /// Example: `{name}:{kind}` with the flag `unique` gives
+    /// `["name", "kind", "unique", "optional"]`.
     pub fn item_parts(&self) -> Vec<&str> {
         self.parts
             .iter()
             .map(|part| part.name.as_str())
-            .chain([OPTIONAL])
+            .chain(self.flags.iter().map(|flag| flag.name.as_str()))
             .collect()
     }
 
-    /// Reads a typed value into items. Items are separated by `,` and trimmed; an empty value
-    /// is no items. Each part must be a name (no spaces); a part `keys_of` names must be a row
-    /// key of that table.
+    /// Reads a typed value into its items, each with its problem. Items are separated by `,`
+    /// and trimmed; an empty value is no items.
     ///
-    /// Example: with `{name}:{kind}:{target?}`, `name:text,dish:ref:dishes,notes:text?` gives
-    /// three items; the first's `target` is empty and the third is optional. With
-    /// `keys_of = { kind = "kinds" }` and no row `flaot` in `kinds`, `weight:flaot` is refused
-    /// with "`flaot` is not a kind (one of: …)".
-    pub fn items(
-        &self,
-        text: &str,
-        keys_of: &BTreeMap<String, String>,
-        tables: &Tables,
-    ) -> Result<Vec<ListItem>, ItemProblem> {
-        let read = self.items_read_so_far(text, keys_of, tables);
-        match read.problem {
-            Some(problem) => Err(problem),
-            None => Ok(read.items),
-        }
-    }
-
-    /// Reads a typed value as [`ItemPattern::items`] does, but keeps the items read before the
-    /// first one that does not follow the pattern, with that item's problem: what an editor shows
-    /// while the person is still typing.
-    ///
-    /// Example: `title:text,name:te` gives the item `title` and the problem of `name:te`.
-    pub fn items_read_so_far(
-        &self,
-        text: &str,
-        keys_of: &BTreeMap<String, String>,
-        tables: &Tables,
-    ) -> ItemsReadSoFar {
-        let mut read = ItemsReadSoFar::default();
+    /// Example: with `{name}:{kind}:{target?}`, the flag `unique` and
+    /// `keys_of = { kind = "kinds" }`, `title:text:unique,due:dat` gives two items: `title`
+    /// with `unique` set and no problem, and `due` with the problem
+    /// `"dat" is not a kind: choose int or text.`
+    pub fn read_items(&self, text: &str, keys: PartKeys) -> ReadItems {
         if text.trim().is_empty() {
-            return read;
+            return ReadItems::default();
         }
-        for written in text.split(',').map(str::trim) {
-            match self.item(written, keys_of, tables) {
-                Ok(item) => read.items.push(item),
-                Err(why) => {
-                    read.problem = Some(ItemProblem {
-                        item: written.to_string(),
-                        why,
-                    });
-                    break;
-                }
-            }
-        }
-        read
+        ReadItems(
+            text.split(',')
+                .map(str::trim)
+                .map(|written| self.read_item(written, keys))
+                .collect(),
+        )
     }
 
-    fn item(
-        &self,
-        written: &str,
-        keys_of: &BTreeMap<String, String>,
-        tables: &Tables,
-    ) -> Result<ListItem, String> {
-        if written.is_empty() {
-            return Err("an empty item (two commas together)".into());
+    /// One item: its parts and flags as written, then the first problem with it.
+    fn read_item(&self, written: &str, keys: PartKeys) -> ReadItem {
+        let split = self.split_item(written);
+        let problem = match (written.is_empty(), split.too_many_parts) {
+            (true, _) => Some(empty_item_text()),
+            (false, true) => Some(too_many_parts_text(written)),
+            (false, false) => self.first_problem(&split.item, keys),
+        };
+        ReadItem {
+            item: split.item,
+            problem,
         }
-        let (bare, optional) = match written.strip_suffix('?') {
+    }
+
+    /// An item split into its parts and flags: `?` off the end, then the flag words, then the
+    /// parts.
+    fn split_item(&self, written: &str) -> SplitItem {
+        let (bare, question_mark) = match written.strip_suffix('?') {
             Some(bare) => (bare, true),
             None => (written, false),
         };
-        let given: Vec<&str> = bare.split(':').map(str::trim).collect();
-        self.refuse_wrong_count(bare, given.len())?;
+        let segments: Vec<&str> = bare.split(':').map(str::trim).collect();
+        let (texts, words) = self.trailing_flag_words(&segments);
         let parts = self
             .parts
             .iter()
             .enumerate()
             .map(|(at, part)| {
-                let text = given.get(at).copied().unwrap_or_default();
-                checked_part(&part.name, text, keys_of, tables)
-                    .map(|text| (part.name.clone(), text.to_string()))
+                let text = texts.get(at).copied().unwrap_or_default();
+                (part.name.clone(), text.to_string())
             })
-            .collect::<Result<_, _>>()?;
-        Ok(ListItem { parts, optional })
+            .collect();
+        let flags = self
+            .flags
+            .iter()
+            .map(|flag| {
+                let set = match &flag.spelling {
+                    FlagSpelling::QuestionMark => question_mark,
+                    FlagSpelling::Word(word) => words.contains(&word.as_str()),
+                };
+                (flag.name.clone(), set)
+            })
+            .collect();
+        SplitItem {
+            item: ListItem { parts, flags },
+            too_many_parts: texts.len() > self.parts.len(),
+        }
     }
 
-    fn refuse_wrong_count(&self, bare: &str, count: usize) -> Result<(), String> {
-        let required = self.parts.iter().filter(|part| part.required).count();
-        if (required..=self.parts.len()).contains(&count) {
-            return Ok(());
+    /// The segments before the trailing flag words, and those words. The first segment is
+    /// never a flag word, so `unique` alone is a name.
+    fn trailing_flag_words<'w>(&self, segments: &[&'w str]) -> (Vec<&'w str>, Vec<&'w str>) {
+        match segments.split_last() {
+            Some((last, rest)) if !rest.is_empty() && self.is_flag_word(last) => {
+                let (texts, mut words) = self.trailing_flag_words(rest);
+                words.push(last);
+                (texts, words)
+            }
+            _ => (segments.to_vec(), Vec::new()),
         }
-        let noun = if count == 1 { "part" } else { "parts" };
-        Err(format!(
-            "`{bare}` has {count} {noun}; an item is `{}`",
-            self.written()
-        ))
+    }
+
+    fn is_flag_word(&self, segment: &str) -> bool {
+        self.flags
+            .iter()
+            .any(|flag| flag.spelling == FlagSpelling::Word(segment.to_string()))
+    }
+
+    /// The first problem of an item: its parts in order, then its flags.
+    fn first_problem(&self, item: &ListItem, keys: PartKeys) -> Option<String> {
+        self.parts
+            .iter()
+            .find_map(|part| self.part_problem(part, item, keys))
+            .or_else(|| {
+                self.flags
+                    .iter()
+                    .find_map(|flag| self.flag_problem(flag, item))
+            })
+    }
+
+    /// What is wrong with one part of an item: empty where it is needed, filled where it does
+    /// not apply, not a name, or not one of its table's rows.
+    fn part_problem(&self, part: &ItemPart, item: &ListItem, keys: PartKeys) -> Option<String> {
+        let text = item.part(&part.name).unwrap_or_default();
+        let applies = part.applies_when.holds_for(item);
+        if text.is_empty() {
+            return (applies && part.needed()).then(|| self.choose_text(part, item, keys));
+        }
+        if !applies {
+            return Some(self.part_does_not_apply_text(part, item, text));
+        }
+        if !is_a_part_name(text) {
+            return Some(not_a_name_text(text));
+        }
+        let choices = keys.choices(&part.name)?;
+        (!choices.iter().any(|choice| choice.value == text))
+            .then(|| not_a_choice_text(text, &part.label, &choices))
+    }
+
+    /// A flag set on an item it does not apply to.
+    fn flag_problem(&self, flag: &ItemFlag, item: &ListItem) -> Option<String> {
+        (item.flag(&flag.name) && !flag.applies_when.holds_for(item))
+            .then(|| self.flag_does_not_apply_text(flag, item))
+    }
+
+    /// Refuses a flag named like a part or another flag, or whose word is not a name or is
+    /// another flag's.
+    fn refuse_flag_clash(&self, flag: &ItemFlag) -> Result<(), String> {
+        if self.has_part(&flag.name) {
+            return Err(format!(
+                "a flag may not be named like the part `{}`",
+                flag.name
+            ));
+        }
+        if self.flags.iter().any(|known| known.name == flag.name) {
+            return Err(format!("the flag `{}` is declared twice", flag.name));
+        }
+        let FlagSpelling::Word(word) = &flag.spelling else {
+            return Ok(());
+        };
+        if !is_a_part_name(word) {
+            return Err(format!("word \"{word}\" is not a name"));
+        }
+        match self
+            .flags
+            .iter()
+            .find(|known| known.spelling == flag.spelling)
+        {
+            Some(known) => Err(format!(
+                "word \"{word}\" is also the word of the flag `{}`",
+                known.name
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuses an `applies_when` naming a part the pattern lacks, or the thing itself.
+    fn refuse_unknown_applies_when(
+        &self,
+        owner: &str,
+        applies_when: &AppliesWhen,
+    ) -> Result<(), String> {
+        match applies_when
+            .0
+            .keys()
+            .find(|part| !self.has_part(part) || *part == owner)
+        {
+            Some(part) if part == owner => Err(format!(
+                "applies_when names `{part}` itself; name another part"
+            )),
+            Some(part) => Err(format!(
+                "applies_when names `{part}`, which is not a part of `{}`",
+                self.written()
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn with_part_changed(self, part: &str, change: impl FnOnce(&mut ItemPart)) -> ItemPattern {
+        let mut parts = self.parts;
+        if let Some(found) = parts.iter_mut().find(|found| found.name == part) {
+            change(found);
+        }
+        ItemPattern { parts, ..self }
+    }
+
+    fn part_label(&self, name: &str) -> String {
+        self.parts
+            .iter()
+            .find(|part| part.name == name)
+            .map_or_else(|| name.to_string(), |part| part.label.clone())
+    }
+
+    /// Asks for a needed part left empty: `Choose a kind for "date".` for a part with a menu,
+    /// `Choose what "project" points to.` for one typed, and for the first part, which names
+    /// the item, `Give every row a name.`
+    fn choose_text(&self, part: &ItemPart, item: &ListItem, keys: PartKeys) -> String {
+        let name = item.name();
+        let label = lowercase_label(&part.label);
+        match (name.is_empty(), keys.choices(&part.name).is_some()) {
+            (true, _) => format!("Give every row {}.", with_article(&label)),
+            (false, true) => format!("Choose {} for \"{name}\".", with_article(&label)),
+            (false, false) => format!("Choose what \"{name}\" {label}."),
+        }
+    }
+
+    /// `"title" is text, so it points to nothing: clear "projects".`
+    fn part_does_not_apply_text(&self, part: &ItemPart, item: &ListItem, text: &str) -> String {
+        format!(
+            "{}, so it {} nothing: clear \"{text}\".",
+            self.why_not_text(&part.applies_when, item),
+            lowercase_label(&part.label)
+        )
+    }
+
+    /// `"done" is bool, so it cannot be unique: clear Unique.`
+    fn flag_does_not_apply_text(&self, flag: &ItemFlag, item: &ListItem) -> String {
+        format!(
+            "{}, so it cannot be {}: clear {}.",
+            self.why_not_text(&flag.applies_when, item),
+            lowercase_label(&flag.label),
+            flag.label
+        )
+    }
+
+    /// Why something does not apply to an item: `"title" is text`, or `"title" has no kind`.
+    fn why_not_text(&self, applies_when: &AppliesWhen, item: &ListItem) -> String {
+        let name = item.name();
+        match applies_when.first_unmet(item) {
+            Some((_, value)) if !value.is_empty() => format!("\"{name}\" is {value}"),
+            Some((part, _)) => format!(
+                "\"{name}\" has no {}",
+                lowercase_label(&self.part_label(part))
+            ),
+            None => format!("\"{name}\""),
+        }
+    }
+}
+
+/// An item split up, before it is checked.
+struct SplitItem {
+    item: ListItem,
+    too_many_parts: bool,
+}
+
+impl ItemPart {
+    /// Whether an item it applies to must fill it: a part the pattern requires, or one with an
+    /// `applies_when` (it exists for those items).
+    pub fn needed(&self) -> bool {
+        self.required || !self.applies_when.is_always()
+    }
+}
+
+impl ItemFlag {
+    /// A declared flag written `:<word>`, labelled by its name until the pack labels it.
+    ///
+    /// Example: `ItemFlag::word("unique", "unique")` is labelled `Unique`.
+    pub fn word(name: &str, word: &str) -> ItemFlag {
+        ItemFlag {
+            name: name.to_string(),
+            spelling: FlagSpelling::Word(word.to_string()),
+            label: sentence_case(name),
+            help: None,
+            applies_when: AppliesWhen::default(),
+        }
+    }
+
+    /// The built-in flag a trailing `?` sets.
+    fn optional() -> ItemFlag {
+        ItemFlag {
+            spelling: FlagSpelling::QuestionMark,
+            ..ItemFlag::word(OPTIONAL, OPTIONAL)
+        }
+    }
+}
+
+impl AppliesWhen {
+    /// Whether it applies to every item (nothing is asked of the other parts).
+    pub fn is_always(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether the item's parts have the values asked for.
+    pub fn holds_for(&self, item: &ListItem) -> bool {
+        self.first_unmet(item).is_none()
+    }
+
+    /// The first part whose value is not one asked for, with the item's value of it.
+    fn first_unmet<'i>(&'i self, item: &'i ListItem) -> Option<(&'i str, &'i str)> {
+        self.0.iter().find_map(|(part, wanted)| {
+            let value = item.part(part).unwrap_or_default();
+            (!wanted.iter().any(|one| one == value)).then_some((part.as_str(), value))
+        })
     }
 }
 
 impl ListItem {
-    /// The item as a template reads it: each part as text, and `optional` as a flag.
+    /// The item as a template reads it: each part as text, and each flag as a flag.
     pub fn datum(&self) -> Datum {
         let parts = self
             .parts
             .iter()
-            .map(|(name, text)| (name.clone(), Datum::Text(text.clone())))
-            .chain([(OPTIONAL.to_string(), Datum::Flag(self.optional))])
-            .collect();
-        Datum::Record(parts)
+            .map(|(name, text)| (name.clone(), Datum::Text(text.clone())));
+        let flags = self
+            .flags
+            .iter()
+            .map(|(name, set)| (name.clone(), Datum::Flag(*set)));
+        Datum::Record(parts.chain(flags).collect())
     }
 
     /// The text of the part with this name.
@@ -206,6 +552,81 @@ impl ListItem {
             .iter()
             .find(|(known, _)| known == name)
             .map(|(_, text)| text.as_str())
+    }
+
+    /// Whether the flag with this name is set.
+    pub fn flag(&self, name: &str) -> bool {
+        self.flags.iter().any(|(known, set)| known == name && *set)
+    }
+
+    /// What the item is called: its first part (`title` in `title:text`).
+    pub fn name(&self) -> &str {
+        self.parts.first().map_or("", |(_, text)| text.as_str())
+    }
+}
+
+impl ReadItem {
+    /// The item with this problem, when it had none yet.
+    pub fn with_problem(self, problem: String) -> ReadItem {
+        ReadItem {
+            problem: self.problem.or(Some(problem)),
+            ..self
+        }
+    }
+}
+
+impl ReadItems {
+    /// The first item's problem, in the order the items are written: what the plan stops with.
+    pub fn first_problem(&self) -> Option<&str> {
+        self.0.iter().find_map(|read| read.problem.as_deref())
+    }
+
+    /// The items, problems left out.
+    pub fn items(&self) -> Vec<ListItem> {
+        self.0.iter().map(|read| read.item.clone()).collect()
+    }
+}
+
+impl PartKeys<'_> {
+    /// The rows a part must be one of, when `keys_of` ties it to a table.
+    pub fn rows(&self, part: &str) -> Option<&Rows> {
+        self.keys_of
+            .get(part)
+            .and_then(|table| self.tables.rows(table))
+    }
+
+    /// The values a part must be one of, each with its row's `label`, when `keys_of` ties it
+    /// to a table.
+    pub fn choices(&self, part: &str) -> Option<Vec<Choice>> {
+        let rows = self.rows(part)?;
+        Some(
+            rows.iter()
+                .map(|(key, cells)| Choice {
+                    value: key.clone(),
+                    label: cells.get(LABEL_COLUMN).cloned(),
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Choice {
+    /// A choice offered without a label.
+    pub fn plain(value: &str) -> Choice {
+        Choice {
+            value: value.to_string(),
+            label: None,
+        }
+    }
+
+    /// What a sentence calls the choice: the label's words before its `:`, else the value.
+    ///
+    /// Example: the label `reference: points to a row in another table` gives `reference`.
+    fn short_name(&self) -> &str {
+        self.label
+            .as_deref()
+            .and_then(|label| label.split_once(": "))
+            .map_or(self.value.as_str(), |(head, _)| head)
     }
 }
 
@@ -232,6 +653,8 @@ fn pattern_part(written: &str) -> Result<ItemPart, String> {
     Ok(ItemPart {
         name: name.to_string(),
         required,
+        label: sentence_case(name),
+        applies_when: AppliesWhen::default(),
     })
 }
 
@@ -257,37 +680,65 @@ fn refuse_repeated_parts(parts: &[ItemPart]) -> Result<(), String> {
     }
 }
 
-/// A part's text: a name with no spaces (or empty, for a part left out), and a row key of its
-/// table when `keys_of` names one.
-fn checked_part<'p>(
-    part: &str,
-    text: &'p str,
-    keys_of: &BTreeMap<String, String>,
-    tables: &Tables,
-) -> Result<&'p str, String> {
-    if text.is_empty() {
-        return Ok(text);
-    }
-    if !is_a_part_name(text) {
-        return Err(format!("`{text}` is not a name"));
-    }
-    let Some(rows) = keys_of.get(part).and_then(|table| tables.rows(table)) else {
-        return Ok(text);
-    };
-    if rows.contains_key(text) {
-        return Ok(text);
-    }
-    let keys: Vec<&str> = rows.keys().map(String::as_str).collect();
-    Err(format!(
-        "`{text}` is not a {part} (one of: {})",
-        keys.join(", ")
-    ))
-}
-
 /// A name as an item's part holds it: what an ident input takes, without spaces (a space would
 /// be lost or doubled when the value is split and trimmed).
 fn is_a_part_name(text: &str) -> bool {
     is_a_name(text) && !text.contains(' ')
+}
+
+/// A name as a label: `due_on` is `Due on`.
+fn sentence_case(name: &str) -> String {
+    apply_filter("sentence", name).unwrap_or_else(|_| name.to_string())
+}
+
+fn empty_item_text() -> String {
+    "There is an empty item between two commas.".to_string()
+}
+
+fn too_many_parts_text(written: &str) -> String {
+    format!("\"{written}\" has too many parts.")
+}
+
+fn not_a_name_text(text: &str) -> String {
+    format!("\"{text}\" is not a name: use letters, digits and _.")
+}
+
+/// `"dat" is not a kind: choose int, reference or text.`
+fn not_a_choice_text(text: &str, label: &str, choices: &[Choice]) -> String {
+    let names: Vec<&str> = choices.iter().map(Choice::short_name).collect();
+    format!(
+        "\"{text}\" is not {}: choose {}.",
+        with_article(&lowercase_label(label)),
+        one_of_text(&names)
+    )
+}
+
+/// `a, b or c`.
+fn one_of_text(names: &[&str]) -> String {
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        Some((last, _)) => last.to_string(),
+        None => String::new(),
+    }
+}
+
+/// A label inside a sentence: its first letter small, unless it starts a word in capitals
+/// (`Kind` is `kind`, `URL` stays `URL`).
+fn lowercase_label(label: &str) -> String {
+    let mut letters = label.chars();
+    match (letters.next(), letters.next()) {
+        (Some(_), Some(second)) if second.is_uppercase() => label.to_string(),
+        (Some(first), _) => format!("{}{}", first.to_lowercase(), &label[first.len_utf8()..]),
+        (None, _) => String::new(),
+    }
+}
+
+/// `a kind`, `an index`.
+fn with_article(noun: &str) -> String {
+    match noun.chars().next() {
+        Some(first) if "aeiouAEIOU".contains(first) => format!("an {noun}"),
+        _ => format!("a {noun}"),
+    }
 }
 
 #[cfg(test)]
@@ -296,7 +747,10 @@ mod tests {
     use crate::domain::tables::read_tables;
 
     fn pattern() -> ItemPattern {
-        ItemPattern::parse("{name}:{kind}:{target?}").unwrap()
+        ItemPattern::parse("{name}:{kind}:{target?}")
+            .unwrap()
+            .with_flag(ItemFlag::word("unique", "unique"))
+            .unwrap()
     }
 
     fn kinds() -> (BTreeMap<String, String>, Tables) {
@@ -308,46 +762,85 @@ mod tests {
         )
     }
 
+    fn problems(text: &str) -> Vec<Option<String>> {
+        let (keys_of, tables) = kinds();
+        let keys = PartKeys {
+            keys_of: &keys_of,
+            tables: &tables,
+        };
+        pattern()
+            .read_items(text, keys)
+            .0
+            .into_iter()
+            .map(|read| read.problem)
+            .collect()
+    }
+
     #[test]
     fn a_pattern_reads_and_writes_back() {
         assert_eq!(pattern().written(), "{name}:{kind}:{target?}");
         assert_eq!(
             pattern().item_parts(),
-            ["name", "kind", "target", "optional"]
+            ["name", "kind", "target", "unique", "optional"]
         );
         assert!(ItemPattern::parse("{a?}:{b}").is_err());
         assert!(ItemPattern::parse("{optional}").is_err());
         assert!(ItemPattern::parse("name:{kind}").is_err());
         assert!(ItemPattern::parse("{a}:{a}").is_err());
+        assert!(pattern().with_flag(ItemFlag::word("kind", "k")).is_err());
+        assert!(
+            pattern()
+                .with_flag(ItemFlag::word("only", "unique"))
+                .is_err()
+        );
     }
 
     #[test]
-    fn items_read_their_parts_and_flag() {
+    fn items_read_their_parts_and_flags() {
         let (keys_of, tables) = kinds();
+        let keys = PartKeys {
+            keys_of: &keys_of,
+            tables: &tables,
+        };
         let items = pattern()
-            .items("name:text, price:int:x ,notes:text?", &keys_of, &tables)
-            .unwrap();
+            .read_items("name:text, price:int:x:unique ,notes:text?", keys)
+            .items();
         assert_eq!(items.len(), 3);
         assert_eq!(items[0].part("target"), Some(""));
         assert_eq!(items[1].part("target"), Some("x"));
-        assert!(items[2].optional && !items[0].optional);
-        assert_eq!(pattern().items(" ", &keys_of, &tables), Ok(vec![]));
+        assert!(items[1].flag("unique") && !items[1].flag(OPTIONAL));
+        assert!(items[2].flag(OPTIONAL) && !items[0].flag(OPTIONAL));
+        assert!(pattern().read_items(" ", keys).0.is_empty());
     }
 
     #[test]
-    fn a_bad_item_says_why() {
-        let (keys_of, tables) = kinds();
-        let why = |text: &str| pattern().items(text, &keys_of, &tables).unwrap_err().why;
-        assert_eq!(why("w:flaot"), "`flaot` is not a kind (one of: int, text)");
-        assert_eq!(why("a:text,,b:int"), "an empty item (two commas together)");
+    fn every_item_has_its_own_problem() {
         assert_eq!(
-            why("a"),
-            "`a` has 1 part; an item is `{name}:{kind}:{target?}`"
+            problems("w:flaot,ok:int,a"),
+            [
+                Some("\"flaot\" is not a kind: choose int or text.".to_string()),
+                None,
+                Some("Choose a kind for \"a\".".to_string()),
+            ]
         );
         assert_eq!(
-            why("a:text:x:y"),
-            "`a:text:x:y` has 4 parts; an item is `{name}:{kind}:{target?}`"
+            problems(":text")[0].as_deref(),
+            Some("Give every row a name.")
         );
-        assert_eq!(why("Bad Name:text"), "`Bad Name` is not a name");
+    }
+
+    #[test]
+    fn the_format_line_names_the_parts_and_flags() {
+        assert_eq!(
+            pattern().format_line(),
+            "Write each as name:kind[:target][:unique][?], separated by commas."
+        );
+    }
+
+    #[test]
+    fn labels_go_small_inside_a_sentence() {
+        assert_eq!(lowercase_label("Points to"), "points to");
+        assert_eq!(lowercase_label("URL"), "URL");
+        assert_eq!(with_article("index"), "an index");
     }
 }

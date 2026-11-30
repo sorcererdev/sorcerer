@@ -17,6 +17,7 @@ use crate::domain::generator::{
 use crate::domain::generator_problems::function_style_text;
 use crate::domain::holes_table::{holes_table, missing_kind_text};
 use crate::domain::inputs::{PROJECT, TIMESTAMP};
+use crate::domain::list_items::{AppliesWhen, FlagSpelling, PartKeys};
 use crate::domain::tables::TABLES_FILE;
 use crate::domain::template_checks::{BodyNames, check_body};
 
@@ -43,6 +44,7 @@ pub fn check_generator(generator: &Generator, languages: &Languages) -> Result<(
     in_generator_file(names_and_values_are_plain(generator))?;
     in_generator_file(inserts_are_well_formed(generator))?;
     in_generator_file(keys_of_name_tables(generator))?;
+    in_generator_file(flag_words_and_applies_when_fit_the_tables(generator))?;
     in_generator_file(suggestions_name_queries(generator))?;
     tables_are_not_named_like_inputs(generator)?;
     templates_are_well_formed(generator)?;
@@ -479,4 +481,68 @@ fn refuse_unknown_name(name: &str, known: &[&str], place: &str) -> Result<(), St
         )
     });
     Err(format!("{place}: {why}"))
+}
+
+/// In every list input, no flag's word is a row of a table a part takes (an item could not tell
+/// the flag from the part's value), and every `applies_when` value of a part tied to a table is
+/// one of its rows.
+///
+/// Example: with `keys_of = { kind = "kinds" }` and a row `text` in `kinds`, a flag written
+/// `:text` is refused, and so is `applies_when = { kind = "rf" }`.
+fn flag_words_and_applies_when_fit_the_tables(generator: &Generator) -> Result<(), String> {
+    for (name, input) in &generator.inputs {
+        let InputKind::List {
+            pattern, keys_of, ..
+        } = &input.kind
+        else {
+            continue;
+        };
+        let keys = PartKeys {
+            keys_of,
+            tables: &generator.tables,
+        };
+        for flag in &pattern.flags {
+            let place = format!("[inputs.{name}.flags.{}]", flag.name);
+            if let FlagSpelling::Word(word) = &flag.spelling
+                && let Some((part, table)) = part_taking(keys, word)
+            {
+                return Err(format!(
+                    "{place}: word \"{word}\" is also a row of [{table}], which part {part} takes; choose another word"
+                ));
+            }
+            applies_when_fits(keys, &flag.applies_when, &place)?;
+        }
+        for part in &pattern.parts {
+            let place = format!("[inputs.{name}.parts.{}]", part.name);
+            applies_when_fits(keys, &part.applies_when, &place)?;
+        }
+    }
+    Ok(())
+}
+
+/// The part (and its table) that takes this value as one of its rows, if any.
+fn part_taking<'k>(keys: PartKeys<'k>, value: &str) -> Option<(&'k str, &'k str)> {
+    keys.keys_of.iter().find_map(|(part, table)| {
+        keys.rows(part)
+            .is_some_and(|rows| rows.contains_key(value))
+            .then_some((part.as_str(), table.as_str()))
+    })
+}
+
+fn applies_when_fits(
+    keys: PartKeys,
+    applies_when: &AppliesWhen,
+    place: &str,
+) -> Result<(), String> {
+    for (part, values) in &applies_when.0 {
+        let (Some(rows), Some(table)) = (keys.rows(part), keys.keys_of.get(part)) else {
+            continue;
+        };
+        if let Some(value) = values.iter().find(|value| !rows.contains_key(*value)) {
+            return Err(format!(
+                "{place} applies_when: \"{value}\" is not a row of [{table}], which part {part} takes"
+            ));
+        }
+    }
+    Ok(())
 }

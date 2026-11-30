@@ -7,8 +7,9 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::adapters::wiring::Wired;
+use crate::domain::generator::InputKind;
 use crate::domain::holes::Hole;
-use crate::domain::inputs::Given;
+use crate::domain::inputs::{Given, InputStop};
 use crate::domain::plan::{FileStatus, Plan, PlanStop, plan_stop_text};
 use crate::ports::generators::Generators;
 use crate::ports::workspace::write_refused_text;
@@ -70,15 +71,35 @@ fn print_stop(
     err: &mut dyn Write,
 ) -> Result<i32> {
     writeln!(err, "spellbook: {}", plan_stop_text(stop))?;
-    if let PlanStop::Input(input_stop) = stop
-        && let Some(hint) = input_hint_text(input_stop, &wired.generators)
-    {
-        writeln!(err, "{hint}")?;
+    if let PlanStop::Input(input_stop) = stop {
+        if let Some(hint) = input_hint_text(input_stop, &wired.generators) {
+            writeln!(err, "{hint}")?;
+        }
+        if let Some(format) = list_format_text(wired, &request.generator, input_stop) {
+            writeln!(err, "{format}")?;
+        }
     }
     if request.json {
         writeln!(out, "{}", stop_json(stop))?;
     }
     Ok(2)
+}
+
+/// How to write the list input a stop is about, so a typist learns the comma syntax the form
+/// never shows; none when the input is not a list.
+///
+/// Example: `  Write each as name:kind[:target][:unique][?], separated by commas.`
+fn list_format_text(wired: &Wired, generator: &str, stop: &InputStop) -> Option<String> {
+    let input = stop.input()?;
+    let generator = wired.generators.named(generator)?.ok()?;
+    generator
+        .inputs
+        .iter()
+        .find(|(name, _)| name == input)
+        .and_then(|(_, input)| match &input.kind {
+            InputKind::List { pattern, .. } => Some(format!("  {}", pattern.format_line())),
+            _ => None,
+        })
 }
 
 fn stop_json(stop: &PlanStop) -> Value {

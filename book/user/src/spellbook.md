@@ -230,10 +230,13 @@ of: accounts`).
 An editor's generator window draws a form from the generator alone: the control comes from each
 input's type, never from a pack key. An `ident` or `text` is a text box, an `enum` a menu (with
 `allow_new`, a menu that also takes a new name, shown `new · will be created`), a `list` a row
-editor with one column per part (a menu for a part `keys_of` ties to a table, text with the part's
-suggestions otherwise) and a toggle for the `?` that marks an item optional. Each input shows its
-`label`, and its `help` while focused. `spellbook show <generator> --form` prints the same form in
-the terminal, so you can see what your labels, help, defaults and suggestions look like without an
+editor with one column per part (a menu for a part `keys_of` ties to a table, its choices labelled
+by the table's `label` column when it has one; text with the part's suggestions otherwise), then a
+checkbox column per flag (`Unique`, then the built-in `Optional`). A cell or checkbox whose
+`applies_when` does not match the row is left out of that row. Each input shows its `label`, and
+its `help` while focused, so write the help in the form's words (`The fields each task has, one per
+row.`), never the comma syntax. `spellbook show <generator> --form` prints the same form in the
+terminal, so you can see what your labels, help, defaults and suggestions look like without an
 editor:
 
 ```
@@ -246,6 +249,8 @@ crud (rust): CRUD, the form
 help:
   Feature   The feature it belongs to; a new name makes the feature
   …
+format:
+  Fields  Write each as name:kind[:target][:unique][?], separated by commas.
 problems:
   …
 ```
@@ -253,7 +258,10 @@ problems:
 A value shows `(empty)` when nothing gives it; `follows model` marks a default that reads another
 input (it changes with that input until you type over it). The problems are one sentence per input,
 the sentence the plan would stop with (`Feature is missing` for an empty required input), so a
-half-filled form is shown as it stands.
+half-filled form is shown as it stands. A list's problem is its first row's problem, in the same
+words the window shows beside that row (`Choose a kind for "date".`). The `format:` lines say how
+to write each list as comma text; spellbook builds them from the pattern and the flags, so a pack
+never writes the syntax itself.
 
 ### Defaults
 
@@ -328,8 +336,8 @@ the plan when you leave the input empty.
 
 A `list` input takes several items in one line of text. Its `item` is the pattern of one item:
 parts separated by `:`, each `{part}`, or `{part?}` when it may be left out (those come last).
-A `?` after an item marks it optional. `keys_of` names a part whose value must be a row of a
-lookup table:
+A `?` after an item sets its built-in flag `optional`; a declared flag is a word after the parts
+(`title:text:unique`, below). `keys_of` names a part whose value must be a row of a lookup table:
 
 ```toml
 [inputs.fields]
@@ -343,24 +351,77 @@ prompt  = "The fields, name:kind with ? when it may be empty (name:text,price_ce
 $ spellbook new repository --set model=dish --set fields="name:text,price_cents:int,available:bool,notes:text?"
 ```
 
-Each part is a name with no spaces. A typo stops the plan before anything is written, naming the
-input, the item and what it may be:
+Each part is a name with no spaces. A typo stops the plan before anything is written, with one
+plain sentence for the first item that is wrong, the same sentence the editor's form shows beside
+that row, then how to write the value:
 
 ```
-spellbook: `fields`: `weight_kg:flaot`: `flaot` is not a kind (one of: bool, int, text)
+spellbook: "flaot" is not a kind: choose bool, int or text.
   give it with --set fields=VALUE
+  Write each as name:kind, separated by commas.
 ```
 
-An empty item (`a:text,,b:int`), an item with too few or too many parts, and a part that is not a
-name say so the same way. An `optional = true` list may be left out: it has no items. Passed
+The sentences, for `item = "{name}:{kind}:{target?}"` with the labels below:
+
+| item | sentence |
+|---|---|
+| `date` | `Choose a kind for "date".` |
+| `due:dat` | `"dat" is not a kind: choose bool, int, reference or text.` |
+| `project:ref` | `Choose what "project" points to.` |
+| `owner:ref:people` | `"people" does not exist yet: make it first with crud.` (`must_exist`) |
+| `title:text:projects` | `"title" is text, so it points to nothing: clear "projects".` (`applies_when`) |
+| `done:bool:unique` | `"done" is bool, so it cannot be unique: clear Unique.` |
+| `My Field!:text` | `"My Field!" is not a name: use letters, digits and _.` |
+| `a:text,,b:int` | `There is an empty item between two commas.` |
+| `a:text:x:y` | `"a:text:x:y" has too many parts.` |
+
+An empty part a row needs is asked for with its label: `Choose a <label> for "<name>".` for a part
+with a menu (`keys_of`), `Choose what "<name>" <label>.` for a typed one, so a typed part's label
+reads best as a verb phrase (`Points to`). The choices of a menu are listed by their `label`
+column's words before the `:` (`reference: points to a row in another table` is `reference`),
+else by their keys. The line `Write each as …` is built from the pattern and the flags; it also
+follows `Fields is missing` when the list is not given. An `optional = true` list may be left out:
+it has no items. Passed
 through `[[uses]]` (`with = { fields = "{= fields =}" }`) the list arrives as you typed it, and the
 used generator reads it again with its own pattern.
 
 **Each part** may be described for the editors' row editor by `[inputs.X.parts.Y]`: `label` (the
-column's name), `help` (a sentence shown while the part is focused) and `suggest`, words to offer
-and `query:<name>` for every value a `[query.<name>]` of the generator finds. Suggestions are
-offered, never enforced (`keys_of` is what enforces); a part that is not in `item` is refused when
-the generator loads.
+column's name, and the word the problems use), `help` (a sentence shown while the part is
+focused), `suggest`, words to offer and `query:<name>` for every value a `[query.<name>]` of the
+generator finds, and `applies_when`. Suggestions are offered, never enforced (`keys_of` is what
+enforces); a part that is not in `item` is refused when the generator loads.
+
+`applies_when = { <part> = "<value>" }` (or a list, `{ kind = ["text", "int"] }`) says which rows
+the part is for: the form shows its cell only on those rows. On such a row the part is needed even
+when the pattern marks it `?` (the `?` only lets the comma text leave it off the end); on any other
+row it is not needed, even when the pattern requires it, and filling it is a problem (`"title" is
+text, so it points to nothing: clear "projects".`). The parts it names must be other parts of the
+pattern, and a value of a part `keys_of` ties to a table must be a row of that table, or the
+generator does not load.
+
+**Flags** are on-or-off marks on an item, a checkbox column each in the form. A declared flag is
+written as a word after the parts, `:unique`; the built-in `optional` is the `?` at the end:
+
+```toml
+[inputs.fields.flags.unique]
+word         = "unique"          # left out: the flag's name
+label        = "Unique"
+help         = "No two of your rows may have the same value here, such as a project's name."
+applies_when = { kind = ["text", "int", "float", "date", "datetime"] }
+
+[inputs.fields.flags.optional]   # the built-in `?` flag: only its words are set here
+label = "Optional"
+help  = "The field may be left empty."
+```
+
+Reading an item takes the `?` off the end, then any trailing flag words (in any order), then
+splits the rest into parts: `title:text:unique`, `title:text:unique?` and
+`project:ref:projects?` all read. A template sees each flag beside `optional`
+(`{= if f.unique =}`). The flags are drawn in the order the file writes them, `optional` last. A
+flag may not be named like a part, two flags may not share a word, `[inputs.X.flags.optional]`
+takes only `label` and `help`, and a flag's word may not be a row of a table a part takes (with
+`keys_of = { kind = "kinds" }`, a flag written `:text` would read as a kind), or the generator does
+not load. A flag set on a row its `applies_when` does not match is a problem for that row.
 
 `must_exist = { query = "<name>", made_by = "<generator>", when = { <part> = "<value>" } }` makes a
 filled part name something the project has: the part must be one of the values `[query.<name>]`
@@ -369,16 +430,25 @@ is written, naming the generator that would make it. `when` (optional) limits th
 never checked.
 
 ```toml
-[inputs.fields.parts.extra]
-label      = "Extra"
-help       = "unique, or for a ref the table it points to"
-suggest    = ["unique", "query:tables"]
-must_exist = { query = "tables", made_by = "crud", when = { kind = "ref" } }
+[inputs.fields]
+type    = "list"
+item    = "{name}:{kind}:{target?}"
+keys_of = { kind = "kinds" }
+label   = "Fields"
+help    = "The fields each model has, one per row."
+
+[inputs.fields.parts.target]
+label        = "Points to"
+help         = "The table this field refers to, such as projects."
+applies_when = { kind = "ref" }
+must_exist   = { query = "tables", made_by = "crud", when = { kind = "ref" } }
 ```
 
 ```
 $ spellbook new crud --set model=workout --set fields="name:text:unique,exercise:ref:exercises"
-spellbook: `exercises` does not exist yet: run `spellbook new crud` for it first
+spellbook: "exercises" does not exist yet: make it first with crud.
+  give it with --set fields=VALUE
+  Write each as name:kind[:target][:unique][?], separated by commas.
 ```
 
 Here `name:text:unique` is not checked (its kind is not `ref`), and the plan stops on `exercises`
@@ -399,7 +469,10 @@ rust = "i64"
 rust = "bool"
 ```
 
-A table may not have the name of a generator's input, and a cell is always text.
+A table may not have the name of a generator's input, and a cell is always text. A table a part's
+`keys_of` names may have a `label` column: the form's menu shows it beside each choice
+(`ref`: `reference: points to a row in another table`), and the problems name a choice by the
+label's words before the `:`.
 
 In a template body:
 
@@ -409,8 +482,8 @@ In a template body:
 {= f.name =}   {= f.name | pascal =}   {= kinds[f.kind].rust =}   {= loop.index =}
 ```
 
-- An item has its pattern's parts (a part left out is empty) and `optional`, a flag. `loop.index`
-  counts from 1.
+- An item has its pattern's parts (a part left out is empty), then its flags (each declared flag,
+  then `optional`). `loop.index` counts from 1.
 - A condition is a value alone (a flag is itself; text and lists hold when not empty, so
   `{= if notes =}` tests an optional input) or `==` / `!=` between values and `"quoted text"`,
   joined by `not`, `and`, `or` (in that order of binding: `not a and b or c` is
