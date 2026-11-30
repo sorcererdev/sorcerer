@@ -1,5 +1,5 @@
-//! The six commands the editor's pickers, its generator window and its "what I read" screen
-//! run, and the capabilities that announce them.
+//! The seven commands the editor's pickers, its generator window, its "what I read" screen and
+//! its step actions run, and the capabilities that announce them.
 //!
 //! - `spellbook.generators []`
 //! - `spellbook.choices [generator, inputs, input]`
@@ -20,6 +20,9 @@
 //!   problems), `{ not_aggregate, path }` for a file that is not one, or `{ stop }`. With
 //!   `show`, the server also shows the screen as a message, so an editor with no code of its
 //!   own for it (VS Code) shows it from the code action alone
+//! - `spellbook.open [generator, inputs, show?]`: the step a code action offers over a root.
+//!   sorcerer.nvim runs it itself (its window on the generator, the inputs given); the server
+//!   answers `{ message }`, the command line to run, and with `show` shows it, for VS Code
 //!
 //! A reply is JSON the plugin reads; a refusal the person must hear is `{ "stop": "<sentence>" }`
 //! in the reply. An error answers only a malformed or unknown command.
@@ -72,9 +75,13 @@ pub(super) const PLAN: &str = "spellbook.plan";
 pub(super) const APPLY: &str = "spellbook.apply";
 pub(super) const FORM: &str = "spellbook.form";
 pub(super) const MODEL: &str = "spellbook.model";
+/// Opens a generator's form with some inputs given. An editor with a window of its own
+/// (sorcerer.nvim) runs it itself; the server's answer is the command line to run, for an editor
+/// with none.
+pub(super) const OPEN: &str = "spellbook.open";
 
 /// Every command the server runs, as the capabilities announce them.
-const COMMANDS: [&str; 6] = [GENERATORS, CHOICES, FORM, PLAN, APPLY, MODEL];
+const COMMANDS: [&str; 7] = [GENERATORS, CHOICES, FORM, PLAN, APPLY, MODEL, OPEN];
 
 /// What a sync asked to set a region up without naming it is told.
 const INIT_NAMES_NO_REGION: &str =
@@ -83,7 +90,7 @@ const INIT_NAMES_NO_REGION: &str =
 /// What an apply of an unknown, expired or already applied plan is told.
 const PLAN_GONE: &str = "that plan is gone (plans last ten minutes); make it again";
 
-/// The six commands, and code actions (a finding's fixes, and what was read in an aggregate).
+/// The seven commands, and code actions (a finding's fixes, and what was read in an aggregate).
 pub(super) fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
@@ -120,6 +127,7 @@ impl Server {
             FORM => reply.send(self.form(&wired, arguments)),
             PLAN => reply.send(self.plan(&wired, arguments)),
             MODEL => reply.send(self.model(&wired, arguments)),
+            OPEN => reply.send(self.open_step(arguments)),
             _ => self.apply(&wired, arguments, reply),
         }
     }
@@ -313,6 +321,21 @@ impl Server {
             self.client.say(MessageType::INFO, &answer.message());
         }
         Ok(answer.reply())
+    }
+
+    /// `[generator, inputs, show?]`: what an editor with no window of its own runs to take the
+    /// step, `{ message }`; with `show`, the message is also shown.
+    ///
+    /// Example: `["persistence", { "root": "Workout" }, true]` shows `run spellbook new
+    /// persistence --set root=Workout`.
+    fn open_step(&self, arguments: &[Value]) -> Result<Value, ResponseError> {
+        let generator = text_argument(arguments, 0)?;
+        let given = given_argument(arguments, 1);
+        let message = open_step_text(&generator, &given);
+        if arguments.get(2).and_then(Value::as_bool).unwrap_or(false) {
+            self.client.say(MessageType::INFO, &message);
+        }
+        Ok(json!({ "message": message }))
     }
 
     /// Every aggregate of the project, read from the files as the editor has them; or the
@@ -581,6 +604,16 @@ fn input_stop_reply(why: &InputStop) -> Value {
 
 pub(super) fn stop(sentence: &str) -> Value {
     json!({ "stop": sentence })
+}
+
+/// `run spellbook new persistence --set root=Workout`: the step as a command line.
+fn open_step_text(generator: &str, given: &Given) -> String {
+    let sets: String = given
+        .0
+        .iter()
+        .map(|(name, value)| format!(" --set {name}={value}"))
+        .collect();
+    format!("run spellbook new {generator}{sets}")
 }
 
 fn text_argument(arguments: &[Value], at: usize) -> Result<String, ResponseError> {

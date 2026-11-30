@@ -19,11 +19,11 @@ use sorcerer_lsp::uri_of;
 use spellbook::adapters::lsp::{ServerConfig, serve};
 use spellbook::ports::clock::Clock;
 use support::{
-    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PlanRig,
-    TWO_ROOTS_PATH, TWO_ROOTS_RS, WORKOUT_RS, bistro_project, bistro_rs_project,
+    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_TOML,
+    PEEK_TXT, PlanRig, TWO_ROOTS_PATH, TWO_ROOTS_RS, WORKOUT_RS, bistro_project, bistro_rs_project,
     bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix, model_project,
     model_project_with_peek, model_project_with_stow, test_cache, use_corpus_rules,
-    vendored_project, write_file,
+    vendored_project, write_file, write_generator,
 };
 use tempfile::TempDir;
 
@@ -275,17 +275,18 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 6] = [
+const COMMANDS: [&str; 7] = [
     "spellbook.generators",
     "spellbook.choices",
     "spellbook.form",
     "spellbook.plan",
     "spellbook.apply",
     "spellbook.model",
+    "spellbook.open",
 ];
 
 #[test]
-fn the_handshake_announces_the_six_commands_code_actions_and_full_text_sync() {
+fn the_handshake_announces_the_seven_commands_code_actions_and_full_text_sync() {
     let dir = bistro_project();
     let s = served(dir.path());
     let caps = s.handshake.borrow()["capabilities"].clone();
@@ -2889,5 +2890,75 @@ fn form_stop_for_a_reference_without_repository() {
     );
     assert_eq!(tables.get("tables"), None);
     assert_eq!(tables["record"]["age"], "none");
+    s.stop();
+}
+
+// ---- the next step over a root ----
+
+#[test]
+fn code_action_offers_each_root_generator_for_the_root() {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    let s = served(dir.path());
+    let actions = code_actions(&s, WORKOUT, 12);
+    let titles: Vec<&str> = actions
+        .iter()
+        .map(|action| action["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Spellbook: what I read in Workout",
+            "Spellbook: Peek for Workout",
+            "Spellbook: Stow for Workout",
+        ]
+    );
+    assert_eq!(actions[2]["kind"], "");
+    assert_eq!(actions[2]["command"]["command"], "spellbook.open");
+    assert_eq!(
+        actions[2]["command"]["arguments"],
+        json!(["stow", { "root": "Workout" }, true])
+    );
+
+    // VS Code has no command of its own: the server says what to run
+    let reply = s.command(
+        "spellbook.open",
+        json!(["stow", { "root": "Workout" }, true]),
+    );
+    assert_eq!(
+        reply["message"],
+        "run spellbook new stow --set root=Workout"
+    );
+    let shown = s
+        .wait_for(
+            WAIT,
+            |m| matches!(m, Message::Notification(n) if n.method == "window/showMessage"),
+        )
+        .expect("the step shown");
+    let Message::Notification(note) = shown else {
+        unreachable!()
+    };
+    assert_eq!(
+        note.params["message"],
+        "run spellbook new stow --set root=Workout"
+    );
+    s.stop();
+}
+
+#[test]
+fn code_action_outside_an_aggregate_offers_no_step() {
+    let dir = model_project_with_stow();
+    write_file(
+        dir.path(),
+        WORKOUT,
+        &format!("{WORKOUT_RS}\npub struct Plan {{ id: PlanId }}\n"),
+    );
+    write_file(dir.path(), "src/main.rs", "fn main() {}\n");
+    let s = served(dir.path());
+    assert_eq!(
+        action_titles(&s, WORKOUT),
+        ["Spellbook: why workout.rs is not read as an aggregate"]
+    );
+    assert!(action_titles(&s, "src/main.rs").is_empty());
     s.stop();
 }

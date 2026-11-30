@@ -1,12 +1,15 @@
 //! The code actions: a finding's fixes as quick fixes, what the lightbulb (VS Code) and
 //! `vim.lsp.buf.code_action()` (Neovim) list on a line with a spellbook finding; then, anywhere
-//! in a file `model.toml`'s `roots` matches, "what I read" in its aggregate.
+//! in a file `model.toml`'s `roots` matches, "what I read" in its aggregate, and for an
+//! aggregate the next steps over it: each generator that takes a root, opened with this one.
 //!
 //! The server only offers and carries the facts. A fix's command, `spellbook.fix`, is the
 //! editor's own (it is not in `executeCommandProvider`): the editor asks for the inputs still
 //! missing, then plans with `spellbook.plan` and applies with `spellbook.apply`. The model's
 //! command, `spellbook.model`, is the server's, so VS Code runs it with no code of its own and
-//! the server shows the screen as a message; Neovim registers its own handler and draws it.
+//! the server shows the screen as a message; Neovim registers its own handler and draws it. A
+//! step's command, `spellbook.open`, is the same: Neovim opens its window on the generator, and
+//! the server answers VS Code with the command line to run.
 
 use lsp_server::ResponseError;
 use lsp_types::{
@@ -21,7 +24,7 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project::Project;
 
 use super::Server;
-use super::commands::{MODEL, invalid};
+use super::commands::{MODEL, OPEN, invalid};
 use super::findings::finding_mark;
 use super::project_paths::project_relative;
 use crate::adapters::checking::Checking;
@@ -29,7 +32,9 @@ use crate::adapters::generator_dir::project_model_conventions;
 use crate::adapters::wiring::Wired;
 use crate::domain::aggregate::NotAnAggregate;
 use crate::domain::finding::Finding;
+use crate::domain::generator::Generator;
 use crate::domain::model_conventions::ModelConventions;
+use crate::ports::generators::Generators;
 use crate::usecases::find_aggregates::{is_under_roots, root_in_file};
 use crate::usecases::fixes_for::{FixOffer, fixes_for, region_fix_offer};
 use crate::usecases::planned_view::PlannedView;
@@ -65,10 +70,8 @@ impl Server {
         };
         let fixes = fix_actions(&wired, &findings);
         let reading = model_file
-            .map(|(file, conventions)| self.model_action_of(&wired, &file, &conventions))
-            .into_iter()
-            .flatten()
-            .collect();
+            .map(|(file, conventions)| self.model_actions_of(&wired, &file, &conventions))
+            .unwrap_or_default();
         Ok(json!([fixes, reading].concat()))
     }
 
@@ -82,17 +85,26 @@ impl Server {
     }
 
     /// "What I read" in the aggregate of a file `roots` matches, or "why it is not read as an
-    /// aggregate", read from the files as the editor has them.
-    fn model_action_of(
+    /// aggregate", read from the files as the editor has them; for an aggregate, then each step
+    /// over its root.
+    fn model_actions_of(
         &self,
         wired: &Wired,
         file: &Path,
         conventions: &ModelConventions,
-    ) -> Option<CodeActionOrCommand> {
+    ) -> Vec<CodeActionOrCommand> {
         let documents = self.editor_documents(wired);
         let view = PlannedView::new(&wired.view, documents.texts);
-        let read = root_in_file(&view, &wired.shapes, conventions, file)?;
-        Some(model_action(file, read))
+        let Some(read) = root_in_file(&view, &wired.shapes, conventions, file) else {
+            return Vec::new();
+        };
+        let steps = match &read {
+            Ok(root) => step_actions(wired, root),
+            Err(_) => Vec::new(),
+        };
+        std::iter::once(model_action(file, read))
+            .chain(steps)
+            .collect()
     }
 }
 
@@ -138,6 +150,45 @@ fn model_action(file: &Path, read: Result<String, NotAnAggregate>) -> CodeAction
         }),
         ..CodeAction::default()
     })
+}
+
+/// Each generator that takes a root, in the order the generator picker lists them, as an action
+/// that opens its form with this root given: `Spellbook: Persistence for Workout`.
+fn step_actions(wired: &Wired, root: &str) -> Vec<CodeActionOrCommand> {
+    wired
+        .generators
+        .all()
+        .into_iter()
+        .flatten()
+        .filter_map(|generator| {
+            let (input, _) = generator.inputs.iter().find(|(_, input)| input.is_root())?;
+            Some(step_action(&generator, input, root))
+        })
+        .collect()
+}
+
+/// One step: `spellbook.open [generator, { <root input>: root }, true]`; the `true` asks the
+/// server, when the editor sends it there, to show the command line.
+fn step_action(generator: &Generator, input: &str, root: &str) -> CodeActionOrCommand {
+    let title = step_title(&generator.name, root);
+    CodeActionOrCommand::CodeAction(CodeAction {
+        title: title.clone(),
+        kind: Some(CodeActionKind::EMPTY),
+        command: Some(Command {
+            title,
+            command: OPEN.into(),
+            arguments: Some(vec![
+                json!(generator.id),
+                json!({ input: root }),
+                json!(true),
+            ]),
+        }),
+        ..CodeAction::default()
+    })
+}
+
+fn step_title(generator: &str, root: &str) -> String {
+    format!("Spellbook: {generator} for {root}")
 }
 
 fn what_i_read_title(root: &str) -> String {

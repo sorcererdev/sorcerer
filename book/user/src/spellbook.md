@@ -1930,6 +1930,13 @@ spellbook could not understand under `problems:`, one line each as `Type.field: 
 `<Esc>` closes it. The float is read-only: fix the code and ask again. The reason a file is not an
 aggregate is said on the message line instead of a float.
 
+In an aggregate's file the same menu then offers the next steps over it: one action a generator
+that takes a root, in the generator picker's order, such as `Spellbook: Persistence for Workout`.
+Picking one opens [the spellbook window](#the-spellbook-window) on that generator with the root
+given, so the tables are the first thing you see. In VS Code, which has no window of its own for
+it yet, picking it shows the command line instead (`run spellbook new persistence --set
+root=Workout`). A file that is not an aggregate offers no step.
+
 `:Spellbook model` does the same for the file you are in. `:Spellbook model Workout` reads an
 aggregate by name, from any file; write `workouts::Workout` when two features have a `Workout`.
 A project with no `model.toml` gets the server's sentence on the message line.
