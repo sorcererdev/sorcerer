@@ -1089,6 +1089,60 @@ fn without_allow_new_a_new_name_is_refused() {
     );
 }
 
+/// A starter that names its feature after its model, as `aggregate` names it after its root.
+const STARTER_TOML: &str = r#"name     = "Starter"
+language = "python"
+
+[inputs.model]
+type   = "ident"
+prompt = "The model"
+
+[inputs.feature]
+type      = "enum"
+one_of    = "features"
+allow_new = true
+label     = "Feature"
+default   = "{= model|plural =}"
+
+[query.features]
+glob  = "src/f/*/routes.py"
+value = "parent folder"
+
+[[edits]]
+create = "src/f/{= feature|snake =}/{= model|snake =}.py"
+text   = "import os\n"
+"#;
+
+/// A generator's inputs resolved with only these given, over bistro with one feature
+/// (`workouts`).
+fn resolved_with_one_feature(toml: &str, pairs: &[(&str, &str)]) -> Resolved {
+    let dir = bistro_with_crud(CRUD_TOML);
+    write_generator(dir.path(), "starter", toml, &[]);
+    let (project, view) = project_with_vendored_grammars(dir.path());
+    let generator = generator_named(&project, "starter").unwrap().unwrap();
+    resolve_inputs(&sources(&view), &generator, &given(pairs))
+}
+
+#[test]
+fn a_default_wins_over_the_only_choice_of_a_menu_that_takes_new_names() {
+    let values = ready(resolved_with_one_feature(
+        STARTER_TOML,
+        &[("model", "exercise")],
+    ));
+    assert_eq!(values.get("feature"), Some("exercises"));
+}
+
+#[test]
+fn a_menu_that_takes_new_names_never_takes_its_only_choice_unasked() {
+    let without_default = STARTER_TOML.replace("default   = \"{= model|plural =}\"\n", "");
+    let stop = stopped(resolved_with_one_feature(
+        &without_default,
+        &[("model", "exercise")],
+    ));
+    assert_eq!(input_stop_text(&stop), "Feature is missing");
+    assert_eq!(stop.choices(), ["workouts"]);
+}
+
 #[test]
 fn first_use_creates_the_folder_the_own_edits_insert_into() {
     let dir = bistro_with_crud(CRUD_TOML);

@@ -119,7 +119,8 @@ pub enum UseOrder {
     BeforeOwnEdits,
 }
 
-/// One input a person gives (or the project gives, when an enum has one choice).
+/// One input a person gives (or the project gives, when an enum that takes no new name has one
+/// choice).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
     pub kind: InputKind,

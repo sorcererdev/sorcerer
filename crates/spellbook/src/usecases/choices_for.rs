@@ -51,9 +51,10 @@ pub enum Resolved {
 /// Resolves the generator's inputs in its order, then the built-ins `project` and `timestamp`
 /// (when given: the plan sets them from the project's folder and its clock), then its derived
 /// names. Each input is the value given (an enum's checked against its choices, an ident's
-/// against what a name is); when none is given, an enum with one choice takes it, then the
-/// input's `default` (a template over the built-ins and the inputs before it), then empty for an
-/// optional one; otherwise the generation stops asking for it, with its choices. A root input's
+/// against what a name is); when none is given, the input's `default` (a template over the
+/// built-ins and the inputs before it), then the only choice of an enum that takes no new name,
+/// then empty for an optional one; otherwise the generation stops asking for it, with its
+/// choices. A root input's
 /// value is a root's name, and its model is bound beside it for template bodies.
 ///
 /// Example: in bistro, with `service=booking` and `command=cancel_table` given, `app` is
@@ -391,24 +392,44 @@ fn new_or_existing(
     }
 }
 
-/// No value given: one choice, the filled default (checked as a given value is), empty when
-/// optional, else the question.
+/// No value given: the filled default (checked as a given value is), then the only choice of a
+/// menu that takes no new name, then empty when optional, else the question.
+///
+/// The default comes first because it is what the form shows. A menu that takes new names
+/// (`allow_new`) never takes its only choice unasked: the person may mean a new one, so it asks.
+///
+/// Example: `feature` with `default = "{= root|plural =}"` and `root = Exercise` is `exercises`
+/// even when `accounts` is the project's only feature; with no default it stops with
+/// `Feature is missing`.
 fn untold(
     name: &str,
     input: &Input,
     default: Option<String>,
     choices: Vec<String>,
 ) -> Result<String, InputStop> {
-    if let [only] = choices.as_slice() {
-        return Ok(only.clone());
-    }
     if let Some(default) = default {
         return checked(name, &default, input, choices);
+    }
+    if let [only] = choices.as_slice()
+        && !takes_new_names(input)
+    {
+        return Ok(only.clone());
     }
     if input.optional {
         return Ok(String::new());
     }
     Err(missing(name, input, choices))
+}
+
+/// Whether the input is a menu that also takes a name its choices do not have (`allow_new`).
+fn takes_new_names(input: &Input) -> bool {
+    matches!(
+        input.kind,
+        InputKind::Enum {
+            allow_new: NewValues::Allowed,
+            ..
+        }
+    )
 }
 
 /// The stop for an input nobody gave a value: its name, label and choices.
