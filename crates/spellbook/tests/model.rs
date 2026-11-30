@@ -389,12 +389,13 @@ fn two_roots_in_one_file_is_not_an_aggregate() {
             .iter()
             .all(|choice| choice.value != "Workout")
     );
-    let not: Vec<String> = found
+    // Compared as paths, not text: Windows writes the separators as `\`.
+    let not: Vec<std::path::PathBuf> = found
         .not_aggregates()
         .into_iter()
-        .map(|(file, _)| file.display().to_string())
+        .map(|(file, _)| file.to_path_buf())
         .collect();
-    assert_eq!(not, [path]);
+    assert_eq!(not, [Path::new(path).to_path_buf()]);
 }
 
 #[test]
