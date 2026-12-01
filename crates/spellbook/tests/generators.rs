@@ -977,3 +977,187 @@ fn hole_without_source_is_allowed() {
         "{why}"
     );
 }
+
+// ---- picks, each, when_input, asked_when and remember, checked at load ----
+
+/// The first load problem of the `verbs` generator after replacing `from` with `to` in its
+/// file (and its template with `template`), in the sisyphus-like project.
+fn verbs_problem(from: &str, to: &str, template: &str) -> String {
+    let dir = model_project();
+    assert!(VERBS_TOML.contains(from), "{from}");
+    let toml = VERBS_TOML.replace(from, to);
+    write_generator(dir.path(), "verbs", &toml, &[("verb.txt.dt", template)]);
+    let (project, _) = project_with_vendored_grammars(dir.path());
+    let problem = generators_in(&project)
+        .into_iter()
+        .find_map(Result::err)
+        .expect("the generator is refused");
+    format!("{}: {}", problem.file, problem.why)
+}
+
+#[test]
+fn the_verbs_generator_loads() {
+    let dir = model_project_with_verbs();
+    let (project, _) = project_with_vendored_grammars(dir.path());
+    let loaded = generators_in(&project);
+    assert!(loaded.iter().all(Result::is_ok), "{loaded:?}");
+}
+
+#[test]
+fn each_on_an_insert_is_refused_at_load() {
+    assert_eq!(
+        verbs_problem(
+            "create   = \"verbs/{= root_feature =}/{= item|snake =}.txt\"",
+            "insert   = \"verbs/{= root_feature =}/all.txt\"\nat = \"end of file\"",
+            VERB_TXT,
+        ),
+        "generator.toml: [[edits]] 3: `each` does not go with insert"
+    );
+    assert_eq!(
+        verbs_problem("each     = \"methods\"", "each     = \"writes\"", VERB_TXT),
+        "generator.toml: [[edits]] 3: each = \"writes\": name a picks or list input"
+    );
+}
+
+#[test]
+fn item_is_known_only_where_each_gives_it() {
+    assert_eq!(
+        verbs_problem(
+            "\"verbs/{= root_feature =}/find.txt\"",
+            "\"verbs/{= item =}/find.txt\"",
+            VERB_TXT
+        ),
+        "generator.toml: [[edits]] 1 create: `item` is not an input or a derived name (they \
+         are: root, writes, methods, root_feature, root_file, root_shared, \
+         root_has_constructor, root_has_edit, project, timestamp)"
+    );
+    assert_eq!(
+        verbs_problem(
+            "unless   = \"edit\"",
+            "unless   = \"edit\"",
+            "{= item.colour =}\n"
+        ),
+        "templates/verb.txt.dt: `item.colour` (line 1): a method of `root` has edit, error, \
+         error_variants, name, params, receiver, returns"
+    );
+}
+
+#[test]
+fn picks_keys_are_checked_against_the_model() {
+    assert_eq!(
+        verbs_problem("from     = \"methods\"", "from     = \"name\"", VERB_TXT),
+        "generator.toml: [inputs.methods] from = \"name\": name a list of the model whose \
+         items have a name (all_references, fields, methods, owns, references, types, \
+         values)"
+    );
+    assert_eq!(
+        verbs_problem("unless   = \"edit\"", "unless   = \"name\"", VERB_TXT),
+        "generator.toml: [inputs.methods] unless = \"name\": name a flag of a method of \
+         `root` (edit)"
+    );
+    assert_eq!(
+        verbs_problem("of       = \"root\"", "of       = \"writes\"", VERB_TXT),
+        "generator.toml: [inputs.methods] of = \"writes\": name a root input before it"
+    );
+}
+
+#[test]
+fn when_input_and_asked_when_are_checked_at_load() {
+    assert_eq!(
+        verbs_problem("[\"any-signed-in\", \"\"]", "[\"anyone\"]", VERB_TXT),
+        "generator.toml: [[edits]] 2: when_input writes = \"anyone\" is not one of its \
+         choices (any-signed-in, read-only) or \"\" (not asked)"
+    );
+    assert_eq!(
+        verbs_problem(
+            "root_has_constructor = [\"true\"]",
+            "root_has_constructor = [\"yes\"]",
+            VERB_TXT
+        ),
+        "generator.toml: [[edits]] 2: when_input root_has_constructor = \"yes\": write \
+         \"true\" or \"false\""
+    );
+    assert_eq!(
+        verbs_problem(
+            "asked_when = { root_shared = \"true\" }",
+            "asked_when = { methods = \"x\" }",
+            VERB_TXT
+        ),
+        "generator.toml: [inputs.writes] asked_when names `methods`: it tests a root's \
+         facts (root_shared, root_has_constructor, root_has_edit) of a root input before it"
+    );
+}
+
+#[test]
+fn values_in_a_hole_are_checked_at_load() {
+    let problem = |template: &str| {
+        let dir = model_project_with_refuse(template);
+        let (project, _) = project_with_vendored_grammars(dir.path());
+        let problem = generators_in(&project)
+            .into_iter()
+            .find_map(Result::err)
+            .expect("the generator is refused");
+        format!("{}: {}", problem.file, problem.why)
+    };
+    assert_eq!(
+        problem("fn f() {\n    {= ? refuse_{= item|snake =}: block | {= item.colour =} =}\n}\n"),
+        "templates/refuse.rs.dt: `item.colour` (line 1): a method of `root` has edit, error, \
+         error_variants, name, params, receiver, returns"
+    );
+    let dir = model_project_with_refuse(REFUSE_RS);
+    let toml = REFUSE_TOML.replace("each     = \"methods\"", "").replace(
+        "create   = \"refuse/{= root_feature =}/{= item|snake =}.rs\"",
+        "create   = \"refuse/{= root_feature =}/all.rs\"",
+    );
+    write_generator(
+        dir.path(),
+        "refuse",
+        &toml,
+        &[(
+            "refuse.rs.dt",
+            "fn f() {\n    {= ? refuse_{= root|snake =}: block | set up =}\n}\n",
+        )],
+    );
+    let (project, _) = project_with_vendored_grammars(dir.path());
+    let refused = generators_in(&project)
+        .into_iter()
+        .find_map(Result::err)
+        .expect("refused");
+    assert_eq!(
+        format!("{}: {}", refused.file, refused.why),
+        "templates/refuse.rs.dt: the hole `refuse_{= root|snake =}` has values in its name: \
+         only a template an `each` edit writes may name a hole after its item"
+    );
+}
+
+#[test]
+fn made_must_be_the_path_the_each_edit_writes() {
+    assert_eq!(
+        verbs_problem(
+            "made     = \"verbs/{= root_feature =}/{= item|snake =}.txt\"",
+            "made     = \"verbs/{= item|snake =}.txt\"",
+            VERB_TXT,
+        ),
+        "generator.toml: [inputs.methods] made = \"verbs/{= item|snake =}.txt\": write the path \
+         the each edit that walks it creates (\"verbs/{= root_feature =}/{= item|snake =}.txt\")"
+    );
+}
+
+#[test]
+fn an_instruction_with_a_dollar_or_a_comment_end_is_refused() {
+    for written in [
+        "| costs $5, from",
+        "| ends */ here, from",
+        "| ends --> here, from",
+        "| runs `x`, from",
+    ] {
+        let why = template_problem("| its first case, from", written);
+        assert!(
+            why.contains(
+                "the hole handle's instruction must be plain text: no quote, backslash, brace, \
+                 new line, $, backtick, */ or -->"
+            ),
+            "{written}: {why}"
+        );
+    }
+}

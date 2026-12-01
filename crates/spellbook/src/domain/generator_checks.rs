@@ -16,9 +16,11 @@ use crate::domain::generator::{
     Edit, EditBody, FILES_DIR, Generator, HoleSource, InputKind, ROOTS, Suggestion,
 };
 use crate::domain::generator_problems::function_style_text;
+use crate::domain::hole_values::{NOT_IN_AN_INSTRUCTION, holes_stood_in, is_plain_instruction};
 use crate::domain::holes_table::{holes_table, missing_kind_text};
-use crate::domain::inputs::{PROJECT, TIMESTAMP, root_pair_names};
+use crate::domain::inputs::{ITEM, PROJECT, TIMESTAMP, root_pair_names};
 use crate::domain::list_items::{AppliesWhen, FlagSpelling, PartKeys};
+use crate::domain::model_input_checks::check_model_inputs;
 use crate::domain::tables::TABLES_FILE;
 use crate::domain::template_checks::{BodyNames, check_body};
 
@@ -42,6 +44,7 @@ pub fn check_generator(generator: &Generator, languages: &Languages) -> Result<(
     in_generator_file(no_query_is_named_roots(generator))?;
     in_generator_file(enums_name_queries_over_earlier_inputs(generator))?;
     in_generator_file(tables_inputs_lay_out_an_earlier_root(generator))?;
+    in_generator_file(check_model_inputs(generator))?;
     in_generator_file(defaults_name_earlier_inputs(generator))?;
     in_generator_file(edit_templates_exist(generator))?;
     in_generator_file(names_and_values_are_plain(generator))?;
@@ -234,14 +237,21 @@ fn edit_templates_exist(generator: &Generator) -> Result<(), String> {
 }
 
 /// Paths, derived names, derived holes and notes are templates of values only, over names the
-/// generator gives.
+/// generator gives; an `each` edit's templates and a picks input's `made` may also use `item`.
 fn names_and_values_are_plain(generator: &Generator) -> Result<(), String> {
     let names = known_names(generator);
     let known: Vec<&str> = names.iter().map(String::as_str).collect();
+    let with_item: Vec<&str> = known.iter().copied().chain([ITEM]).collect();
+    for (place, template) in templates_with_item(generator) {
+        for used in value_names(&template, &place)? {
+            refuse_unknown_name(used, &with_item, &place)?;
+        }
+    }
     let paths = generator
         .edits
         .iter()
         .enumerate()
+        .filter(|(_, edit)| edit.each().is_none())
         .flat_map(|(number, edit)| insert_templates(number, edit));
     let derives = generator
         .derive
@@ -272,6 +282,27 @@ fn names_and_values_are_plain(generator: &Generator) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The templates of values that may use `item`, each with where it is: an `each` edit's, and
+/// each picks input's `made`.
+fn templates_with_item(generator: &Generator) -> Vec<(String, String)> {
+    let each_edits = generator
+        .edits
+        .iter()
+        .enumerate()
+        .filter(|(_, edit)| edit.each().is_some())
+        .flat_map(|(number, edit)| insert_templates(number, edit));
+    let made = generator
+        .inputs
+        .iter()
+        .filter_map(|(name, input)| match &input.kind {
+            InputKind::Picks {
+                made: Some(made), ..
+            } => Some((format!("[inputs.{name}] made"), made.clone())),
+            _ => None,
+        });
+    each_edits.chain(made).collect()
 }
 
 /// An edit's templates of values, each with where it is: the path, and an insert's phrases,
@@ -333,7 +364,7 @@ fn inserts_are_well_formed(generator: &Generator) -> Result<(), String> {
             })?;
         }
         if let EditBody::Text(text) = body {
-            body_is_well_formed(generator, text, &known)
+            body_is_well_formed(generator, text, &known, None)
                 .map_err(|why| format!("{}: {why}", place("text")))?;
         }
     }
@@ -418,11 +449,19 @@ fn tables_are_not_named_like_inputs(generator: &Generator) -> Result<(), CheckPr
     }
 }
 
+/// Every template is well formed over the names the generator gives; one an `each` edit writes
+/// may also read `item`, an item of the input it walks.
 fn templates_are_well_formed(generator: &Generator) -> Result<(), CheckProblem> {
     let names = known_names(generator);
     let known: Vec<&str> = names.iter().map(String::as_str).collect();
+    let with_item: Vec<&str> = known.iter().copied().chain([ITEM]).collect();
     for (file, text) in &generator.templates {
-        body_is_well_formed(generator, text, &known).map_err(|why| CheckProblem {
+        let each = each_writing(generator, file);
+        let names = match each {
+            Some(_) => &with_item,
+            None => &known,
+        };
+        body_is_well_formed(generator, text, names, each).map_err(|why| CheckProblem {
             file: format!("templates/{file}"),
             why,
         })?;
@@ -430,14 +469,51 @@ fn templates_are_well_formed(generator: &Generator) -> Result<(), CheckProblem> 
     Ok(())
 }
 
+/// The input an `each` edit that writes this template walks; `None` when no `each` edit
+/// writes it.
+fn each_writing<'g>(generator: &'g Generator, template: &str) -> Option<&'g str> {
+    generator.edits.iter().find_map(|edit| match edit.body() {
+        EditBody::Template(name) if name == template => edit.each(),
+        _ => None,
+    })
+}
+
 /// A template body reads as a tree, and every name, part, loop, lookup and hole in it is one
-/// the generator gives (see [`check_body`]).
-fn body_is_well_formed(generator: &Generator, text: &str, known: &[&str]) -> Result<(), String> {
+/// the generator gives (see [`check_body`]); so do the values inside each hole tag, each inside
+/// checked as a body of its own. Only a template an `each` edit writes may put values in a
+/// hole's name.
+fn body_is_well_formed(
+    generator: &Generator,
+    text: &str,
+    known: &[&str],
+    each: Option<&str>,
+) -> Result<(), String> {
     refuse_function_style(text)?;
-    let nodes = parse_body(text)?;
+    let stood = holes_stood_in(text)?;
+    let nodes = parse_body(&stood.text)?;
     refuse_braced_name(text, known)?;
-    let names = BodyNames { generator, known };
-    check_body(&nodes, &names)
+    let names = BodyNames {
+        generator,
+        known,
+        each,
+    };
+    check_body(&nodes, &names)?;
+    if let (None, Some(name)) = (each, stood.names_with_values().next()) {
+        return Err(values_in_a_hole_name_text(name));
+    }
+    stood.insides.iter().try_for_each(|inside| {
+        let nodes = parse_body(inside)?;
+        check_body(&nodes, &names)
+    })
+}
+
+/// "the hole `refuse_{= root|snake =}` has values in its name: only a template an `each` edit
+/// writes may name a hole after its item".
+fn values_in_a_hole_name_text(name: &str) -> String {
+    format!(
+        "the hole `{name}` has values in its name: only a template an `each` edit writes may \
+         name a hole after its item"
+    )
 }
 
 /// `{= pascalCase(command) =}` is olifant's style: say the filter to write instead.
@@ -476,13 +552,14 @@ fn refuse_braced_name(text: &str, known: &[&str]) -> Result<(), String> {
 /// Every hole name has one kind and one instruction across the templates; the instruction is
 /// plain text; a hole no `[holes.X]` fills has a kind the generator's language has.
 fn holes_agree(generator: &Generator, languages: &Languages) -> Result<(), CheckProblem> {
-    let mut seen: BTreeMap<&str, (&str, &str, &str)> = BTreeMap::new();
+    let mut seen: BTreeMap<String, (String, String, String)> = BTreeMap::new();
     for (file, text) in &generator.templates {
         let in_template = |why: String| CheckProblem {
             file: format!("templates/{file}"),
             why,
         };
-        let nodes = parse_body(text).map_err(in_template)?;
+        let stood = holes_stood_in(text).map_err(in_template)?;
+        let nodes = parse_body(&stood.text).map_err(in_template)?;
         for hole in holes_in(&nodes) {
             let Node::Hole {
                 name,
@@ -494,9 +571,10 @@ fn holes_agree(generator: &Generator, languages: &Languages) -> Result<(), Check
                 continue;
             };
             instruction_is_plain(name, instruction).map_err(in_template)?;
+            let name = stood.written_name(name);
             match seen.get(name) {
                 Some((first_file, first_kind, first_instruction))
-                    if (*first_kind, *first_instruction) != (kind, instruction) =>
+                    if (first_kind.as_str(), first_instruction.as_str()) != (kind, instruction) =>
                 {
                     return Err(in_template(two_ways_text(name, first_file)));
                 }
@@ -505,7 +583,8 @@ fn holes_agree(generator: &Generator, languages: &Languages) -> Result<(), Check
                     if !generator.holes.contains_key(name) {
                         kind_is_known(generator, languages, kind).map_err(in_template)?;
                     }
-                    seen.insert(name, (file, kind, instruction));
+                    let first = (file.clone(), kind.to_string(), instruction.to_string());
+                    seen.insert(name.to_string(), first);
                 }
             }
         }
@@ -527,13 +606,11 @@ fn kind_is_known(generator: &Generator, languages: &Languages, kind: &str) -> Re
 /// A placeholder puts the instruction inside a string literal (in Rust a format string), so it may
 /// not hold a quote, a backslash, a new line, a brace or another template.
 fn instruction_is_plain(name: &str, instruction: &str) -> Result<(), String> {
-    let refused = ['"', '\\', '\n', '\r', '{', '}'];
-    if instruction.contains(refused) || instruction.contains("{=") {
-        Err(format!(
-            "the hole {name}'s instruction must be plain text: no quote, backslash, brace or new line"
-        ))
-    } else {
-        Ok(())
+    match is_plain_instruction(instruction) {
+        true => Ok(()),
+        false => Err(format!(
+            "the hole {name}'s instruction must be plain text: {NOT_IN_AN_INSTRUCTION}"
+        )),
     }
 }
 
@@ -544,9 +621,9 @@ fn two_ways_text(name: &str, first_file: &str) -> String {
     )
 }
 
-/// The names a template may use: the inputs, each root input's feature, file and sharing
-/// (`root_feature`, `root_file`, `root_shared`), the
-/// built-ins `project` and `timestamp`, and the derived names.
+/// The names a template may use: the inputs, each root input's feature, file and facts
+/// (`root_feature`, `root_file`, `root_shared`, …), the built-ins `project` and `timestamp`, and the derived
+/// names.
 fn known_names(generator: &Generator) -> Vec<String> {
     let features = generator
         .inputs

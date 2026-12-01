@@ -11,6 +11,8 @@ use sorcerer_core::ports::view::CodebaseView;
 use crate::domain::aggregate::Aggregate;
 use crate::domain::aggregate_record::{AggregateRecord, CheckResult};
 use crate::domain::fingerprint_files::{FileRead, Fingerprint};
+use crate::domain::inputs::Values;
+use crate::domain::picks::PickState;
 use crate::domain::record::OpenHole;
 use crate::domain::sequence::{RootPairs, Sequence, Step};
 use crate::domain::step_status::{
@@ -21,6 +23,7 @@ use crate::ports::generators::Generators;
 use crate::usecases::choices_for::{InputSources, aggregates_for};
 use crate::usecases::find_aggregates::FoundAggregates;
 use crate::usecases::open_holes::{HolesDeps, holes_still_open};
+use crate::usecases::pick_offer::pick_offer;
 
 /// What working out a checklist reads. Nothing here is written: a checklist is a question.
 pub struct StatusDeps<'a> {
@@ -225,8 +228,41 @@ fn step_found(
         exists,
         holes_open: holes_holding_back(step, here, holes),
         holes: step.done.holes,
+        picks_new: picks_new(deps, step, here),
         check: check_state(view, sequence, step, here),
     }
+}
+
+/// The items of the step's `done.picks` input that are new for this root, asked the way the
+/// form asks (`pick_offer`): offered, neither made nor left out. None when the step names no
+/// picks; a generator that does not load, or an offer that cannot be read, gives none (the
+/// form and the plan say why).
+///
+/// Example: `methods` over Workout with nothing made and nothing left out: `add_entry`,
+/// `log_set`.
+fn picks_new(deps: &StatusDeps, step: &Step, here: &RootInSequence) -> Vec<String> {
+    let Some(picks) = &step.done.picks else {
+        return Vec::new();
+    };
+    let Some(Ok(generator)) = deps.generators.named(&step.generator) else {
+        return Vec::new();
+    };
+    let Some(of) = generator.root_input_of(picks) else {
+        return Vec::new();
+    };
+    let before = Values::default()
+        .with_model(of, here.aggregate.datum())
+        .with_input(of, &here.aggregate.name);
+    pick_offer(deps.sources, &generator, &before, picks)
+        .map(|offer| {
+            offer
+                .items
+                .into_iter()
+                .filter(|item| item.state == PickState::New)
+                .map(|item| item.name)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The files a step covers, sorted and each once: the paths its `exists` names, the files the

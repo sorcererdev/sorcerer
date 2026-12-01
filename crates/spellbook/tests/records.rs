@@ -9,8 +9,8 @@ use std::path::Path;
 use spellbook::adapters::generator_dir::{project_model_conventions, project_tables};
 use spellbook::domain::aggregate::Aggregate;
 use spellbook::domain::aggregate_record::{
-    AggregateRecord, ApprovedTables, CheckResult, CheckRun, Choices, RecordAge, ShapeLines,
-    StepRun, record_path, record_problem_text,
+    AggregateRecord, ApprovedTables, CheckResult, CheckRun, RecordAge, ShapeLines, StepRun,
+    record_path, record_problem_text,
 };
 use spellbook::domain::table_changes::TableChanges;
 use spellbook::domain::table_layout::{OtherTables, TableLayout};
@@ -67,9 +67,9 @@ fn workout_record(root: &Path) -> AggregateRecord {
                 ],
             },
         )]),
-        shared: None,
+        shared: Some(false),
         checks: BTreeMap::new(),
-        choices: Choices::default(),
+        choices: BTreeMap::new(),
     }
 }
 
@@ -83,7 +83,8 @@ fn record_round_trips_through_text() {
             "# Written by spellbook when a step runs for Workout. Commit it.\n\
              # It remembers what the code cannot say. The project, not this file, decides what is done.\n\
              root    = \"Workout\"\n\
-             feature = \"workouts\"\n\n\
+             feature = \"workouts\"\n\
+             shared  = false\n\n\
              [shape]\n\
              lines = [\n  \"Entry.exercise: ExerciseId\",\n  \"Entry.sets: Vec<Set>\",\n"
         ),
@@ -246,6 +247,113 @@ fn records_all_skips_nothing_and_reports_broken_ones() {
     assert_eq!(all[1].1.as_ref().unwrap(), &record);
 }
 
+// ---- remembered choices: `[choices.<input>]` ----
+
+fn record_planned(plan: &spellbook::domain::plan::Plan) -> AggregateRecord {
+    let file = plan
+        .files
+        .iter()
+        .find(|file| file.record_of.is_some())
+        .expect("the plan writes a record");
+    AggregateRecord::read(&file.text).unwrap()
+}
+
+#[test]
+fn unticked_is_remembered_as_left_out() {
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan("verbs", &[("root", "Workout"), ("methods", "log_set")])
+        .unwrap();
+    let file = plan.files.iter().find(|f| f.record_of.is_some()).unwrap();
+    assert!(
+        file.text
+            .contains("[choices.methods]\nleft_out = [\"add_entry\"]\n"),
+        "{}",
+        file.text
+    );
+    let record = record_planned(&plan);
+    assert_eq!(record.choices["methods"].left_out, ["add_entry"]);
+    assert!(
+        !record.choices.contains_key("writes"),
+        "an input not asked is not remembered"
+    );
+}
+
+#[test]
+fn remember_takes_the_default_from_the_record() {
+    use spellbook::domain::inputs::Given;
+    use spellbook::usecases::choices_for::InputSources;
+    use spellbook::usecases::describe_form::describe_form;
+
+    let dir = model_project_with_verbs();
+    write_file(dir.path(), EXERCISE_PATH, &exercise_with_new());
+    write_file(
+        dir.path(),
+        EXERCISE_RECORD_PATH,
+        "root    = \"Exercise\"\nfeature = \"exercises\"\n\n[shape]\nlines = []\n\n\
+         [choices.writes]\nvalue = \"read-only\"\n",
+    );
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Exercise")]).unwrap();
+    assert_eq!(plan.inputs["writes"], "read-only");
+    assert!(
+        !plan
+            .files
+            .iter()
+            .any(|f| f.path == "verbs/exercises/create.txt"),
+        "read-only writes no create"
+    );
+    assert_eq!(
+        record_planned(&plan).choices["writes"].value.as_deref(),
+        Some("read-only")
+    );
+
+    let sources = InputSources::new(&rig.view, &rig.shapes, &rig.records);
+    let given = Given([("root".to_string(), "Exercise".to_string())].into());
+    let form = describe_form(&sources, &rig.generator("verbs"), &given, None);
+    let writes = form
+        .inputs
+        .iter()
+        .find(|input| input.name == "writes")
+        .unwrap();
+    assert_eq!(writes.value, "read-only");
+    assert_eq!(writes.note.as_deref(), Some("from the record"));
+
+    let given = Given(
+        [
+            ("root".to_string(), "Exercise".to_string()),
+            ("writes".to_string(), "any-signed-in".to_string()),
+        ]
+        .into(),
+    );
+    let form = describe_form(&sources, &rig.generator("verbs"), &given, None);
+    let writes = form
+        .inputs
+        .iter()
+        .find(|input| input.name == "writes")
+        .unwrap();
+    assert_eq!(writes.note, None, "a value given is not the record's");
+}
+
+#[test]
+fn a_record_says_whether_its_aggregate_is_shared() {
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Exercise")]).unwrap();
+    let record = record_planned(&plan);
+    assert_eq!(record.shared, Some(true));
+    let file = plan.files.iter().find(|f| f.record_of.is_some()).unwrap();
+    assert!(
+        file.text
+            .contains("feature = \"exercises\"\nshared  = true\n"),
+        "{}",
+        file.text
+    );
+    let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
+    assert_eq!(record_planned(&plan).shared, Some(false));
+}
+
 #[test]
 fn record_with_checks_round_trips() {
     let dir = stored_project();
@@ -311,7 +419,7 @@ fn plan_keeps_checks_and_choices_in_the_record() {
     assert_eq!(read.checks["stash"]["peek"].covers, "sha256:abc");
     assert_eq!(read.checks["stash"]["peek"].result, CheckResult::Failed);
     assert!(read.steps.contains_key("stow"));
-    assert_eq!(read.choices, Choices::default());
+    assert_eq!(read.choices, BTreeMap::new());
 
     let plan = rig.plan("stow", &[("root", "Exercise")]).unwrap();
     let record = plan
@@ -320,4 +428,28 @@ fn plan_keeps_checks_and_choices_in_the_record() {
         .find(|file| file.path.ends_with("exercises.exercise.toml"))
         .unwrap();
     assert!(record.text.contains("shared  = true\n"), "{}", record.text);
+}
+
+#[test]
+fn a_plan_after_a_check_keeps_the_check_and_the_choices() {
+    let dir = model_project_with_verbs();
+    let check = "[checks.aggregate.verbs]\nresult  = \"passed\"\nat      = \"2026-12-01T01:12:03-05:00\"\n\
+                 command = [\"make\"]\ncovers  = \"sha256:abc\"\nfiles   = []\n";
+    write_file(
+        dir.path(),
+        WORKOUT_RECORD_PATH,
+        &workout_record_with(&format!(
+            "[choices.methods]\nleft_out = [\"add_entry\"]\n\n{check}"
+        )),
+    );
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
+    let record = record_planned(&plan);
+    assert_eq!(record.checks["aggregate"]["verbs"].covers, "sha256:abc");
+    assert_eq!(
+        record.checks["aggregate"]["verbs"].result,
+        CheckResult::Passed
+    );
+    assert_eq!(record.choices["methods"].left_out, ["add_entry"]);
+    assert!(record.steps.contains_key("verbs"));
 }

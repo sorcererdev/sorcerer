@@ -132,7 +132,7 @@ fn reads_the_design_example() {
     assert_eq!(references[0]["written"], true);
     assert_eq!(references[0]["stored"], false);
 
-    assert_eq!(names(&model["methods"]), ["add_entry", "log_set"]);
+    assert_eq!(names(&model["methods"]), ["add_entry", "log_set", "edit"]);
     let log_set = &model["methods"][1];
     assert_eq!(log_set["receiver"], "changes");
     assert_eq!(names(&log_set["params"]), ["entry", "reps", "weight"]);
@@ -554,14 +554,17 @@ fn read_back_text_matches_the_design_screen() {
             "Root        Workout                 src/features/workouts/domain/workout.rs",
             "  fields    performed_on: time::Date, notes: Option<String>",
             "  owner     owner → User",
+            "  constructor new(owner, performed_on, notes)",
             "  owns      entries: many Entry (ordered)",
-            "              refers exercise → Exercise   (exercises · not generated yet)",
+            "              refers exercise → Exercise   (exercises · shared · not generated yet)",
             "              owns   sets: many Set (ordered)",
             "                fields reps: u32",
             "                owns   weight: Weight",
             "                  fields value: f64",
             "                  owns   unit: one of Kg, Lb",
-            "  methods   add_entry(exercise)   log_set(entry, reps, weight)",
+            "  methods   add_entry(exercise) · refuses NoSuchEntry, BadReps",
+            "            log_set(entry, reps, weight) · refuses NoSuchEntry, BadReps",
+            "            edit(performed_on, notes) · used by update",
         ]
     );
     let exercise = found.named("Exercise").unwrap();
@@ -571,6 +574,7 @@ fn read_back_text_matches_the_design_screen() {
             "Root        Exercise                src/features/exercises/domain/exercise.rs",
             "  fields    name: String, muscle_group: Option<String>",
             "  owner     none (shared)",
+            "  no constructor new: create is left out",
             "  methods   rename(name)",
         ]
     );
@@ -832,6 +836,9 @@ fn the_model_schema_has_every_part_of_the_datum() {
                     .iter()
                     .for_each(|item| check(item, inner, &format!("{place}.{name}")));
             }
+            if let Some(inner) = schema.record_of(name) {
+                check(value, inner, &format!("{place}.{name}"));
+            }
         }
     }
     let dir = model_project();
@@ -862,9 +869,13 @@ fn an_owned_child_with_its_own_id_is_not_a_second_root() {
         ["Workout", "Entry", "Set", "Weight", "Unit"]
     );
     assert_eq!(field_of(&model, "Entry", "id")["role"], "id");
-    let remove = &model["methods"][2];
+    let remove = &model["methods"][3];
     assert_eq!(remove["name"], "remove_entry");
     assert_eq!(remove["params"][0]["role"], "reference");
+    assert_eq!(
+        remove["params"][0]["target_shared"], false,
+        "a child of a root that is one person's is that person's too"
+    );
     assert!(problems(&model).is_empty(), "{:?}", problems(&model));
 }
 
@@ -1019,12 +1030,20 @@ fn common_receiver_and_parameter_forms_are_read() {
     let model = read_with(WORKOUT_PATH, &text, "Workout");
     assert_eq!(
         names(&model["methods"]),
-        ["add_entry", "log_set", "rename2", "bump", "retitle", "note"]
+        [
+            "add_entry",
+            "log_set",
+            "edit",
+            "rename2",
+            "bump",
+            "retitle",
+            "note"
+        ]
     );
-    assert_eq!(model["methods"][5]["params"][0]["kind"], "text");
-    assert_eq!(names(&model["methods"][2]["params"]), ["name"]);
-    assert_eq!(model["methods"][2]["params"][0]["kind"], "text");
-    assert_eq!(model["methods"][3]["params"], json!([]));
+    assert_eq!(model["methods"][6]["params"][0]["kind"], "text");
+    assert_eq!(names(&model["methods"][3]["params"]), ["name"]);
+    assert_eq!(model["methods"][3]["params"][0]["kind"], "text");
+    assert_eq!(model["methods"][4]["params"], json!([]));
     assert_eq!(
         problems(&model),
         ["Workout.retitle: the parameter title: impl Into<String> is not understood"]
@@ -1152,7 +1171,10 @@ fn kinds_lookup_over_a_model_field() {
     write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
     let rig = PlanRig::new(dir.path());
     let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
-    assert_eq!(plan.files[0].text, "entry: i64 reps: i64 ");
+    assert_eq!(
+        plan.files[0].text,
+        "entry: i64 reps: i64 performed_on: time::Date notes: String "
+    );
 }
 
 #[test]
@@ -1187,5 +1209,373 @@ fn kinds_lookup_over_an_empty_kind_stops() {
             "`kinds[f.kind]` (line 2): `Workout.entries` has no kind: test `f.kind` first"
         ),
         "{stop}"
+    );
+}
+
+// ---- what use cases need: the constructor, method errors, reference ownership ----
+
+fn workout_model(dir: &Path) -> Value {
+    found_in(dir).named("Workout").unwrap().json()
+}
+
+fn variants_of(list: &Value) -> Vec<(String, bool)> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|variant| {
+            let name = variant["name"].as_str().unwrap().to_string();
+            (name, variant["has_data"].as_bool().unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn constructor_is_read_with_its_params() {
+    let dir = model_project();
+    let constructor = &workout_model(dir.path())["constructor"];
+    assert_eq!(constructor["name"], "new");
+    assert_eq!(
+        names(&constructor["params"]),
+        ["owner", "performed_on", "notes"]
+    );
+    assert_eq!(constructor["params"][0]["role"], "owner");
+    assert_eq!(constructor["params"][1]["kind"], "date");
+    assert_eq!(
+        constructor["params"][1]["address"],
+        "Workout.new(performed_on)"
+    );
+    assert_eq!(constructor["returns"], "Self");
+    assert_eq!(constructor["error"], "");
+    assert_eq!(variants_of(&constructor["error_variants"]), []);
+
+    let in_a_result = WORKOUT_RS.replace(
+        "notes: Option<String>) -> Self {",
+        "notes: Option<String>) -> Result<Self, WorkoutError> {",
+    );
+    let constructor = &read_with(WORKOUT_PATH, &in_a_result, "Workout")["constructor"];
+    assert_eq!(constructor["name"], "new");
+    assert_eq!(constructor["returns"], "Result<Self, WorkoutError>");
+    assert_eq!(constructor["error"], "WorkoutError");
+    assert_eq!(
+        variants_of(&constructor["error_variants"]),
+        [("NoSuchEntry".into(), false), ("BadReps".into(), true)]
+    );
+}
+
+#[test]
+fn missing_constructor_is_a_note_not_a_stop() {
+    let dir = model_project();
+    let found = found_in(dir.path());
+    let exercise = found.named("Exercise").unwrap();
+    let model = exercise.json();
+    assert_eq!(model["constructor"]["name"], "");
+    assert_eq!(names(&model["constructor"]["params"]), Vec::<String>::new());
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+    assert!(
+        read_back_text(exercise).contains(&"  no constructor new: create is left out".to_string())
+    );
+
+    let private = WORKOUT_RS.replace("pub fn new(", "fn new(");
+    let model = read_with(WORKOUT_PATH, &private, "Workout");
+    assert_eq!(
+        model["constructor"]["name"], "",
+        "a private new is not read"
+    );
+}
+
+#[test]
+fn method_error_variants_are_read_from_the_same_file() {
+    let dir = model_project();
+    let model = workout_model(dir.path());
+    let log_set = &model["methods"][1];
+    assert_eq!(log_set["error"], "WorkoutError");
+    assert_eq!(
+        variants_of(&log_set["error_variants"]),
+        [("NoSuchEntry".into(), false), ("BadReps".into(), true)]
+    );
+    let edit = &model["methods"][2];
+    assert_eq!(variants_of(&edit["error_variants"]), []);
+}
+
+#[test]
+fn error_from_another_file_has_no_variants() {
+    let text = EXERCISE_RS.replace(
+        "pub fn rename(&mut self, name: String) {",
+        "pub fn rename(&mut self, name: String) -> Result<(), crate::errors::NameError> {",
+    );
+    let model = read_with(
+        "src/features/exercises/domain/exercise.rs",
+        &text,
+        "Exercise",
+    );
+    let rename = &model["methods"][0];
+    assert_eq!(rename["error"], "NameError");
+    assert_eq!(variants_of(&rename["error_variants"]), []);
+}
+
+#[test]
+fn param_reference_has_its_target_and_shared_flag() {
+    let dir = model_project();
+    let model = workout_model(dir.path());
+    let exercise = &model["methods"][0]["params"][0];
+    assert_eq!(exercise["role"], "reference");
+    assert_eq!(exercise["target"], "Exercise");
+    assert_eq!(exercise["target_feature"], "exercises");
+    assert_eq!(exercise["target_shared"], true);
+    let entry = &model["methods"][1]["params"][0];
+    assert_eq!(entry["target"], "");
+    assert_eq!(entry["target_feature"], "");
+    assert_eq!(entry["target_shared"], false);
+}
+
+const PLAN_PATH: &str = "src/features/plans/domain/plan.rs";
+const PLAN_RS: &str = r#"use crate::features::accounts::domain::user::UserId;
+use crate::features::workouts::domain::workout::WorkoutId;
+
+crate::id_newtype!(PlanId);
+
+pub struct Plan {
+    id: PlanId,
+    owner: UserId,
+    workout: WorkoutId,
+}
+
+impl Plan {
+    pub(crate) fn from_parts(id: PlanId, owner: UserId, workout: WorkoutId) -> Self {
+        Plan { id, owner, workout }
+    }
+}
+"#;
+
+#[test]
+fn field_reference_to_an_owned_root_is_not_shared() {
+    let model = read_with(PLAN_PATH, PLAN_RS, "Plan");
+    let workout = field_of(&model, "Plan", "workout");
+    assert_eq!(workout["target"], "Workout");
+    assert_eq!(workout["target_shared"], false);
+    assert_eq!(model["all_references"][0]["target_shared"], false);
+
+    let dir = model_project();
+    let workout = workout_model(dir.path());
+    assert_eq!(
+        field_of(&workout, "Entry", "exercise")["target_shared"],
+        true
+    );
+    assert_eq!(workout["all_references"][0]["target_shared"], true);
+}
+
+#[test]
+fn edit_method_is_marked() {
+    let dir = model_project();
+    let found = found_in(dir.path());
+    let model = found.named("Workout").unwrap().json();
+    assert_eq!(model["edit"], "edit");
+    assert_eq!(model["methods"][2]["edit"], true);
+    assert_eq!(model["methods"][0]["edit"], false);
+    assert_eq!(found.named("Exercise").unwrap().json()["edit"], "");
+}
+
+#[test]
+fn kinds_lookup_over_constructor_params() {
+    let dir = model_project();
+    let template = "{= for p in root.constructor.params =}{= if p.kind =}{= p.name =}:{= kinds[p.kind].rust =} {= end =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(
+        plan.files[0].text,
+        "performed_on:time::Date notes:String \n"
+    );
+
+    let template = "{= root.constructor =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= root.constructor =}` (line 1): write \
+         `root.constructor.name`: `root.constructor` is the constructor of `root`"
+    );
+}
+
+#[test]
+fn root_pairs_say_shared_constructor_and_edit() {
+    let dir = model_project();
+    let toml = PEEK_TOML.replace(
+        "create   = \"peek/{= root|snake =}.txt\"",
+        "create   = \"peek/{= root|snake =}-{= root_shared =}-{= root_has_constructor =}-{= root_has_edit =}.txt\"",
+    );
+    write_generator(dir.path(), "peek", &toml, &[("peek.txt.dt", PEEK_TXT)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].path, "peek/workout-false-true-true.txt");
+    let plan = rig.plan("peek", &[("root", "Exercise")]).unwrap();
+    assert_eq!(plan.files[0].path, "peek/exercise-true-false-false.txt");
+}
+
+#[test]
+fn a_reference_to_a_part_of_the_same_aggregate_is_marked() {
+    let text = WORKOUT_RS
+        .replace(
+            "pub struct Entry {\n    exercise",
+            "pub struct Entry {\n    id: EntryId,\n    exercise",
+        )
+        .replace(
+            "    pub fn total_sets",
+            "    pub fn remove_entry(&mut self, entry: EntryId) {}\n\n    pub fn total_sets",
+        )
+        .replace(
+            "crate::id_newtype!(WorkoutId);",
+            "crate::id_newtype!(WorkoutId);\n\npub struct EntryId(u64);",
+        );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    let remove = &model["methods"][3];
+    assert_eq!(remove["params"][0]["target"], "Entry");
+    assert_eq!(remove["params"][0]["target_part"], true);
+    let exercise = &model["methods"][0]["params"][0];
+    assert_eq!(exercise["target_part"], false, "another root");
+    assert_eq!(
+        model["methods"][1]["params"][0]["target_part"], false,
+        "not a reference"
+    );
+    assert_eq!(field_of(&model, "Entry", "exercise")["target_part"], false);
+    assert_eq!(model["all_references"][0]["target_part"], false);
+    assert_eq!(model["constructor"]["params"][0]["target_part"], false);
+
+    let plan = read_with(PLAN_PATH, PLAN_RS, "Plan");
+    assert_eq!(
+        field_of(&plan, "Plan", "workout")["target_part"],
+        false,
+        "a root in another file"
+    );
+}
+
+#[test]
+fn params_say_optional_and_many_as_fields_do() {
+    let text = WORKOUT_RS.replace(
+        "    pub fn total_sets",
+        "    pub fn plan(&mut self, due_on: Option<time::Date>, tags: Vec<String>) {}\n\n    pub fn total_sets",
+    );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    let plan = &model["methods"][3];
+    assert_eq!(plan["name"], "plan");
+    let due_on = &plan["params"][0];
+    assert_eq!(due_on["optional"], true);
+    assert_eq!(due_on["many"], false);
+    assert_eq!(due_on["core"], "Date");
+    assert_eq!(due_on["kind"], "date");
+    let tags = &plan["params"][1];
+    assert_eq!(tags["many"], true);
+    assert_eq!(tags["optional"], false);
+    let notes = &model["constructor"]["params"][2];
+    assert_eq!(notes["name"], "notes");
+    assert_eq!(notes["optional"], true);
+    assert_eq!(model["constructor"]["params"][1]["optional"], false);
+}
+
+// ---- review fixes: what a reference names, an optional owner ----
+
+#[test]
+fn an_imported_id_names_the_other_root_even_beside_a_local_type_of_that_name() {
+    let text = WORKOUT_RS.replace(
+        "pub enum WorkoutError {",
+        "pub struct Exercise {\n    label: String,\n}\n\npub enum WorkoutError {",
+    );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    for reference in [
+        field_of(&model, "Entry", "exercise"),
+        &model["methods"][0]["params"][0],
+    ] {
+        assert_eq!(reference["target"], "Exercise");
+        assert_eq!(reference["target_feature"], "exercises");
+        assert_eq!(reference["target_part"], false);
+        assert_eq!(reference["target_shared"], true);
+    }
+
+    let qualified = text
+        .replace(
+            "use crate::features::exercises::domain::exercise::ExerciseId;\n",
+            "",
+        )
+        .replace(
+            "exercise: ExerciseId",
+            "exercise: crate::features::exercises::domain::exercise::ExerciseId",
+        );
+    let model = read_with(WORKOUT_PATH, &qualified, "Workout");
+    let exercise = field_of(&model, "Entry", "exercise");
+    assert_eq!(
+        exercise["target_feature"], "exercises",
+        "a path wins over the local type"
+    );
+    assert_eq!(exercise["target_part"], false);
+}
+
+#[test]
+fn an_optional_owner_is_one_persons_with_a_note() {
+    let text = WORKOUT_RS.replace(
+        "    owner: UserId,\n    performed_on",
+        "    owner: Option<UserId>,\n    performed_on",
+    );
+    let dir = model_project();
+    write_file(dir.path(), WORKOUT_PATH, &text);
+    write_file(dir.path(), "src/features/plans/domain/plan.rs", PLAN_RS);
+    let found = found_in(dir.path());
+    let workout = found.named("Workout").unwrap();
+    let model = workout.json();
+    assert_eq!(model["shared"], false);
+    assert_eq!(model["owner"], "owner");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+    let screen = read_back_text(workout);
+    assert!(
+        screen.contains(&"  owner     owner → User (owner is optional: rows without one are not shown to anyone)".to_string()),
+        "{screen:#?}"
+    );
+    let plan = found.named("Plan").unwrap().json();
+    assert_eq!(field_of(&plan, "Plan", "workout")["target_shared"], false);
+}
+
+#[test]
+fn a_root_whose_id_is_the_owner_type_reads_the_same_everywhere() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/people/domain/user.rs",
+        "pub struct User {\n    id: UserId,\n}\n\nimpl User {\n    pub(crate) fn from_parts() -> Self { todo!() }\n}\n",
+    );
+    write_file(
+        dir.path(),
+        "src/features/notes/domain/note.rs",
+        "use crate::features::people::domain::user::UserId;\n\npub struct Note {\n    id: NoteId,\n    by: UserId,\n}\n\nimpl Note {\n    pub(crate) fn from_parts() -> Self { todo!() }\n}\n",
+    );
+    let found = found_in(dir.path());
+    let user = found.named("User").unwrap().json();
+    assert_eq!(user["shared"], false, "the datum agrees with the index");
+}
+
+#[test]
+fn the_edit_method_is_listed_once() {
+    let text = EXERCISE_RS.replace(
+        "    pub fn rename(&mut self, name: String) {\n        self.name = name;\n    }\n}\n",
+        "    pub fn rename(&mut self, name: String) {\n        self.name = name;\n    }\n\n    \
+         /// Changes the values a person may edit.\n    #[expect(\n        clippy::too_many_arguments,\n        reason = \"edit takes every field\"\n    )]\n    pub fn edit(\n        &mut self,\n        name: String,\n    ) {\n        self.name = name;\n    }\n}\n\n\
+         // The other methods go here.\nimpl Exercise {}\n",
+    );
+    assert!(text.contains("pub fn edit("), "{text}");
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/exercises/domain/exercise.rs",
+        &text,
+    );
+    let found = found_in(dir.path());
+    let exercise = found.named("Exercise").unwrap();
+    assert_eq!(names(&exercise.json()["methods"]), ["rename", "edit"]);
+    let screen = read_back_text(exercise);
+    let edits: Vec<&String> = screen
+        .iter()
+        .filter(|line| line.contains("edit("))
+        .collect();
+    assert_eq!(edits.len(), 1, "{screen:#?}");
+    assert!(
+        edits[0].ends_with("edit(name) · used by update"),
+        "the edit method is marked once, by what it is for: {screen:#?}"
     );
 }

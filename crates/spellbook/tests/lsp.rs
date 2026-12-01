@@ -20,11 +20,12 @@ use spellbook::adapters::lsp::{ServerConfig, serve};
 use spellbook::ports::clock::Clock;
 use support::{
     CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_FILE,
-    PEEK_TOML, PEEK_TXT, PlanRig, TWO_ROOTS_PATH, TWO_ROOTS_RS, WORKOUT_RECORD, WORKOUT_RS,
-    bistro_project, bistro_rs_project, bistro_rs_with_regions, bistro_with_listing,
-    bistro_with_the_fix, model_project, model_project_with_peek, model_project_with_stash,
-    model_project_with_stow, stash_checked_by, test_cache, use_corpus_rules, vendored_project,
-    write_file, write_generator,
+    PEEK_TOML, PEEK_TXT, PlanRig, TWO_ROOTS_PATH, TWO_ROOTS_RS, WORKOUT_RECORD,
+    WORKOUT_RECORD_PATH, WORKOUT_RS, bistro_project, bistro_rs_project, bistro_rs_with_regions,
+    bistro_with_listing, bistro_with_the_fix, model_project, model_project_with_peek,
+    model_project_with_stash, model_project_with_stow, model_project_with_verbs, stash_checked_by,
+    test_cache, use_corpus_rules, vendored_project, workout_record_with, write_file,
+    write_generator,
 };
 use tempfile::TempDir;
 
@@ -2976,6 +2977,48 @@ fn code_action_outside_an_aggregate_offers_no_step() {
         ["Spellbook: why workout.rs is not read as an aggregate"]
     );
     assert!(action_titles(&s, "src/main.rs").is_empty());
+    s.stop();
+}
+
+// ---- tick boxes over the model ----
+
+#[test]
+fn form_describes_picks_with_states() {
+    let dir = model_project_with_verbs();
+    write_file(dir.path(), "verbs/workouts/log_set.txt", "made\n");
+    write_file(
+        dir.path(),
+        WORKOUT_RECORD_PATH,
+        &workout_record_with("[choices.methods]\nleft_out = [\"add_entry\"]\n"),
+    );
+    let s = served(dir.path());
+    let reply = s.command(
+        "spellbook.form",
+        json!(["verbs", { "root": "Workout" }, null]),
+    );
+    let methods = form_input(&reply, "methods");
+    assert_eq!(methods["control"], "picks");
+    assert_eq!(
+        methods["items"],
+        json!([
+            { "name": "add_entry", "label": "add_entry(exercise)", "state": "left out" },
+            { "name": "log_set", "label": "log_set(entry, reps, weight)", "state": "made" }
+        ])
+    );
+    assert_eq!(
+        methods["value"], "",
+        "left out is offered unticked; made is not offered"
+    );
+    assert_eq!(methods["problem"], Value::Null);
+
+    std::fs::remove_file(dir.path().join(WORKOUT_RECORD_PATH)).unwrap();
+    let reply = s.command(
+        "spellbook.form",
+        json!(["verbs", { "root": "Workout" }, null]),
+    );
+    let methods = form_input(&reply, "methods");
+    assert_eq!(methods["items"][0]["state"], "new");
+    assert_eq!(methods["value"], "add_entry");
     s.stop();
 }
 

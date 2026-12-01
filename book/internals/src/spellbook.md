@@ -40,6 +40,40 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   workspace's `toml` sorts a table's keys, so the order of `[inputs.X]` headers and `[derive]`
   lines (which is the order inputs are asked and names derived) is read from the text with a
   regular expression (`section_order`, `derive_order`).
+  Over a root's model: `InputKind::Picks { of, from, made, unless }` (`picks_kind`; `Input::is_picks`),
+  `Input.asked_when: AskedWhen` (`asked(pairs)` gives `Asked::{Yes, No}`) and `Input.remember:
+  Remember::{Yes, No}`; `Edit::Create.each` (create-only, so `refuse_keys_of_the_other` refuses
+  it on an insert) and `when_input: WhenInput` on both edits (`Keys::when_input`; `holds(pairs)`,
+  a name not among the values counting as empty), read through `Edit::each` and
+  `Edit::when_input`. `Generator::root_input_of(input)` is the root input whose record keeps a
+  remembered input: a picks input's `of`, else the last root input before it.
+- `model_input_checks.rs`: `check_model_inputs`, called from `check_generator`:
+  `picks_tick_a_list_of_an_earlier_root` (`of` a root input before it, `from` a list of
+  `model_schema::ROOT` whose items have a `name`, `unless` a flag of those items),
+  `made_is_the_path_each_writes`,
+  `remembered_inputs_have_a_root`, `asked_when_tests_earlier_root_facts` (only `<root>_<fact>`
+  of `ROOT_FACTS`, each `true` or `false`), `each_walks_picks_or_a_list` and
+  `when_input_names_choices_or_facts` (a `Fixed` input's choices or `""`, or a root's fact).
+- `picks.rs`: `PickOffer { input, items: Vec<OfferedItem { name, label, state, datum }> }` with
+  `PickState::{New, LeftOut, Made}` (`word()`: `new`, `left out`, `made`); `default_value` (every
+  new item) and `picked(value)` → `Picked { ticked, left_out }` (the ticked items' records in the
+  model's order, the offered names left unticked), a name not offered being
+  `InputStop::NotAChoice` with the offered names, a made one `made_already_text`; `name_of` and the label
+  (`log_set(entry, reps, weight)`, from a `params` list when the item has one).
+- `hole_values.rs`: values inside a hole tag. `holes_filled(template, bindings)` (called first
+  by `template.rs::render`) expands each hole tag's inside as a body (`item_named` makes a bare
+  `item` read `item.name`) and keeps each filled name's written name (`HolesFilled::written_name`,
+  what `[holes.X]` is looked up by); `holes_stood_in` gives the load checks the template with
+  each value standing in as `x`, the insides to check as bodies, and the written names
+  (`names_with_values`). Tags are found by `{=`/`=}` depth (`next_hole_tag`, `tag_end`).
+  `generator_checks.rs::body_is_well_formed` refuses values in a hole name outside an `each`
+  template and checks each inside with `check_body`; `holes_agree`, `cli/show.rs::hole_rows` and
+  `plan_generation.rs::first_placeholder_hole` read the stood-in text. `holes_filled` refuses a
+  filled name that is not letters, digits, `_` and `-` (`is_a_hole_name`); `render` refuses a
+  filled instruction that is not plain, and the load check (`instruction_is_plain`) a written
+  one, both by `is_plain_instruction` (`NOT_IN_AN_INSTRUCTION`: quotes, backslashes, braces, new
+  lines, `$`, backticks, `*/`, `-->`); `fix.rs::finding_for_instruction` squashes a finding to
+  match.
 - `generator_problems.rs`: `GeneratorProblem { generator, file, why }` and the sentences:
   `unknown_key_text` (`content` → `text`, olifant's later keys → "arrives in milestone 2", else
   the nearest key by edit distance), `unknown_value_text`, `function_style_text`
@@ -78,7 +112,11 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   (`with_built_ins` over `built_ins_of`, not counted among the recorded inputs, each left out when
   the generator declares an input of that name), then derived names, in order, as `fill` takes
   them; `with_derived`; `default_of` fills an input's `default` over the built-ins and the inputs
-  so far, an empty result counting as no default),
+  so far, an empty result counting as no default; `with_unasked` keeps an input `asked_when`
+  left out as `""` and `asked(name)` says so; `with_picks`/`picked` keep a picks input's
+  `Picked`, which `bindings` gives as the list of ticked records; `with_item` binds `ITEM` for one
+  item of an `each`, its name in `pairs` and its record in `bindings`; `items_of` gives an
+  `each` its items; `model(name)` a root input's model),
   `InputStop` and `input_stop_text` (`InputStop::NoChoices { input, query: EmptyQuery { glob,
   exclude, known } }` is an enum whose filled glob matched nothing, with its filled excludes and
   the inputs resolved before it: `port: nothing matches src/features/progress/ports/*.rs`;
@@ -128,11 +166,16 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 - `template_checks.rs`: `check_body(nodes, BodyNames)`, the load-time checks of a body's tree,
   called by `generator_checks.rs::body_is_well_formed` for each template file and insert `text`:
   each loop (core's `loops_in`) walks a list input under a name that is not an input
-  (`loops_walk_list_inputs`); no hole inside a loop (`holes_in_loops`); every path (core's
+  (`loops_walk_lists`); no hole inside a loop (`holes_in_loops`); every path (core's
   `walk_paths`, with the loops in force) is an item's part or flag (`item_path`),
   `loop.first/last/index` (`loop_path`), a plain name (`plain_name_path`), or
   `table[item.part].column` where `keys_of` maps that part to the table and every row has the
-  column (`table_path`, `key_is_checked_against`).
+  column (`table_path`, `key_is_checked_against`). `BodyNames.each` is the input an `each` edit
+  that writes the template walks (`generator_checks.rs::each_writing`): `item` is then a record of
+  that picks input's list (`each_item_record`) or an item of that list input (`each_list_input`,
+  through `item_path`), and a loop over a picks input walks its items (`picks_list`).
+  `generator_checks.rs::templates_with_item` lets an `each` edit's path and a picks input's
+  `made` use `item` (`ITEM`); nothing else may.
 - `holes.rs`: `Hole { name, kind, instruction, source: HoleOrigin, guide, places }` (`guide`, the
   path of the guide `[holes.X]` names, also on `OpenHole` in `record.rs`, so `spellbook holes`
   prints it under the row),
@@ -232,7 +275,11 @@ aggregate's record).
 
 `usecases/`: `list_generators.rs` (`GeneratorSummary`, also the editor's picker reply),
 `describe_form.rs` (`describe_form`, `FormDescription`: the form `spellbook.form` replies with),
-`choices_for.rs` (`resolve_inputs`, `choices_for`, over `&InputSources` (`InputSources::new(view, shapes)`: the files and the
+`pick_offer.rs` (`pick_offer`: a picks input's items from the model `before.model(of)` holds,
+without those whose `unless` flag is set, each `made` when its `made` path, filled with
+`Values::with_item`, exists, else `left out` when `remembered` says so, else `new`;
+`remembered`: the root's record's `Choice` for an input with `remember`, read through
+`Records`; `remembered_value`: a plain input's value from it), `choices_for.rs` (`resolve_inputs`, `choices_for`, over `&InputSources` (`InputSources::new(view, shapes)`: the files and the
 shape reader a root input needs, and a `OnceLock` that keeps the aggregates once `aggregates_for` has read them, so one request reads them once; build one per request); `root_model`, `root_named`, `aggregates_for`, `root_choices`), `plan_generation.rs` (`PlanDeps`, which
 carries `anchors`, `shapes`, `regions` and `timestamps` (`input_sources()` pairs its view with its shapes), and whose `timestamp_to_issue` is
 `Timestamp::next(timestamps.last(), clock.now())`; `plan_generation` = `plan_edits` then `refresh_regions`; `plan_edits`'s `Insert` places an insert edit and its `with_used` plans each
@@ -311,7 +358,12 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    takes no new name (`takes_new_names` is false: an `allow_new` enum never takes its one choice
    unasked), else empty when optional, else `InputStop::Missing { input, label, choices }`. The
    default comes before the only choice because the form (`describe_form`, over the same
-   `resolve_one`) shows it, and the command line must take what the form shows. A root input (`Input::is_root`: an enum whose
+   `resolve_one`) shows it, and the command line must take what the form shows. A remembered
+   input's value in its root's record (`remembered_value`) stands in for its default.
+   `resolve_up_to` first asks `Input::asked_when` over the values so far (`Asked::No` gives
+   `Values::with_unasked`; a value given for it stops with `not_asked_text`), takes a picks input through `resolve_picks` (the value given, else
+   `PickOffer::default_value`; `PickOffer::picked` keeps its items), and any other through
+   `resolved_input`. A root input (`Input::is_root`: an enum whose
    `one_of` is `ROOTS`, spellbook's own query) takes its choices from `find_aggregates`
    (`found_by_query` → `found_roots`, the menu values of `FoundAggregates::choices`); a given value
    goes through `root_named` instead of the choice check, so a shared name stops with
@@ -346,14 +398,19 @@ one. A list
    `changes_stop_text` or `layout_stop_text(stop, generator id)`. `Values::with_layout` keeps the
    `ProposedTables { layout, changes, dropped }` (`domain/proposed_tables.rs`): `bindings` binds the input's
    name to `layout.datum()`, `pairs` keeps the changes text. `Values::with_model` also keeps each
-   root's feature, which `pairs` gives as `<input>_feature` (`feature_name_of`; the load checks
-   know the name through `known_names`). Load checks: `tables_inputs_lay_out_an_earlier_root`
+   root's feature, file and facts (`root_pairs_of`), which `pairs` gives as `<input>_feature`,
+   `<input>_file` and `<input>_shared`, `<input>_has_constructor`, `<input>_has_edit`
+   (`ROOT_FACTS`, each `true` or `false`); the load checks know the names through `known_names`
+   (`root_pair_names`). Load checks: `tables_inputs_lay_out_an_earlier_root`
    (in `generator_checks.rs`) and, for a body, `BodyNames::record_schema_of`, which checks a
    tables input's paths against `layout_schema::LAYOUT` as a root input's against
    `model_schema::ROOT`. Then
    `Values::with_built_ins` adds the timestamp, `with_tables` the lookup tables, and
    `Values::with_derived` adds `[derive]` in order.
-3. `plan_edits` (`own_edits`), for each edit: fill the path and keep it (`relative_path`, then
+3. `plan_edits` (`own_edits`) takes the edits `edits_to_make` gives (in the file's order, an
+   edit whose `WhenInput` does not hold over `Values::pairs` left out, an `each` edit once per
+   `Values::items_of` its input, each an `EditToMake { number, edit, values }` whose values bind
+   `item`), and for each: fill the path and keep it (`relative_path`, then
    `Fences::allows_relative`); an existing file is skipped or stops the plan; the body is a
    text, a `copy` (`PlannedFile::copied`: the bytes as they are), or a template rendered with `render`
    (bindings → `parse_body` → `expand` → holes placed) and the placeholders of **the language of the
@@ -379,6 +436,13 @@ one. A list
    `PlannedFile::record_of`, built on the record planned before it when there is one
    (`PlannedSoFar::record_at`: a `[[uses]]` over the same root, or an earlier root input of this
    generator on the same root, so each step keeps its entry and the plan has one file per record);
+   `choices_remembered` gives the `[choices]` this step keeps for that root (each asked input with
+   `remember` whose `root_input_of` is it: a picks input's `Picked::left_out`, another's value),
+   and `choices_after` lays them over the record's earlier ones; `with_each_file` keeps each `each`
+   file's path as `kept_path` gives it (`EachFile`), stopping the plan when two items of one edit
+   write one path (`same_path_text`), and its holes are gathered by `HoleBook::with_file_alone`:
+   scoped to that file (`HoleScope::OwnFile`), so no other file's hole of the same name joins
+   them;
    a step's `files` are those it created over its runs (`files_created`), and `PlanSoFar::created`
    leaves the records out; `PlanSoFar::with_records` puts it in place of a record a `[[uses]]`
    planned. Then the id is made. Nothing is written. In an empty project this is the same: every shipped
@@ -615,7 +679,11 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   \"owner\" points to." }`. The editor sends as given only the inputs the person edited, so a
   default keeps following the inputs it reads until it is typed over; `describe_form` walks the
   inputs with a fold, each `FormContext::described` over the values before it (`resolve_one`,
-  `enum_choices`, `list_read`, `control_of`). `cli/show.rs::show_form` (`spellbook show
+  `enum_choices`, `list_read`, `control_of`); an input `asked_when` leaves out is skipped and
+  kept as `Values::with_unasked`, and a root input's model is kept for the inputs after it
+  (`Described::model`, from `root_model_of`). A picks input is `Control::Picks { items:
+  Vec<FormPick { name, label, state }> }` (`picks_offered`, `form_picks`); `FormInput.note` is
+  `FROM_THE_RECORD` when a remembered input took its root's record's value (`note_on`). `cli/show.rs::show_form` (`spellbook show
   <generator> --form`) prints the same description as columns (`form_text`, `form_row`), with a
   `format:` section of each list's format line (`format_row`). `cli/new.rs::list_format_text`
   prints the same line after a stop on a list input, so the command line still teaches the comma
@@ -938,7 +1006,14 @@ contract grows by `files[].region`, `files[].set_up`, `notes`, the two finding c
    `baseline.toml` (`load_baseline`), and builds a `QueryRules` over the project's `CachedGrammars`.
 2. `check_files(deps, files)` (`usecases/check_files.rs`), for each file: skip it when it matches
    `[spellbook] exclude`, has no language (`Grammars::for_path`) or is not text; keep the rules whose
-   `files` pattern matches and no `exclude` does (`Rule::applies_to`); ask the `RuleRunner` for raw
+   `files` pattern matches and no `exclude` does (`Rule::applies_to`), less those whose
+   `except_written_for` (`WrittenFor::SharedAggregate`) skips it: `WrittenForShared::read` lists
+   every `[steps.*] files` of each record (`CheckDeps.records`, the `Records` port) saying
+   `shared = true` whose root the model read now (`aggregates_now` over `CheckDeps.model`, a
+   `ModelSources { shapes, read }` that `adapters/checking.rs::model_now` fills) also reads as
+   shared in that feature (`model_disagrees`); read only when a rule needs it. A broken record,
+   or one the model does not confirm, skips nothing and becomes a `record-unreadable` or
+   `record-stale` warning on the record (`broken_record_warnings`, `record_warning`); ask the `RuleRunner` for raw
    findings; keep one a line for each rule; read the file's allow comments (`allow_comments` over `RuleRunner::comments_in`, the parser's comment nodes, so text in a string is never one; with the
    language's `CommentMarks`: the start right before `spellbook:allow`, and a closing `-->` taken off the reason) and drop each finding one names (`silencing`: its line or the one
    above); add an `allow-without-reason` or `unknown-rule` warning on each comment that needs it; add
@@ -1012,7 +1087,8 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 
 - `domain/model_conventions.rs`: `read_model_conventions(text)` reads `model.toml` (`MODEL_FILE`)
   key by key, refusing an unknown one with `unknown_key_text`. `ModelConventions { roots,
-  exclude, id, reference, owner, kinds: KindColumns, rebuild, stored }`; `roots` and `exclude`
+  exclude, id, reference, owner, kinds: KindColumns, rebuild, stored, constructor, edit }`
+  (the last two names, `None` when the key is left out); `roots` and `exclude`
   are `PathPattern`s, `roots` must have the `{feature}` slot (`FEATURE_SLOT`). `Convention` is a
   one-slot template read both ways: `written(name)` and `matched(type_core)`.
   `check_against(tables)` refuses a `kinds.table` that `tables.toml` lacks.
@@ -1022,7 +1098,18 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   (`NotAnAggregate::{NoRoot, TwoRoots, Generic, SameRootInFeature, NoShapes, NotUnderRoots,
   Excluded, Unreadable}`). `Aggregate::read(file, feature,
   shape, &ModelRules)` builds the rest; `ModelRules` carries the conventions, the kinds rows, the
-  `RootIndex` (every root's name → its features) and an `is_file` check for `stored`. Inside,
+  `RootIndex` (every root's name → its features, and `sharing_of(feature, name)`, a
+  `SharedTarget::{Yes, No, Unknown}` from `root_sharing`: no plain field of the `owner` type) and
+  an `is_file` check for `stored`. The `Reader` knows its own root's sharing (`own_sharing`), so
+  `sharing_of_target` gives a reference to a type of this file its root's, and another file's
+  root the index's; every `Target` carries `shared`, and `is: TargetIs::{PartOfThisAggregate,
+  Root}`. `defined_here` (`Here::{Defined, Elsewhere}`) decides both and `target_found`: a type
+  this file defines, named bare (neither path-qualified nor imported, by `path_of`); an import
+  or a path wins, so such a reference resolves through the index. A part is a type defined here
+  other than the root (`root_name`). `root_sharing` counts an owner field in any wrapper or enum
+  variant (fail toward one person's); `Aggregate.sharing` keeps that one answer, which the
+  datum's `shared` and the record's `shared` (`record_step.rs`) both give. An optional owner is
+  read as `Role::Owner` (`Owner.presence`), and `aggregate_text.rs::owner_text` adds its note. Inside,
   `Reader::type_reading` classifies one type: `wrapping` first (the generic-argument, optional
   list and two-wrapper sentences), then own id, owner, kind (`KindIndex`, the kinds table read
   backwards by the `type` cell's core and the `also` words, first key wins), owned (unless
@@ -1033,25 +1120,37 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   root (`visit`, `follow`), so only types the fields reach are owned; a type on the path to its
   holder is a problem, a type already read is not read again. `type_problems` adds an owned
   generic type and a struct without `rebuild`'s function. `changing_methods` keeps public methods
-  whose receiver changes, or consumes and returns `itself`. A field problem is a `ModelProblem`;
-  it never makes the file "not an aggregate".
+  whose receiver changes, or consumes and returns `itself`; `params` reads each parameter as a
+  field (a `ModelParam` has its `target`, `held` and `presence`, given as `many` and `optional`), `error_of` takes the result's error core and
+  `error_variants` reads that enum's variants when the file defines it (`ErrorVariant { name,
+  data }`). `constructor` gives `ConstructorRead::{NotLookedFor, Missing { name }, Found(ModelConstructor)}`:
+  a public, receiver-less function of `constructor`'s name that `makes_the_root` (itself or the
+  root's name, bare or as the result's value). `edit_of` keeps `edit`'s name when a changing
+  method has it. A field or parameter problem (`param_problems`, for methods and the
+  constructor) is a `ModelProblem`; it never makes the file "not an aggregate", and neither does a
+  missing constructor.
 - `domain/aggregate_datum.rs`: `Aggregate::datum()` is the model as templates read it (a `Datum` record: `name`, `feature`,
   `file`, `id`, `owner`, `shared`, `types[]` root first with `parent`, `parent_field`, `many`,
   `optional`, `depth`, `form`, `variants[]`, `fields[]`, `values[]`, `owns[]`, `references[]`; the
   root's own `fields`, `values`, `owns`, `references`; `all_references[]` with `in` and `variant` (`Aggregate::all_references` gives `HeldReference
   { holder, variant, field }`, a type's own fields then its variants', `address()` by type); `methods[]`
-  with `params[]`, `returns`, `error`; `problems[]`). Templates cannot recurse, so the nested
+  with `params[]`, `returns`, `error`, `error_variants[]` and the flag `edit`; `edit`; one
+  `constructor` record (`constructor_datum`, every part empty without one); `problems[]`).
+  `target_parts` gives a field's and a parameter's `target`, `target_feature`,
+  `target_shared` and `target_part`; `params_datum` and `error_variants_datum` serve methods and the constructor. Templates cannot recurse, so the nested
   model is a flat `types` list whose items name their parent. `Aggregate::json()` is the same
   record as JSON (`datum_json`), for `--json` and the editor.
 - `domain/aggregate_text.rs`: `read_back_text` (design §6.2's screen: `head_line`, `root_line`,
-  `held_lines` recursing into each owned type at `nested_line`'s indent through `inside_lines`,
-  which puts the type's own values first as a `fields` line, from `values_of`), `problem_lines` and
+  `constructor_line`, `held_lines` recursing into each owned type at `nested_line`'s indent
+  through `inside_lines`, which puts the type's own values first as a `fields` line, from
+  `values_of`; `reference_text` adds the target's sharing; `method_lines` puts one
+  `method_text` per line, with `· refuses …` and `· used by update` on the edit method), `problem_lines` and
   `not_an_aggregate_text`.
 - `usecases/find_aggregates.rs`: `find_aggregates(view, shapes, conventions, tables)` takes every
   file `roots` matches and no `exclude` does (`files_under_roots`, `feature_of`), reads its shape
   from the view's text (an editor's view gives unsaved buffers), builds the `RootIndex` from every
-  file's root names first (`roots_named_in`: the root, or the names of a `TwoRoots` or `Generic`
-  file, so a reference to them resolves), then reads each `Aggregate` against it, and
+  file's roots first (`roots_named_in`: the root with its sharing, or the names of a `TwoRoots`
+  or `Generic` file with `Unknown`, so a reference to them resolves), then reads each `Aggregate` against it, and
   `one_root_name_per_feature` turns two files of one feature with one root name into
   `SameRootInFeature`. `FoundAggregates` answers
   `aggregates()`, `named(name)` (a bare name, or `feature::Name` with `FEATURE_SEPARATOR`;
@@ -1062,13 +1161,15 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 ### The model in templates
 
 - `domain/model_schema.rs`: the datum's parts as constant tables, `Schema { called, parts }` with
-  `Part::{Value, Flag, List(&Schema), KindKey}`: `ROOT`, `TYPE`, `FIELD`, `REFERENCE`, `VARIANT`,
-  `METHOD`, `PARAM`, `PROBLEM`. `KindKey` marks text that is a key of `model.toml`'s kinds table
-  (`FIELD.kind`, `PARAM.kind`), so a template may look it up. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
+  `Part::{Value, Flag, List(&Schema), Record(&Schema), KindKey}`: `ROOT`, `TYPE`, `FIELD`,
+  `REFERENCE`, `VARIANT`, `METHOD`, `PARAM`, `ERROR_VARIANT`, `CONSTRUCTOR` (`ROOT.constructor`
+  is the one `Record` part; `record_of` and `list_of` name what a part holds), `PROBLEM`.
+  `KindKey` marks text that is a key of `model.toml`'s kinds table (`FIELD.kind`, `PARAM.kind`,
+  so `root.constructor.params[].kind` too), so a template may look it up. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
   against it, so the two cannot drift.
 - `domain/template_checks.rs`: `model_record` names the record a path's root is (a root input, or
   a loop item whose list, read with the loops outside it, ends on a model list), `model_end`
-  walks the steps through the schema, `model_path` refuses a bare record (`bare_record_text`),
+  walks the steps through the schema (a `Record` part goes on to its own parts), `model_path` refuses a bare record (`bare_record_text`),
   a list or a flag in a value node (`PathUse::Written`, from `written_paths`:
   `list_written_text`, `flag_written_text`), and `no_such_part_text` a part the record lacks.
   `key_is_checked_against` accepts a lookup's key when it is a list item's part `keys_of` checks
@@ -1131,7 +1232,11 @@ the screen (`tables_text`) and the stops (`layout_stop_text`).
 ### The record of an aggregate
 
 `domain/aggregate_record.rs`: `AggregateRecord { root, feature, shape: ShapeLines, tables:
-Option<ApprovedTables>, steps }`, read strictly by serde (`deny_unknown_fields` at every depth) in
+Option<ApprovedTables>, steps, shared, checks, choices }` (`shared: Option<bool>`, written by
+`record_step.rs` from `Aggregate.sharing` on every write and read by a rule's
+`except_written_for`; `checks` by sequence then generator; `choices` by input name, each a
+`Choice { value, left_out }`, written by `choices_text` as `[choices.<input>]`; a plan carries
+the earlier `checks` and `choices` through), read strictly by serde (`deny_unknown_fields` at every depth) in
 `read`, and from a file by `read_file`, which also refuses changes that do not read
 (`TableChanges::of_pairs`) and a `root`/`feature` its path is not named for (`misnamed_record_text`), and written by hand in a stable order by `written` (`head_text`, `shape_text`,
 `tables_text`, `steps_text`). `ShapeLines::of` makes the sorted lines; `age` compares them with
@@ -1156,11 +1261,12 @@ A sequence is read in `domain/sequence.rs`: `Sequence::read(id, text, generators
 `check_of`) and `each_generator_once`; every template goes through `reads_only_root_pairs`
 (`pieces` for the names, then `fill` over sample values for the filters). Its types say what it
 guarantees: `Sequence { id, name, summary, over: Over::Roots, input, steps }`, `Step { name,
-generator, done: DoneTest { exists, holes: HolesRule, picks }, check: Option<Check> }`.
+generator, done: DoneTest { exists, holes: HolesRule, picks }, check: Option<Check> }`
+(`picks_is_an_input_of` checks `done.picks` names a picks input of the step's generator).
 `RootPairs::of(model)` fills a step's templates (`Step::exists_paths`, `Step::check_args`) from
 `inputs::root_pairs`, the same pairs a generator's one-line templates see
-(`Values::with_model` keeps `root_derived_pairs`; `generator_checks::known_names` allows
-`root_pair_names`). A problem is a `SequenceProblem { sequence, why }`, shown with its file.
+(`Values::with_model` keeps `root_pairs_of`; `generator_checks::known_names` allows
+`root_pair_names`: feature, file and the `ROOT_FACTS`). A problem is a `SequenceProblem { sequence, why }`, shown with its file.
 
 `ports/sequences.rs` (`Sequences`: `all`, `named`) is read by `adapters/sequence_dir.rs`
 (`SequenceDirs`), which lists `SEQUENCES_DIR` on disk and loads the project's generators once per
@@ -1179,8 +1285,9 @@ filled ones under the store's lock through `HolesStore::change`, is for `spellbo
 marks and apply); (3) `step_lines` folds over the steps: `step_found` gathers a `StepFound`
 (each `exists` path and whether the view has it, `holes_holding_back`: the holes in
 `covered_files` plus those the step's generator left anywhere unless `generations_elsewhere`
-holds their generation, so the status does not rest on the record; the step's `HolesRule`; its
-`CheckState`), and `StepStatus::of(before, found)`
+holds their generation, so the status does not rest on the record; the step's `HolesRule`;
+`picks_new`, the new items of its `done.picks` input from `pick_offer` over a `Values` holding
+the root's model, as the form asks it, each a `NotYet::PickNew`; its `CheckState`), and `StepStatus::of(before, found)`
 in `domain/step_status.rs` decides `Done`, `Partial(Vec<NotYet>)`, `NotStarted` or
 `Waits { on }`. `StepLine::shown(trusted)` turns each into the `StepShown` the reply carries
 (every note's text is built there: `not_yet_text`, `waits_text`), and `Checklist` is the whole
@@ -1220,9 +1327,8 @@ ended). `RunningChecks::stop_all` stops every check still running; the server ca
 over one request's `InputSources`; the holes are looked up in `sources.view`, the same view as
 everything else (in the editor, its buffers).
 
-`AggregateRecord` also gained `shared: Option<bool>` (written after `feature`) and `choices`
-(an empty `Choices` until spellbook 4b); `record_step::record_file` keeps `checks` and `choices`
-and sets `shared` from the model. Trust stays in sorcerer-core's `needs_trust` for the server as
+`record_step::record_file` builds the record a step writes: it keeps the earlier `checks` and
+`choices` and sets `shared` from the model. Trust stays in sorcerer-core's `needs_trust` for the server as
 a whole; a sequence's checks are spellbook's own reasons, `adapters/sequence_dir.rs`'s
 `sequence_trust_reasons` (read loosely, so a broken sequence still lists its commands, via
 `checks_declared`), which `cli/trust.rs` prints and `cli/doctor.rs`'s `trust_row` reads.
@@ -1235,6 +1341,22 @@ changed command asks for trust again.
 ### The checklist in Neovim
 
 In sorcerer.nvim, `lua/sorcerer/spellbook_steps.lua` draws the `spellbook.steps` reply and sends `spellbook.check` (`open`, `after_apply`). `spellbook_window.lua`'s list Enter hands a `kind = "sequence"` row to it. The checklist's Enter goes through `spellbook.open_step` (the code action path) with a `checklist` in its ctx, which `apply` in `spellbook.lua` reports back to `after_apply`. Roots are sent by name, or `feature::Name` when two features share a name (`root_key`).
+
+### Tick boxes in Neovim
+
+The form's `Control::Picks` (see "The server") is drawn by sorcerer.nvim's
+`lua/sorcerer/spellbook_form.lua` and `spellbook_window.lua`: one line per item, first on the
+label's line, `[x]` ticked, `[ ]` not, and a dimmed `[-]` for a made item, with the state word
+(`new`, `left out`, `made`) after it. Every item that is not made is a stop of its own
+(`what = "pick"`, `item` its index), so Tab, Shift-Tab, `j` and `k` skip made ones. Space, Enter
+and `x` (on a pick only) call `M.toggle_pick`, which sends the ticked names in the model's order,
+comma-joined; with every box unticked it sends `""`, which the server reads as ticking nothing
+(`PickOffer::picked`). Names are compared without case, spaces, `_` or `-`. A `note` in the reply
+(`from the record`) is drawn after the input's first line and hidden once the person gives a
+value. An input the server leaves out (`asked_when`) is absent from the reply's `inputs`, so it is
+neither drawn nor planned. The path without the window (`ask_inputs` in `spellbook.lua`, through
+`spellbook.choices`) has no picks prompt: a picks input there is given as `name=a,b`. The tests
+are in `tests/spellbook_window_spec.lua`.
 
 ## Why a grammars port
 

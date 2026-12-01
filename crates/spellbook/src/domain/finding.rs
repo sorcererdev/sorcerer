@@ -7,6 +7,10 @@ use crate::domain::rule::Severity;
 
 /// The rule id of the warning on an allow comment that gives no reason.
 pub const ALLOW_WITHOUT_REASON: &str = "allow-without-reason";
+/// The rule id of the warning on a record a rule's `except_written_for` could not read.
+pub const RECORD_UNREADABLE: &str = "record-unreadable";
+/// The rule id of the warning on a record saying shared that the model read now does not confirm.
+pub const RECORD_STALE: &str = "record-stale";
 /// The rule id of the warning on an allow comment that names no rule.
 pub const UNKNOWN_RULE: &str = "unknown-rule";
 /// The rule id of a region whose block is not what its files make it.

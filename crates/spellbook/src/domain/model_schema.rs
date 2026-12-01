@@ -3,8 +3,10 @@
 //! the generator loads (`{= t.colour =}` is refused there, not when someone generates).
 //!
 //! The model is a record (the root) whose parts are values (text), flags or lists of smaller
-//! records (its types, their fields, its methods, their parameters). A template reaches a list's
-//! records only by walking it: `{= for t in root.types =}{= for f in t.fields =}{= f.kind =}`.
+//! records (its types, their fields, its methods, their parameters), or one smaller record (its
+//! constructor). A template reaches a list's records only by walking it:
+//! `{= for t in root.types =}{= for f in t.fields =}{= f.kind =}`, and a record's by its parts:
+//! `{= root.constructor.name =}`.
 
 /// One kind of record in the model: what a sentence calls it, and its parts by name, sorted.
 ///
@@ -26,6 +28,8 @@ pub enum Part {
     Flag,
     /// A list of records of this kind, walked by a loop.
     List(&'static Schema),
+    /// One record of this kind, reached by its parts (`root.constructor.name`).
+    Record(&'static Schema),
     /// Text that is a key of `model.toml`'s kinds table, or empty: a template may look a row
     /// up with it (`{= kinds[f.kind].rust =}`). Written or tested like any text.
     KindKey,
@@ -51,6 +55,16 @@ impl Schema {
     pub fn list_of(&self, name: &str) -> Option<&'static Schema> {
         match self.part(name) {
             Some(Part::List(inner)) => Some(inner),
+            _ => None,
+        }
+    }
+
+    /// The kind of record a record part is, when the part is one.
+    ///
+    /// Example: `ROOT.record_of("constructor")` is [`CONSTRUCTOR`].
+    pub fn record_of(&self, name: &str) -> Option<&'static Schema> {
+        match self.part(name) {
+            Some(Part::Record(inner)) => Some(inner),
             _ => None,
         }
     }
@@ -81,6 +95,8 @@ pub const FIELD: Schema = Schema {
         ("stored", Part::Flag),
         ("target", Part::Value),
         ("target_feature", Part::Value),
+        ("target_part", Part::Flag),
+        ("target_shared", Part::Flag),
         ("type", Part::Value),
         ("written", Part::Flag),
     ],
@@ -102,6 +118,8 @@ pub const REFERENCE: Schema = Schema {
         ("stored", Part::Flag),
         ("target", Part::Value),
         ("target_feature", Part::Value),
+        ("target_part", Part::Flag),
+        ("target_shared", Part::Flag),
         ("type", Part::Value),
         ("variant", Part::Value),
         ("written", Part::Flag),
@@ -133,27 +151,56 @@ pub const TYPE: Schema = Schema {
     ],
 };
 
-/// A parameter of a changing method.
+/// A parameter of a changing method or of the constructor. A reference has its `target`, the
+/// target's feature and whether it is shared; the three are empty (or no) otherwise.
 pub const PARAM: Schema = Schema {
     called: "a parameter of",
     parts: &[
         ("address", Part::Value),
         ("core", Part::Value),
         ("kind", Part::KindKey),
+        ("many", Part::Flag),
         ("name", Part::Value),
+        ("optional", Part::Flag),
         ("role", Part::Value),
+        ("target", Part::Value),
+        ("target_feature", Part::Value),
+        ("target_part", Part::Flag),
+        ("target_shared", Part::Flag),
         ("type", Part::Value),
     ],
 };
 
-/// A public method of the root that changes it.
+/// A variant of an error enum defined in the root's file.
+pub const ERROR_VARIANT: Schema = Schema {
+    called: "an error variant of",
+    parts: &[("has_data", Part::Flag), ("name", Part::Value)],
+};
+
+/// A public method of the root that changes it; `edit` is whether it is the edit method
+/// (`model.toml`'s `edit`).
 pub const METHOD: Schema = Schema {
     called: "a method of",
     parts: &[
+        ("edit", Part::Flag),
         ("error", Part::Value),
+        ("error_variants", Part::List(&ERROR_VARIANT)),
         ("name", Part::Value),
         ("params", Part::List(&PARAM)),
         ("receiver", Part::Value),
+        ("returns", Part::Value),
+    ],
+};
+
+/// The function that makes a new root (`model.toml`'s `constructor`). Every part is empty when
+/// the root has none: test `{= if root.constructor.name =}`.
+pub const CONSTRUCTOR: Schema = Schema {
+    called: "the constructor of",
+    parts: &[
+        ("error", Part::Value),
+        ("error_variants", Part::List(&ERROR_VARIANT)),
+        ("name", Part::Value),
+        ("params", Part::List(&PARAM)),
         ("returns", Part::Value),
     ],
 };
@@ -173,6 +220,8 @@ pub const ROOT: Schema = Schema {
     called: "",
     parts: &[
         ("all_references", Part::List(&REFERENCE)),
+        ("constructor", Part::Record(&CONSTRUCTOR)),
+        ("edit", Part::Value),
         ("feature", Part::Value),
         ("fields", Part::List(&FIELD)),
         ("file", Part::Value),

@@ -13,6 +13,7 @@ pub mod fixes_for;
 pub mod install_pack;
 pub mod list_generators;
 pub mod open_holes;
+pub mod pick_offer;
 pub mod plan_fix;
 pub mod plan_generation;
 pub mod planned_view;

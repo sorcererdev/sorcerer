@@ -12,12 +12,13 @@ use crate::cli::arguments::ShowArgs;
 use crate::domain::generator::{
     Edit, EditBody, Generator, HoleSource, InputKind, OnExists, OnMissing,
 };
+use crate::domain::hole_values::holes_stood_in;
 use crate::domain::inputs::{Given, input_stop_text};
 use crate::domain::list_items::Choice;
 use crate::ports::generators::Generators;
 use crate::usecases::choices_for::choices_for;
 use crate::usecases::describe_form::{
-    Control, FormDescription, FormInput, FormPart, PartControl, describe_form,
+    Control, FormDescription, FormInput, FormPart, FormPick, PartControl, describe_form,
 };
 
 use super::format::columns;
@@ -159,6 +160,7 @@ fn form_row(input: &FormInput) -> Vec<String> {
             "tables",
             "changes as address=value (spellbook tables)".into(),
         ),
+        Control::Picks { items } => ("picks", picks_text(items)),
     };
     let value = if input.value.is_empty() {
         "(empty)".to_string()
@@ -174,6 +176,15 @@ fn format_row(input: &FormInput) -> Option<Vec<String>> {
         Control::Rows { format, .. } => Some(vec![input.label.clone(), format.clone()]),
         _ => None,
     }
+}
+
+/// `add_entry (new), log_set (made)`: each tick box with its state.
+fn picks_text(items: &[FormPick]) -> String {
+    items
+        .iter()
+        .map(|item| format!("{} ({})", item.name, item.state))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// `follows model` for a default that reads other inputs; nothing otherwise.
@@ -301,7 +312,8 @@ fn hole_rows(generator: &Generator) -> Vec<Vec<String>> {
     let mut seen: Vec<String> = Vec::new();
     let mut rows = Vec::new();
     for text in generator.templates.values() {
-        let nodes = parse_body(text).unwrap_or_default();
+        let stood = holes_stood_in(text).unwrap_or_default();
+        let nodes = parse_body(&stood.text).unwrap_or_default();
         for hole in holes_in(&nodes) {
             if let Node::Hole {
                 name,
@@ -309,8 +321,9 @@ fn hole_rows(generator: &Generator) -> Vec<Vec<String>> {
                 instruction,
                 ..
             } = *hole
-                && !seen.iter().any(|known| known == name)
+                && !seen.iter().any(|known| known == stood.written_name(name))
             {
+                let name = stood.written_name(name);
                 seen.push(name.to_string());
                 let filled = match generator.holes.get(name) {
                     Some(HoleSource::Derived { .. }) => "filled from the inputs".to_string(),

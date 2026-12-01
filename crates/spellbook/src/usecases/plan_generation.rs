@@ -1,6 +1,7 @@
 //! A generation planned: every file's path and text, every change to a file that is there, every
 //! hole, checked (paths, existing files, anchors, parsing) before anything is written.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -15,9 +16,10 @@ use sorcerer_core::ports::view::CodebaseView;
 use crate::domain::anchor::{Anchor, Resolution, resolution_text};
 use crate::domain::change::{TextChange, apply_changes, change_at};
 use crate::domain::generator::{Edit, EditBody, Generator, OnExists, OnMissing, Use, UseOrder};
+use crate::domain::hole_values::holes_stood_in;
 use crate::domain::holes::{Hole, HoleAt, HoleBook, HolePlace};
 use crate::domain::holes_table::placeholder;
-use crate::domain::inputs::{Given, TIMESTAMP, Values};
+use crate::domain::inputs::{Given, ITEM, TIMESTAMP, Values};
 use crate::domain::plan::{
     Applied, FileStatus, Plan, PlanStop, PlannedFile, line_count, plan_id, relative_path,
 };
@@ -321,24 +323,41 @@ fn rows_of(text: &str) -> i64 {
     text.split_inclusive('\n').count() as i64
 }
 
-/// The generator's own edits planned, their holes counted, its notes filled.
+/// The generator's own edits planned (see [`edits_to_make`]), their holes counted, its notes
+/// filled.
 fn own_edits(
     deps: &PlanDeps,
     generator: &Generator,
     values: &Values,
 ) -> Result<PlanSoFar, PlanStop> {
-    let drafts = generator
-        .edits
-        .iter()
-        .enumerate()
-        .try_fold(Vec::new(), |drafts, (number, edit)| {
-            draft_edit(deps, generator, values, drafts, number + 1, edit)
-        })?;
+    let (drafts, each_files) = edits_to_make(generator, values).into_iter().try_fold(
+        (Vec::new(), Vec::new()),
+        |(drafts, each_files), made| {
+            let each_files = with_each_file(deps, each_files, &made)?;
+            let drafts = draft_edit(
+                deps,
+                generator,
+                &made.values,
+                drafts,
+                made.number,
+                made.edit,
+            )?;
+            Ok::<_, PlanStop>((drafts, each_files))
+        },
+    )?;
     let drafts: Vec<Draft> = drafts.into_iter().map(Draft::finished).collect();
     let holes = drafts
         .iter()
         .try_fold(HoleBook::default(), |book, draft| {
-            book.with_file(&draft.file.path, &draft.holes)
+            // A file an `each` writes keeps its holes to itself: the same name in two items'
+            // files is two holes, each filled for its own item.
+            match each_files
+                .iter()
+                .any(|written| written.path == draft.file.path)
+            {
+                true => book.with_file_alone(&draft.file.path, &draft.holes),
+                false => book.with_file(&draft.file.path, &draft.holes),
+            }
         })
         .map_err(PlanStop::Template)?
         .holes();
@@ -353,6 +372,95 @@ fn own_edits(
         notes: Vec::new(),
     };
     Ok(none_yet.with_notes(notes))
+}
+
+/// One edit to make, by its number in the file, with the values it is made with: the
+/// generator's, or those with `item` bound for one item of an `each`.
+struct EditToMake<'g> {
+    number: usize,
+    edit: &'g Edit,
+    values: Cow<'g, Values>,
+}
+
+/// One file an `each` edit writes: its path as the plan keeps it, the edit and the item.
+struct EachFile {
+    path: String,
+    number: usize,
+    item: String,
+}
+
+/// The files `each` edits write so far, with this edit's when it is one. Two items of one edit
+/// writing one path stop the plan, naming both: one of them would get no file and pass as made.
+///
+/// Example: `methods: log_set and logSet both write verbs/workouts/log_set.txt`.
+fn with_each_file(
+    deps: &PlanDeps,
+    mut each_files: Vec<EachFile>,
+    made: &EditToMake<'_>,
+) -> Result<Vec<EachFile>, PlanStop> {
+    let Some(input) = made.edit.each() else {
+        return Ok(each_files);
+    };
+    let path = kept_path(deps.fences, made.edit.path(), &made.values)?;
+    let item = made
+        .values
+        .pairs()
+        .into_iter()
+        .find(|(name, _)| *name == ITEM)
+        .map(|(_, name)| name.to_string())
+        .unwrap_or_default();
+    if let Some(first) = each_files
+        .iter()
+        .find(|written| written.number == made.number && written.path == path)
+    {
+        return Err(PlanStop::Template(same_path_text(
+            input,
+            &first.item,
+            &item,
+            &path,
+        )));
+    }
+    each_files.push(EachFile {
+        path,
+        number: made.number,
+        item,
+    });
+    Ok(each_files)
+}
+
+fn same_path_text(input: &str, first: &str, second: &str, path: &str) -> String {
+    format!("{input}: {first} and {second} both write {path}")
+}
+
+/// The generator's edits in the file's order: an edit whose `when_input` does not hold is left
+/// out, and an `each` edit is made once per item of its input, in the model's order.
+///
+/// Example: `verbs` over Workout with `methods = "log_set,add_entry"` makes `find.txt`,
+/// `create.txt` (Workout has a constructor), then `add_entry.txt` and `log_set.txt`.
+fn edits_to_make<'g>(generator: &'g Generator, values: &'g Values) -> Vec<EditToMake<'g>> {
+    let pairs = values.pairs();
+    generator
+        .edits
+        .iter()
+        .enumerate()
+        .filter(|(_, edit)| edit.when_input().holds(&pairs))
+        .flat_map(|(at, edit)| match edit.each() {
+            Some(input) => values
+                .items_of(input)
+                .into_iter()
+                .map(|item| EditToMake {
+                    number: at + 1,
+                    edit,
+                    values: Cow::Owned(values.with_item(item)),
+                })
+                .collect(),
+            None => vec![EditToMake {
+                number: at + 1,
+                edit,
+                values: Cow::Borrowed(values),
+            }],
+        })
+        .collect()
 }
 
 /// The plan so far with one `[[uses]]` planned over it, over a view of the project with the
@@ -814,11 +922,15 @@ fn render_in_language(
         .map_err(|why| PlanStop::Template(format!("{path}: {why}")))
 }
 
-/// The first hole in a template that no `[holes.X]` fills (in any branch, taken or not).
+/// The first hole in a template that no `[holes.X]` fills (in any branch, taken or not), by its
+/// name as written.
 fn first_placeholder_hole(template: &str, generator: &Generator) -> Option<String> {
-    let nodes = parse_body(template).ok()?;
+    let stood = holes_stood_in(template).ok()?;
+    let nodes = parse_body(&stood.text).ok()?;
     holes_in(&nodes).into_iter().find_map(|hole| match hole {
-        Node::Hole { name, .. } if !generator.holes.contains_key(*name) => Some(name.to_string()),
+        Node::Hole { name, .. } if !generator.holes.contains_key(stood.written_name(name)) => {
+            Some(stood.written_name(name).to_string())
+        }
         _ => None,
     })
 }

@@ -8,6 +8,7 @@
 //! # It remembers what the code cannot say. The project, not this file, decides what is done.
 //! root    = "Workout"
 //! feature = "workouts"
+//! shared  = false
 //!
 //! [shape]
 //! lines = ["Entry.exercise: ExerciseId", "Entry.sets: Vec<Set>", …]
@@ -22,6 +23,11 @@
 //! [steps.persistence]
 //! at    = "2026-11-30T19:02:11-05:00"
 //! files = ["migrations/20261130190211_create_workouts.sql", …]
+//!
+//! [choices.methods]                # a remembered picks input: the items left unticked
+//! left_out = ["rename"]
+//! [choices.writes]                 # a remembered plain input: its value
+//! value = "any-signed-in"
 //!
 //! [checks.aggregate.persistence]
 //! result  = "passed"
@@ -41,7 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use sorcerer_core::domain::name_forms::apply_filter;
 
-use crate::domain::aggregate::{Aggregate, ModelForm, Presence};
+use crate::domain::aggregate::{Aggregate, ModelForm, Presence, SharedTarget};
 use crate::domain::file_shape::VariantData;
 use crate::domain::table_changes::{TableChanges, changes_stop_text};
 use crate::domain::table_layout::{OtherRecord, TableLayout};
@@ -90,15 +96,28 @@ pub struct AggregateRecord {
     pub tables: Option<ApprovedTables>,
     #[serde(default)]
     pub steps: BTreeMap<String, StepRun>,
-    /// Whether the root is shared (has no owner), as the model said at the last write.
+    /// Whether the root is shared (has no owner), as the model said at the last write: what a
+    /// rule's `except_written_for = "shared"` reads, confirmed against the model now. A record
+    /// from before has none.
     #[serde(default)]
     pub shared: Option<bool>,
     /// Each step's last check, by its sequence, then its generator.
     #[serde(default)]
     pub checks: ChecksBySequence,
-    /// The inputs a step remembers for this root (spellbook 4b); none yet.
+    /// The values remembered for inputs with `remember = true`, by input name.
     #[serde(default)]
-    pub choices: Choices,
+    pub choices: BTreeMap<String, Choice>,
+}
+
+/// What the record keeps of one remembered input: a plain input's `value`, or the items a
+/// picks input left unticked (`left_out`), so the next run starts from them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
+    pub left_out: Vec<String>,
 }
 
 /// The last check of each step, by the sequence's id, then the step's generator:
@@ -137,12 +156,6 @@ impl CheckResult {
         }
     }
 }
-
-/// The inputs a step remembers for this root, by input (spellbook 4b fills it; any key is
-/// refused until then).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Choices {}
 
 /// The model as one sorted line per field (`Set.reps: u32`) and per variant (`Unit.Kg`,
 /// `Load.Added.kg: f64`): readable in a diff, compared as a whole.
@@ -270,6 +283,7 @@ impl AggregateRecord {
             shape_text(&self.shape),
             self.tables.as_ref().map(tables_text).unwrap_or_default(),
             steps_text(&self.steps),
+            choices_text(&self.choices),
             checks_text(&self.checks),
         ]
         .into_iter()
@@ -302,9 +316,9 @@ impl AggregateRecord {
             shape: ShapeLines::of(aggregate),
             tables: None,
             steps: Default::default(),
-            shared: None,
+            shared: Some(aggregate.sharing == SharedTarget::Yes),
             checks: Default::default(),
-            choices: Choices::default(),
+            choices: BTreeMap::new(),
         }
     }
 
@@ -529,6 +543,27 @@ fn steps_text(steps: &BTreeMap<String, StepRun>) -> String {
                 quoted(&run.at),
                 list_text(&run.files)
             )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `[choices.<input>]` per remembered input, by name: `value` for a plain input, `left_out`
+/// for a picks input.
+fn choices_text(choices: &BTreeMap<String, Choice>) -> String {
+    choices
+        .iter()
+        .map(|(input, choice)| {
+            let value = choice
+                .value
+                .as_ref()
+                .map(|value| format!("value = {}\n", quoted(value)))
+                .unwrap_or_default();
+            let left_out = match (&choice.value, choice.left_out.is_empty()) {
+                (Some(_), true) => String::new(),
+                _ => format!("left_out = {}", inline_list_text(&choice.left_out)),
+            };
+            format!("[choices.{input}]\n{value}{left_out}")
         })
         .collect::<Vec<_>>()
         .join("\n")
