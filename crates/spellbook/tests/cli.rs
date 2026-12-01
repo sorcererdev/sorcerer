@@ -1427,6 +1427,31 @@ fn a_column_pointing_at_a_table_names_the_key_it_points_at() {
 }
 
 #[test]
+fn a_stop_no_value_can_fix_offers_no_value() {
+    let dir = model_project_with_stow();
+    std::fs::remove_file(dir.path().join(EXERCISE_REPO_PATH)).unwrap();
+    let (code, _, err) = run(dir.path(), &["new", "stow", "--set", "root=Workout"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("run stow for Exercise first"), "{err}");
+    assert!(!err.contains("give it with"), "{err}");
+
+    // a change that names no row is the person's to fix
+    let dir = model_project_with_stow();
+    let (_, _, err) = run(
+        dir.path(),
+        &[
+            "new",
+            "stow",
+            "--set",
+            "root=Workout",
+            "--set",
+            "tables=Workout.nope=x",
+        ],
+    );
+    assert!(err.contains("give it with --set tables=VALUE"), "{err}");
+}
+
+#[test]
 fn cli_tables_json_is_the_datum() {
     let dir = model_project_with_stow();
     let (code, out, _) = run(dir.path(), &["tables", "Workout", "--json"]);

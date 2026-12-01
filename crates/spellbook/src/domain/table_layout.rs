@@ -21,6 +21,7 @@
 use std::collections::BTreeMap;
 
 use crate::domain::aggregate::{Aggregate, Held, Presence};
+use crate::domain::inputs::LayoutFix;
 use crate::domain::model_conventions::TableConventions;
 use crate::domain::table_changes::{ChangeOrigin, TableChanges};
 use crate::domain::table_rules::tables_by_rule;
@@ -389,6 +390,25 @@ pub struct TakenElsewhere {
 }
 
 impl LayoutStop {
+    /// Who can mend this stop: another set of changes, or only the project's code or
+    /// conventions.
+    pub fn fix(&self) -> LayoutFix {
+        match self {
+            LayoutStop::NotStored { .. }
+            | LayoutStop::NotWritten { .. }
+            | LayoutStop::NotUnderstood { .. }
+            | LayoutStop::NotLaidOut { .. }
+            | LayoutStop::Convention { .. } => LayoutFix::TheProject,
+            LayoutStop::UnknownAddress { .. }
+            | LayoutStop::BadChoice { .. }
+            | LayoutStop::NotAJudgement { .. }
+            | LayoutStop::NotInForm { .. }
+            | LayoutStop::TableTwice(_)
+            | LayoutStop::ColumnTwice(_)
+            | LayoutStop::TakenElsewhere(_) => LayoutFix::AnotherValue,
+        }
+    }
+
     /// The address of the change that stopped the layout because no row takes it (no row has
     /// the address, or the row takes a name and not a choice, or the other way round); `None`
     /// for any other stop.

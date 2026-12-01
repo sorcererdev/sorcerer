@@ -1278,6 +1278,10 @@ spellbook: The service it belongs to is missing
   give it with --set service=VALUE (booking, kitchen)
 ```
 
+A tables input that stops on something no value of it can mend (a reference to a root with no
+repository yet, a model the rules cannot lay out) prints only its sentence, which says what to do
+(`run persistence for Exercise first`), and no `give it with` line.
+
 An enum whose search finds no file at all stops with the glob it looked for, and says how to get
 one. When a generator in the project creates a file the search would find, it is named, with the
 inputs you already gave that it takes; when none does, you are told to create one first:

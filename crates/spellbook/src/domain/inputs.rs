@@ -401,10 +401,23 @@ pub enum InputStop {
     },
     /// A tables input's tables cannot be laid out: its changes do not read, or the rules or a
     /// change stop (a reference to a root with no repository, a name used twice). `why` is the
-    /// sentence.
-    Layout { input: String, why: String },
+    /// sentence; `fix` says whether another value of the input can mend it.
+    Layout {
+        input: String,
+        why: String,
+        fix: LayoutFix,
+    },
     /// A template over the inputs did not fill (a query's glob, a derived name).
     Template(String),
+}
+
+/// Who can mend a stop on a tables input: another value of it (a change that names no row, a
+/// name used twice), or only the project (a reference to a root with no repository yet, a model
+/// the rules cannot lay out), where offering `--set tables=…` would help nobody.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutFix {
+    AnotherValue,
+    TheProject,
 }
 
 impl InputStop {

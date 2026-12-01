@@ -6,7 +6,7 @@ use crate::domain::aggregate::Aggregate;
 use crate::domain::aggregate_record::{AggregateRecord, RecordAge, record_path};
 use crate::domain::aggregate_text::no_model_toml_text;
 use crate::domain::generator::Generator;
-use crate::domain::inputs::InputStop;
+use crate::domain::inputs::{InputStop, LayoutFix};
 use crate::domain::model_conventions::TableConventions;
 use crate::domain::proposed_tables::{ProposedTables, RecordSeen};
 use crate::domain::table_changes::{ChangeOrigin, TableChanges, changes_stop_text};
@@ -46,8 +46,9 @@ pub fn propose_tables(
         (_, None) => TableChanges::default(),
     };
     let given = TableChanges::read(asked.changes)
-        .map_err(|stop| layout_stop(asked, changes_stop_text(&stop)))?;
-    let (conventions, kinds) = conventions_of(generator).map_err(|why| layout_stop(asked, why))?;
+        .map_err(|stop| layout_stop(asked, changes_stop_text(&stop), LayoutFix::AnotherValue))?;
+    let (conventions, kinds) =
+        conventions_of(generator).map_err(|why| layout_stop(asked, why, LayoutFix::TheProject))?;
     let laying = Laying {
         aggregate,
         conventions,
@@ -60,7 +61,7 @@ pub fn propose_tables(
     };
     laying
         .proposed(given.over(&seed), Vec::new())
-        .map_err(|stop| layout_stop(asked, layout_stop_text(&stop, &generator.id)))
+        .map_err(|stop| layout_stop(asked, layout_stop_text(&stop, &generator.id), stop.fix()))
 }
 
 /// What one aggregate's tables are laid out from, but the changes.
@@ -189,9 +190,10 @@ fn no_kinds_table_text(table: &str) -> String {
     format!("tables.toml has no [{table}]")
 }
 
-fn layout_stop(asked: &TablesAsked, why: String) -> InputStop {
+fn layout_stop(asked: &TablesAsked, why: String, fix: LayoutFix) -> InputStop {
     InputStop::Layout {
         input: asked.input.to_string(),
         why,
+        fix,
     }
 }

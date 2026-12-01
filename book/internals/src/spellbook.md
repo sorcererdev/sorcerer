@@ -342,7 +342,7 @@ one. A list
    `Laying::proposed`, which calls `TableLayout::propose` and, when it stops on a change from
    the record that no row takes (`LayoutStop::change_with_no_row`, `ChangeOrigin::Record`),
    drops that change (`TableChanges::without`) and tries again, naming it in
-   `ProposedTables::dropped` (the form's `record.dropped`, the CLI's record line). A stop is `InputStop::Layout { input, why }`, the sentence from
+   `ProposedTables::dropped` (the form's `record.dropped`, the CLI's record line). A stop is `InputStop::Layout { input, why, fix }` (`fix`, a `LayoutFix` from `LayoutStop::fix`: `TheProject` makes the CLI's `input_hint_text` offer no `--set` line), the sentence from
    `changes_stop_text` or `layout_stop_text(stop, generator id)`. `Values::with_layout` keeps the
    `ProposedTables { layout, changes, dropped }` (`domain/proposed_tables.rs`): `bindings` binds the input's
    name to `layout.datum()`, `pairs` keeps the changes text. `Values::with_model` also keeps each
