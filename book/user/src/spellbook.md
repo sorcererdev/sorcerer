@@ -880,8 +880,10 @@ parent   = "{= parent|snake =}_id"            # a child's link to its parent: en
 position = "position"                         # a child's place in its list
 column   = "{= field =}{= suffix =}"          # exercise → exercise_id (the kind's suffix cell)
 inline   = "{= field =}_{= part =}"           # an inlined value's columns: weight_value
-tag      = "{= field =}_kind"                 # which variant an inlined enum holds
+tag      = "{= field|snake =}_kind"           # which variant an enum holds: load_kind
+variant  = "{= variant|snake =}_{= part =}"   # a variant's column: Added.kg → added_kg
 value    = "value"                            # the one column of a list of plain values
+names    = "snake"                            # the filter a name you give must already be in
 shown    = "sqlite"                           # the kinds column the screen shows (the kind's key without it)
 kinds    = { id = "ref", position = "int", variant = "text", owner = "user" }
 judgement     = "inline"      # what a judgement point takes until someone chooses: inline or table
@@ -890,12 +892,17 @@ child_key     = "surrogate"   # the key of a type with no id of its own (the onl
 ordered_lists = true          # whether a list's table keeps each row's position
 ```
 
-Every key is required; spellbook holds no default of its own. Each name is a one-line template
-over a fixed list of names, checked when `model.toml` is read: `[tables] table = "{= colour =}":
-`colour` is not a name here; table may use name`. `kinds` names the rows of the kinds table the
-added columns take (`owner` is `id`'s when left out); `suffix` in the top `kinds` names the kinds
-table's column a column name takes after its field (`_id` for a `ref`, nothing for an `int`). A
-choice outside its words is refused with them: `[tables] owner_on = "all": write root or every`.
+Every key is required but `shown`; spellbook holds no default of its own. Each name is a one-line
+template over a fixed list of names, checked when `model.toml` is read: `[tables] table = "{=
+colour =}": `colour` is not a name here; table may use name`. `tag` is given the holder's field for
+an enum kept in its holder's table (`load`) and the enum type's own name for an enum in its own
+table (`Load`), so filter it. `variant` names a variant's column of an enum with data from the
+variant (`Added`) and the column's name inside it (`kg`); an inlined enum's columns then go
+through `inline` too. `names` is a filter (`snake`, `kebab`, …) that a table or column name you
+give must already be in. `kinds` names the rows of the kinds table the added columns take;
+`suffix` in the top `kinds` names the kinds table's column a column name takes after its field
+(`_id` for a `ref`, nothing for an `int`), required when `column` uses `suffix`. A choice outside
+its words is refused with them: `[tables] owner_on = "all": write root or every`.
 
 **The rules.** The root's table comes first, then each child's, parent before child:
 
@@ -948,8 +955,8 @@ changes are one line, a comma list of `address=value`:
 | `Workout.entries.sets.weight=table` | chooses for a judgement point: `inline` or `table` |
 | `Workout.entries.sets.weight#table=set_weights` | renames the table that choice gives (only while it is `table`) |
 
-Kinds and nullability come from the model: change the code to change them. A name is
-snake_case, used once among the aggregate's tables (and by no other aggregate's record) and once
+Kinds and nullability come from the model: change the code to change them. A name is in the
+pack's `names` form (`Workout.entries=WorkoutEntries: a name is snake (workout_entries)`), used once among the aggregate's tables (and by no other aggregate's record) and once
 among a table's columns. A change is refused with a sentence: `Workout.entries.sts: no row has
 this address; the rows are …`, `Workout.entries.sets.weight=sideways: weight is inline columns or
 its own table: write inline or table`, `Workout.entries=sets: Workout.entries.sets is already the
@@ -2042,7 +2049,7 @@ alternative: own table` until you pick, then `chosen`. Every row has such a note
 `renamed`, `from the record`), shown in the help line when the cursor is on it. The last line says
 which record the tables were seeded from (`workouts.workout.toml · current`), and why it was left
 aside when it is stale or broken. Tab visits the names and the choices only. `i`, Enter or `c` on
-a table or column name types a new snake_case name (no comma or equals sign; Enter finishes), and
+a table or column name types a new name in the pack's `names` form (no comma or equals sign; Enter finishes), and
 `u` puts back the name the rules propose; Enter on a choice opens a menu of the alternatives.
 Picking `own table` moves the value's columns into a table of their own, drawn under its holder;
 its name is renamed like any other (its address ends in `#table`), and the pick stays.

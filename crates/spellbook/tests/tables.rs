@@ -558,7 +558,7 @@ fn duplicate_table_name_is_refused() {
     );
     assert_eq!(
         stop(dir.path(), "Workout", "Workout.entries=WorkoutEntries"),
-        "Workout.entries=WorkoutEntries: a name is snake_case (workout_entries)"
+        "Workout.entries=WorkoutEntries: a name is snake (workout_entries)"
     );
 }
 
@@ -727,6 +727,66 @@ weights    id ref (surrogate), set_id ref → sets, owner_id user → users, val
     assert_eq!(
         refused("ordered_lists = true", "ordered_lists = \"yes\""),
         "[tables] ordered_lists: write true or false"
+    );
+}
+
+#[test]
+fn every_naming_choice_comes_from_the_conventions() {
+    let refused = |from: &str, to: &str| {
+        assert!(MODEL_TOML.contains(from), "{from}");
+        read_model_conventions(&MODEL_TOML.replace(from, to)).unwrap_err()
+    };
+    assert_eq!(
+        refused(", owner = \"user\"", ""),
+        "[tables] kinds: owner is missing"
+    );
+    assert_eq!(
+        refused(", suffix = \"suffix\"", ""),
+        "[tables] column = \"{= field =}{= suffix =}\" uses suffix: name the kinds table's suffix \
+         column with kinds = { …, suffix = \"<column>\" }"
+    );
+    assert_eq!(
+        refused("variant  = \"{= variant|snake =}_{= part =}\"\n", ""),
+        "[tables] variant is missing"
+    );
+    assert_eq!(
+        refused("names    = \"snake\"\n", ""),
+        "[tables] names is missing: write the filter a name must already be in (snake, …)"
+    );
+    assert_eq!(
+        refused("names    = \"snake\"", "names    = \"shouty\""),
+        "[tables] names = \"shouty\": no filter of that name"
+    );
+
+    // the pack's own choices: variant columns, the own-table enum's tag, and renames
+    let dir = with_workout_changed(
+        "    weight: Weight,\n}",
+        "    weight: Weight,\n    load: Load,\n}\n\npub enum Load {\n    Bodyweight,\n    Assisted { by: ExerciseId },\n}",
+    );
+    let toml = MODEL_TOML
+        .replace(
+            "variant  = \"{= variant|snake =}_{= part =}\"",
+            "variant  = \"{= part =}_if_{= variant|snake =}\"",
+        )
+        .replace(
+            "tag      = \"{= field|snake =}_kind\"",
+            "tag      = \"{= field|kebab =}-kind\"",
+        )
+        .replace("names    = \"snake\"", "names    = \"kebab\"");
+    write_file(dir.path(), ".sorcerer/spellbook/model.toml", &toml);
+    let inline = layout(dir.path(), "Workout", "");
+    let sets = inline.table_at("Workout.entries.sets").unwrap();
+    let names: Vec<&str> = sets.columns.iter().map(|c| c.name.as_str()).collect();
+    assert!(names.contains(&"load-kind"), "{names:?}");
+    assert!(names.contains(&"load_by_id_if_assisted"), "{names:?}");
+    let own = layout(dir.path(), "Workout", "Workout.entries.sets.load=table");
+    let loads = own.table_at("Workout.entries.sets.load#table").unwrap();
+    assert_eq!(loads.columns[2].name, "load-kind");
+    let kebab = layout(dir.path(), "Workout", "Workout.entries=workout-entries");
+    assert_eq!(kebab.tables[1].name, "workout-entries");
+    assert_eq!(
+        stop(dir.path(), "Workout", "Workout.entries=workout_entries"),
+        "Workout.entries=workout_entries: a name is kebab (workout-entries)"
     );
 }
 

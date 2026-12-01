@@ -289,34 +289,17 @@ impl OtherTables {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LayoutStop {
     /// A reference to a root whose repository is not written yet.
-    NotStored {
-        address: String,
-        target: String,
-    },
+    NotStored { address: String, target: String },
     /// A reference to a root no file holds.
-    NotWritten {
-        address: String,
-        target: String,
-    },
+    NotWritten { address: String, target: String },
     /// A field the model did not understand, or a reference it could not settle.
-    NotUnderstood {
-        address: String,
-        why: String,
-    },
+    NotUnderstood { address: String, why: String },
     /// A shape the rules do not lay out.
-    NotLaidOut {
-        address: String,
-        why: String,
-    },
+    NotLaidOut { address: String, why: String },
     /// A `[tables]` template that could not be filled.
-    Convention {
-        why: String,
-    },
+    Convention { why: String },
     /// A change whose address no row has.
-    UnknownAddress {
-        address: String,
-        rows: Vec<String>,
-    },
+    UnknownAddress { address: String, rows: Vec<String> },
     /// A judgement point given a value that is neither a choice nor (for its own table) a name.
     BadChoice {
         address: String,
@@ -324,13 +307,12 @@ pub enum LayoutStop {
         field: String,
     },
     /// `inline` or `table` given to a row that is not a judgement point.
-    NotAJudgement {
-        address: String,
-        value: String,
-    },
-    NotSnakeCase {
+    NotAJudgement { address: String, value: String },
+    /// A name given that the pack's `names` filter would change.
+    NotInForm {
         address: String,
         name: String,
+        form: String,
     },
     /// Two tables with one name.
     TableTwice(Box<NameTwice>),
@@ -392,7 +374,7 @@ impl TableLayout {
         let by_rule = tables_by_rule(aggregate, conventions, kinds, changes, other)?;
         by_rule.every_change_has_its_row(changes)?;
         let named = by_rule.named(changes);
-        named.names_are_usable(changes, other)?;
+        named.names_are_usable(changes, other, &conventions.names)?;
         Ok(named.with_statuses(changes))
     }
 
@@ -506,28 +488,30 @@ impl TableLayout {
             .collect()
     }
 
-    /// Every name is snake_case; table names are used once, and by no other record; column
+    /// Every name given is in the pack's form (`names`); table names are used once, and by no other record; column
     /// names once in their table.
     fn names_are_usable(
         &self,
         changes: &TableChanges,
         other: &OtherTables,
+        form: &str,
     ) -> Result<(), LayoutStop> {
-        self.names_are_snake_case(changes)?;
+        self.names_are_in_the_form(changes, form)?;
         self.table_names_are_used_once(changes)?;
         self.column_names_are_used_once(changes)?;
         self.no_table_is_taken_elsewhere(changes, other)
     }
 
-    fn names_are_snake_case(&self, changes: &TableChanges) -> Result<(), LayoutStop> {
+    fn names_are_in_the_form(&self, changes: &TableChanges, form: &str) -> Result<(), LayoutStop> {
         match changes
             .all()
             .iter()
-            .find(|change| !change.is_a_choice() && !is_snake_case(&change.value))
+            .find(|change| !change.is_a_choice() && !is_in_form(&change.value, form))
         {
-            Some(change) => Err(LayoutStop::NotSnakeCase {
+            Some(change) => Err(LayoutStop::NotInForm {
                 address: change.address.clone(),
                 name: change.value.clone(),
+                form: form.to_string(),
             }),
             None => Ok(()),
         }
@@ -681,11 +665,14 @@ fn renaming_change(changes: &TableChanges, address: &str) -> Option<String> {
 }
 
 /// Lower-case letters, digits and `_`, starting with a letter.
-fn is_snake_case(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+/// Whether a name is already in the pack's form: the filter `form` (`snake`) leaves it as it is.
+///
+/// Example: in `snake`, `workout_entries` is and `WorkoutEntries` is not; in `kebab`,
+/// `workout-entries` is.
+fn is_in_form(name: &str, form: &str) -> bool {
+    !name.is_empty()
+        && sorcerer_core::domain::name_forms::apply_filter(form, name)
+            .is_ok_and(|formed| formed == name)
 }
 
 /// The tables with the name each change gives a table or a column; a choice renames nothing.

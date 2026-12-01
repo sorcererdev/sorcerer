@@ -6,8 +6,6 @@
 
 use std::collections::BTreeMap;
 
-use sorcerer_core::domain::name_forms::apply_filter;
-
 use crate::domain::aggregate::{
     Aggregate, Held, ModelField, ModelForm, ModelType, Presence, Role, Stored, TargetFound,
 };
@@ -244,7 +242,7 @@ impl Rules<'_> {
         match &model.form {
             ModelForm::Struct => self.fields(&model.fields, place),
             ModelForm::Enum(_) => {
-                let tag = self.named(&self.conventions.tag, &[("field", &snake(&model.name))])?;
+                let tag = self.named(&self.conventions.tag, &[("field", &model.name)])?;
                 self.enum_columns(model, place, &tag, &|part| Ok(part.to_string()))
             }
         }
@@ -787,7 +785,10 @@ impl Rules<'_> {
                 .columns
                 .into_iter()
                 .map(|column| {
-                    let part = format!("{}_{}", snake(&variant.name), column.name);
+                    let part = self.named(
+                        &self.conventions.variant,
+                        &[("variant", &variant.name), ("part", &column.name)],
+                    )?;
                     Ok(Column {
                         name: part_name(&part)?,
                         ..column
@@ -835,10 +836,6 @@ impl Rules<'_> {
             |problem| problem.why.clone(),
         )
     }
-}
-
-fn snake(name: &str) -> String {
-    apply_filter("snake", name).unwrap_or_else(|_| name.to_string())
 }
 
 fn own_id_inlined_text(holder: &str) -> String {

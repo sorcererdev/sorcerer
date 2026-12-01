@@ -1098,12 +1098,14 @@ template never sees tables that broke the rules. Its story:
    `with_links_followed`: every `TableRef::Here` (a table's `parent`, a column's `target`)
    follows its table by address. A table's parent and position columns are columns like any
    other, so `LaidTable::parent_column` and `position_column` read their names as renamed.
-4. **Check the names** — `names_are_usable`: snake_case, `first_twice` for tables and for each
+4. **Check the names** — `names_are_usable`: the pack's `names` form, `first_twice` for tables and for each
    table's columns, and `OtherTables::holding` for names another record keeps.
 5. **Give each row its status** — `with_statuses`, from the changes and their `ChangeOrigin`.
 
 `model_conventions.rs` reads `[tables]` into `TableConventions` (each name a `NameTemplate` checked
-by `name_template` against `TABLE_TEMPLATES`; the rule choices `Judgement`, `OwnerOn`, `ChildKey`,
+by `name_template` against `TABLE_TEMPLATES`, `variant` among them; `names_form`, the filter a
+given name must be in, which `TableLayout::names_are_in_the_form` applies (`is_in_form`);
+`suffix_column`, required when `column` uses `suffix`; every added kind, `owner` too, required; the rule choices `Judgement`, `OwnerOn`, `ChildKey`,
 `ListOrder` by `one_of`; `AddedKinds`; `check_against` the kinds table). `table_changes.rs` holds
 `TableChanges` (`read`, `of_pairs`, `from_the_record`, `over`, `written`). The variants' fields an
 enum with data needs come from `query_shapes.rs` (`Variant::fields`) through `aggregate.rs`

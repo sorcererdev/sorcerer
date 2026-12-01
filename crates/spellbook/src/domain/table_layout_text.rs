@@ -183,9 +183,13 @@ pub fn layout_stop_text(stop: &LayoutStop, step: &str) -> String {
             "{address}={value}: only an owned value or an enum with data is inline or a table; \
              give a table a name"
         ),
-        LayoutStop::NotSnakeCase { address, name } => format!(
-            "{address}={name}: a name is snake_case ({})",
-            sorcerer_core::domain::name_forms::apply_filter("snake", name)
+        LayoutStop::NotInForm {
+            address,
+            name,
+            form,
+        } => format!(
+            "{address}={name}: a name is {form} ({})",
+            sorcerer_core::domain::name_forms::apply_filter(form, name)
                 .unwrap_or_else(|_| name.to_lowercase())
         ),
         LayoutStop::TableTwice(twice) => match &twice.change {

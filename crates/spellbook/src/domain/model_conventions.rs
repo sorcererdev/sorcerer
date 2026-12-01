@@ -54,10 +54,12 @@ const TABLE_TEMPLATES: &[(&str, &[&str])] = &[
     ("column", &["field", "suffix"]),
     ("inline", &["field", "part"]),
     ("tag", &["field"]),
+    ("variant", &["variant", "part"]),
     ("value", &[]),
 ];
 const TABLE_OTHER_KEYS: &[&str] = &[
     "shown",
+    "names",
     "kinds",
     "judgement",
     "owner_on",
@@ -117,12 +119,20 @@ pub struct TableConventions {
     /// An inlined value's column, from `field` (the holder's field) and `part` (the value's
     /// own column name).
     pub inline: NameTemplate,
-    /// The column saying which variant an enum with data holds, from `field`.
+    /// The column saying which variant an enum with data holds, from `field`: the holder's
+    /// field for an enum inlined into it, the enum type's own name for an enum in its own
+    /// table (`Load`; the template filters it).
     pub tag: NameTemplate,
+    /// A variant's column of an enum with data, from `variant` (the variant's name, `Assisted`)
+    /// and `part` (the column's name inside it).
+    pub variant: NameTemplate,
     /// The one column of a list of plain values.
     pub value: NameTemplate,
     /// The kinds table's column the tables screen shows beside a column; its key when `None`.
     pub shown: Option<String>,
+    /// The filter a name the person gives must already be in (`names = "snake"`): a rename is
+    /// refused unless the filter leaves it as it is.
+    pub names: String,
     pub kinds: AddedKinds,
     /// The kinds table's column holding each kind's suffix (`model.toml`'s `kinds.suffix`).
     pub suffix_column: Option<String>,
@@ -354,13 +364,12 @@ fn table_conventions(top: &Table) -> Result<Option<TableConventions>, String> {
         column: template("column")?,
         inline: template("inline")?,
         tag: template("tag")?,
+        variant: template("variant")?,
         value: template("value")?,
         shown: optional_text(table, "shown").map_err(|why| format!("[tables] {why}"))?,
+        names: names_form(table)?,
         kinds: added_kinds(table)?,
-        suffix_column: match top.get("kinds") {
-            Some(Value::Table(kinds)) => optional_text(kinds, "suffix")?,
-            _ => None,
-        },
+        suffix_column: suffix_column(top, &template("column")?)?,
         judgement: one_of(
             table,
             "judgement",
@@ -379,6 +388,46 @@ fn table_conventions(top: &Table) -> Result<Option<TableConventions>, String> {
             None => return Err("[tables] ordered_lists is missing: write true or false".into()),
         },
     }))
+}
+
+/// The filter a name the person gives must be in: required, and a filter that exists.
+///
+/// Example: `names = "shouty"` is refused with "[tables] names = \"shouty\": no filter of that
+/// name".
+fn names_form(table: &Table) -> Result<String, String> {
+    let form = optional_text(table, "names")
+        .map_err(|why| format!("[tables] {why}"))?
+        .ok_or_else(|| {
+            "[tables] names is missing: write the filter a name must already be in (snake, …)"
+                .to_string()
+        })?;
+    match sorcerer_core::domain::name_forms::apply_filter(&form, "sample") {
+        Ok(_) => Ok(form),
+        Err(_) => Err(format!(
+            "[tables] names = \"{form}\": no filter of that name"
+        )),
+    }
+}
+
+/// The kinds table's suffix column (`kinds = { …, suffix = "suffix" }`), which a `column`
+/// template that uses `suffix` needs: without it every suffix would be empty.
+fn suffix_column(top: &Table, column: &NameTemplate) -> Result<Option<String>, String> {
+    let named = match top.get("kinds") {
+        Some(Value::Table(kinds)) => optional_text(kinds, "suffix")?,
+        _ => None,
+    };
+    let uses_suffix = pieces(column.text())
+        .unwrap_or_default()
+        .iter()
+        .any(|piece| matches!(piece, Piece::Value { name, .. } if *name == "suffix"));
+    match (uses_suffix, named) {
+        (true, None) => Err(format!(
+            "[tables] column = \"{}\" uses suffix: name the kinds table's suffix column with \
+             kinds = {{ …, suffix = \"<column>\" }}",
+            column.text()
+        )),
+        (_, named) => Ok(named),
+    }
 }
 
 /// A `[tables]` key that is one of a few words, refused when missing or another word, with the
@@ -453,12 +502,11 @@ fn added_kinds(table: &Table) -> Result<AddedKinds, String> {
     refuse_unknown(kinds, ADDED_KINDS_KEYS, "[tables] kinds: ")?;
     let kind =
         |key: &str| required_text(kinds, key).map_err(|why| format!("[tables] kinds: {why}"));
-    let id = kind("id")?;
     Ok(AddedKinds {
+        id: kind("id")?,
         position: kind("position")?,
         variant: kind("variant")?,
-        owner: optional_text(kinds, "owner")?.unwrap_or_else(|| id.clone()),
-        id,
+        owner: kind("owner")?,
     })
 }
 
