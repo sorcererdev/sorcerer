@@ -2655,7 +2655,9 @@ It starts one `spellbook lsp` per workspace folder; the server's log is the Outp
 `ctrl+m g` (or `ctrl+m b g`, or **spellbook: Generate…** in the Command Palette) runs the same steps as `:Spellbook new`
 in the folder of the file you are in (with no file open and several folders, it asks which):
 
-1. **Pick the generator** in a quick pick, its summary beside it.
+1. **Pick the generator** in a quick pick, its summary beside it. A sequence is not in the pick:
+   VS Code has no checklist yet, so a sequence's steps are run from Neovim or the command line
+   (`spellbook steps`).
 2. **Answer its inputs**, in order: an enum in a quick pick (one choice taken without asking, an
    optional one offers `(skip)`), an `ident`, `text` or `list` input in an input box (a list as one
    line, `name:text,price:int`, its prompt giving the item syntax; a bad item is asked once more; an

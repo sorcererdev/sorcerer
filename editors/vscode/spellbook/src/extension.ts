@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import * as vscode from 'vscode';
-import { LanguageClient, type LanguageClientOptions, type ServerOptions, ShowMessageNotification } from 'vscode-languageclient/node';
+import { ExecuteCommandRequest, LanguageClient, type LanguageClientOptions, type ServerOptions, ShowMessageNotification } from 'vscode-languageclient/node';
 import { candidates, find, isExecutable } from './binary';
 import { registerCheck } from './checkCommand';
 import { assetUrl, binDir, install, releaseBase, releaseSize, targetFor } from './download';
@@ -62,12 +62,35 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder): void {
     middleware: { workspace: { handleApplyEdit: last.handleApplyEdit } },
   };
   const lc = new LanguageClient('spellbook', 'Spellbook', server, options);
+  keepOwnCommands(lc);
   clients.set(key, lc);
   lc.start().then(() => showMessagesInPlace(lc)).catch(err => {
     clients.delete(key);
     void vscode.window.showErrorMessage(`spellbook did not start in ${folder.name}: ${String(err)}`);
   });
 }
+
+// keepOwnCommands stops the client from registering a server command under an id the extension
+// registers itself. The client registers every command the server lists (a code action's
+// `spellbook.open` runs through VS Code's registry); the server's `spellbook.check` (a sequence
+// step's check) has the id of the extension's own Spellbook: Check, and a second registration
+// of an id throws, which ended the client before it served anything.
+function keepOwnCommands(lc: LanguageClient): void {
+  const feature = lc.getFeature(ExecuteCommandRequest.method) as unknown as CommandRegistry;
+  const register = feature.register.bind(feature);
+  feature.register = data => register({
+    ...data,
+    registerOptions: { commands: data.registerOptions.commands.filter(command => !OWN_COMMANDS.includes(command)) },
+  });
+}
+
+// the part of the client's executeCommand feature that is used here
+interface CommandRegistry {
+  register(data: { id: string; registerOptions: { commands: string[] } }): void;
+}
+
+// the ids the extension registers that the server also lists
+const OWN_COMMANDS = ['spellbook.check'];
 
 // showMessagesInPlace takes over the server's `window/showMessage` from the language client: the
 // line a save's sync says for each region file goes to the status bar (a save is not a moment

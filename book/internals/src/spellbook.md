@@ -858,7 +858,13 @@ version the editor gave.
 The VS Code side is `editors/vscode/spellbook/`, the same contract in TypeScript.
 `src/newFlow.ts` (`newFlow`) is the story over two seams, a `Server` and an `Asker`: the four
 commands, sent by `newCommand.ts` (`serverOf`) as `ExecuteCommandRequest`s to the folder's own
-client, never through VS Code's command registry; `asker.ts` is the Asker of VS Code's pickers, and
+client, never through VS Code's command registry (`chosenGenerator` leaves the sequence rows
+of `spellbook.generators` out, `withInputs`: no checklist yet, and they have no `inputs`). The
+client does register the server's listed commands in the registry (a code action's
+`spellbook.open` runs through it), except an id the extension registers itself: the server's
+`spellbook.check` is the extension's own Spellbook: Check, a second registration throws and ended
+the client, so `keepOwnCommands` in `extension.ts` drops it (`OWN_COMMANDS`; add an id there when
+a server command takes the id of an extension command); `asker.ts` is the Asker of VS Code's pickers, and
 the e2e swaps parts of it (`useAsker`). The plan preview is `planPreview.ts` (`PlanPreviews`, a
 content provider for the scheme `spellbook-plan`, one read-only document per new file, coloured by
 VS Code from the path, under a QuickPick of Apply, Cancel and the files). After the apply,
