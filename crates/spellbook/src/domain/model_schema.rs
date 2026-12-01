@@ -86,7 +86,8 @@ pub const FIELD: Schema = Schema {
     ],
 };
 
-/// A reference anywhere in the aggregate: a field, and `in`, the type that holds it.
+/// A reference anywhere in the aggregate: a field, `in`, the type that holds it, and `variant`,
+/// the enum variant it is in (empty for a type's own field).
 pub const REFERENCE: Schema = Schema {
     called: "a reference of",
     parts: &[
@@ -102,6 +103,7 @@ pub const REFERENCE: Schema = Schema {
         ("target", Part::Value),
         ("target_feature", Part::Value),
         ("type", Part::Value),
+        ("variant", Part::Value),
         ("written", Part::Flag),
     ],
 };

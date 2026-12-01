@@ -378,18 +378,53 @@ impl Aggregate {
         &self.types[0]
     }
 
-    /// Every reference at any depth, each with the type it is in.
-    pub fn all_references(&self) -> Vec<(&ModelType, &ModelField)> {
+    /// Every reference at any depth, each with the type it is in and, for a field of an enum's
+    /// variant, that variant: a type's own fields first, then its variants' in order.
+    ///
+    /// Example: with `enum Load { Bodyweight, Assisted { by: ExerciseId } }` owned by `Set`,
+    /// `Load`'s `by` is listed with the variant `Assisted`.
+    pub fn all_references(&self) -> Vec<HeldReference<'_>> {
         self.types
             .iter()
-            .flat_map(|found| {
-                found
-                    .fields
-                    .iter()
-                    .filter(|field| field.role == Role::Reference)
-                    .map(move |field| (found, field))
+            .flat_map(|holder| {
+                let own = holder.fields.iter().map(move |field| HeldReference {
+                    holder,
+                    variant: None,
+                    field,
+                });
+                let in_variants = match &holder.form {
+                    ModelForm::Enum(variants) => variants.as_slice(),
+                    ModelForm::Struct => &[],
+                };
+                let of_variants = in_variants.iter().flat_map(move |variant| {
+                    variant.fields.iter().map(move |field| HeldReference {
+                        holder,
+                        variant: Some(variant.name.as_str()),
+                        field,
+                    })
+                });
+                own.chain(of_variants)
             })
+            .filter(|held| held.field.role == Role::Reference)
             .collect()
+    }
+}
+
+/// A reference somewhere in an aggregate: the type that holds it, the variant it is in when the
+/// type is an enum, and the field.
+pub struct HeldReference<'a> {
+    pub holder: &'a ModelType,
+    pub variant: Option<&'a str>,
+    pub field: &'a ModelField,
+}
+
+impl HeldReference<'_> {
+    /// Where the reference is, by type: `Entry.exercise`, or `Load.Assisted.by` in a variant.
+    pub fn address(&self) -> String {
+        match self.variant {
+            Some(variant) => format!("{}.{variant}.{}", self.holder.name, self.field.name),
+            None => format!("{}.{}", self.holder.name, self.field.name),
+        }
     }
 }
 

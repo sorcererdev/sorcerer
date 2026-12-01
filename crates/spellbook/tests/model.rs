@@ -154,6 +154,33 @@ fn a_stored_reference_is_marked_stored() {
     assert_eq!(model["all_references"][0]["stored"], true);
 }
 
+/// Workout with each set's load an enum, one of whose variants holds a reference.
+const ASSISTED_SET: (&str, &str) = (
+    "    weight: Weight,\n}",
+    "    weight: Weight,\n    load: Load,\n}\n\npub enum Load {\n    Bodyweight,\n    Assisted { by: ExerciseId },\n}",
+);
+
+#[test]
+fn a_reference_inside_an_enum_variant_is_listed_with_its_variant() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/workouts/domain/workout.rs",
+        &WORKOUT_RS.replacen(ASSISTED_SET.0, ASSISTED_SET.1, 1),
+    );
+    let model = found_in(dir.path()).named("Workout").unwrap().json();
+    let references = model["all_references"].as_array().unwrap();
+    assert_eq!(references.len(), 2, "{references:?}");
+    assert_eq!(references[0]["variant"], "");
+    let by = &references[1];
+    assert_eq!(by["name"], "by");
+    assert_eq!(by["in"], "Load");
+    assert_eq!(by["variant"], "Assisted");
+    assert_eq!(by["address"], "Load.Assisted.by");
+    assert_eq!(by["core"], "ExerciseId");
+    assert_eq!(by["target"], "Exercise");
+}
+
 #[test]
 fn shared_root_has_no_owner() {
     let dir = model_project();

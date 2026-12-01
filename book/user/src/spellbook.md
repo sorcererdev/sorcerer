@@ -810,7 +810,7 @@ body** it is the model that was read, a record; write its name as `{= root.name 
 | `owner`, `shared` | the owner field's name (`owner`), empty when there is none; `shared` is a flag, set when there is no owner |
 | `types` | the root and every owned type, root first, each a type (below) |
 | `fields`, `values`, `owns`, `references` | the root's own fields: all, its kinds' values, its owned types, its references |
-| `all_references` | every reference at any depth, each a field with `in`, the type that holds it |
+| `all_references` | every reference at any depth, each a field with `in`, the type that holds it, and `variant`, the enum variant it is in (empty for a type's own field): a reference in `enum Load { Assisted { by: ExerciseId } }` is listed with `in` `Load`, `variant` `Assisted` and `address` `Load.Assisted.by` |
 | `methods` | the changing methods: `name`, `receiver` (`changes` or `consumes`), `params` (each `name`, `address` such as `Workout.log_set(reps)`, `role`, `kind`, `type`, `core`), `returns`, `error` |
 | `problems` | what was not understood: `type`, `field`, `why` |
 
@@ -1014,8 +1014,11 @@ recursion). `parent_column` and `position` are the columns' names as they stand,
 `columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`). A
 column has `name`, `address`, `kind` (a key of the kinds table), the flag `nullable`, `role` (`id`,
 `surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant` or `tag`), `field` (its
-path inside the table's type: `reps`, `weight.value`; empty for a column the rules add) and
-`target` (the table a parent, reference or owner column points at).
+path inside the table's type: `reps`, `weight.value`; empty for a column the rules add),
+`target` (the table a parent, reference or owner column points at), `core` (the type of the field
+it holds as the code writes it, `ExerciseId` or `u32`; empty for a column the rules add) and
+`refers_to` (the root a reference or owner column refers to, `Exercise`; empty for any other), so
+a template can type a reference wherever it sits, an enum variant's included.
 
 A migration-like loop:
 

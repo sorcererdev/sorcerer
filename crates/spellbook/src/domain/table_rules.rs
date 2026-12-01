@@ -330,6 +330,7 @@ impl Rules<'_> {
         };
         Ok(Some(Column {
             field,
+            refers_to: owner.refers_to.clone(),
             target: Some(TableRef::Elsewhere {
                 name: self.root_table_of(&owner.refers_to, None)?,
             }),
@@ -354,6 +355,8 @@ impl Rules<'_> {
             role,
             field: String::new(),
             target: None,
+            core: String::new(),
+            refers_to: String::new(),
             inlined_by: None,
             status: RowStatus::Rule,
         }
@@ -424,6 +427,8 @@ impl Rules<'_> {
             role,
             field: place.path_of(&field.name),
             target: None,
+            core: field.type_text.core.clone(),
+            refers_to: String::new(),
             inlined_by: place.inlined_by.clone(),
             status: RowStatus::Rule,
         })
@@ -444,6 +449,11 @@ impl Rules<'_> {
         let target = self.reference_target(field, &address)?;
         Ok(Column {
             target: Some(target),
+            refers_to: field
+                .target
+                .as_ref()
+                .map(|target| target.name.clone())
+                .unwrap_or_default(),
             ..self.field_column(
                 field,
                 place,
@@ -512,6 +522,7 @@ impl Rules<'_> {
         };
         let kind = &self.conventions.kinds.owner;
         Ok(Column {
+            refers_to: owner.refers_to.clone(),
             target: Some(TableRef::Elsewhere {
                 name: self.root_table_of(&owner.refers_to, None)?,
             }),
@@ -756,6 +767,8 @@ impl Rules<'_> {
             role: ColumnRole::Tag,
             field: tag_field,
             target: None,
+            core: String::new(),
+            refers_to: String::new(),
             inlined_by: place.inlined_by.clone(),
             status: RowStatus::Rule,
         };

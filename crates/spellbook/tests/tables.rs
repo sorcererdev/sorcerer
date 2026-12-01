@@ -155,7 +155,7 @@ fn owned_value_inline_is_not_reviewed() {
         &json!({
             "name": "weight_value", "address": "Workout.entries.sets.weight.value",
             "kind": "float", "nullable": false, "role": "value", "field": "weight.value",
-            "target": ""
+            "target": "", "core": "f64", "refers_to": ""
         })
     );
     assert_eq!(column(sets, "weight_unit")["role"], "variant");
@@ -398,6 +398,26 @@ fn a_renamed_parent_column_is_what_the_datum_joins_on() {
         ])
     );
     assert_eq!(table(&datum, "workouts")["position"], "");
+}
+
+#[test]
+fn a_column_says_the_reference_it_holds() {
+    let dir = with_workout_changed(
+        "    weight: Weight,\n}",
+        "    weight: Weight,\n    load: Load,\n}\n\npub enum Load {\n    Bodyweight,\n    Assisted { by: ExerciseId },\n}",
+    );
+    let datum = layout(dir.path(), "Workout", "").json();
+    let sets = table(&datum, "sets");
+    let by = column(sets, "load_assisted_by_id");
+    assert_eq!(by["role"], "reference");
+    assert_eq!(by["target"], "exercises");
+    assert_eq!(by["refers_to"], "Exercise");
+    assert_eq!(by["core"], "ExerciseId");
+    let entries = table(&datum, "entries");
+    assert_eq!(column(entries, "exercise_id")["refers_to"], "Exercise");
+    assert_eq!(column(sets, "reps")["refers_to"], "");
+    assert_eq!(column(sets, "reps")["core"], "u32");
+    assert_eq!(column(sets, "id")["core"], "");
 }
 
 #[test]
@@ -652,7 +672,8 @@ fn datum_lists_parents_first_with_paths() {
         column(sets, "entry_id"),
         &json!({
             "name": "entry_id", "address": "Workout.entries.sets#parent", "kind": "ref",
-            "nullable": false, "role": "parent", "field": "", "target": "entries"
+            "nullable": false, "role": "parent", "field": "", "target": "entries",
+            "core": "", "refers_to": ""
         })
     );
     let root = &tables[0];

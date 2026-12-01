@@ -9,10 +9,12 @@ pub const COLUMN: Schema = Schema {
     called: "a column of",
     parts: &[
         ("address", Part::Value),
+        ("core", Part::Value),
         ("field", Part::Value),
         ("kind", Part::KindKey),
         ("name", Part::Value),
         ("nullable", Part::Flag),
+        ("refers_to", Part::Value),
         ("role", Part::Value),
         ("target", Part::Value),
     ],

@@ -120,6 +120,11 @@ pub struct Column {
     pub field: String,
     /// The table a parent, reference or owner column points at.
     pub target: Option<TableRef>,
+    /// The type of the model field the column holds, as the code writes it without its
+    /// wrappers (`ExerciseId`, `u32`); empty for a column the rules add.
+    pub core: String,
+    /// The root a reference or owner column refers to (`Exercise`); empty for any other.
+    pub refers_to: String,
     /// The judgement point that inlined this column, by address; `None` for the table's own.
     pub inlined_by: Option<String>,
     pub status: RowStatus,

@@ -1028,7 +1028,8 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 - `domain/aggregate_datum.rs`: `Aggregate::datum()` is the model as templates read it (a `Datum` record: `name`, `feature`,
   `file`, `id`, `owner`, `shared`, `types[]` root first with `parent`, `parent_field`, `many`,
   `optional`, `depth`, `form`, `variants[]`, `fields[]`, `values[]`, `owns[]`, `references[]`; the
-  root's own `fields`, `values`, `owns`, `references`; `all_references[]` with `in`; `methods[]`
+  root's own `fields`, `values`, `owns`, `references`; `all_references[]` with `in` and `variant` (`Aggregate::all_references` gives `HeldReference
+  { holder, variant, field }`, a type's own fields then its variants', `address()` by type); `methods[]`
   with `params[]`, `returns`, `error`; `problems[]`). Templates cannot recurse, so the nested
   model is a flat `types` list whose items name their parent. `Aggregate::json()` is the same
   record as JSON (`datum_json`), for `--json` and the editor.
@@ -1107,7 +1108,8 @@ by `name_template` against `TABLE_TEMPLATES`; the rule choices `Judgement`, `Own
 `TableChanges` (`read`, `of_pairs`, `from_the_record`, `over`, `written`). The variants' fields an
 enum with data needs come from `query_shapes.rs` (`Variant::fields`) through `aggregate.rs`
 (`ModelVariant`). `table_layout_datum.rs` gives `datum()` and `json()` (each table's `path` up to
-the root, `inlined`), checked against `layout_schema.rs` (`LAYOUT`, `TABLE`, `COLUMN`, whose `kind`
+the root, `inlined`; each column's `core` and `refers_to`, set by `field_column`,
+`reference_column` and `owner_column`), checked against `layout_schema.rs` (`LAYOUT`, `TABLE`, `COLUMN`, whose `kind`
 is a `KindKey`) by `the_layout_schema_has_every_part_of_the_datum`. `table_layout_text.rs` draws
 the screen (`tables_text`) and the stops (`layout_stop_text`).
 

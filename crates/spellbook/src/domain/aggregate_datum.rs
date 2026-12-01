@@ -5,8 +5,8 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::template_blocks::Datum;
 
 use crate::domain::aggregate::{
-    Aggregate, Held, ModelField, ModelForm, ModelMethod, ModelProblem, ModelType, ModelVariant,
-    Presence, Role, Stored, TargetFound,
+    Aggregate, Held, HeldReference, ModelField, ModelForm, ModelMethod, ModelProblem, ModelType,
+    ModelVariant, Presence, Role, Stored, TargetFound,
 };
 use crate::domain::file_shape::{Receiver, VariantData};
 
@@ -14,7 +14,8 @@ impl Aggregate {
     /// The model as a template reads it: a record of the root's name, feature, file, id, owner,
     /// `shared`, its `types` (root first, each with `parent`, `fields`, `values`, `owns`,
     /// `references`), the root's own `fields`, `values`, `owns` and `references`,
-    /// `all_references` (each with `in`), `methods` and `problems`.
+    /// `all_references` (each with `in` and `variant`, an enum variant's fields included),
+    /// `methods` and `problems`.
     ///
     /// Example: `{= for t in root.types =}{= t.name =} {= end =}` over the design example writes
     /// `Workout Entry Set Weight Unit `.
@@ -24,13 +25,7 @@ impl Aggregate {
             Datum::Record(entries) => entries.get(part).cloned().unwrap_or(Datum::List(vec![])),
             _ => Datum::List(vec![]),
         };
-        let all_references = self
-            .all_references()
-            .into_iter()
-            .map(|(found, field)| {
-                with_entry(field_datum(&found.name, field), "in", text(&found.name))
-            })
-            .collect();
+        let all_references = self.all_references().iter().map(reference_datum).collect();
         record([
             ("name", text(&self.name)),
             ("feature", text(&self.feature)),
@@ -120,6 +115,18 @@ fn variant_datum(variant: &ModelVariant) -> Datum {
             Datum::Flag(variant.data == VariantData::Fields),
         ),
     ])
+}
+
+/// A reference anywhere in the aggregate: its field, `in` (the type holding it), `variant` (the
+/// enum variant it is in, empty for a type's own field) and its address by type.
+fn reference_datum(held: &HeldReference) -> Datum {
+    let in_type = with_entry(
+        field_datum(&held.holder.name, held.field),
+        "in",
+        text(&held.holder.name),
+    );
+    let with_variant = with_entry(in_type, "variant", text(held.variant.unwrap_or_default()));
+    with_entry(with_variant, "address", text(&held.address()))
 }
 
 /// A field of the type named `holder`.

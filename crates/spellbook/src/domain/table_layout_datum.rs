@@ -115,6 +115,8 @@ fn column_datum(column: &Column) -> Datum {
             "target",
             text(column.target.as_ref().map_or("", TableRef::name)),
         ),
+        ("core", text(&column.core)),
+        ("refers_to", text(&column.refers_to)),
     ])
 }
 
