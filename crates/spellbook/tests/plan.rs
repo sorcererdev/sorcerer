@@ -1623,3 +1623,383 @@ fn placeholder_carries_the_guide_path() {
         "its first case, from the test file beside it"
     );
 }
+
+// ---- tick boxes over the model (`picks`), one file per pick (`each`), `when_input`, `asked_when` ----
+
+/// The paths a plan creates, records left out, in plan order.
+fn created(plan: &spellbook::domain::plan::Plan) -> Vec<String> {
+    use spellbook::domain::plan::FileStatus;
+    plan.files
+        .iter()
+        .filter(|file| file.status == FileStatus::New && file.record_of.is_none())
+        .map(|file| file.path.clone())
+        .collect()
+}
+
+fn verbs_plan_stop(rig: &PlanRig, inputs: &[(&str, &str)]) -> String {
+    match rig.plan("verbs", inputs) {
+        Ok(plan) => panic!("planned {:?}", created(&plan)),
+        Err(stop) => spellbook::domain::plan::plan_stop_text(&stop),
+    }
+}
+
+#[test]
+fn picks_offers_methods_without_a_file() {
+    let dir = model_project_with_verbs();
+    write_file(dir.path(), "verbs/workouts/add_entry.txt", "made by hand\n");
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
+    assert_eq!(
+        plan.inputs["methods"], "log_set",
+        "add_entry is made, edit is never offered"
+    );
+    assert_eq!(
+        created(&plan),
+        [
+            "verbs/workouts/find.txt",
+            "verbs/workouts/create.txt",
+            "verbs/workouts/log_set.txt"
+        ]
+    );
+}
+
+#[test]
+fn picks_default_ticks_all_but_left_out() {
+    let dir = model_project_with_verbs();
+    write_file(
+        dir.path(),
+        WORKOUT_RECORD_PATH,
+        &workout_record_with("[choices.methods]\nleft_out = [\"add_entry\"]\n"),
+    );
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.inputs["methods"], "log_set");
+    let plan = rig
+        .plan(
+            "verbs",
+            &[("root", "Workout"), ("methods", "add_entry,log_set")],
+        )
+        .unwrap();
+    assert!(created(&plan).contains(&"verbs/workouts/add_entry.txt".to_string()));
+}
+
+#[test]
+fn each_writes_one_file_per_ticked_item() {
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "verbs",
+            &[("root", "Workout"), ("methods", "log_set, add_entry")],
+        )
+        .unwrap();
+    let text_of = |path: &str| {
+        plan.files
+            .iter()
+            .find(|file| file.path == path)
+            .unwrap_or_else(|| panic!("no {path}"))
+            .text
+            .clone()
+    };
+    assert_eq!(
+        text_of("verbs/workouts/add_entry.txt"),
+        "add_entry(exercise) NoSuchEntry BadReps\n"
+    );
+    assert_eq!(
+        text_of("verbs/workouts/log_set.txt"),
+        "log_set(entry, reps, weight) NoSuchEntry BadReps\n"
+    );
+    let order = created(&plan);
+    assert_eq!(
+        order[2..],
+        ["verbs/workouts/add_entry.txt", "verbs/workouts/log_set.txt"],
+        "in the model's order, not the order ticked"
+    );
+
+    let plan = rig
+        .plan("verbs", &[("root", "Workout"), ("methods", "")])
+        .unwrap();
+    assert_eq!(
+        created(&plan),
+        ["verbs/workouts/find.txt", "verbs/workouts/create.txt"]
+    );
+}
+
+#[test]
+fn when_input_skips_the_edit() {
+    let dir = model_project_with_verbs();
+    write_file(dir.path(), EXERCISE_PATH, &exercise_with_new());
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "verbs",
+            &[("root", "Exercise"), ("writes", "any-signed-in")],
+        )
+        .unwrap();
+    assert!(created(&plan).contains(&"verbs/exercises/create.txt".to_string()));
+    let plan = rig
+        .plan("verbs", &[("root", "Exercise"), ("writes", "read-only")])
+        .unwrap();
+    assert_eq!(
+        created(&plan),
+        ["verbs/exercises/find.txt", "verbs/exercises/rename.txt"]
+    );
+
+    write_file(dir.path(), EXERCISE_PATH, EXERCISE_RS);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "verbs",
+            &[("root", "Exercise"), ("writes", "any-signed-in")],
+        )
+        .unwrap();
+    assert!(
+        !created(&plan).contains(&"verbs/exercises/create.txt".to_string()),
+        "no constructor, no create"
+    );
+}
+
+#[test]
+fn asked_when_false_leaves_the_input_out_of_the_form_and_empty() {
+    use spellbook::usecases::describe_form::describe_form;
+
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
+    assert_eq!(
+        plan.inputs["writes"], "",
+        "an owned root is changed by its owner only"
+    );
+    assert!(created(&plan).contains(&"verbs/workouts/create.txt".to_string()));
+
+    let sources = InputSources::new(&rig.view, &rig.shapes, &rig.records);
+    let generator = rig.generator("verbs");
+    let names = |root: &str| -> Vec<String> {
+        describe_form(&sources, &generator, &given(&[("root", root)]), None)
+            .inputs
+            .into_iter()
+            .map(|input| input.name)
+            .collect()
+    };
+    assert_eq!(names("Workout"), ["root", "methods"]);
+    assert_eq!(names("Exercise"), ["root", "writes", "methods"]);
+    let plan = rig.plan("verbs", &[("root", "Exercise")]).unwrap();
+    assert_eq!(plan.inputs["writes"], "any-signed-in");
+}
+
+#[test]
+fn unknown_pick_is_refused_naming_the_items() {
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(
+        verbs_plan_stop(
+            &rig,
+            &[("root", "Workout"), ("methods", "add_entry,rename")]
+        ),
+        "methods: \"rename\" is not one of: add_entry, log_set"
+    );
+    assert_eq!(
+        verbs_plan_stop(&rig, &[("root", "Workout"), ("methods", "edit")]),
+        "methods: \"edit\" is not one of: add_entry, log_set"
+    );
+}
+
+// ---- a hole named after an `each` item ----
+
+#[test]
+fn each_hole_name_and_instruction_use_the_item() {
+    let dir = model_project_with_refuse(REFUSE_RS);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "refuse",
+            &[("root", "Workout"), ("methods", "add_entry,log_set")],
+        )
+        .unwrap();
+    let hole = |name: &str| {
+        plan.holes
+            .iter()
+            .find(|hole| hole.name == name)
+            .unwrap_or_else(|| panic!("no hole {name}: {:?}", plan.holes))
+    };
+    let log_set = hole("refuse_log_set");
+    assert_eq!(log_set.kind, "block");
+    assert_eq!(
+        log_set.instruction,
+        "set up a saved Workout and the input for which log_set refuses with NoSuchEntry BadReps"
+    );
+    assert_eq!(log_set.places.len(), 1);
+    assert_eq!(log_set.places[0].file, "refuse/workouts/log_set.rs");
+    assert!(
+        log_set
+            .guide
+            .as_deref()
+            .unwrap_or_default()
+            .ends_with("guidance/refusals.md"),
+        "[holes.\"refuse_{{= item|snake =}}\"] names its guide: {:?}",
+        log_set.guide
+    );
+    assert_eq!(
+        hole("refuse_add_entry").places[0].file,
+        "refuse/workouts/add_entry.rs"
+    );
+    let text = &plan
+        .files
+        .iter()
+        .find(|file| file.path == "refuse/workouts/log_set.rs")
+        .unwrap()
+        .text;
+    assert!(
+        text.contains("todo!(\"hole refuse_log_set: set up a saved Workout"),
+        "{text}"
+    );
+}
+
+#[test]
+fn same_named_holes_in_each_files_stay_separate() {
+    let dir = model_project_with_refuse(REFUSE_RS);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "refuse",
+            &[("root", "Workout"), ("methods", "add_entry,log_set")],
+        )
+        .unwrap();
+    let setups: Vec<&str> = plan
+        .holes
+        .iter()
+        .filter(|hole| hole.name == "setup")
+        .map(|hole| {
+            assert_eq!(hole.places.len(), 1, "one place each");
+            hole.places[0].file.as_str()
+        })
+        .collect();
+    assert_eq!(
+        setups,
+        ["refuse/workouts/add_entry.rs", "refuse/workouts/log_set.rs"]
+    );
+}
+
+// ---- review fixes: each paths, hole scope, plain names ----
+
+#[test]
+fn two_items_writing_one_path_stop_the_plan_naming_both() {
+    let dir = model_project_with_verbs();
+    let text = WORKOUT_RS.replace(
+        "    pub fn total_sets",
+        "    pub fn logSet(&mut self, reps: u32) {}\n\n    pub fn total_sets",
+    );
+    write_file(dir.path(), "src/features/workouts/domain/workout.rs", &text);
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(
+        verbs_plan_stop(&rig, &[("root", "Workout"), ("methods", "log_set,logSet")]),
+        "methods: log_set and logSet both write verbs/workouts/log_set.txt"
+    );
+}
+
+#[test]
+fn each_holes_stay_apart_however_the_path_is_written() {
+    let dir = model_project_with_refuse(REFUSE_RS);
+    let toml = REFUSE_TOML.replace(
+        "create   = \"refuse/{= root_feature =}/{= item|snake =}.rs\"",
+        "create   = \"./refuse/{= root_feature =}/{= item|snake =}.rs\"",
+    );
+    write_generator(dir.path(), "refuse", &toml, &[("refuse.rs.dt", REFUSE_RS)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "refuse",
+            &[("root", "Workout"), ("methods", "add_entry,log_set")],
+        )
+        .unwrap();
+    let setups = plan
+        .holes
+        .iter()
+        .filter(|hole| hole.name == "setup")
+        .count();
+    assert_eq!(setups, 2);
+}
+
+#[test]
+fn a_hole_in_another_file_never_joins_an_each_files_hole() {
+    let dir = model_project_with_refuse(REFUSE_RS);
+    let toml = format!(
+        "{REFUSE_TOML}\n[[edits]]\ncreate   = \"refuse/after.rs\"\ntemplate = \"after.rs.dt\"\n"
+    );
+    write_generator(
+        dir.path(),
+        "refuse",
+        &toml,
+        &[
+            ("refuse.rs.dt", REFUSE_RS),
+            (
+                "after.rs.dt",
+                "fn after() {\n    {= ? setup: block | anything else =}\n}\n",
+            ),
+        ],
+    );
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "refuse",
+            &[("root", "Workout"), ("methods", "add_entry,log_set")],
+        )
+        .unwrap();
+    let places: Vec<Vec<&str>> = plan
+        .holes
+        .iter()
+        .filter(|hole| hole.name == "setup")
+        .map(|hole| {
+            hole.places
+                .iter()
+                .map(|place| place.file.as_str())
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        places,
+        [
+            vec!["refuse/workouts/add_entry.rs"],
+            vec!["refuse/workouts/log_set.rs"],
+            vec!["refuse/after.rs"]
+        ]
+    );
+}
+
+#[test]
+fn a_filled_hole_name_must_be_a_name() {
+    let template = REFUSE_RS.replace("refuse_{= item|snake =}:", "refuse_{= item.returns =}:");
+    let dir = model_project_with_refuse(&template);
+    let rig = PlanRig::new(dir.path());
+    let stop = match rig.plan("refuse", &[("root", "Workout"), ("methods", "log_set")]) {
+        Ok(_) => panic!("planned"),
+        Err(stop) => spellbook::domain::plan::plan_stop_text(&stop),
+    };
+    assert!(
+        stop.ends_with(
+            "the hole name refuse_Result<(), WorkoutError> is not a name: once filled, a hole's name is letters, digits, _ and -"
+        ),
+        "{stop}"
+    );
+}
+
+#[test]
+fn a_value_given_for_an_input_not_asked_stops() {
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(
+        verbs_plan_stop(&rig, &[("root", "Workout"), ("writes", "read-only")]),
+        "writes is not asked here (it is asked when root_shared is true)"
+    );
+}
+
+#[test]
+fn ticking_a_made_item_says_it_is_made() {
+    let dir = model_project_with_verbs();
+    write_file(dir.path(), "verbs/workouts/log_set.txt", "made\n");
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(
+        verbs_plan_stop(&rig, &[("root", "Workout"), ("methods", "log_set")]),
+        "methods: \"log_set\" is made already"
+    );
+}

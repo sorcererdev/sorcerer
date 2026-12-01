@@ -8,7 +8,10 @@ use sorcerer_core::Result;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::ports::view::CodebaseView;
 
-use crate::domain::aggregate::{Aggregate, ModelRules, NotAnAggregate, RootIndex, joined, root_of};
+use crate::domain::aggregate::{
+    Aggregate, IndexedRoot, ModelRules, NotAnAggregate, RootIndex, SharedTarget, joined, root_of,
+    root_sharing,
+};
 use crate::domain::aggregate_text::not_an_aggregate_text;
 use crate::domain::file_shape::FileShape;
 use crate::domain::generator::same_name;
@@ -71,11 +74,11 @@ pub fn find_aggregates(
         .into_iter()
         .map(|(path, feature)| shaped_file(view, shapes, path, feature))
         .collect();
-    let roots = RootIndex::of(shaped.iter().flat_map(|file| {
-        roots_named_in(file, conventions)
-            .into_iter()
-            .map(|name| (name, file.feature.clone()))
-    }));
+    let roots = RootIndex::of(
+        shaped
+            .iter()
+            .flat_map(|file| roots_named_in(file, conventions)),
+    );
     let no_rows = Rows::new();
     let is_file = |path: &Path| view.exists(path);
     let rules = ModelRules {
@@ -99,16 +102,28 @@ pub fn find_aggregates(
     })
 }
 
-/// The root names a file holds, read or not: its root, both of its two roots, or its generic
-/// root. A reference to any of them is resolved, so it does not read as "not written yet".
-fn roots_named_in(file: &ShapedFile, conventions: &ModelConventions) -> Vec<String> {
+/// The roots a file holds, read or not: its root (shared or not), both of its two roots, or its
+/// generic root (whether those are shared is not known). A reference to any of them is
+/// resolved, so it does not read as "not written yet".
+fn roots_named_in(file: &ShapedFile, conventions: &ModelConventions) -> Vec<IndexedRoot> {
     let Ok(shape) = &file.shape else {
         return Vec::new();
     };
+    let indexed = |name: String, shared: SharedTarget| IndexedRoot {
+        name,
+        feature: file.feature.clone(),
+        shared,
+    };
     match root_of(&file.path, shape, conventions) {
-        Ok(root) => vec![root.name.clone()],
-        Err(NotAnAggregate::TwoRoots { names }) => names,
-        Err(NotAnAggregate::Generic { name }) => vec![name],
+        Ok(root) => vec![indexed(
+            root.name.clone(),
+            root_sharing(root, &shape.words, conventions),
+        )],
+        Err(NotAnAggregate::TwoRoots { names }) => names
+            .into_iter()
+            .map(|name| indexed(name, SharedTarget::Unknown))
+            .collect(),
+        Err(NotAnAggregate::Generic { name }) => vec![indexed(name, SharedTarget::Unknown)],
         Err(_) => Vec::new(),
     }
 }

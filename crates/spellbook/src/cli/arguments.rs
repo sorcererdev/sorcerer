@@ -138,6 +138,9 @@ pub(super) enum Cmd {
     /// The tables the project's tables input lays out for an aggregate: each table and its
     /// columns, the choices not reviewed yet, and the record they were seeded from
     Tables(TablesArgs),
+    /// The project's sequences; with one named, where a root stands in it: each step done,
+    /// partial (and why), not started, or waiting
+    Steps(StepsArgs),
     /// Whether spellbook can run here: generators, languages and their holes, conjure, trust,
     /// the records
     Doctor,
@@ -172,6 +175,23 @@ pub struct TablesArgs {
     #[arg(long = "set", value_name = "INPUT=VALUE")]
     pub set: Vec<String>,
     /// Print the tables as a template reads them, as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `spellbook steps [<sequence> --set root=NAME [--check] [--json]]`.
+#[derive(Args, Debug)]
+pub struct StepsArgs {
+    /// The sequence (none lists them)
+    pub sequence: Option<String>,
+    /// The root, as the sequence's input takes it (`root=Workout`)
+    #[arg(long = "set", value_name = "INPUT=VALUE")]
+    pub set: Vec<String>,
+    /// Run the check of each step whose files are there with no hole open, keep the results in
+    /// the record, then print
+    #[arg(long)]
+    pub check: bool,
+    /// Print the checklist as JSON, as the editor's server replies it
     #[arg(long)]
     pub json: bool,
 }

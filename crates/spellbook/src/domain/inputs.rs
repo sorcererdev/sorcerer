@@ -11,8 +11,9 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::template_blocks::{Bindings, Datum};
 use sorcerer_core::domain::templates::fill;
 
-use crate::domain::generator::{Generator, Input, QueryValue};
+use crate::domain::generator::{Asked, Generator, Input, QueryValue};
 use crate::domain::list_items::ListItem;
+use crate::domain::picks::{Picked, name_of};
 use crate::domain::proposed_tables::ProposedTables;
 use crate::domain::tables::Tables;
 use crate::domain::timestamp::Timestamp;
@@ -126,12 +127,64 @@ fn built_ins_of(generator: &Generator, given: &Given) -> Vec<(String, String)> {
     project.into_iter().chain(timestamp).collect()
 }
 
-/// The name under which a root input's feature reaches a one-line template: the input's name
-/// and `_feature`.
+/// The yes-or-no facts about a root a one-line template, a `when_input` and an `asked_when`
+/// read, each written `true` or `false`, after the root input's name: whether it is shared
+/// (`root_shared`), whether it has a constructor (`root_has_constructor`) and an edit method
+/// (`root_has_edit`).
+pub const ROOT_FACTS: &[&str] = &["shared", "has_constructor", "has_edit"];
+
+/// Every name a root input adds for one-line templates: its feature, its file (from the
+/// project's root, with `/`), then its facts.
 ///
-/// Example: for the root input `root`, `root_feature` (`workouts` for `Workout`).
-pub fn feature_name_of(root_input: &str) -> String {
-    format!("{root_input}_feature")
+/// Example: for the root input `root`, `root_feature`, `root_file`, `root_shared`,
+/// `root_has_constructor` and `root_has_edit`.
+pub fn root_pair_names(root_input: &str) -> Vec<String> {
+    let facts = ROOT_FACTS.iter().map(|fact| format!("{root_input}_{fact}"));
+    [
+        format!("{root_input}_feature"),
+        format!("{root_input}_file"),
+    ]
+    .into_iter()
+    .chain(facts)
+    .collect()
+}
+
+/// A root by the names a one-line template reads it: the root's own name under the input's
+/// name, then the names of [`root_pair_names`] (what a sequence's templates read too).
+///
+/// Example: for `root` and Workout's model, `root = Workout`, `root_feature = workouts`,
+/// `root_file = src/features/workouts/domain/workout.rs`, `root_shared = false`, ….
+pub fn root_pairs(root_input: &str, model: &Datum) -> Vec<(String, String)> {
+    let name = text_part(model, "name").unwrap_or_default().to_string();
+    std::iter::once((root_input.to_string(), name))
+        .chain(root_pairs_of(root_input, model))
+        .collect()
+}
+
+/// A root input's names for one-line templates and their values, from its model: the feature,
+/// the file, then each fact as `true` or `false`.
+///
+/// Example: for `root = Workout` (one person's, with `new` and `edit`): `root_feature =
+/// workouts`, `root_file = src/features/workouts/domain/workout.rs`, `root_shared = false`,
+/// `root_has_constructor = true`, `root_has_edit = true`.
+fn root_pairs_of(root_input: &str, model: &Datum) -> Vec<(String, String)> {
+    let shared = matches!(part_of(model, "shared"), Some(Datum::Flag(true)));
+    let constructor = part_of(model, "constructor").and_then(|found| text_part(found, "name"));
+    let has_edit = text_part(model, "edit").is_some_and(|edit| !edit.is_empty());
+    let facts = [
+        shared,
+        constructor.is_some_and(|name| !name.is_empty()),
+        has_edit,
+    ];
+    let place = ["feature", "file"].map(|part| text_part(model, part).unwrap_or_default());
+    let values = place
+        .into_iter()
+        .map(str::to_string)
+        .chain(facts.iter().map(bool::to_string));
+    root_pair_names(root_input)
+        .into_iter()
+        .zip(values)
+        .collect()
 }
 
 /// The inputs resolved, then the derived names, in order: what a template may use. An ident is
@@ -141,18 +194,29 @@ pub fn feature_name_of(root_input: &str) -> String {
 /// input is kept as it was given (what a generation's record and `[[uses]] with` see), and its
 /// model beside it: a template body sees the model, a one-line template the root's own name and
 /// its feature (`root_feature`). A tables input is kept as the changes given, and its tables
-/// beside it: a template body sees the tables, a one-line template the changes.
+/// beside it: a template body sees the tables, a one-line template the changes. A picks input
+/// is kept as its comma text, and its ticked items beside it: a template body sees the items.
+/// An input not asked (`asked_when`) is empty. While an `each` edit is made, `item` is the item:
+/// its name in a one-line template, its record in a body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Values {
     entries: Vec<(String, String)>,
     inputs: usize,
     lists: Vec<(String, Vec<ListItem>)>,
     models: Vec<(String, Datum)>,
-    /// Each root input's feature, by its `…_feature` name.
-    features: Vec<(String, String)>,
+    /// Each root input's feature and facts, by their names (`root_feature`, `root_shared`, …).
+    root_pairs: Vec<(String, String)>,
     layouts: Vec<(String, ProposedTables)>,
     tables: Tables,
+    picks: Vec<(String, Picked)>,
+    /// The inputs `asked_when` left out.
+    unasked: Vec<String>,
+    /// The item an `each` edit is being made for.
+    item: Option<Datum>,
 }
+
+/// The name an `each` edit's item has in its path and its template.
+pub const ITEM: &str = "item";
 
 impl Values {
     /// Inputs resolved so far, in the generator's order.
@@ -178,13 +242,69 @@ impl Values {
         self
     }
 
-    /// These values and a root input's model and feature (its name is among the inputs
+    /// These values and a root input's model, feature and facts (its name is among the inputs
     /// already).
     pub fn with_model(mut self, name: &str, model: Datum) -> Values {
-        let feature = text_part(&model, "feature").unwrap_or_default().to_string();
-        self.features.push((feature_name_of(name), feature));
+        self.root_pairs.extend(root_pairs_of(name, &model));
         self.models.push((name.to_string(), model));
         self
+    }
+
+    /// These values and an input `asked_when` left out: empty, and marked not asked.
+    pub fn with_unasked(self, name: &str) -> Values {
+        let mut values = self.with_input(name, "");
+        values.unasked.push(name.to_string());
+        values
+    }
+
+    /// Whether an input was asked (`asked_when`); an input these values lack counts as asked.
+    pub fn asked(&self, name: &str) -> Asked {
+        match self.unasked.iter().any(|unasked| unasked == name) {
+            true => Asked::No,
+            false => Asked::Yes,
+        }
+    }
+
+    /// These values and a picks input's ticked items (its text is among the inputs already).
+    pub fn with_picks(mut self, name: &str, picked: Picked) -> Values {
+        self.picks.push((name.to_string(), picked));
+        self
+    }
+
+    /// What a picks input ticked and left out, by the input's name.
+    pub fn picked(&self, name: &str) -> Option<&Picked> {
+        self.picks
+            .iter()
+            .find(|(input, _)| input == name)
+            .map(|(_, picked)| picked)
+    }
+
+    /// The items an `each` walks: a picks input's ticked items, or a list input's items.
+    pub fn items_of(&self, name: &str) -> Vec<Datum> {
+        if let Some(picked) = self.picked(name) {
+            return picked.ticked.clone();
+        }
+        self.lists
+            .iter()
+            .find(|(input, _)| input == name)
+            .map(|(_, items)| items.iter().map(ListItem::datum).collect())
+            .unwrap_or_default()
+    }
+
+    /// These values with `item` bound to one item of an `each`.
+    pub fn with_item(&self, item: Datum) -> Values {
+        Values {
+            item: Some(item),
+            ..self.clone()
+        }
+    }
+
+    /// A root input's model, by the input's name.
+    pub fn model(&self, name: &str) -> Option<&Datum> {
+        self.models
+            .iter()
+            .find(|(input, _)| input == name)
+            .map(|(_, model)| model)
     }
 
     /// These values and a tables input's tables (its changes are among the inputs already).
@@ -228,12 +348,22 @@ impl Values {
             .layouts
             .iter()
             .map(|(name, proposed)| (name.clone(), proposed.layout.datum()));
+        let picks = self
+            .picks
+            .iter()
+            .map(|(name, picked)| (name.clone(), Datum::List(picked.ticked.clone())));
+        let item = self
+            .item
+            .iter()
+            .map(|item| (ITEM.to_string(), item.clone()));
         tables
             .into_iter()
             .chain(Bindings::from_pairs(&self.pairs()).0)
             .chain(lists)
             .chain(models)
             .chain(layouts)
+            .chain(picks)
+            .chain(item)
             .fold(Bindings::default(), |bindings, (name, datum)| {
                 bindings.with(&name, datum)
             })
@@ -242,22 +372,24 @@ impl Values {
     /// Every name and value, as [`fill`] takes them for a one-line template (a path, a
     /// default, a derived name). A root input gives its root's own name, never the feature it
     /// was spelled with, so a path stays a path; its feature is a name of its own
-    /// (`root_feature`).
+    /// (`root_feature`), and so is each of its facts (`root_shared`, see [`ROOT_FACTS`]).
     ///
     /// Example: with `root = catalog::Exercise`, `peek/{= root|snake =}.txt` fills to
     /// `peek/exercise.txt`, and `src/features/{= root_feature =}/` to `src/features/catalog/`.
     pub fn pairs(&self) -> Vec<(&str, &str)> {
-        let features = self
-            .features
+        let root_pairs = self
+            .root_pairs
             .iter()
-            .map(|(name, feature)| (name.as_str(), feature.as_str()));
+            .map(|(name, value)| (name.as_str(), value.as_str()));
+        let item = self.item.iter().map(|item| (ITEM, name_of(item)));
         self.entries
             .iter()
             .map(|(name, value)| {
                 let written = self.root_name_of(name).unwrap_or(value.as_str());
                 (name.as_str(), written)
             })
-            .chain(features)
+            .chain(root_pairs)
+            .chain(item)
             .collect()
     }
 
@@ -343,11 +475,16 @@ impl Values {
 
 /// A record's text part, such as a model's `name`.
 fn text_part<'d>(record: &'d Datum, part: &str) -> Option<&'d str> {
+    match part_of(record, part) {
+        Some(Datum::Text(text)) => Some(text.as_str()),
+        _ => None,
+    }
+}
+
+/// A record's part of any sort.
+fn part_of<'d>(record: &'d Datum, part: &str) -> Option<&'d Datum> {
     match record {
-        Datum::Record(entries) => match entries.get(part) {
-            Some(Datum::Text(text)) => Some(text.as_str()),
-            _ => None,
-        },
+        Datum::Record(entries) => entries.get(part),
         _ => None,
     }
 }

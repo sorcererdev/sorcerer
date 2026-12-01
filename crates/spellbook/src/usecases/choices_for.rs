@@ -10,17 +10,19 @@ use sorcerer_core::ports::view::CodebaseView;
 use crate::domain::aggregate::Aggregate;
 use crate::domain::aggregate_text::no_model_toml_text;
 use crate::domain::generator::{
-    Generator, Input, InputKind, MustExist, NewValues, QueryValue, ROOTS, same_name,
+    Asked, Generator, Input, InputKind, MustExist, NewValues, QueryValue, ROOTS, same_name,
 };
 use crate::domain::inputs::{
     EmptyQuery, Given, InputStop, Values, is_a_name, query_choice_holding, query_choices,
 };
 use crate::domain::list_items::{PartKeys, ReadItem, ReadItems};
+use crate::domain::picks::Picked;
 use crate::ports::records::Records;
 use crate::ports::shapes::Shapes;
 use crate::usecases::find_aggregates::{
     FoundAggregates, NameStop, RootChoice, bare_root_name, find_aggregates, name_stop_text,
 };
+use crate::usecases::pick_offer::{pick_offer, remembered_value};
 use crate::usecases::propose_tables::{TablesAsked, propose_tables};
 
 /// Where inputs read the project: its files, the shape of each file's types (which an input
@@ -109,9 +111,8 @@ pub fn choices_for(
     )
 }
 
-/// The first `count` inputs resolved, in order; a list input is read into its items too, and
-/// stops with the first item's problem; a tables input lays out its tables, and stops when they
-/// cannot be.
+/// The first `count` inputs resolved, in order: an input `asked_when` leaves out is empty; a
+/// picks input keeps what it ticked; any other is resolved by [`resolved_input`].
 fn resolve_up_to(
     sources: &InputSources,
     generator: &Generator,
@@ -121,22 +122,78 @@ fn resolve_up_to(
     generator.inputs[..count]
         .iter()
         .try_fold(Values::default(), |values, (name, input)| {
-            let value = resolve_one(sources, generator, given, &values, name, input)?;
-            let read = list_read(sources, generator, &values, input, &value)?;
-            let values = with_model_of_root(sources, generator, values, name, input, &value)?
-                .with_input(name, &value);
-            let values = with_tables_laid_out(sources, generator, values, name, input)?;
-            let Some(read) = read else {
-                return Ok(values);
-            };
-            match read.first_problem() {
-                Some(why) => Err(InputStop::BadItem {
-                    input: name.into(),
-                    why: why.to_string(),
-                }),
-                None => Ok(values.with_list(name, read.items())),
+            if input.asked_when.asked(&values.pairs()) == Asked::No {
+                if given.get(name).is_some_and(|value| !value.is_empty()) {
+                    return Err(InputStop::Template(not_asked_text(name, input)));
+                }
+                return Ok(values.with_unasked(name));
             }
+            if input.is_picks() {
+                let (value, picked) = resolve_picks(sources, generator, given, &values, name)?;
+                return Ok(values.with_input(name, &value).with_picks(name, picked));
+            }
+            resolved_input(sources, generator, given, values, name, input)
         })
+}
+
+/// The values with one more input resolved: a list input is read into its items too, and
+/// stops with the first item's problem; a tables input lays out its tables, and stops when they
+/// cannot be.
+fn resolved_input(
+    sources: &InputSources,
+    generator: &Generator,
+    given: &Given,
+    values: Values,
+    name: &str,
+    input: &Input,
+) -> Result<Values, InputStop> {
+    let value = resolve_one(sources, generator, given, &values, name, input)?;
+    let read = list_read(sources, generator, &values, input, &value)?;
+    let values = with_model_of_root(sources, generator, values, name, input, &value)?
+        .with_input(name, &value);
+    let values = with_tables_laid_out(sources, generator, values, name, input)?;
+    let Some(read) = read else {
+        return Ok(values);
+    };
+    match read.first_problem() {
+        Some(why) => Err(InputStop::BadItem {
+            input: name.into(),
+            why: why.to_string(),
+        }),
+        None => Ok(values.with_list(name, read.items())),
+    }
+}
+
+/// "writes is not asked here (it is asked when root_shared is true)": a value given for an input
+/// `asked_when` leaves out would be dropped without a word.
+fn not_asked_text(name: &str, input: &Input) -> String {
+    let when: Vec<String> = input
+        .asked_when
+        .0
+        .iter()
+        .map(|(fact, value)| format!("{fact} is {value}"))
+        .collect();
+    format!(
+        "{name} is not asked here (it is asked when {})",
+        when.join(" and ")
+    )
+}
+
+/// A picks input's value and what it ticks: the value given, else every new item of the offer
+/// (see [`pick_offer`]); a name the offer lacks stops.
+pub(crate) fn resolve_picks(
+    sources: &InputSources,
+    generator: &Generator,
+    given: &Given,
+    before: &Values,
+    name: &str,
+) -> Result<(String, Picked), InputStop> {
+    let offer = pick_offer(sources, generator, before, name)?;
+    let value = given
+        .get(name)
+        .map_or_else(|| offer.default_value(), str::to_string);
+    let picked = offer.picked(&value)?;
+    Ok((value, picked))
 }
 
 /// These values and a root input's model, when the input is a root with a value.
@@ -271,7 +328,8 @@ fn does_not_exist_text(value: &str, made_by: &str) -> String {
 }
 
 /// One input resolved after the ones before it: the value given, checked, else what the input is
-/// when nobody gives it (see [`resolve_inputs`]).
+/// when nobody gives it (see [`resolve_inputs`]); a remembered input's value in its root's
+/// record stands in for its default.
 pub(crate) fn resolve_one(
     sources: &InputSources,
     generator: &Generator,
@@ -280,6 +338,9 @@ pub(crate) fn resolve_one(
     name: &str,
     input: &Input,
 ) -> Result<String, InputStop> {
+    if input.is_picks() {
+        return resolve_picks(sources, generator, given, before, name).map(|(value, _)| value);
+    }
     let choices = enum_choices(sources, generator, before, name, input)?;
     if input.lays_out_tables() {
         // The changes are read with the tables, which say what is wrong with them; none is a
@@ -293,7 +354,10 @@ pub(crate) fn resolve_one(
         }
         Some(value) => checked(name, value, input, choices),
         None => {
-            let default = before.default_of(generator, given, name, input)?;
+            let default = match remembered_value(sources, generator, before, name, input) {
+                Some(value) => Some(value),
+                None => before.default_of(generator, given, name, input)?,
+            };
             untold(name, input, default, choices)
         }
     }

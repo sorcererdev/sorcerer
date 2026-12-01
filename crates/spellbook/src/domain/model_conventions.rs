@@ -10,6 +10,8 @@
 //! kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
 //! rebuild   = "from_parts"          # the function generated code rebuilds a type with
 //! stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
+//! constructor = "new"               # the function that makes a new root (create)
+//! edit        = "edit"              # the changing method that edits a root's values (update)
 //!
 //! [tables]                          # how an aggregate's tables are named (see table_layout)
 //! table    = "{= name|snake|plural =}"
@@ -38,6 +40,8 @@ const MODEL_KEYS: &[&str] = &[
     "kinds",
     "rebuild",
     "stored",
+    "constructor",
+    "edit",
     "tables",
 ];
 
@@ -92,6 +96,12 @@ pub struct ModelConventions {
     /// Where a root's repository is, as a template over `feature` and `name`; `None` when no
     /// reference is ever stored.
     pub stored: Option<String>,
+    /// The name of the public function of a root, taking no receiver, that makes a new one
+    /// (`new`); `None` when no constructor is read.
+    pub constructor: Option<String>,
+    /// The name of the changing method that edits a root's own values (`edit`); `None` when no
+    /// method is read as the edit.
+    pub edit: Option<String>,
     /// How an aggregate's tables are named (`[tables]`); `None` when the pack lays out none.
     pub tables: Option<TableConventions>,
 }
@@ -292,6 +302,8 @@ pub fn read_model_conventions(text: &str) -> Result<ModelConventions, String> {
         kinds: kind_columns(&table)?,
         rebuild: optional_text(&table, "rebuild")?,
         stored: optional_text(&table, "stored")?,
+        constructor: optional_text(&table, "constructor")?,
+        edit: optional_text(&table, "edit")?,
         tables: table_conventions(&table)?,
     })
 }

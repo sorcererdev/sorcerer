@@ -1,0 +1,184 @@
+//! Sequences on disk: each `.toml` file under `.sorcerer/spellbook/sequences/`, read against the
+//! project's generators as they load from `.sorcerer/spellbook/generators/`.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use sha2::{Digest, Sha256};
+use sorcerer_core::adapters::trust_list::TrustList;
+use sorcerer_core::domain::project::Project;
+use sorcerer_core::domain::trust::TrustReason;
+
+use crate::adapters::generator_dir::generators_in;
+use crate::domain::generator::Generator;
+use crate::domain::generator_problems::GeneratorProblem;
+use crate::domain::sequence::{SEQUENCES_DIR, Sequence, SequenceProblem};
+use crate::domain::step_status::Trusted;
+use crate::ports::sequences::Sequences;
+
+/// The sequences of one project.
+pub struct SequenceDirs {
+    project: Arc<Project>,
+}
+
+impl SequenceDirs {
+    pub fn new(project: Arc<Project>) -> SequenceDirs {
+        SequenceDirs { project }
+    }
+}
+
+impl Sequences for SequenceDirs {
+    fn all(&self) -> Vec<Result<Sequence, SequenceProblem>> {
+        let files = sequence_files(&self.project.root);
+        if files.is_empty() {
+            return Vec::new();
+        }
+        let generators = generators_in(&self.project);
+        files
+            .iter()
+            .map(|(id, path)| load_sequence(id, path, &generators))
+            .collect()
+    }
+
+    fn named(&self, id: &str) -> Option<Result<Sequence, SequenceProblem>> {
+        sequence_files(&self.project.root)
+            .into_iter()
+            .find(|(found, _)| found == id)
+            .map(|(id, path)| load_sequence(&id, &path, &generators_in(&self.project)))
+    }
+}
+
+/// Each sequence file's id (its name without `.toml`) and path, by id.
+fn sequence_files(root: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(root.join(SEQUENCES_DIR)) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(String, PathBuf)> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_file())
+        .filter_map(|path| {
+            let id = path
+                .file_name()?
+                .to_str()?
+                .strip_suffix(".toml")?
+                .to_string();
+            Some((id, path))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn load_sequence(
+    id: &str,
+    path: &Path,
+    generators: &[Result<Generator, GeneratorProblem>],
+) -> Result<Sequence, SequenceProblem> {
+    let problem = |why: String| SequenceProblem {
+        sequence: id.to_string(),
+        why,
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| problem(e.to_string()))?;
+    Sequence::read(id, &text, generators).map_err(problem)
+}
+
+/// Each step's `check` in the project's sequences, as a setting that needs trust: the editor's
+/// server runs one only in a project on the user's trust list, trusted with these very
+/// commands. The files are read loosely (any `[[steps]]` with a `check` array counts, even in a
+/// sequence that does not load), so a broken sequence never hides a command.
+///
+/// Example: `aggregate.toml`'s second step gives the key
+/// `.sorcerer/spellbook/sequences/aggregate.toml [[steps]] 2 (Persistence) check` and the value
+/// `make test-{= root_feature =}`.
+pub fn sequence_trust_reasons(root: &Path) -> Vec<TrustReason> {
+    checks_declared(root)
+        .into_iter()
+        .map(|declared| TrustReason {
+            value: declared.args.join(" "),
+            key: declared.key,
+        })
+        .collect()
+}
+
+/// Whether the editor's server may run this project's checks: the root is on the user's list,
+/// trusted with the check commands the sequences hold now. A `git pull` or an `init --update`
+/// that changes a command makes it `No` until `spellbook trust` again.
+pub fn checks_trusted(list: Option<&TrustList>, root: &Path) -> Trusted {
+    let digest = checks_digest(root);
+    match list.is_some_and(|list| list.commands_trusted(root, &digest)) {
+        true => Trusted::Yes,
+        false => Trusted::No,
+    }
+}
+
+/// Trusts the project's root with the check commands its sequences hold now.
+pub fn trust_checks(list: &TrustList, root: &Path) -> sorcerer_core::Result<()> {
+    list.trust_commands(root, &checks_digest(root))
+}
+
+/// One SHA-256 over every check's key and arguments, each with its length first, so a changed,
+/// added or removed argument changes it.
+fn checks_digest(root: &Path) -> String {
+    let digest = checks_declared(root)
+        .iter()
+        .flat_map(|declared| std::iter::once(&declared.key).chain(&declared.args))
+        .fold(Sha256::new(), |hasher, part| {
+            hasher
+                .chain_update((part.len() as u64).to_le_bytes())
+                .chain_update(part.as_bytes())
+        })
+        .finalize();
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("sha256:{hex}")
+}
+
+/// A step's `check` as its file has it: where it is, and its arguments unfilled.
+struct DeclaredCheck {
+    key: String,
+    args: Vec<String>,
+}
+
+fn checks_declared(root: &Path) -> Vec<DeclaredCheck> {
+    sequence_files(root)
+        .into_iter()
+        .flat_map(|(id, path)| {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            checks_in(&id, &text)
+        })
+        .collect()
+}
+
+/// The `check` arrays of a sequence file's steps.
+fn checks_in(id: &str, text: &str) -> Vec<DeclaredCheck> {
+    let Ok(file) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let steps = file
+        .get("steps")
+        .and_then(toml::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    steps
+        .iter()
+        .enumerate()
+        .filter_map(|(index, step)| {
+            let args: Vec<String> = step
+                .get("check")?
+                .as_array()?
+                .iter()
+                .map(|arg| arg.as_str().unwrap_or_default().to_string())
+                .collect();
+            let name = step
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .unwrap_or_default();
+            Some(DeclaredCheck {
+                key: format!(
+                    "{SEQUENCES_DIR}/{id}.toml [[steps]] {} ({name}) check",
+                    index + 1
+                ),
+                args,
+            })
+        })
+        .collect()
+}

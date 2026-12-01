@@ -2,13 +2,15 @@
 //! tables approved when the generator lays tables out, and this step's time and files, beside
 //! what the other steps left there.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::domain::aggregate::Aggregate;
+use crate::domain::aggregate::{Aggregate, SharedTarget};
+
 use crate::domain::aggregate_record::{
-    AggregateRecord, ApprovedTables, ShapeLines, StepRun, record_path,
+    AggregateRecord, ApprovedTables, Choice, ShapeLines, StepRun, record_path,
 };
-use crate::domain::generator::{Generator, InputKind};
+use crate::domain::generator::{Asked, Generator, InputKind, Remember};
 use crate::domain::inputs::Values;
 use crate::domain::plan::{PlanStop, PlannedFile};
 use crate::usecases::choices_for::{InputSources, aggregates_for, root_named};
@@ -28,8 +30,9 @@ pub struct ThisStep<'a> {
 /// approved, with the model's shape, else kept with the shape they were approved for (a record
 /// without tables takes the model's shape);
 /// (3) this step's run put in (its time now, the files it created now and before), the other
-/// steps' kept. Each is a new file, or the record
-/// changed as a whole.
+/// steps' and the checks kept, `shared` copied from the model; (4) the inputs it remembers for
+/// this root put in (`[choices.<input>]`, see [`choices_remembered`]), the others kept. Each is
+/// a new file, or the record changed as a whole.
 ///
 /// Example: `persistence` with `root = Workout` and
 /// `tables = "Workout.entries.sets.weight=table"` plans
@@ -50,12 +53,15 @@ pub fn record_edits(
             let aggregate = aggregates_for(sources, step.generator)
                 .and_then(|found| root_named(found, name, value))
                 .map_err(PlanStop::Input)?;
-            let approved = tables_approved_for(step.generator, values, name);
+            let kept = KeptForRoot {
+                approved: tables_approved_for(step.generator, values, name),
+                remembered: choices_remembered(step.generator, values, name),
+            };
             let planned_before = PlannedSoFar {
                 plan: planned,
                 records: &records,
             };
-            let record = record_file(sources, aggregate, approved, step, &planned_before)?;
+            let record = record_file(sources, aggregate, kept, step, &planned_before)?;
             let path = record.path.clone();
             let others = records.into_iter().filter(|file| file.path != path);
             Ok(others.chain([record]).collect())
@@ -79,6 +85,46 @@ impl PlannedSoFar<'_> {
     }
 }
 
+/// What this step keeps in one root's record beside its run: the tables it approved (`None`
+/// when the generator lays none out) and the inputs it remembers.
+struct KeptForRoot {
+    approved: Option<ApprovedTables>,
+    remembered: BTreeMap<String, Choice>,
+}
+
+/// The inputs with `remember = true` whose record is this root input's
+/// ([`Generator::root_input_of`]) and that were asked: a picks input keeps the offered items it
+/// left unticked, any other its value.
+///
+/// Example: `verbs` with `methods = "log_set"` over Workout keeps `methods` with `left_out =
+/// ["add_entry"]`; `writes`, not asked for an owned root, is not kept.
+fn choices_remembered(
+    generator: &Generator,
+    values: &Values,
+    root_input: &str,
+) -> BTreeMap<String, Choice> {
+    generator
+        .inputs
+        .iter()
+        .filter(|(_, input)| input.remember == Remember::Yes)
+        .filter(|(name, _)| generator.root_input_of(name) == Some(root_input))
+        .filter(|(name, _)| values.asked(name) == Asked::Yes)
+        .map(|(name, _)| {
+            let choice = match values.picked(name) {
+                Some(picked) => Choice {
+                    value: None,
+                    left_out: picked.left_out.clone(),
+                },
+                None => Choice {
+                    value: Some(values.get(name).unwrap_or_default().to_string()),
+                    left_out: Vec::new(),
+                },
+            };
+            (name.clone(), choice)
+        })
+        .collect()
+}
+
 /// The tables a tables input of this root input approved; `None` when the generator has none.
 fn tables_approved_for(
     generator: &Generator,
@@ -99,7 +145,7 @@ fn tables_approved_for(
 fn record_file(
     sources: &InputSources,
     aggregate: &Aggregate,
-    approved: Option<ApprovedTables>,
+    kept: KeptForRoot,
     step: &ThisStep,
     planned_before: &PlannedSoFar,
 ) -> Result<PlannedFile, PlanStop> {
@@ -111,8 +157,11 @@ fn record_file(
             .read(&aggregate.feature, &aggregate.name)
             .map_err(PlanStop::RecordUnreadable)?,
     };
-    let (shape, tables) = shape_and_tables(aggregate, approved, earlier.as_ref());
-    let mut steps = earlier.map(|record| record.steps).unwrap_or_default();
+    let (shape, tables) = shape_and_tables(aggregate, kept.approved, earlier.as_ref());
+    let choices = choices_after(earlier.as_ref(), kept.remembered);
+    let (mut steps, checks) = earlier
+        .map(|record| (record.steps, record.checks))
+        .unwrap_or_default();
     let created_before = steps
         .get(&step.generator.id)
         .map(|run| run.files.clone())
@@ -130,6 +179,9 @@ fn record_file(
         shape,
         tables,
         steps,
+        shared: Some(aggregate.sharing == SharedTarget::Yes),
+        checks,
+        choices,
     };
     let text = record.written();
     let file = match sources.view.text(Path::new(&path)) {
@@ -137,6 +189,18 @@ fn record_file(
         Err(_) => PlannedFile::new_file(path, text),
     };
     Ok(file.as_record_of(&aggregate.name))
+}
+
+/// The record's choices after this step: the earlier ones, each this step remembers put in
+/// their place.
+fn choices_after(
+    earlier: Option<&AggregateRecord>,
+    remembered: BTreeMap<String, Choice>,
+) -> BTreeMap<String, Choice> {
+    let before = earlier
+        .map(|record| record.choices.clone())
+        .unwrap_or_default();
+    before.into_iter().chain(remembered).collect()
 }
 
 /// The shape a record keeps and its tables. The shape is the one the tables were approved for:

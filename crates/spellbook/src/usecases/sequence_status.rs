@@ -1,0 +1,392 @@
+//! Where a root stands in a sequence, worked out from the project on every request: the files
+//! each step names, the holes open in the files it covers or that its generator left for the
+//! root, and its check.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use sorcerer_core::domain::paths::forward_slashes;
+use sorcerer_core::ports::view::CodebaseView;
+
+use crate::domain::aggregate::Aggregate;
+use crate::domain::aggregate_record::{AggregateRecord, CheckResult};
+use crate::domain::fingerprint_files::{FileRead, Fingerprint};
+use crate::domain::inputs::Values;
+use crate::domain::picks::PickState;
+use crate::domain::record::OpenHole;
+use crate::domain::sequence::{RootPairs, Sequence, Step};
+use crate::domain::step_status::{
+    CheckState, Checklist, RootOffered, StepFound, StepLine, StepStatus, Trusted,
+};
+use crate::ports::generation_store::GenerationStore;
+use crate::ports::generators::Generators;
+use crate::usecases::choices_for::{InputSources, aggregates_for};
+use crate::usecases::find_aggregates::FoundAggregates;
+use crate::usecases::open_holes::{HolesDeps, holes_still_open};
+use crate::usecases::pick_offer::pick_offer;
+
+/// What working out a checklist reads. Nothing here is written: a checklist is a question.
+pub struct StatusDeps<'a> {
+    /// The files, their shapes and the records, with the aggregates read once.
+    pub sources: &'a InputSources<'a>,
+    pub generators: &'a dyn Generators,
+    /// The saved holes, looked for again in the files as `sources` has them.
+    pub holes: HolesDeps<'a>,
+    /// The generations applied: which root each one was for.
+    pub generations: &'a dyn GenerationStore,
+}
+
+/// One root in one sequence: the aggregate, how the checklist names it, its pairs, its record
+/// when it has one that reads, and the generations made for other roots.
+pub struct RootInSequence<'s> {
+    pub aggregate: &'s Aggregate,
+    /// The name as given, or the first root's when none was.
+    pub named: String,
+    pub pairs: RootPairs,
+    pub record: Option<AggregateRecord>,
+    /// The ids of the generations whose root input names another aggregate: the holes they left
+    /// are not this root's.
+    pub generations_elsewhere: BTreeSet<String>,
+}
+
+/// The checklist of the root named `root` in the sequence (the first root the project's
+/// `model.toml` finds when `root` is `None`): each step's status, in order. `trusted` says
+/// whether the editor may run the checks (the command line passes [`Trusted::Yes`]). An error
+/// is the sentence to stop with: no aggregates, or no root by that name.
+///
+/// Story: (1) find the root among the project's aggregates; (2) the holes still open, looked
+/// for without forgetting any; (3) for each step in order: which of its files exist, the holes
+/// that hold it back, its check's state (the record's last result for this sequence and this
+/// command, kept only while the covered files' fingerprint is the same), and whether it waits
+/// on the step before.
+///
+/// Example: for Workout with only `workout.rs` written, step 1 is done and step 2 not started.
+pub fn sequence_status(
+    deps: &StatusDeps,
+    sequence: &Sequence,
+    root: Option<&str>,
+    trusted: Trusted,
+) -> Result<Checklist, String> {
+    let found = aggregates_of(deps, sequence)?;
+    let here = root_in_sequence(deps, found, sequence, root)?;
+    let holes =
+        holes_still_open(&deps.holes, None).map_err(|e| format!("the open holes: {e:#}"))?;
+    let lines = step_lines(deps, sequence, &here, &holes);
+    Ok(Checklist {
+        sequence: sequence.id.clone(),
+        name: sequence.name.clone(),
+        input: sequence.input.clone(),
+        roots: roots_offered(found),
+        root: here.named.clone(),
+        root_label: root_label(here.aggregate),
+        trusted,
+        steps: lines.iter().map(|line| line.shown(trusted)).collect(),
+        output_tail: None,
+        problem: None,
+    })
+}
+
+/// The project's aggregates, read with the `model.toml` the sequence's first generator loaded
+/// with (every generator of a project loads with the same one).
+pub fn aggregates_of<'s>(
+    deps: &'s StatusDeps,
+    sequence: &Sequence,
+) -> Result<&'s FoundAggregates, String> {
+    let first = &sequence.steps[0].generator;
+    let generator = deps
+        .generators
+        .named(first)
+        .ok_or_else(|| format!("the project has no generator `{first}`"))?
+        .map_err(|problem| problem.to_string())?;
+    aggregates_for(deps.sources, &generator)
+        .map_err(|stop| crate::domain::inputs::input_stop_text(&stop))
+}
+
+/// The root named so (the first the project's `model.toml` finds when `root` is `None`), with
+/// its pairs, its record (a record that does not read counts as none: the status never rests on
+/// it) and the generations made for other roots.
+pub fn root_in_sequence<'s>(
+    deps: &StatusDeps,
+    found: &'s FoundAggregates,
+    sequence: &Sequence,
+    root: Option<&str>,
+) -> Result<RootInSequence<'s>, String> {
+    let (aggregate, named) = match root {
+        Some(root) => (
+            found
+                .named(root)
+                .map_err(|stop| found.name_stop_sentence(root, &stop))?,
+            root.to_string(),
+        ),
+        None => first_root(found)?,
+    };
+    let record = deps
+        .sources
+        .records
+        .read(&aggregate.feature, &aggregate.name)
+        .ok()
+        .flatten();
+    Ok(RootInSequence {
+        aggregate,
+        named,
+        pairs: RootPairs::of(&aggregate.datum()),
+        record,
+        generations_elsewhere: generations_elsewhere(deps, found, aggregate, &sequence.input),
+    })
+}
+
+/// The first root in the order `model.toml` finds them, named as the root menu names it (with
+/// its feature when two features share the name).
+fn first_root(found: &FoundAggregates) -> Result<(&Aggregate, String), String> {
+    let first = found
+        .aggregates()
+        .into_iter()
+        .next()
+        .ok_or_else(no_roots_text)?;
+    let named = found
+        .choices()
+        .into_iter()
+        .map(|choice| choice.value)
+        .find(|value| found.named(value).is_ok_and(|one| std::ptr::eq(one, first)))
+        .unwrap_or_else(|| first.name.clone());
+    Ok((first, named))
+}
+
+/// The ids of the generations whose `input` names an aggregate other than this one. A
+/// generation that names no aggregate the project has now, or a store that cannot be read,
+/// gives none: when it is not sure, a hole counts.
+fn generations_elsewhere(
+    deps: &StatusDeps,
+    found: &FoundAggregates,
+    aggregate: &Aggregate,
+    input: &str,
+) -> BTreeSet<String> {
+    let generations = deps.generations.all().unwrap_or_default();
+    generations
+        .into_iter()
+        .filter(|generation| {
+            generation
+                .inputs
+                .get(input)
+                .and_then(|named| found.named(named).ok())
+                .is_some_and(|other| !std::ptr::eq(other, aggregate))
+        })
+        .map(|generation| generation.id)
+        .collect()
+}
+
+/// Each step's line, in order, each after the status of the one before.
+fn step_lines(
+    deps: &StatusDeps,
+    sequence: &Sequence,
+    here: &RootInSequence,
+    holes: &[OpenHole],
+) -> Vec<StepLine> {
+    sequence
+        .steps
+        .iter()
+        .enumerate()
+        .fold(Vec::new(), |lines: Vec<StepLine>, (index, step)| {
+            let before = lines.last().map(|line| (line.number, &line.status));
+            let found = step_found(deps, sequence, step, here, holes);
+            let line = StepLine {
+                number: index + 1,
+                name: step.name.clone(),
+                generator: step.generator.clone(),
+                status: StepStatus::of(before, &found),
+                files_there: found
+                    .exists
+                    .iter()
+                    .filter(|(_, there)| *there)
+                    .map(|(path, _)| path.clone())
+                    .collect(),
+                check: found.check,
+                command: step.check_args(&here.pairs),
+            };
+            lines.into_iter().chain([line]).collect()
+        })
+}
+
+/// What the project says of one step: its files, the holes that hold it back, its check.
+fn step_found(
+    deps: &StatusDeps,
+    sequence: &Sequence,
+    step: &Step,
+    here: &RootInSequence,
+    holes: &[OpenHole],
+) -> StepFound {
+    let view = deps.sources.view;
+    let exists = step
+        .exists_paths(&here.pairs)
+        .into_iter()
+        .map(|path| {
+            let there = view.exists(Path::new(&path));
+            (path, there)
+        })
+        .collect();
+    StepFound {
+        exists,
+        holes_open: holes_holding_back(step, here, holes),
+        holes: step.done.holes,
+        picks_new: picks_new(deps, step, here),
+        check: check_state(view, sequence, step, here),
+    }
+}
+
+/// The items of the step's `done.picks` input that are new for this root, asked the way the
+/// form asks (`pick_offer`): offered, neither made nor left out. None when the step names no
+/// picks; a generator that does not load, or an offer that cannot be read, gives none (the
+/// form and the plan say why).
+///
+/// Example: `methods` over Workout with nothing made and nothing left out: `add_entry`,
+/// `log_set`.
+fn picks_new(deps: &StatusDeps, step: &Step, here: &RootInSequence) -> Vec<String> {
+    let Some(picks) = &step.done.picks else {
+        return Vec::new();
+    };
+    let Some(Ok(generator)) = deps.generators.named(&step.generator) else {
+        return Vec::new();
+    };
+    let Some(of) = generator.root_input_of(picks) else {
+        return Vec::new();
+    };
+    let before = Values::default()
+        .with_model(of, here.aggregate.datum())
+        .with_input(of, &here.aggregate.name);
+    pick_offer(deps.sources, &generator, &before, picks)
+        .map(|offer| {
+            offer
+                .items
+                .into_iter()
+                .filter(|item| item.state == PickState::New)
+                .map(|item| item.name)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The files a step covers, sorted and each once: the paths its `exists` names, the files the
+/// record says its generator wrote, and the aggregate's own file. A check's result is kept
+/// against these.
+pub fn covered_files(step: &Step, here: &RootInSequence) -> Vec<String> {
+    let written = here
+        .record
+        .iter()
+        .flat_map(|record| record.steps.get(&step.generator))
+        .flat_map(|run| run.files.iter().cloned());
+    let mut files: Vec<String> = step
+        .exists_paths(&here.pairs)
+        .into_iter()
+        .chain(written)
+        .chain([forward_slashes(&here.aggregate.file)])
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
+/// Each file with holes open that hold the step back, and how many, by file: the holes in the
+/// files it covers, and the holes its generator left anywhere, unless they were left for
+/// another root. So without a record the holes in files `exists` does not name still count.
+///
+/// Example: `persistence` names only `ports/workout_repo.rs`, and its generator left 2 holes
+/// for Workout in `adapters/sqlite_workout_repo.rs`: `[("…/sqlite_workout_repo.rs", 2)]`,
+/// record or not.
+pub fn holes_holding_back(
+    step: &Step,
+    here: &RootInSequence,
+    holes: &[OpenHole],
+) -> Vec<(String, usize)> {
+    let covered = covered_files(step, here);
+    let left_by_the_step = |hole: &OpenHole| {
+        hole.generator == step.generator && !here.generations_elsewhere.contains(&hole.generation)
+    };
+    holes
+        .iter()
+        .filter(|hole| covered.contains(&hole.file) || left_by_the_step(hole))
+        .fold(BTreeMap::<String, usize>::new(), |mut counts, hole| {
+            *counts.entry(hole.file.clone()).or_default() += 1;
+            counts
+        })
+        .into_iter()
+        .collect()
+}
+
+/// The step's check for the files as they are now: the record's last result for this sequence
+/// when it ran this same command and the covered files' fingerprint is still the one it was
+/// taken against; `FilesChanged` when the files changed; `NotRun` when the record has none, or
+/// one for another command.
+fn check_state(
+    view: &dyn CodebaseView,
+    sequence: &Sequence,
+    step: &Step,
+    here: &RootInSequence,
+) -> CheckState {
+    let Some(command) = step.check_args(&here.pairs) else {
+        return CheckState::NotDeclared;
+    };
+    let kept = here
+        .record
+        .as_ref()
+        .and_then(|record| record.check_of(&sequence.id, &step.generator))
+        .filter(|kept| kept.command == command);
+    let Some(kept) = kept else {
+        return CheckState::NotRun;
+    };
+    let now = covered_fingerprint(view, &covered_files(step, here));
+    match (now.text() == kept.covers, kept.result) {
+        (false, _) => CheckState::FilesChanged,
+        (true, CheckResult::Passed) => CheckState::Passed {
+            at: kept.at.clone(),
+        },
+        (true, CheckResult::Failed) => CheckState::Failed {
+            at: kept.at.clone(),
+        },
+    }
+}
+
+/// The fingerprint of these files as the view has them now.
+pub fn covered_fingerprint(view: &dyn CodebaseView, files: &[String]) -> Fingerprint {
+    Fingerprint::of(&covered_reads(view, files))
+}
+
+/// What each of these files reads as now: its text, or that it is missing, or that it is there
+/// but does not read as text.
+pub fn covered_reads(view: &dyn CodebaseView, files: &[String]) -> Vec<(String, FileRead)> {
+    files
+        .iter()
+        .map(|file| {
+            let path = Path::new(file);
+            let read = match view.text(path) {
+                Ok(text) => FileRead::Text(text),
+                Err(_) if view.exists(path) => FileRead::Unreadable,
+                Err(_) => FileRead::Missing,
+            };
+            (file.clone(), read)
+        })
+        .collect()
+}
+
+/// Every aggregate as the window's root picker offers it, in the order `model.toml` finds them.
+fn roots_offered(found: &FoundAggregates) -> Vec<RootOffered> {
+    found
+        .aggregates()
+        .into_iter()
+        .map(|aggregate| RootOffered {
+            name: aggregate.name.clone(),
+            feature: aggregate.feature.clone(),
+        })
+        .collect()
+}
+
+// The status's text.
+
+/// `workouts · Workout`.
+fn root_label(aggregate: &Aggregate) -> String {
+    format!("{} · {}", aggregate.feature, aggregate.name)
+}
+
+fn no_roots_text() -> String {
+    "the project has no aggregates yet: model.toml finds no root (spellbook model lists them)"
+        .into()
+}

@@ -1,0 +1,364 @@
+//! Where a root stands in a sequence: each step's status, worked out from the project every
+//! time it is asked (the files, the open holes, the check's last result against the files as
+//! they are now), and the checklist that shows it, as the editor's window and `spellbook steps`
+//! draw it.
+//!
+//! ```text
+//! Aggregate   workouts · Workout
+//!
+//!   ✔ 1  Domain model      workout.rs
+//!   ◐ 2  Persistence       workout_repo.rs
+//!          2 holes open in src/features/workouts/adapters/sqlite_workout_repo.rs
+//!          check not run
+//!   ○ 3  Use cases         waits for step 2
+//! ```
+
+use serde::Serialize;
+
+use crate::domain::sequence::HolesRule;
+
+/// A step's status. The record never says a step is done: only the files, the holes and a check
+/// that passed for the files as they are now do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepStatus {
+    Done,
+    /// Some of its files exist; each reason it is not done yet.
+    Partial(Vec<NotYet>),
+    /// None of its files exists.
+    NotStarted,
+    /// The step before it (numbered from 1) is not done.
+    Waits {
+        on: usize,
+    },
+}
+
+/// One reason a started step is not done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotYet {
+    /// A file `exists` names is not there.
+    Missing(String),
+    /// Holes open in one of the files the step covers.
+    HolesOpen { path: String, count: usize },
+    /// The check did not pass for the files as they are now.
+    Check(CheckState),
+    /// An item of the step's picks input that is neither made nor left out.
+    PickNew(String),
+}
+
+/// What is known of a step's check for the files as they are now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckState {
+    /// It passed at this time (RFC 3339), and no covered file changed since.
+    Passed { at: String },
+    /// It failed at this time, and no covered file changed since.
+    Failed { at: String },
+    /// It never ran (or its result is not in the record).
+    NotRun,
+    /// It ran, but a covered file changed since.
+    FilesChanged,
+    /// The step names no check.
+    NotDeclared,
+}
+
+impl CheckState {
+    /// Whether the check keeps the step from done: it did not pass, and there is one.
+    fn holds_back(&self) -> bool {
+        !matches!(self, CheckState::Passed { .. } | CheckState::NotDeclared)
+    }
+}
+
+/// What the project says of one started step: whether each of its files exists, the open holes
+/// in the files it covers, whether those count, and its check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepFound {
+    /// Each path `exists` names, and whether it is there.
+    pub exists: Vec<(String, bool)>,
+    /// Each covered file with holes open, and how many.
+    pub holes_open: Vec<(String, usize)>,
+    pub holes: HolesRule,
+    /// The new items of the step's `done.picks` input (none when the step names none).
+    pub picks_new: Vec<String>,
+    pub check: CheckState,
+}
+
+impl StepStatus {
+    /// The status of a step from what the project says of it, after the step before it (its
+    /// number and status; `None` for the first step).
+    ///
+    /// Example: with step 1 partial, step 2 `Waits { on: 1 }` whatever its files say; with step
+    /// 1 done and none of step 2's files there, `NotStarted`.
+    pub fn of(before: Option<(usize, &StepStatus)>, found: &StepFound) -> StepStatus {
+        if let Some((number, status)) = before
+            && *status != StepStatus::Done
+        {
+            return StepStatus::Waits { on: number };
+        }
+        if found.exists.iter().all(|(_, there)| !there) {
+            return StepStatus::NotStarted;
+        }
+        let missing = found
+            .exists
+            .iter()
+            .filter(|(_, there)| !there)
+            .map(|(path, _)| NotYet::Missing(path.clone()));
+        let holes = found
+            .holes_open
+            .iter()
+            .filter(|_| found.holes == HolesRule::NoneOpen)
+            .map(|(path, count)| NotYet::HolesOpen {
+                path: path.clone(),
+                count: *count,
+            });
+        let picks = found.picks_new.iter().cloned().map(NotYet::PickNew);
+        let check = found
+            .check
+            .holds_back()
+            .then(|| NotYet::Check(found.check.clone()));
+        let reasons: Vec<NotYet> = missing.chain(holes).chain(picks).chain(check).collect();
+        match reasons.is_empty() {
+            true => StepStatus::Done,
+            false => StepStatus::Partial(reasons),
+        }
+    }
+
+    /// The word the reply and the drawing use: `done`, `partial`, `not started` or `waits`.
+    pub fn word(&self) -> &'static str {
+        match self {
+            StepStatus::Done => "done",
+            StepStatus::Partial(_) => "partial",
+            StepStatus::NotStarted => "not started",
+            StepStatus::Waits { .. } => "waits",
+        }
+    }
+
+    /// The mark beside the step: ✔ done, ◐ partial, ○ not started or waiting.
+    pub fn mark(&self) -> &'static str {
+        match self {
+            StepStatus::Done => "✔",
+            StepStatus::Partial(_) => "◐",
+            StepStatus::NotStarted | StepStatus::Waits { .. } => "○",
+        }
+    }
+}
+
+/// Whether the editor's server may run a project's checks: the project is on the user's trust
+/// list. The command line always may (typing the command is the consent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trusted {
+    Yes,
+    No,
+}
+
+/// One step as the checklist shows it: what the server built, so the editors only draw it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StepShown {
+    /// From 1.
+    pub number: usize,
+    pub name: String,
+    pub generator: String,
+    /// `done`, `partial`, `not started` or `waits`.
+    pub status: &'static str,
+    pub mark: &'static str,
+    /// The names of the step's files that exist, joined by ` · ` (empty when none does).
+    pub line: String,
+    /// Each reason the step is not done, one line each (`missing …`, `2 holes open in …`,
+    /// `check not run`), or `waits for step 1`.
+    pub notes: Vec<String>,
+    /// The step's check; `None` when it names none, or while it waits.
+    pub check: Option<CheckShown>,
+}
+
+/// A step's check as the checklist shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckShown {
+    /// `passed`, `failed`, `not run` or `files changed`.
+    pub state: &'static str,
+    /// When it last ran (RFC 3339), for `passed` and `failed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// The command, its arguments joined by spaces (`make test`).
+    pub command: String,
+}
+
+/// What one step is, for the checklist: its place, its status, its files and its check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepLine {
+    pub number: usize,
+    pub name: String,
+    pub generator: String,
+    pub status: StepStatus,
+    /// The paths `exists` names that are there.
+    pub files_there: Vec<String>,
+    pub check: CheckState,
+    /// The check's arguments, filled; `None` when the step names no check.
+    pub command: Option<Vec<String>>,
+}
+
+impl StepLine {
+    /// The step as the checklist shows it. An untrusted project's `check not run` says how to
+    /// let the editor run it.
+    ///
+    /// Example: a partial step whose check has not run, in a project not trusted, has the note
+    /// `check not run: trust this project (spellbook trust) to let the editor run make test`.
+    pub fn shown(&self, trusted: Trusted) -> StepShown {
+        let command = self.command.as_deref().map(command_text);
+        let notes = match &self.status {
+            StepStatus::Waits { on } => vec![waits_text(*on)],
+            StepStatus::Partial(reasons) => reasons
+                .iter()
+                .map(|reason| not_yet_text(reason, trusted, command.as_deref()))
+                .collect(),
+            StepStatus::Done | StepStatus::NotStarted => Vec::new(),
+        };
+        let check = match (&self.status, command) {
+            (StepStatus::Waits { .. }, _) | (_, None) => None,
+            (_, Some(command)) => Some(check_shown(&self.check, command)),
+        };
+        StepShown {
+            number: self.number,
+            name: self.name.clone(),
+            generator: self.generator.clone(),
+            status: self.status.word(),
+            mark: self.status.mark(),
+            line: files_line(&self.files_there),
+            notes,
+            check,
+        }
+    }
+}
+
+/// A root a sequence can be walked over, as the window's root picker offers it. The picker
+/// passes `name` back, or `feature::name` when two features share the name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RootOffered {
+    pub name: String,
+    pub feature: String,
+}
+
+/// The checklist of one root in one sequence: the reply of `spellbook.steps` and `spellbook
+/// steps --json`, and what the drawing draws. All its text is built here, not in the editors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Checklist {
+    /// The sequence's id.
+    pub sequence: String,
+    pub name: String,
+    /// The input each step's generator takes the root by.
+    pub input: String,
+    /// Every root, in the order the project's `model.toml` finds them.
+    pub roots: Vec<RootOffered>,
+    /// The root shown: as it was asked for, or the first of `roots` when none was.
+    pub root: String,
+    /// The root as the drawing's head names it: `workouts · Workout`. Not in the reply: the
+    /// window builds its head from `roots`.
+    #[serde(skip)]
+    pub root_label: String,
+    /// Whether the editor's server may run the checks here.
+    #[serde(serialize_with = "trusted_as_flag")]
+    pub trusted: Trusted,
+    pub steps: Vec<StepShown>,
+    /// The last lines of a check that failed (at most 40), right after it ran; never kept.
+    pub output_tail: Option<Vec<String>>,
+    /// A sentence the person must read: why a check could not run.
+    pub problem: Option<String>,
+}
+
+fn trusted_as_flag<S: serde::Serializer>(trusted: &Trusted, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_bool(*trusted == Trusted::Yes)
+}
+
+/// The checklist drawn: the sequence and the root, then a line per step and a line under it per
+/// note.
+pub fn steps_text(checklist: &Checklist) -> Vec<String> {
+    let label = &checklist.root_label;
+    let width = checklist
+        .steps
+        .iter()
+        .map(|step| step.name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let head = [format!("{}   {label}", checklist.name), String::new()];
+    let steps = checklist.steps.iter().flat_map(|step| {
+        let after_name = match (step.status, step.line.is_empty()) {
+            ("waits", _) => step.notes.first().cloned().unwrap_or_default(),
+            ("not started", _) => "not started".to_string(),
+            (_, _) => step.line.clone(),
+        };
+        let line = format!(
+            "  {} {}  {:width$}  {after_name}",
+            step.mark, step.number, step.name
+        );
+        let notes = step
+            .notes
+            .iter()
+            .filter(|_| step.status == "partial")
+            .map(|note| format!("         {note}"));
+        std::iter::once(line.trim_end().to_string()).chain(notes)
+    });
+    head.into_iter().chain(steps).collect()
+}
+
+// The checklist's text.
+
+/// `waits for step 1`.
+fn waits_text(on: usize) -> String {
+    format!("waits for step {on}")
+}
+
+fn not_yet_text(reason: &NotYet, trusted: Trusted, command: Option<&str>) -> String {
+    match reason {
+        NotYet::Missing(path) => format!("missing {path}"),
+        NotYet::HolesOpen { path, count: 1 } => format!("1 hole open in {path}"),
+        NotYet::HolesOpen { path, count } => format!("{count} holes open in {path}"),
+        NotYet::PickNew(name) => format!("{name} new"),
+        NotYet::Check(CheckState::NotRun) if trusted == Trusted::No => format!(
+            "check not run: trust this project (spellbook trust) to let the editor run {}",
+            command.unwrap_or_default()
+        ),
+        NotYet::Check(state) => check_state_text(state),
+    }
+}
+
+/// `check failed 2026-12-01T01:12:03-05:00`, `check not run`, `files changed since the check`.
+fn check_state_text(state: &CheckState) -> String {
+    match state {
+        CheckState::Passed { at } => format!("check passed {at}"),
+        CheckState::Failed { at } => format!("check failed {at}"),
+        CheckState::NotRun => "check not run".into(),
+        CheckState::FilesChanged => "files changed since the check".into(),
+        CheckState::NotDeclared => "no check".into(),
+    }
+}
+
+fn check_shown(state: &CheckState, command: String) -> CheckShown {
+    let (word, at) = match state {
+        CheckState::Passed { at } => ("passed", Some(at.clone())),
+        CheckState::Failed { at } => ("failed", Some(at.clone())),
+        CheckState::NotRun | CheckState::NotDeclared => ("not run", None),
+        CheckState::FilesChanged => ("files changed", None),
+    };
+    CheckShown {
+        state: word,
+        at,
+        command,
+    }
+}
+
+/// The arguments as one line: `make test`; an argument with a space is quoted.
+pub fn command_text(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| match arg.contains(' ') || arg.is_empty() {
+            true => format!("\"{arg}\""),
+            false => arg.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The files' last names, joined by ` · `: `workout.rs · workout_repo.rs`.
+fn files_line(paths: &[String]) -> String {
+    paths
+        .iter()
+        .map(|path| path.rsplit('/').next().unwrap_or(path))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}

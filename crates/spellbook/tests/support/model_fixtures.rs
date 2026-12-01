@@ -14,6 +14,8 @@ owner     = "UserId"
 kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
 rebuild   = "from_parts"
 stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
+constructor = "new"
+edit        = "edit"
 
 [tables]
 table    = "{= name|snake|plural =}"
@@ -119,9 +121,14 @@ pub enum Unit {
 
 pub enum WorkoutError {
     NoSuchEntry,
+    BadReps(u32),
 }
 
 impl Workout {
+    pub fn new(owner: UserId, performed_on: time::Date, notes: Option<String>) -> Self {
+        todo!()
+    }
+
     pub(crate) fn from_parts(
         id: WorkoutId,
         owner: UserId,
@@ -137,6 +144,10 @@ impl Workout {
     }
 
     pub fn log_set(&mut self, entry: usize, reps: u32, weight: Weight) -> Result<(), WorkoutError> {
+        todo!()
+    }
+
+    pub fn edit(&mut self, performed_on: time::Date, notes: Option<String>) {
         todo!()
     }
 
@@ -282,5 +293,182 @@ pub fn model_project_with_stow() -> TempDir {
         "pub trait ExerciseRepo {}\n",
     );
     write_generator(dir.path(), "stow", STOW_TOML, &[("stow.txt.dt", STOW_TXT)]);
+    dir
+}
+
+/// A generator that writes one file per ticked method of a root, like the pack's use cases: a
+/// root, who may change a shared root (asked only for a shared one, remembered), the methods
+/// as tick boxes (remembered; the edit method is never offered), a lifecycle file written once,
+/// a create written only when the root has a constructor and may be changed, and a file per
+/// ticked method.
+pub const VERBS_TOML: &str = r#"name     = "Verbs"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+
+[inputs.writes]
+type       = "enum"
+choices    = ["any-signed-in", "read-only"]
+default    = "any-signed-in"
+label      = "Who may change it"
+asked_when = { root_shared = "true" }
+remember   = true
+
+[inputs.methods]
+type     = "picks"
+of       = "root"
+from     = "methods"
+unless   = "edit"
+made     = "verbs/{= root_feature =}/{= item|snake =}.txt"
+remember = true
+label    = "Methods"
+
+[[edits]]
+create    = "verbs/{= root_feature =}/find.txt"
+text      = "find\n"
+on_exists = "skip"
+
+[[edits]]
+create     = "verbs/{= root_feature =}/create.txt"
+text       = "create\n"
+on_exists  = "skip"
+when_input = { writes = ["any-signed-in", ""], root_has_constructor = ["true"] }
+
+[[edits]]
+create   = "verbs/{= root_feature =}/{= item|snake =}.txt"
+template = "verb.txt.dt"
+each     = "methods"
+"#;
+
+pub const VERB_TXT: &str = "{= item.name =}({= for p in item.params =}{= p.name =}{= if not loop.last =}, {= end =}{= end =}){= for v in item.error_variants =} {= v.name =}{= end =}\n";
+
+/// The sisyphus-like project with the `verbs` generator.
+pub fn model_project_with_verbs() -> TempDir {
+    let dir = model_project();
+    write_generator(
+        dir.path(),
+        "verbs",
+        VERBS_TOML,
+        &[("verb.txt.dt", VERB_TXT)],
+    );
+    dir
+}
+
+/// `Exercise` with a constructor, so a create is written for it.
+pub fn exercise_with_new() -> String {
+    EXERCISE_RS.replace(
+        "    pub fn rename",
+        "    pub fn new(name: String) -> Self {\n        todo!()\n    }\n\n    pub fn rename",
+    )
+}
+
+pub const EXERCISE_PATH: &str = "src/features/exercises/domain/exercise.rs";
+
+/// A record of `Workout` holding remembered choices, as the plan writes it.
+pub fn workout_record_with(choices: &str) -> String {
+    format!("root    = \"Workout\"\nfeature = \"workouts\"\n\n[shape]\nlines = []\n\n{choices}")
+}
+
+pub const WORKOUT_RECORD_PATH: &str = ".sorcerer/spellbook/records/workouts.workout.toml";
+pub const EXERCISE_RECORD_PATH: &str = ".sorcerer/spellbook/records/exercises.exercise.toml";
+
+/// A generator like the pack's use-case tests: one Rust file per ticked method, each with one
+/// hole named after its method whose instruction lists the method's error variants.
+pub const REFUSE_TOML: &str = r#"name     = "Refuse"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+
+[inputs.methods]
+type  = "picks"
+of    = "root"
+from  = "methods"
+label = "Methods"
+
+[holes."refuse_{= item|snake =}"]
+guide = "refusals"
+
+[[edits]]
+create   = "refuse/{= root_feature =}/{= item|snake =}.rs"
+template = "refuse.rs.dt"
+each     = "methods"
+"#;
+
+pub const REFUSE_RS: &str = "fn {= item.name =}_refuses() {\n    {= ? refuse_{= item|snake =}: block | set up a saved {= root.name =} and the input for which {= item.name =} refuses with{= for v in item.error_variants =} {= v.name =}{= end =} =}\n    {= ? setup: block | anything else =}\n}\n";
+
+/// The sisyphus-like project with the `refuse` generator and its guide.
+pub fn model_project_with_refuse(template: &str) -> TempDir {
+    let dir = model_project();
+    write_generator(
+        dir.path(),
+        "refuse",
+        REFUSE_TOML,
+        &[("refuse.rs.dt", template)],
+    );
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/generators/refuse/guidance/refusals.md",
+        "# Refusals\n",
+    );
+    dir
+}
+
+/// A two-step sequence over the `peek` and `stow` generators: peek's file, then stow's with no
+/// hole open.
+pub const STASH_TOML: &str = r#"name    = "Stash"
+summary = "Peek at a root, then stow it"
+over    = "roots"
+input   = "root"
+
+[[steps]]
+name      = "Peek"
+generator = "peek"
+done      = { exists = ["peek/{= root|snake =}.txt"] }
+
+[[steps]]
+name      = "Stow"
+generator = "stow"
+done      = { exists = ["stow/{= root_feature =}/{= root|snake =}.txt"], holes = "none" }
+"#;
+
+/// Where the `stash` sequence lives in a project.
+pub const STASH_PATH: &str = ".sorcerer/spellbook/sequences/stash.toml";
+
+/// The sisyphus-like project with `peek`, `stow` and the `stash` sequence over them.
+pub fn model_project_with_stash() -> TempDir {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    write_file(dir.path(), STASH_PATH, STASH_TOML);
+    dir
+}
+
+/// Peek's file for Workout.
+pub const PEEK_FILE: &str = "peek/workout.txt";
+/// Stow's file for Workout.
+pub const STOW_FILE: &str = "stow/workouts/workout.txt";
+/// Workout's record.
+pub const WORKOUT_RECORD: &str = ".sorcerer/spellbook/records/workouts.workout.toml";
+
+/// The stash sequence with this check (and timeout) on its second step, both steps' files
+/// written for Workout.
+pub fn stash_checked_by(command: &[String], timeout_secs: u64) -> TempDir {
+    let dir = model_project_with_stash();
+    let check = toml::Value::Array(command.iter().cloned().map(toml::Value::String).collect());
+    write_file(
+        dir.path(),
+        STASH_PATH,
+        &STASH_TOML.replace(
+            "holes = \"none\" }",
+            &format!("holes = \"none\" }}\ncheck = {check}\ntimeout = {timeout_secs}"),
+        ),
+    );
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    write_file(dir.path(), STOW_FILE, "workouts: id\n");
     dir
 }

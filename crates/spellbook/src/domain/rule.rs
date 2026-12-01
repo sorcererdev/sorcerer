@@ -66,6 +66,17 @@ pub struct Rule {
     pub why: Option<String>,
     /// The generators that answer a finding, best first; the first is the preferred one.
     pub fixes: Vec<Fix>,
+    /// Files the rule leaves alone because a step wrote them for an aggregate of this sort
+    /// (`except_written_for = "shared"`); `None` checks every file it applies to.
+    pub except_written_for: Option<WrittenFor>,
+}
+
+/// The aggregates whose files a rule may leave alone: the files a record's steps list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WrittenFor {
+    /// A record saying `shared = true`: an aggregate no one person owns, whose SQL a
+    /// user-scoping rule has no owner to look for.
+    SharedAggregate,
 }
 
 impl Rule {
@@ -80,7 +91,17 @@ impl Rule {
 }
 
 const RULE_KEYS: &[&str] = &[
-    "files", "exclude", "match", "query", "message", "severity", "since", "why", "fix", "fixes",
+    "files",
+    "exclude",
+    "match",
+    "query",
+    "message",
+    "severity",
+    "since",
+    "why",
+    "fix",
+    "fixes",
+    "except_written_for",
 ];
 const MATCH_KEYS: &[&str] = &["kind", "regex", "not", "any"];
 const FIX_KEYS: &[&str] = &["generator", "label", "with", "replace"];
@@ -143,7 +164,20 @@ fn parse_rule(id: &str, value: &toml::Value) -> Result<Rule, String> {
         since: string_of(table, "since")?,
         why: string_of(table, "why")?,
         fixes,
+        except_written_for: written_for_of(table)?,
     })
+}
+
+/// `except_written_for = "shared"`, the one value it takes.
+fn written_for_of(table: &toml::Table) -> Result<Option<WrittenFor>, String> {
+    match string_of(table, "except_written_for")?.as_deref() {
+        None => Ok(None),
+        Some("shared") => Ok(Some(WrittenFor::SharedAggregate)),
+        Some(other) => Err(format!(
+            "except_written_for = \"{other}\": write \"shared\" (the files the records list for a \
+             shared aggregate)"
+        )),
+    }
 }
 
 /// A key the table has that a rule does not: a later milestone's, or a slip.
