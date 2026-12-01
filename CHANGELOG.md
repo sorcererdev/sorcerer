@@ -2,22 +2,21 @@
 
 ## Unreleased
 
-- **Sequences.** A pack's `.sorcerer/spellbook/sequences/<id>.toml` takes a root through its
-  generators in order. `spellbook steps <id> [--set root=NAME] [--check] [--json]` and the
-  editor's `spellbook.steps` / `spellbook.check` show where the root stands, worked out from the
-  project every time: its files, the holes open in them or left by the step's generator for the
-  root, and the step's check. With no root named, the first root's checklist is shown, with the
-  roots to pick from (`roots: [{name, feature}]` in the reply).
-- **Checks.** A step's `check` (an array, no shell, with a `timeout`) runs in the project's
-  root; its result goes into the record as `[checks.<sequence>.<generator>]` with the command
-  and a fingerprint of the files it covered, and counts only for that command while the files are
-  unchanged. A check never loses what was written to the record while it ran, keeps nothing when
-  a covered file changed meanwhile, and stops what it left running when it ends; the editor stops
-  its running checks when it quits and runs one check per root at a time. Asking for a checklist
-  writes nothing (`holes.json` is left as it is).
-- **Trust covers the check commands.** The editor runs a project's checks only while they are the
-  commands `spellbook trust` was given; a pull or a pack update that changes one asks again.
-  `spellbook doctor` says so.
+- **Sequences and checks.** A pack's `.sorcerer/spellbook/sequences/<id>.toml` takes a root
+  through its generators in order. `spellbook steps <id> [--set root=NAME] [--check] [--json]` and
+  the editor's `spellbook.steps` / `spellbook.check` show where the root stands, worked out from
+  the project every time: its files, the holes open in them or left by the step's generator for
+  the root, and the step's check. With no root named, the first root's checklist is shown, with
+  the roots to pick from (`roots: [{name, feature}]` in the reply). Asking for a checklist writes
+  nothing (`holes.json` is left as it is).
+- **A step's check.** A step's `check` (an array, no shell, with a `timeout`) runs in the
+  project's root. Its result goes into the record as `[checks.<sequence>.<generator>]` with the
+  command and a fingerprint of the files it covered, and counts only for that command while the
+  files are unchanged. A check never loses what was written to the record while it ran, keeps
+  nothing when a covered file changed meanwhile, and stops what it left running when it ends; the
+  editor stops its running checks when it quits and runs one check per root at a time. The editor
+  runs a project's checks only while they are the commands `spellbook trust` was given; a pull or
+  a pack update that changes one asks again, and `spellbook doctor` says so.
 - **A step is done when every pick is made or left out.** A sequence step's `done.picks` names a
   picks input of its generator; each item that is neither made nor left out shows as
   `<item> new` and keeps the step partial.
@@ -25,34 +24,35 @@
   makes a new root) and `edit` (the changing method that edits its values). The model datum gains
   `root.constructor` (`name`, `params`, `returns`, `error`, `error_variants`; empty without one),
   `root.edit`, each method's `error_variants` (an error enum in the root's file) and `edit` flag,
-  and a `target`, `target_feature` and `target_shared` on every parameter; fields and
-  `all_references` gain `target_shared`. One-line templates get `root_shared`,
-  `root_has_constructor` and `root_has_edit` (`true` or `false`). The "what I read" screen shows
-  the constructor (or `no constructor new: create is left out`), one method per line with
-  `· refuses …` and `· edit`, and whether a reference's root is shared.
+  and on every parameter `many`, `optional`, `target`, `target_feature`, `target_shared` and
+  `target_part`; fields and `all_references` gain `target_shared` and `target_part` too
+  (`target_part`: the reference names a part of this same aggregate). One-line templates get
+  `root_shared`, `root_has_constructor` and `root_has_edit` (`true` or `false`). The "what I read"
+  screen shows the constructor (or `no constructor new: create is left out`), one method per line
+  with `· refuses …` and `· edit`, and whether a reference's root is shared.
 - **Tick boxes over the model, one file per pick, remembered choices.** A `picks` input (`of`,
   `from`, `made`, `unless`) offers the items of a list in a root's model, each `new`, `left out`
   or `made`; its value is a comma list and a template body sees the ticked items. `each =
   "<input>"` on a create makes one file per ticked item, with `item` bound. `when_input` makes an
-  edit only for some values of an input or some root facts; `asked_when` asks an input only for
-  some roots; `remember = true` keeps an input in the root's record (`[choices.<input>]`), and
-  the form says `from the record`. Old binaries refuse a record with `[choices]`.
+  edit only for some values of a fixed-choice input or some root facts; `asked_when` asks an input
+  only for some roots; `remember = true` keeps an input in the root's record
+  (`[choices.<input>]`), and the form says `from the record`. Neovim draws a picks input as tick
+  boxes. Older binaries refuse a record with `[choices]`.
 - **A hole named after its item.** In a template an `each` edit writes, a hole's name may hold
   values (`{= ? refuse_{= item|snake =}: block | … =}`), and any hole's instruction may hold
-  values, `if` and `for`; `[holes."refuse_{= item|snake =}"]` names it as written. Same-named
-  holes in different `each` files stay separate. Parameters, fields and `all_references` gain
-  `target_part` (the reference names a part of this same aggregate).
-  Parameters gain `many` and `optional`, read as a field's are.
+  values, `if` and `for`; `[holes."refuse_{= item|snake =}"]` names it as written. Holes in
+  different `each` files stay separate.
 - **A rule may skip the files written for a shared aggregate.** `except_written_for = "shared"`
   leaves alone every file a record with `shared = true` lists; records now say `shared`. A
   broken record skips nothing and is reported as a `record-unreadable` warning. A record is
   trusted only when the model read now agrees the root is shared; otherwise it skips nothing and
   says so (`record-stale`).
-- An owner field in any wrapper (`owner: Option<UserId>`) makes a root one person's, with a note
-  on the screen. A reference is a part of its aggregate only when it names, bare, a type its file
-  defines. Two `each` items writing one path stop the plan; an `each` file's holes are its own.
-  A hole's filled name must be a name, and an instruction may not hold `$`, a backtick, `*/` or
-  `-->`. A value given for an input that is not asked stops the plan.
+- **Stricter reading of the model and the plans.** An owner field in any wrapper
+  (`owner: Option<UserId>`) makes a root one person's, with a note on the screen. A reference is
+  a part of its aggregate only when it names, bare, a type its file defines. Two `each` items
+  writing one path stop the plan. A hole's filled name must be a name, and an instruction may not
+  hold `$`, a backtick, `*/` or `-->`. A value given for an input that is not asked stops the
+  plan.
 
 ## 0.10.0 — 2026-11-30
 

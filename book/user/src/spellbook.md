@@ -1741,7 +1741,6 @@ This rule names no severity, so it is an error.
 | `severity` | `hint`, `warn` or `error` (the default: a rule that names no severity is an error) |
 | `since`, `why` | free text for people: when the convention began and why it holds |
 | `except_written_for` | `"shared"`: the rule leaves alone every file an aggregate's record lists (`[steps.*] files`) when that record says `shared = true` **and** the model read now reads that root, in that feature, as shared. When they disagree (an owner was added since, the root is gone) or the model cannot be read, the record skips nothing and a `record-stale` warning on it says why. A pack's `user-scoped-sql` uses it: a shared aggregate's SQL has no owner to scope by, so its adapters need no allow comment. A record that cannot be read skips nothing (its files are checked) and is reported as a `record-unreadable` warning on the record, naming the rules that now check every file. Any other value is refused when the rules load |
-
 | `fix`, `[[rules.ID.fixes]]` | the generators that repair a finding: see [Fixes](#fixes) |
 
 `missing` (a rule that says what to add) arrives in milestone 2b: a rules file that has it says so
@@ -2458,6 +2457,7 @@ first field goes to the generators.
 | menu (Feature, a row's Kind) | `<CR>`, `<Space>` or `i` opens `vim.ui.select`, each choice shown with its label (`reference: points to a row in another table`). Arriving at a menu by finishing the field before it opens it. With `allow_new` the last item is `new…`, which asks a name, and a new value shows `new · will be created`. A Kind cell shows its label's words before the `:` (`reference`); the text gets the value (`ref`) |
 | suggested (a row's Points to) | `<CR>`, `<Space>` or `i` opens `vim.ui.select` over the part's suggestions (the features the project has) and `other…`, which asks for any other name. Arriving at an empty one opens it, so picking `reference` goes straight to it. With nothing to suggest it is a text cell |
 | checkbox (Unique, Optional) | `<Space>` or `<CR>` toggles it |
+| tick box (a `picks` input) | `<Space>`, `x` or `<CR>` ticks or unticks it (see **Tick boxes** below) |
 | `+ add a field` | `<CR>` or `a` adds a row and starts typing its Name at once |
 
 **The fields table.** A list input is a table: a column per part, then a checkbox column per flag,
@@ -2507,6 +2507,25 @@ as one `address=value` pair, and the preview is made again. If the model cannot 
 tables (a reference to a root with no repository, say), the input's problem shows the reason and
 no tables are drawn.
 
+**Tick boxes.** An input that picks some items out of the model, such as the methods to write a
+command for, is drawn as a column of boxes under its label. `[x]` is ticked, `[ ]` is not, and each
+line ends with its state: `new` (not written yet), `left out` (you left it out last time, and the
+record remembers that) or `made` (its file is there, so it is shown dimmed as `[-]` and cannot be
+ticked). Move between boxes with `<Tab>`, `<S-Tab>`, `j` and `k`; `<Space>`, `x` or `<CR>` ticks or
+unticks the one under the cursor. The plan beside the form follows each change. Unticking every
+box writes nothing for that input.
+
+```text
+Methods   [x] add_entry(exercise)                 new
+          [ ] log_set(entry, reps, weight)        left out
+          [-] rename(name)                        made
+```
+
+**From the record.** When an input has no value from you and the server filled it from what the
+project remembered (the record of the aggregate), the line ends with `from the record`. Change it
+and the note goes. An input the generator does not ask for in this case, such as who may change a
+root that belongs to one person, is not drawn at all.
+
 An input you have not edited follows its default: `plural` shows `follows model` and changes as
 you type the model. Once you type over it, your text stays, whatever the model becomes. The
 `input=value` words of `:Spellbook new` count as typed. An input you empty (or set to `(none)`)
@@ -2551,6 +2570,8 @@ snacks shows them):
    name straight away when the project has no choice yet (it never takes its one choice silently); an `ident`, `text` or `list` input is typed (a list as one line, its prompt
    giving the item syntax). An input with a `default` is asked with it already typed in the
    prompt, so you see what an empty answer keeps (`How many rows a page shows: 50`). An optional input offers `(skip)`, or an empty answer.
+   Tick boxes (a `picks` input) are drawn only in the window: here, give the ticked names with
+   `name=a,b` (`methods=add_entry,log_set`).
 3. **Read the plan** in a float: each file as `+ path (N lines)`, `= path (exists, skipped)` or,
    for a region the plan refreshes, `~ path (region modules: +1 −0)`,
    how many holes there are to fill, then each new file's text coloured as its
@@ -2808,7 +2829,8 @@ files   = [
 - `[choices.<input>]` keeps what a `remember = true` input was told (see [Inputs over a root's
   lists](#inputs-over-a-roots-lists)): `value = "any-signed-in"` for a plain input, `left_out =
   ["add_entry"]` for tick boxes (the offered items left unticked). A step writes its own inputs'
-  choices and keeps the others'.
+  choices and keeps the others'. An older spellbook refuses a record that has `[choices]` (its keys
+  are strict), so update the program before the pack's records.
 - `shared` (after `feature`) is copied from the model on every write: `true` for a root with no
   owner field in any wrapper. A rule's `except_written_for = "shared"` reads it, confirmed
   against the model read now; a record from before it has none.

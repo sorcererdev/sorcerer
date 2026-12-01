@@ -166,7 +166,7 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 - `template_checks.rs`: `check_body(nodes, BodyNames)`, the load-time checks of a body's tree,
   called by `generator_checks.rs::body_is_well_formed` for each template file and insert `text`:
   each loop (core's `loops_in`) walks a list input under a name that is not an input
-  (`loops_walk_list_inputs`); no hole inside a loop (`holes_in_loops`); every path (core's
+  (`loops_walk_lists`); no hole inside a loop (`holes_in_loops`); every path (core's
   `walk_paths`, with the loops in force) is an item's part or flag (`item_path`),
   `loop.first/last/index` (`loop_path`), a plain name (`plain_name_path`), or
   `table[item.part].column` where `keys_of` maps that part to the table and every row has the
@@ -1321,9 +1321,8 @@ ended). `RunningChecks::stop_all` stops every check still running; the server ca
 over one request's `InputSources`; the holes are looked up in `sources.view`, the same view as
 everything else (in the editor, its buffers).
 
-`AggregateRecord` also gained `shared: Option<bool>` (written after `feature`) and `choices`
-(an empty `Choices` until spellbook 4b); `record_step::record_file` keeps `checks` and `choices`
-and sets `shared` from the model. Trust stays in sorcerer-core's `needs_trust` for the server as
+`record_step::record_file` builds the record a step writes: it keeps the earlier `checks` and
+`choices` and sets `shared` from the model. Trust stays in sorcerer-core's `needs_trust` for the server as
 a whole; a sequence's checks are spellbook's own reasons, `adapters/sequence_dir.rs`'s
 `sequence_trust_reasons` (read loosely, so a broken sequence still lists its commands, via
 `checks_declared`), which `cli/trust.rs` prints and `cli/doctor.rs`'s `trust_row` reads.
@@ -1336,6 +1335,22 @@ changed command asks for trust again.
 ### The checklist in Neovim
 
 In sorcerer.nvim, `lua/sorcerer/spellbook_steps.lua` draws the `spellbook.steps` reply and sends `spellbook.check` (`open`, `after_apply`). `spellbook_window.lua`'s list Enter hands a `kind = "sequence"` row to it. The checklist's Enter goes through `spellbook.open_step` (the code action path) with a `checklist` in its ctx, which `apply` in `spellbook.lua` reports back to `after_apply`. Roots are sent by name, or `feature::Name` when two features share a name (`root_key`).
+
+### Tick boxes in Neovim
+
+The form's `Control::Picks` (see "The server") is drawn by sorcerer.nvim's
+`lua/sorcerer/spellbook_form.lua` and `spellbook_window.lua`: one line per item, first on the
+label's line, `[x]` ticked, `[ ]` not, and a dimmed `[-]` for a made item, with the state word
+(`new`, `left out`, `made`) after it. Every item that is not made is a stop of its own
+(`what = "pick"`, `item` its index), so Tab, Shift-Tab, `j` and `k` skip made ones. Space, Enter
+and `x` (on a pick only) call `M.toggle_pick`, which sends the ticked names in the model's order,
+comma-joined; with every box unticked it sends `""`, which the server reads as ticking nothing
+(`PickOffer::picked`). Names are compared without case, spaces, `_` or `-`. A `note` in the reply
+(`from the record`) is drawn after the input's first line and hidden once the person gives a
+value. An input the server leaves out (`asked_when`) is absent from the reply's `inputs`, so it is
+neither drawn nor planned. The path without the window (`ask_inputs` in `spellbook.lua`, through
+`spellbook.choices`) has no picks prompt: a picks input there is given as `name=a,b`. The tests
+are in `tests/spellbook_window_spec.lua`.
 
 ## Why a grammars port
 
