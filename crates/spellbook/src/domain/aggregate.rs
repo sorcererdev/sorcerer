@@ -281,6 +281,8 @@ pub struct ModelParam {
     pub type_text: TypeText,
     /// The root a reference names; `None` for any other role.
     pub target: Option<Target>,
+    pub held: Held,
+    pub presence: Presence,
 }
 
 /// Something read that a step needing it would stop at.
@@ -1077,6 +1079,8 @@ impl<'r> Reader<'r> {
                     kind: reading.kind,
                     type_text: param.type_text.clone(),
                     target: reading.target,
+                    held: reading.held,
+                    presence: reading.presence,
                 }
             })
             .collect()

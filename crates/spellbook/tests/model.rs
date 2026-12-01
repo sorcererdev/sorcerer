@@ -1447,3 +1447,26 @@ fn a_reference_to_a_part_of_the_same_aggregate_is_marked() {
         "a root in another file"
     );
 }
+
+#[test]
+fn params_say_optional_and_many_as_fields_do() {
+    let text = WORKOUT_RS.replace(
+        "    pub fn total_sets",
+        "    pub fn plan(&mut self, due_on: Option<time::Date>, tags: Vec<String>) {}\n\n    pub fn total_sets",
+    );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    let plan = &model["methods"][3];
+    assert_eq!(plan["name"], "plan");
+    let due_on = &plan["params"][0];
+    assert_eq!(due_on["optional"], true);
+    assert_eq!(due_on["many"], false);
+    assert_eq!(due_on["core"], "Date");
+    assert_eq!(due_on["kind"], "date");
+    let tags = &plan["params"][1];
+    assert_eq!(tags["many"], true);
+    assert_eq!(tags["optional"], false);
+    let notes = &model["constructor"]["params"][2];
+    assert_eq!(notes["name"], "notes");
+    assert_eq!(notes["optional"], true);
+    assert_eq!(model["constructor"]["params"][1]["optional"], false);
+}

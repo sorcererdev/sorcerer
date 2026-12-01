@@ -1096,7 +1096,7 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   holder is a problem, a type already read is not read again. `type_problems` adds an owned
   generic type and a struct without `rebuild`'s function. `changing_methods` keeps public methods
   whose receiver changes, or consumes and returns `itself`; `params` reads each parameter as a
-  field (a `ModelParam` has its `target`), `error_of` takes the result's error core and
+  field (a `ModelParam` has its `target`, `held` and `presence`, given as `many` and `optional`), `error_of` takes the result's error core and
   `error_variants` reads that enum's variants when the file defines it (`ErrorVariant { name,
   data }`). `constructor` gives `ConstructorRead::{NotLookedFor, Missing { name }, Found(ModelConstructor)}`:
   a public, receiver-less function of `constructor`'s name that `makes_the_root` (itself or the

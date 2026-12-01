@@ -859,7 +859,8 @@ body** it is the model that was read, a record; write its name as `{= root.name 
 | `problems` | what was not understood: `type`, `field`, `why` |
 
 A parameter (of a method or the constructor) has `name`, `address` (`Workout.log_set(reps)`,
-`Workout.new(owner)`), `role`, `kind`, `type`, `core`, and for a reference `target`,
+`Workout.new(owner)`), `role`, `kind`, `type`, `core`, the flags `many` and `optional` read as a
+field's are (`due_on: Option<time::Date>` is optional, core `Date`, kind `date`), and for a reference `target`,
 `target_feature` and the flags `target_shared` and `target_part`.
 
 A type has `name`, `parent` and `parent_field` (the type and field that hold it, empty for the

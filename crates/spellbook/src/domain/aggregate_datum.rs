@@ -249,6 +249,11 @@ fn params_datum(root: &str, function: &str, params: &[ModelParam]) -> Datum {
                 ("kind", text(&param.kind)),
                 ("type", text(&param.type_text.written)),
                 ("core", text(&param.type_text.core)),
+                ("many", Datum::Flag(param.held == Held::Many)),
+                (
+                    "optional",
+                    Datum::Flag(param.presence == Presence::Optional),
+                ),
                 target_name,
                 target_feature,
                 target_shared,

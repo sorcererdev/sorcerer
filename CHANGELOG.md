@@ -23,6 +23,7 @@
   values, `if` and `for`; `[holes."refuse_{= item|snake =}"]` names it as written. Same-named
   holes in different `each` files stay separate. Parameters, fields and `all_references` gain
   `target_part` (the reference names a part of this same aggregate).
+  Parameters gain `many` and `optional`, read as a field's are.
 - **A rule may skip the files written for a shared aggregate.** `except_written_for = "shared"`
   leaves alone every file a record with `shared = true` lists; records now say `shared`. A
   broken record skips nothing and is reported as a `record-unreadable` warning.
