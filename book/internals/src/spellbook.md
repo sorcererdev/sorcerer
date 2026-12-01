@@ -207,7 +207,16 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 - `pack.rs`: `PackAddress::parse` (`<repo>[@rev]`: the last `@` with no `/`, `\` or `:` after it),
   `PackRecord` and its `text()` (`.sorcerer/pack.toml`: `name`, `repo`, `rev`), `pack_name`
   (the pack's root `pack.toml` `name`, else the repository's folder), `PACK_RECORD`,
-  `SPELLBOOK_DIR`, `PackStop` and `pack_stop_text`.
+  `SPELLBOOK_DIR`, `PackStop` and `pack_stop_text`; `PackRecord::read` reads the record back for an
+  update (`PackStop::NoRecord`, `PackStop::BadRecord`).
+- `pack_merge.rs`: the update's per-file merge, no I/O. `merge_pack(recorded, now, here)` takes the
+  pack's files at the recorded commit and now (`PackFiles`, path → bytes) and a reader of the
+  project's copy, and returns a `MergedFile { path, merge }` for each file it writes, removes or
+  leaves for the person; `merge_one` decides one file from its three versions (`FileMerge::Added`,
+  `Updated`, `Removed`, `ChangedOnBothSides`, `RemovedHereChangedThere`, `ChangedHereGoneThere`;
+  `None` when the pack did not change it or the project has the pack's version). `pack.toml`,
+  `state/` and `spellbook/records/` are left out by `is_the_projects_own`. `PACK_NEW_DIR` is
+  `pack-new`.
 - `rule_settings.rs`: `with_project_settings(rules, settings) -> ProjectRules { run, off }`: the
   `[spellbook.rules]` severities laid over the rules, `off` ones left out of `run` and listed, a
   setting for no rule refused naming it. `config.rs`'s `SpellbookConfig.rules` holds the settings
@@ -226,7 +235,9 @@ language's data without loading a grammar), `workspace.rs` (`Workspace::write_ne
 finding), `anchors.rs` (`Anchors::resolve(file, text, anchor)`, and
 `resolve_inserting(file, text, anchor, inserting)`, which an insert's `at` uses so a target may
 choose by the text; its default is `resolve`), `report_store.rs`, `pack_source.rs` (`PackSource::fetch`
-→ `FetchedPack { rev, manifest, files: Vec<PackFile> }`, and `SorcererDir` (`holds`, `write`):
+→ `FetchedPack { rev, manifest, files: Vec<PackFile> }`, `PackSource::fetch_since(address,
+recorded)` → `PackRevisions { recorded, now }`, and `SorcererDir` (`holds`, `read`, `write`,
+`remove`):
 the project's `.sorcerer/`; the `Workspace` port refuses a generator's writes there, but for an
 aggregate's record).
 
@@ -251,7 +262,11 @@ and asks `units_written`, records none for a fix or a file whose grammar cannot 
 (`check_texts(deps, texts)`: texts not on disk, over a `PlannedView`), `install_pack.rs`
 (`InstallDeps`, `install_pack(deps, address)` → `InstalledPack { record, copied, kept }`: refuse a
 project with `.sorcerer/spellbook/` before fetching, fetch, copy what the project lacks, keep what
-it has, write the record).
+it has, write the record), `update_pack.rs` (`update_pack(deps, address)` → `PackUpdate::AlreadyAt`
+or `PackUpdate::Updated(UpdatedPack { from, record, merged })`: read the record, `fetch_since`,
+stop when the pack is at the recorded commit, `merge_pack`, empty `pack-new/`, `apply` each merge,
+write the record last so a stopped update runs again; the CLI's `init::update` and `update_text`
+print it).
 
 `adapters/`: `generator_dir.rs` (`GENERATORS_DIR`, `generators_in`, `generator_named`,
 `guides_are_there` (each `Guide` a hole names is a file under the generator's `guidance/`; then
@@ -268,8 +283,12 @@ loading, its `with` names its inputs, no cycle, at most four in a chain; `Genera
 `Languages::for_path` and `Languages::load`), `disk_workspace.rs`, `git_pack_source.rs`
 (`GitPackSource`: `git clone` (`--depth 1` with no revision) into a `tempfile` folder, `checkout
 --detach REV`, `rev-parse HEAD`, then the `.sorcerer/` files read with `state/` left out and a link
-refused; `GIT_TERMINAL_PROMPT=0` so it never waits; only `git` is run, the same on every platform),
-`disk_sorcerer_dir.rs` (`DiskSorcererDir`), `jsonl_generation_store.rs`,
+refused; `GIT_TERMINAL_PROMPT=0` so it never waits; only `git` is run, the same on every platform;
+`fetch_since` clones whole (`History::Whole`) and calls `read_at` twice, the address's revision
+first, then the recorded commit, whose absence it says in `recorded_missing_text`),
+`disk_sorcerer_dir.rs` (`DiskSorcererDir`; `remove` takes a file or a folder, and
+`remove_emptied_folders` climbs up to `.sorcerer/` so a dropped generator leaves no empty folder
+that would load as a generator without its `generator.toml`), `jsonl_generation_store.rs`,
 `json_holes.rs` (core's `Store` at `spellbook/holes.json`), `json_report.rs` (the same at
 `spellbook/report.json`), `regions_toml.rs` (`load_regions`), `baseline_toml.rs` (`BASELINE_FILE`, `load_baseline`,
 `write_baseline`), `rules_toml.rs` (`load_rules`, `RULES_FILE`; `check_fixes` checks every
@@ -1176,7 +1195,12 @@ corpus's generators with its rules, since the rules' fixes name them. `cli.rs` a
 `--set timestamp` naming the used migration, `plan.notes` in `--json`) and `init --pack` on a local
 repository made with `git` in a temporary folder (a tag, the project's own file kept, `state/` left
 out, the default branch named by its folder, a project with a spellbook refused, a revision git
-lacks); `generators.rs` the `copy` and `[notes]` sentences and `{{ name }}`.
+lacks); `init_update.rs` runs `init --update` against a local pack repository tagged `v1` and
+`v2` (untouched files replaced and the commit recorded, new generators and sequences added, edited
+files kept with the pack's copy under `pack-new/`, removals with and without an edit, records and
+`state/` left alone, no record, `--pack` at the recorded commit, `pack-new/` emptied by the next
+update, and no empty folder left by a dropped generator); `generators.rs` the `copy` and
+`[notes]` sentences and `{{ name }}`.
 
 `adoption.rs` covers the baseline, `check --since` (in a fresh git repository) and `[spellbook.rules]`
 through `main_with`; the corpus's `adopt` cases (`corpus/spellbook/README.md`) run the same on bistro

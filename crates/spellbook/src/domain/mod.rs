@@ -26,6 +26,7 @@ pub mod model_conventions;
 pub mod model_schema;
 pub mod open_hole_places;
 pub mod pack;
+pub mod pack_merge;
 pub mod path_pattern;
 pub mod plan;
 pub mod proposed_tables;

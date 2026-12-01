@@ -908,7 +908,7 @@ fn init_pack_refuses_a_project_with_a_spellbook_and_a_revision_git_lacks() {
     assert_eq!(code, 2);
     assert_eq!(
         err,
-        "spellbook: the project has .sorcerer/spellbook/ already; a pack is copied only into a project without one (nothing was written)\n"
+        "spellbook: the project has .sorcerer/spellbook/ already; a pack is copied only into a project without one, and `spellbook init --update` updates the pack it took (nothing was written)\n"
     );
     assert!(!project.path().join(".sorcerer/pack.toml").exists());
 

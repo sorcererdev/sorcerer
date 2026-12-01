@@ -18,7 +18,7 @@ What is here and what is coming (the five parts of spellbook):
 | fixes (a rule names the generator that repairs a finding), insert edits and `[[uses]]` | here: `spellbook fix` on the command line and, in VS Code and Neovim, the quick fix and the fix key (`ctrl+m f`, `<leader>mf`) |
 | owned regions (a list such as a folder's `pub mod` lines, kept between two markers) | here: `.sorcerer/spellbook/regions.toml`, `spellbook sync`, `region-stale` findings in `check`, and in the editor sync on save, the quick fix and **Spellbook: Sync** |
 | list inputs, `if`/`for` in templates | here: `type = "list"` inputs, lookup tables in `tables.toml`, and loops and branches in template bodies (see [Loops, branches and lists](#loops-branches-and-lists)) |
-| packs (another repository's `.sorcerer/` copied into a project) | here: `spellbook init --pack` (see [Starting from nothing, or from a pack](#starting-from-nothing-or-from-a-pack)); keeping a project in step with its pack later |
+| packs (another repository's `.sorcerer/` copied into a project) | here: `spellbook init --pack` (see [Starting from nothing, or from a pack](#starting-from-nothing-or-from-a-pack)), and `spellbook init --update` to take a newer revision of it ([Updating a pack](#updating-a-pack)) |
 | suggestions (a convention noticed in your code) | milestone 3 |
 
 ## A generator, step by step
@@ -1343,14 +1343,57 @@ next: spellbook list
 - Files arrive byte for byte as the pack committed them: git's `core.autocrlf` is off for the
   clone, so a Windows checkout does not turn them CRLF.
 - A project that has `.sorcerer/spellbook/` already is refused (exit 2) before anything is fetched:
-  a pack is laid into a project without conventions of its own, not over them.
+  a pack is laid into a project without conventions of its own, not over them. To take a newer
+  revision of the pack a project already took, update it (below).
 - `.sorcerer/pack.toml` records `name` (the pack's own `pack.toml` `name` at its root, else the
-  repository's folder name), `repo` (as you gave it) and `rev` (the commit taken), so a later
-  command can show what the pack has changed since.
+  repository's folder name), `repo` (as you gave it) and `rev` (the commit taken), so an update
+  knows what the pack has changed since.
 - It works in a folder with no `.sorcerer/` and no git: the folder is the project.
 
 After it, the pack's generators are the project's: `spellbook list`, then the pack's first generator
 (`spellbook new app …`).
+
+### Updating a pack
+
+`spellbook init --update` takes a newer revision of the pack `.sorcerer/pack.toml` records. Each
+file is compared three ways: as the pack had it at the recorded commit, as the pack has it now,
+and as the project has it. The merge is per file, never inside one:
+
+```
+$ spellbook init --update --pack https://github.com/sorcererdev/pack-rust-web@v0.2.0
+pack rust-web updated from 1a2b3c4d5e6f to 9f8e7d6c5b4a:
+  ! .sorcerer/scry.toml  (changed here and in the pack: yours kept, the pack's in .sorcerer/pack-new/scry.toml)
+  - .sorcerer/spellbook/old.toml  (gone from the pack, removed)
+  ~ .sorcerer/spellbook/rules.toml  (updated)
+  + .sorcerer/spellbook/sequences/aggregate.toml  (new in the pack)
+1 file to merge by hand: compare it with its copy under .sorcerer/pack-new/, then delete that folder
+```
+
+| The pack since the recorded commit | Your copy | What the update does |
+|---|---|---|
+| changed | untouched | `~` replaced with the pack's |
+| new | none | `+` added |
+| gone | untouched | `-` removed (a folder left empty goes too) |
+| changed or new | changed | `!` yours kept; the pack's written to `.sorcerer/pack-new/<path>` |
+| changed | removed | `!` left removed; the pack's written to `.sorcerer/pack-new/<path>` |
+| gone | changed | `!` yours kept |
+| unchanged | anything | nothing: your change stands, unsaid |
+
+- Without `--pack` it takes the recorded repository's default branch. `--pack REPO[@REV]` names
+  another revision (a tag, say) or another address for the same repository; the recorded commit
+  must be in it. The clone is whole, not shallow, since it reads two revisions.
+- The pack's copies go under `.sorcerer/pack-new/`, not beside your files, because generators read
+  every file of their `templates/` and `files/`: a stray copy there would be read as a template.
+  Merge each by hand, then delete the folder. Each update that moves to a new revision empties it
+  first, so merge before updating again.
+- It never touches `.sorcerer/state/`, the aggregates' records in `.sorcerer/spellbook/records/`, or
+  any file the pack never had.
+- `.sorcerer/pack.toml` is written last, with the new commit: an update stopped part way (a disk
+  that refused a file) leaves the old commit recorded, and running it again finishes it.
+- When the pack is at the recorded commit still, it says `pack rust-web is at … already: nothing to
+  update` and writes nothing.
+- A project with no `.sorcerer/pack.toml`, or one that does not read (it needs `name`, `repo` and
+  `rev`), is refused (exit 2) with that said. Files marked `!` do not change the exit code: 0.
 
 ## `spellbook holes`
 

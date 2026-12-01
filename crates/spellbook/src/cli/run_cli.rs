@@ -73,9 +73,14 @@ fn run_before_a_project(
 ) -> Option<Result<i32>> {
     match cmd {
         Cmd::Lsp => Some(lsp::lsp(env)),
-        Cmd::Init { pack } => {
+        Cmd::Init { pack, update } => {
             let root = Project::root_above(cwd).unwrap_or_else(|| cwd.to_path_buf());
-            Some(init::init(&root, pack, out, err))
+            let pack = pack.as_deref();
+            Some(match *update {
+                true => init::update(&root, pack, out, err),
+                // clap asks for --pack when there is no --update
+                false => init::init(&root, pack.unwrap_or_default(), out, err),
+            })
         }
         _ => None,
     }

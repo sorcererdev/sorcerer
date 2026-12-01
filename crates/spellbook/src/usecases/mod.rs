@@ -20,4 +20,5 @@ pub mod propose_tables;
 pub mod record_step;
 pub mod sync_regions;
 pub mod tables_form;
+pub mod update_pack;
 // spellbook:end usecases-modules

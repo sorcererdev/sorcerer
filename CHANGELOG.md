@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`spellbook init --update`** takes a newer revision of the pack `.sorcerer/pack.toml` records
+  (the recorded repository's default branch, or `--pack REPO[@REV]`). The merge is per file:
+  untouched files take the pack's change, new files are added, files gone from the pack are
+  removed; a file you changed that the pack changed too is kept, with the pack's version written
+  to `.sorcerer/pack-new/<path>` and listed. `state/` and the aggregates' records are never
+  touched, and the new commit is recorded last.
+
 ## 0.10.0 — 2026-11-30
 
 - **Breaking: only `.sorcerer/state/` is fenced now.** Models may read the rest of `.sorcerer/`

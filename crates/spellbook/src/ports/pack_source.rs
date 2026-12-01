@@ -18,15 +18,31 @@ pub struct PackFile {
     pub bytes: Vec<u8>,
 }
 
+/// A pack fetched twice for an update: at the revision the project recorded, and at the one asked
+/// for now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackRevisions {
+    pub recorded: FetchedPack,
+    pub now: FetchedPack,
+}
+
 pub trait PackSource {
     /// Fetches the pack at its revision (the default branch when none is given).
     fn fetch(&self, address: &PackAddress) -> Result<FetchedPack, PackStop>;
+    /// Fetches the pack at the revision a project recorded (a commit) and at the address's
+    /// revision (the default branch when none is given).
+    fn fetch_since(&self, address: &PackAddress, recorded: &str)
+    -> Result<PackRevisions, PackStop>;
 }
 
 /// The project's `.sorcerer/` folder, paths relative to it with `/`.
 pub trait SorcererDir {
     /// Whether a file or folder is there.
     fn holds(&self, path: &str) -> bool;
+    /// A file's bytes; `None` when no file is there.
+    fn read(&self, path: &str) -> Option<Vec<u8>>;
     /// Writes a file, its folders created, over any file there.
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), PackStop>;
+    /// Removes a file, or a folder with all it holds; nothing there is not a failure.
+    fn remove(&self, path: &str) -> Result<(), PackStop>;
 }
