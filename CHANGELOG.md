@@ -29,7 +29,7 @@
   (`target_part`: the reference names a part of this same aggregate). One-line templates get
   `root_shared`, `root_has_constructor` and `root_has_edit` (`true` or `false`). The "what I read"
   screen shows the constructor (or `no constructor new: create is left out`), one method per line
-  with `· refuses …` and `· edit`, and whether a reference's root is shared.
+  with `· refuses …` and `· used by update` on the edit method, and whether a reference's root is shared.
 - **Tick boxes over the model, one file per pick, remembered choices.** A `picks` input (`of`,
   `from`, `made`, `unless`) offers the items of a list in a root's model, each `new`, `left out`
   or `made`; its value is a comma list and a template body sees the ticked items. `each =

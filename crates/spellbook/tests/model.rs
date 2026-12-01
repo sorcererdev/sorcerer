@@ -564,7 +564,7 @@ fn read_back_text_matches_the_design_screen() {
             "                  owns   unit: one of Kg, Lb",
             "  methods   add_entry(exercise) · refuses NoSuchEntry, BadReps",
             "            log_set(entry, reps, weight) · refuses NoSuchEntry, BadReps",
-            "            edit(performed_on, notes) · edit",
+            "            edit(performed_on, notes) · used by update",
         ]
     );
     let exercise = found.named("Exercise").unwrap();
@@ -1548,4 +1548,34 @@ fn a_root_whose_id_is_the_owner_type_reads_the_same_everywhere() {
     let found = found_in(dir.path());
     let user = found.named("User").unwrap().json();
     assert_eq!(user["shared"], false, "the datum agrees with the index");
+}
+
+#[test]
+fn the_edit_method_is_listed_once() {
+    let text = EXERCISE_RS.replace(
+        "    pub fn rename(&mut self, name: String) {\n        self.name = name;\n    }\n}\n",
+        "    pub fn rename(&mut self, name: String) {\n        self.name = name;\n    }\n\n    \
+         /// Changes the values a person may edit.\n    #[expect(\n        clippy::too_many_arguments,\n        reason = \"edit takes every field\"\n    )]\n    pub fn edit(\n        &mut self,\n        name: String,\n    ) {\n        self.name = name;\n    }\n}\n\n\
+         // The other methods go here.\nimpl Exercise {}\n",
+    );
+    assert!(text.contains("pub fn edit("), "{text}");
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/exercises/domain/exercise.rs",
+        &text,
+    );
+    let found = found_in(dir.path());
+    let exercise = found.named("Exercise").unwrap();
+    assert_eq!(names(&exercise.json()["methods"]), ["rename", "edit"]);
+    let screen = read_back_text(exercise);
+    let edits: Vec<&String> = screen
+        .iter()
+        .filter(|line| line.contains("edit("))
+        .collect();
+    assert_eq!(edits.len(), 1, "{screen:#?}");
+    assert!(
+        edits[0].ends_with("edit(name) · used by update"),
+        "the edit method is marked once, by what it is for: {screen:#?}"
+    );
 }

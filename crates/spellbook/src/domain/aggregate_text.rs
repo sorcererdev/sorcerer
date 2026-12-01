@@ -18,7 +18,8 @@ const NESTED_LABEL_WIDTH: usize = 7;
 /// The screen of what was read in an aggregate: its root and file, its own values, its owner,
 /// its constructor (when `model.toml` names one), what it owns (each owned type's own values,
 /// owns and references under it), the references the root holds, and its changing methods,
-/// one per line, each with the errors it refuses with and `· edit` on the edit method.
+/// one per line, each with the errors it refuses with and `· used by update` on the edit method
+/// (`model.toml`'s `edit`: the one the update use case and the edit page call).
 ///
 /// Example, for design §6.1's file:
 ///
@@ -33,7 +34,7 @@ const NESTED_LABEL_WIDTH: usize = 7;
 ///                 fields reps: u32, weight: f64
 ///   methods   add_entry(exercise)
 ///             log_set(entry, reps, weight) · refuses NoSuchEntry, BadReps
-///             edit(performed_on, notes) · edit
+///             edit(performed_on, notes) · used by update
 /// ```
 pub fn read_back_text(aggregate: &Aggregate) -> Vec<String> {
     let root = aggregate.root();
@@ -328,7 +329,7 @@ fn method_lines(aggregate: &Aggregate) -> Vec<String> {
 }
 
 /// `log_set(entry, reps, weight) · refuses NoSuchEntry, BadReps`, `edit(performed_on, notes)
-/// · edit`.
+/// · used by update`.
 fn method_text(method: &ModelMethod, edit: Option<&str>) -> String {
     let params: Vec<&str> = method
         .params
@@ -345,7 +346,7 @@ fn method_text(method: &ModelMethod, edit: Option<&str>) -> String {
         false => format!(" · refuses {}", variants.join(", ")),
     };
     let is_edit = match edit == Some(method.name.as_str()) {
-        true => " · edit",
+        true => " · used by update",
         false => "",
     };
     format!("{}({}){refuses}{is_edit}", method.name, params.join(", "))

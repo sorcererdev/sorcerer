@@ -1144,7 +1144,7 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   `constructor_line`, `held_lines` recursing into each owned type at `nested_line`'s indent
   through `inside_lines`, which puts the type's own values first as a `fields` line, from
   `values_of`; `reference_text` adds the target's sharing; `method_lines` puts one
-  `method_text` per line, with `· refuses …` and `· edit`), `problem_lines` and
+  `method_text` per line, with `· refuses …` and `· used by update` on the edit method), `problem_lines` and
   `not_an_aggregate_text`.
 - `usecases/find_aggregates.rs`: `find_aggregates(view, shapes, conventions, tables)` takes every
   file `roots` matches and no `exclude` does (`files_under_roots`, `feature_of`), reads its shape

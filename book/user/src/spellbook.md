@@ -761,7 +761,7 @@ Root        Workout                 src/features/workouts/domain/workout.rs
                   owns   unit: one of Kg, Lb
   methods   add_entry(exercise) · refuses NoSuchEntry, BadReps
             log_set(entry, reps, weight) · refuses NoSuchEntry, BadReps
-            edit(performed_on, notes) · edit
+            edit(performed_on, notes) · used by update
 ```
 
 A root's values are listed as written; under each owned type sit its own values (`fields`, left
@@ -769,7 +769,8 @@ out when it has none), then what it owns and refers to, in written order. A root
 field shows `owner     none (shared)`. A reference says whether its root is `shared` or `one
 person's`. The constructor line is left out when `model.toml` names no constructor, and reads
 `no constructor new: create is left out` when the root has none. Each method is on its own line,
-with the variants of its error enum (`· refuses …`) and `· edit` on the edit method.
+with the variants of its error enum (`· refuses …`) and `· used by update` on the edit method
+(the one `model.toml`'s `edit` names: the update use case and the edit page call it).
 
 A root's name is how you name an aggregate: `Workout`, or `workouts::Workout` when two features
 have a root of that name. Menus label each as `workouts · Workout`.
