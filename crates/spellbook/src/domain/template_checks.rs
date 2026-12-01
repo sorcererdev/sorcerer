@@ -287,6 +287,7 @@ fn model_end(path: &Path<'_>, model: &ModelRecord) -> Result<ModelEnd, String> {
                 Some(Part::KindKey) => Ok(ModelEnd::KindKey),
                 Some(Part::Flag) => Ok(ModelEnd::Flag),
                 Some(Part::List(inner)) => Ok(ModelEnd::List(inner)),
+                Some(Part::Record(inner)) => Ok(ModelEnd::Record(inner)),
                 None => Err(no_such_part_text(path, model, schema)),
             },
             (ModelEnd::Record(schema), Step::Key(_)) => Err(no_such_part_text(path, model, schema)),

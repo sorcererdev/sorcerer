@@ -623,6 +623,8 @@ owner     = "UserId"              # a root with a field of this type is one pers
 kinds     = { table = "kinds", type = "rust", also = "accepts" }
 rebuild   = "from_parts"          # the function generated code rebuilds a type with
 stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
+constructor = "new"               # the function that makes a new root
+edit        = "edit"              # the changing method that edits a root's own values
 ```
 
 Key by key:
@@ -642,6 +644,11 @@ Key by key:
   re-running its rules. A type without it is flagged. Leave it out and nothing is checked.
 - **`stored`** is where a root's repository lives, filled with `feature` and `name`. A reference
   to a root without one is shown "not generated yet".
+- **`constructor`** names the public function, with no receiver, that makes a new root. A root
+  without it is still an aggregate: the screen says `no constructor new: create is left out`,
+  and a use-case step writes no create for it. Leave the key out and no constructor is read.
+- **`edit`** names the changing method that edits a root's own values (the pack's edit page
+  calls it). Leave it out and no method is the edit.
 
 A key `model.toml` does not take is refused with the nearest one it does, naming the file:
 "model.toml: `rots` is not a key; did you mean `roots`?". Every generator that reads the
@@ -690,7 +697,20 @@ function is never read, so test helpers in `mod tests` never become part of the 
 - **Changing methods** are the root's public methods whose receiver changes it (`&mut self`,
   `&'a mut self`, `self: &mut Self`), or consumes it and gives itself back (`self` or `self:
   Self` returning `Self`, bare or in a `Result`). A method taking `&self` is not one. Their
-  parameters are read as fields are; `mut name: String` is the parameter `name`.
+  parameters are read as fields are; `mut name: String` is the parameter `name`, and a reference
+  parameter (`exercise: ExerciseId`) knows its root as a field does. The one `edit` names is
+  marked as the edit.
+- **The constructor** is the public function with no receiver that `constructor` names and that
+  gives a new root: `Self` or the root's own name, bare or as a `Result`'s value (`pub fn new(…)
+  -> Result<Self, WorkoutError>`). A private one, or one taking `self`, is not read. Its
+  parameters are read as a method's are.
+- **Errors.** When a method or the constructor returns a `Result` whose error is an enum in the
+  same file (`enum WorkoutError { NoSuchEntry, BadReps(u32) }`), its variants are read, each with
+  whether it holds data. An error defined in another file has no variants read.
+- **Shared or one person's.** Each reference knows whether the root it names has an owner field:
+  `Exercise` with no `UserId` is shared, `Workout` with `owner: UserId` is one person's, and a
+  child of this file (`EntryId`) is as its root is. A root not written yet, or in two features,
+  is neither: generated code then treats it as one person's.
 
 A field that passes no test is **not understood**: it is listed among the problems, the file is
 still an aggregate, and a step that needs the field stops there. The cases with their own
@@ -715,24 +735,32 @@ rebuild it", and an owned type holding the type above it "Plan holds the type th
 
 ### What was read
 
-Design §6.1's file reads as:
+Design §6.1's file, with a constructor `new`, an `edit` and the error enum `WorkoutError {
+NoSuchEntry, BadReps(u32) }`, reads as:
 
 ```text
 Root        Workout                 src/features/workouts/domain/workout.rs
   fields    performed_on: time::Date, notes: Option<String>
   owner     owner → User
+  constructor new(owner, performed_on, notes)
   owns      entries: many Entry (ordered)
-              refers exercise → Exercise   (exercises · not generated yet)
+              refers exercise → Exercise   (exercises · shared · not generated yet)
               owns   sets: many Set (ordered)
                 fields reps: u32
                 owns   weight: Weight
                   fields value: f64
                   owns   unit: one of Kg, Lb
-  methods   add_entry(exercise)   log_set(entry, reps, weight)
+  methods   add_entry(exercise) · refuses NoSuchEntry, BadReps
+            log_set(entry, reps, weight) · refuses NoSuchEntry, BadReps
+            edit(performed_on, notes) · edit
 ```
 
 A root's values are listed as written; under each owned type sit its own values (`fields`, left
-out when it has none), then what it owns and refers to, in written order. A root with no owner field shows `owner     none (shared)`.
+out when it has none), then what it owns and refers to, in written order. A root with no owner
+field shows `owner     none (shared)`. A reference says whether its root is `shared` or `one
+person's`. The constructor line is left out when `model.toml` names no constructor, and reads
+`no constructor new: create is left out` when the root has none. Each method is on its own line,
+with the variants of its error enum (`· refuses …`) and `· edit` on the edit method.
 
 A root's name is how you name an aggregate: `Workout`, or `workouts::Workout` when two features
 have a root of that name. Menus label each as `workouts · Workout`.
@@ -798,7 +826,18 @@ The plan stops when the name gives no single aggregate:
 **In a one-line template** (a path, `[derive]`, a default) the input is the root's own name,
 never the feature it was spelled with: `create = "peek/{= root|snake =}.txt"` writes
 `peek/workout.txt`, and `peek/exercise.txt` for `catalog::Exercise` (give the feature its own
-input when a path needs it). A `[[uses]] with` passes the value on as given, so
+input when a path needs it). Beside it, a one-line template has the root's feature and three
+facts, each `true` or `false`, named after the input:
+
+| name | for `Workout` | for `Exercise` |
+|---|---|---|
+| `root_feature` | `workouts` | `exercises` |
+| `root_shared` | `false` | `true` |
+| `root_has_constructor` | `true` | `false` (no `new`) |
+| `root_has_edit` | `true` | `false` |
+
+The facts are what an input's `asked_when` and an edit's `when_input` test (see [Inputs over a
+root's lists](#inputs-over-a-roots-lists)). A `[[uses]] with` passes the value on as given, so
 `catalog::Exercise` still names one root in the generator it calls. **In a template
 body** it is the model that was read, a record; write its name as `{= root.name =}`. A bare
 `{= root =}` in a body is refused when the generator loads: ``{= root =}` (line 1): write
@@ -811,8 +850,14 @@ body** it is the model that was read, a record; write its name as `{= root.name 
 | `types` | the root and every owned type, root first, each a type (below) |
 | `fields`, `values`, `owns`, `references` | the root's own fields: all, its kinds' values, its owned types, its references |
 | `all_references` | every reference at any depth, each a field with `in`, the type that holds it, and `variant`, the enum variant it is in (empty for a type's own field): a reference in `enum Load { Assisted { by: ExerciseId } }` is listed with `in` `Load`, `variant` `Assisted` and `address` `Load.Assisted.by` |
-| `methods` | the changing methods: `name`, `receiver` (`changes` or `consumes`), `params` (each `name`, `address` such as `Workout.log_set(reps)`, `role`, `kind`, `type`, `core`), `returns`, `error` |
+| `methods` | the changing methods: `name`, `receiver` (`changes` or `consumes`), `params` (each a parameter, below), `returns`, `error`, `error_variants` (each `name` and the flag `has_data`; none when the error is not an enum in this file) and the flag `edit` (it is the edit method) |
+| `edit` | the edit method's name (`edit`), empty when the root has none |
+| `constructor` | one record: `name`, `params`, `returns`, `error`, `error_variants`, as a method's; every part empty when the root has no constructor, so test `{= if root.constructor.name =}` |
 | `problems` | what was not understood: `type`, `field`, `why` |
+
+A parameter (of a method or the constructor) has `name`, `address` (`Workout.log_set(reps)`,
+`Workout.new(owner)`), `role`, `kind`, `type`, `core`, and for a reference `target`,
+`target_feature` and the flag `target_shared`.
 
 A type has `name`, `parent` and `parent_field` (the type and field that hold it, empty for the
 root), `many` and `optional` (flags: how its holder holds it), `depth` (`0` for the root), `form`
@@ -820,7 +865,15 @@ root), `many` and `optional` (flags: how its holder holds it), `depth` (`0` for 
 `owns` and `references`. A field has `name`, `address` (its type and name, `Set.reps`), `role` (`id`, `owner`, `value`, `owned`, `reference`
 or `unknown`), `kind` (a row of the kinds table, for a value), `type` (as written), `core` (the
 type inside its wrappers), `target` and `target_feature` (for a reference), and the flags `many`,
-`optional`, `written` (the target is written) and `stored` (its repository exists).
+`optional`, `written` (the target is written), `stored` (its repository exists) and
+`target_shared` (the target root has no owner; no when it is one person's, or not known).
+
+For Workout, `{= for p in root.constructor.params =}{= if p.kind =}{= p.name =}: {=
+kinds[p.kind].rust =} {= end =}{= end =}` writes `performed_on: time::Date notes: String `, and
+`{= for m in root.methods =}{= m.name =}{= for v in m.error_variants =} {= v.name =}{= end =};
+{= end =}` writes `add_entry NoSuchEntry BadReps; log_set NoSuchEntry BadReps; edit; `. A record
+written alone is refused like the model: ``{= root.constructor =}` (line 1): write
+`root.constructor.name`: `root.constructor` is the constructor of `root``.
 
 A loop walks a list of the record by its path, and a loop inside it walks a list of its item:
 

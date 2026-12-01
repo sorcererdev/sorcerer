@@ -4,8 +4,8 @@
 use sorcerer_core::domain::paths::forward_slashes;
 
 use crate::domain::aggregate::{
-    Aggregate, Held, ModelField, ModelForm, ModelType, NotAnAggregate, Presence, Role, Stored,
-    TargetFound, joined,
+    Aggregate, ConstructorRead, Held, ModelField, ModelForm, ModelMethod, ModelType,
+    NotAnAggregate, Presence, Role, SharedTarget, Stored, TargetFound, joined,
 };
 use crate::domain::file_shape::VariantData;
 
@@ -16,8 +16,9 @@ const LABEL_WIDTH: usize = 10;
 const NESTED_LABEL_WIDTH: usize = 7;
 
 /// The screen of what was read in an aggregate: its root and file, its own values, its owner,
-/// what it owns (each owned type's own values, owns and references under it), the references
-/// the root holds, and its changing methods.
+/// its constructor (when `model.toml` names one), what it owns (each owned type's own values,
+/// owns and references under it), the references the root holds, and its changing methods,
+/// one per line, each with the errors it refuses with and `· edit` on the edit method.
 ///
 /// Example, for design §6.1's file:
 ///
@@ -25,11 +26,14 @@ const NESTED_LABEL_WIDTH: usize = 7;
 /// Root        Workout                 src/features/workouts/domain/workout.rs
 ///   fields    performed_on: time::Date, notes: Option<String>
 ///   owner     owner → User
+///   constructor new(owner, performed_on, notes)
 ///   owns      entries: many Entry (ordered)
-///               refers exercise → Exercise   (exercises · not generated yet)
+///               refers exercise → Exercise   (exercises · shared · not generated yet)
 ///               owns   sets: many Set (ordered)
 ///                 fields reps: u32, weight: f64
-///   methods   add_entry(exercise)   log_set(entry, reps, weight)
+///   methods   add_entry(exercise)
+///             log_set(entry, reps, weight) · refuses NoSuchEntry, BadReps
+///             edit(performed_on, notes) · edit
 /// ```
 pub fn read_back_text(aggregate: &Aggregate) -> Vec<String> {
     let root = aggregate.root();
@@ -37,8 +41,11 @@ pub fn read_back_text(aggregate: &Aggregate) -> Vec<String> {
         vec![head_line(aggregate)],
         vec![root_line("fields", &values_text(root))],
         vec![root_line("owner", &owner_text(aggregate))],
+        constructor_line(&aggregate.constructor)
+            .into_iter()
+            .collect(),
         held_lines(aggregate, root),
-        vec![root_line("methods", &methods_text(aggregate))],
+        method_lines(aggregate),
     ]
     .concat()
 }
@@ -255,9 +262,16 @@ fn reference_text(field: &ModelField) -> String {
         Presence::Optional => "optional ",
         Presence::Always => "",
     };
+    let sharing = match target.shared {
+        SharedTarget::Yes => " · shared",
+        SharedTarget::No => " · one person's",
+        SharedTarget::Unknown => "",
+    };
     let where_found = match (&target.found, target.stored) {
-        (TargetFound::In(feature), Stored::Yes) => feature.clone(),
-        (TargetFound::In(feature), Stored::NotYet) => format!("{feature} · not generated yet"),
+        (TargetFound::In(feature), Stored::Yes) => format!("{feature}{sharing}"),
+        (TargetFound::In(feature), Stored::NotYet) => {
+            format!("{feature}{sharing} · not generated yet")
+        }
         (TargetFound::InSeveral(features), _) => {
             format!("ambiguous: {}", joined(features, "or"))
         }
@@ -269,22 +283,66 @@ fn reference_text(field: &ModelField) -> String {
     )
 }
 
-/// `add_entry(exercise)   log_set(entry, reps, weight)`.
-fn methods_text(aggregate: &Aggregate) -> String {
-    let methods: Vec<String> = aggregate
-        .methods
-        .iter()
-        .map(|method| {
-            let params: Vec<&str> = method
+/// `  constructor new(owner, performed_on, notes)`, or `  no constructor new: create is left
+/// out`; no line when `model.toml` names no constructor.
+fn constructor_line(constructor: &ConstructorRead) -> Option<String> {
+    match constructor {
+        ConstructorRead::NotLookedFor => None,
+        ConstructorRead::Missing { name } => {
+            Some(format!("  no constructor {name}: create is left out"))
+        }
+        ConstructorRead::Found(found) => {
+            let params: Vec<&str> = found
                 .params
                 .iter()
                 .map(|param| param.name.as_str())
                 .collect();
-            format!("{}({})", method.name, params.join(", "))
-        })
-        .collect();
-    match methods.is_empty() {
-        true => "(none)".into(),
-        false => methods.join("   "),
+            Some(format!(
+                "  constructor {}({})",
+                found.name,
+                params.join(", ")
+            ))
+        }
     }
+}
+
+/// The `methods` label beside the first method, each other method under it; `(none)` when
+/// there are none.
+fn method_lines(aggregate: &Aggregate) -> Vec<String> {
+    let methods: Vec<String> = aggregate
+        .methods
+        .iter()
+        .map(|method| method_text(method, aggregate.edit.as_deref()))
+        .collect();
+    match methods.split_first() {
+        None => vec![root_line("methods", "(none)")],
+        Some((first, rest)) => [root_line("methods", first)]
+            .into_iter()
+            .chain(rest.iter().map(|method| root_line("", method)))
+            .collect(),
+    }
+}
+
+/// `log_set(entry, reps, weight) · refuses NoSuchEntry, BadReps`, `edit(performed_on, notes)
+/// · edit`.
+fn method_text(method: &ModelMethod, edit: Option<&str>) -> String {
+    let params: Vec<&str> = method
+        .params
+        .iter()
+        .map(|param| param.name.as_str())
+        .collect();
+    let variants: Vec<&str> = method
+        .error_variants
+        .iter()
+        .map(|variant| variant.name.as_str())
+        .collect();
+    let refuses = match variants.is_empty() {
+        true => String::new(),
+        false => format!(" · refuses {}", variants.join(", ")),
+    };
+    let is_edit = match edit == Some(method.name.as_str()) {
+        true => " · edit",
+        false => "",
+    };
+    format!("{}({}){refuses}{is_edit}", method.name, params.join(", "))
 }

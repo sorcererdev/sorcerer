@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **What use cases need from the model.** `model.toml` takes `constructor` (the function that
+  makes a new root) and `edit` (the changing method that edits its values). The model datum gains
+  `root.constructor` (`name`, `params`, `returns`, `error`, `error_variants`; empty without one),
+  `root.edit`, each method's `error_variants` (an error enum in the root's file) and `edit` flag,
+  and a `target`, `target_feature` and `target_shared` on every parameter; fields and
+  `all_references` gain `target_shared`. One-line templates get `root_shared`,
+  `root_has_constructor` and `root_has_edit` (`true` or `false`). The "what I read" screen shows
+  the constructor (or `no constructor new: create is left out`), one method per line with
+  `· refuses …` and `· edit`, and whether a reference's root is shared.
+
 ## 0.10.0 — 2026-11-30
 
 - **Breaking: only `.sorcerer/state/` is fenced now.** Models may read the rest of `.sorcerer/`

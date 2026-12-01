@@ -8,7 +8,14 @@
 //! - **Reference:** a type whose name follows `reference` (`ExerciseId`), naming another root.
 //! - **Owner:** the root's field of the `owner` type; with none the root is shared.
 //! - **Changing methods:** the root's public methods whose receiver changes it, or consumes it
-//!   and gives itself back (bare or as a result's value).
+//!   and gives itself back (bare or as a result's value). The one `model.toml`'s `edit` names is
+//!   the edit, which changes the root's own values.
+//! - **Constructor:** the root's public function with no receiver that `model.toml`'s
+//!   `constructor` names, giving a new root (bare or as a result's value). A root without one
+//!   is still an aggregate: nothing that needs a constructor is generated for it.
+//! - **Errors:** a method's error type, when it is an enum in the root's file, with its
+//!   variants.
+//! - **Shared or one person's:** each reference knows whether the root it names has an owner.
 //!
 //! A field is tested in this order: its type's own id, the owner, a kind, an owned type, a
 //! reference. So `UserId` is the owner, not a reference. A field that passes none is not
@@ -21,8 +28,8 @@ use sorcerer_core::domain::name_forms::apply_filter;
 use sorcerer_core::domain::templates::fill;
 
 use crate::domain::file_shape::{
-    FieldShape, FileShape, GenericArgs, Generics, MethodShape, Receiver, ShapeWords, TypeForm,
-    TypeShape, TypeText, Variant, VariantData, Visibility, Wrapper,
+    FieldShape, FileShape, GenericArgs, Generics, MethodShape, ParamShape, Receiver, ShapeWords,
+    TypeForm, TypeShape, TypeText, Variant, VariantData, Visibility, Wrapper,
 };
 use crate::domain::model_conventions::ModelConventions;
 use crate::domain::tables::Rows;
@@ -43,6 +50,11 @@ pub struct Aggregate {
     pub types: Vec<ModelType>,
     /// The root's public changing methods, in file order.
     pub methods: Vec<ModelMethod>,
+    /// The function that makes a new root, or why there is none.
+    pub constructor: ConstructorRead,
+    /// The name of the changing method that edits the root's values (`model.toml`'s `edit`);
+    /// `None` when the root has no changing method of that name.
+    pub edit: Option<String>,
     pub problems: Vec<ModelProblem>,
 }
 
@@ -151,6 +163,21 @@ pub struct Target {
     pub name: String,
     pub found: TargetFound,
     pub stored: Stored,
+    pub shared: SharedTarget,
+}
+
+/// Whether the root a reference names is shared (its type has no owner field) or one
+/// person's. Generated code checks that a reference to one person's root is one of theirs.
+///
+/// Example: `exercise: ExerciseId` with `Exercise` holding no `UserId` is `Yes`;
+/// `workout: WorkoutId` with `Workout { owner: UserId, … }` is `No`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedTarget {
+    Yes,
+    No,
+    /// The root is not read: not written yet, a root in several features, or in a file that
+    /// is not an aggregate.
+    Unknown,
 }
 
 /// Where a reference's root is.
@@ -182,15 +209,68 @@ pub struct ModelMethod {
     pub returns: String,
     /// The error type when the method returns the language's result; empty otherwise.
     pub error: String,
+    /// The error's variants when it is an enum in the root's file; none otherwise.
+    pub error_variants: Vec<ErrorVariant>,
 }
 
-/// One parameter of a changing method, read as a field is.
+/// The root's constructor as read: found, missing, or not looked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConstructorRead {
+    /// `model.toml` names no constructor, so none is read.
+    NotLookedFor,
+    /// The root's type has no public function of this name that gives a new root. Not a
+    /// problem: what needs a constructor (create) is left out.
+    Missing {
+        name: String,
+    },
+    Found(ModelConstructor),
+}
+
+impl ConstructorRead {
+    /// The constructor, when one was found.
+    pub fn found(&self) -> Option<&ModelConstructor> {
+        match self {
+            ConstructorRead::Found(constructor) => Some(constructor),
+            ConstructorRead::NotLookedFor | ConstructorRead::Missing { .. } => None,
+        }
+    }
+}
+
+/// The function that makes a new root, read as a method is.
+///
+/// Example: `pub fn new(owner: UserId, performed_on: time::Date) -> Result<Self, WorkoutError>`
+/// is `new` with the parameters `owner` and `performed_on`, the error `WorkoutError` and that
+/// enum's variants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelConstructor {
+    pub name: String,
+    pub params: Vec<ModelParam>,
+    /// The return type as written (`Self`, `Result<Self, WorkoutError>`).
+    pub returns: String,
+    /// The error type when it returns the language's result; empty otherwise.
+    pub error: String,
+    pub error_variants: Vec<ErrorVariant>,
+}
+
+/// One variant of an error enum defined in the root's file.
+///
+/// Example: `enum WorkoutError { NoSuchEntry, BadReps(u32) }` has `NoSuchEntry` with no data
+/// and `BadReps` with data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorVariant {
+    pub name: String,
+    pub data: VariantData,
+}
+
+/// One parameter of a changing method or of the constructor, read as a field is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelParam {
     pub name: String,
     pub role: Role,
     pub kind: String,
     pub type_text: TypeText,
+    /// The root a reference names; `None` for any other role.
+    pub target: Option<Target>,
 }
 
 /// Something read that a step needing it would stop at.
@@ -229,30 +309,83 @@ pub enum NotAnAggregate {
     Unreadable { why: String },
 }
 
-/// Every root by name, with the features it is a root in (sorted): what references resolve
-/// against.
+/// Every root by name, with the features it is a root in (sorted), and whether each is shared:
+/// what references resolve against.
 ///
 /// Example: `Exercise` a root in `catalog` and `exercises` is `{ Exercise: [catalog, exercises] }`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RootIndex(BTreeMap<String, Vec<String>>);
+pub struct RootIndex {
+    features: BTreeMap<String, Vec<String>>,
+    /// By feature and name.
+    sharing: BTreeMap<(String, String), SharedTarget>,
+}
+
+/// One root as the index takes it: its name, its feature and whether it is shared.
+pub struct IndexedRoot {
+    pub name: String,
+    pub feature: String,
+    pub shared: SharedTarget,
+}
 
 impl RootIndex {
-    /// The index of these roots, each a name and the feature it is in.
-    pub fn of(roots: impl IntoIterator<Item = (String, String)>) -> RootIndex {
-        let mut index: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (name, feature) in roots {
-            index.entry(name).or_default().push(feature);
+    /// The index of these roots.
+    pub fn of(roots: impl IntoIterator<Item = IndexedRoot>) -> RootIndex {
+        let mut features: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut sharing = BTreeMap::new();
+        for root in roots {
+            features
+                .entry(root.name.clone())
+                .or_default()
+                .push(root.feature.clone());
+            sharing.insert((root.feature, root.name), root.shared);
         }
-        index.values_mut().for_each(|features| {
+        features.values_mut().for_each(|features| {
             features.sort();
             features.dedup();
         });
-        RootIndex(index)
+        RootIndex { features, sharing }
     }
 
     /// The features a root of this name is in; none when there is no such root.
     pub fn features_of(&self, name: &str) -> &[String] {
-        self.0.get(name).map(Vec::as_slice).unwrap_or_default()
+        self.features
+            .get(name)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Whether the root of this name in this feature is shared; `Unknown` when the index has
+    /// no such root.
+    pub fn sharing_of(&self, feature: &str, name: &str) -> SharedTarget {
+        self.sharing
+            .get(&(feature.to_string(), name.to_string()))
+            .copied()
+            .unwrap_or(SharedTarget::Unknown)
+    }
+}
+
+/// Whether a root's type is shared: `No` when one of its fields is plainly of `model.toml`'s
+/// `owner` type, `Yes` otherwise (every root is shared when there is no `owner`).
+///
+/// Example: `Workout { owner: UserId, … }` with `owner = "UserId"` is `No`.
+pub fn root_sharing(
+    root: &TypeShape,
+    words: &ShapeWords,
+    conventions: &ModelConventions,
+) -> SharedTarget {
+    let Some(owner) = &conventions.owner else {
+        return SharedTarget::Yes;
+    };
+    let owner_core = TypeText::read(owner, words).core;
+    let has_owner = match &root.form {
+        TypeForm::Struct(fields) => fields
+            .iter()
+            .any(|field| field.type_text.wrappers.is_empty() && field.type_text.core == owner_core),
+        TypeForm::Enum(_) => false,
+    };
+    match has_owner {
+        true => SharedTarget::No,
+        false => SharedTarget::Yes,
     }
 }
 
@@ -358,9 +491,11 @@ impl Aggregate {
         rules: &ModelRules,
     ) -> Result<Aggregate, NotAnAggregate> {
         let root = root_of(file, shape, rules.conventions)?;
-        let reader = Reader::new(shape, feature, rules);
+        let sharing = root_sharing(root, &shape.words, rules.conventions);
+        let reader = Reader::new(shape, feature, rules, sharing);
         let walk = reader.walk_owned(root);
         let (methods, method_problems) = reader.changing_methods(root);
+        let (constructor, constructor_problems) = reader.constructor(root);
         Ok(Aggregate {
             name: root.name.clone(),
             feature: feature.to_string(),
@@ -368,8 +503,10 @@ impl Aggregate {
             id: rules.conventions.id.written(&root.name),
             owner: reader.owner_of(&walk.types[0]),
             types: walk.types,
+            edit: edit_of(&methods, rules.conventions),
             methods,
-            problems: [walk.problems, method_problems].concat(),
+            constructor,
+            problems: [walk.problems, method_problems, constructor_problems].concat(),
         })
     }
 
@@ -461,6 +598,8 @@ struct Reader<'r> {
     rules: &'r ModelRules<'r>,
     words: &'r ShapeWords,
     kinds: KindIndex,
+    /// Whether this file's root is shared: what a reference to a type of this file is.
+    own_sharing: SharedTarget,
 }
 
 /// What a field's or parameter's type was read as, and the problem when it was not understood.
@@ -474,13 +613,19 @@ struct TypeReading {
 }
 
 impl<'r> Reader<'r> {
-    fn new(shape: &'r FileShape, feature: &'r str, rules: &'r ModelRules<'r>) -> Reader<'r> {
+    fn new(
+        shape: &'r FileShape,
+        feature: &'r str,
+        rules: &'r ModelRules<'r>,
+        own_sharing: SharedTarget,
+    ) -> Reader<'r> {
         Reader {
             shape,
             feature,
             rules,
             words: &shape.words,
             kinds: KindIndex::of(rules.kinds, rules.conventions, &shape.words),
+            own_sharing,
         }
     }
 
@@ -735,6 +880,7 @@ impl<'r> Reader<'r> {
             TargetFound::In(feature) if self.is_stored(feature, target) => Stored::Yes,
             _ => Stored::NotYet,
         };
+        let shared = self.sharing_of_target(&found, target);
         TypeReading {
             role: Role::Reference,
             kind: String::new(),
@@ -742,6 +888,7 @@ impl<'r> Reader<'r> {
                 name: target.to_string(),
                 found,
                 stored,
+                shared,
             }),
             held,
             presence,
@@ -773,6 +920,16 @@ impl<'r> Reader<'r> {
             ([one], _) => TargetFound::In(one.clone()),
             (_, [settled]) => TargetFound::In((*settled).clone()),
             (several, _) => TargetFound::InSeveral(several.to_vec()),
+        }
+    }
+
+    /// Whether the root a reference names is shared: a type of this file is as shared as its
+    /// root; another file's root as the index read it.
+    fn sharing_of_target(&self, found: &TargetFound, target: &str) -> SharedTarget {
+        match found {
+            TargetFound::In(_) if self.type_named(target).is_some() => self.own_sharing,
+            TargetFound::In(feature) => self.rules.roots.sharing_of(feature, target),
+            TargetFound::InSeveral(_) | TargetFound::NotWritten => SharedTarget::Unknown,
         }
     }
 
@@ -845,23 +1002,53 @@ impl<'r> Reader<'r> {
             .collect();
         let problems = methods
             .iter()
-            .flat_map(|method| {
-                method
-                    .params
-                    .iter()
-                    .filter(|param| param.role == Role::Unknown)
-                    .map(|param| {
-                        let why = unknown_parameter_text(&param.name, &param.type_text.written);
-                        problem(&root.name, &method.name, why)
-                    })
-            })
+            .flat_map(|method| param_problems(&root.name, &method.name, &method.params))
             .collect();
         (methods, problems)
     }
 
     fn model_method(&self, root: &TypeShape, method: &MethodShape) -> ModelMethod {
-        let params = method
-            .params
+        let error = error_of(method);
+        ModelMethod {
+            name: method.name.clone(),
+            receiver: method.receiver,
+            params: self.params(root, &method.params),
+            returns: returns_of(method),
+            error_variants: self.error_variants(&error),
+            error,
+        }
+    }
+
+    /// The constructor `model.toml` names, when the root's type has it (see [`makes_the_root`]),
+    /// and a problem for each parameter not understood. No constructor is not a problem.
+    fn constructor(&self, root: &TypeShape) -> (ConstructorRead, Vec<ModelProblem>) {
+        let Some(name) = &self.rules.conventions.constructor else {
+            return (ConstructorRead::NotLookedFor, Vec::new());
+        };
+        let found = root
+            .methods
+            .iter()
+            .find(|method| &method.name == name && makes_the_root(method, root));
+        let Some(found) = found else {
+            let missing = ConstructorRead::Missing { name: name.clone() };
+            return (missing, Vec::new());
+        };
+        let params = self.params(root, &found.params);
+        let problems = param_problems(&root.name, &found.name, &params);
+        let error = error_of(found);
+        let constructor = ModelConstructor {
+            name: found.name.clone(),
+            params,
+            returns: returns_of(found),
+            error_variants: self.error_variants(&error),
+            error,
+        };
+        (ConstructorRead::Found(constructor), problems)
+    }
+
+    /// A function's parameters, each read as a field of the root is.
+    fn params(&self, root: &TypeShape, params: &[ParamShape]) -> Vec<ModelParam> {
+        params
             .iter()
             .map(|param| {
                 let reading = self.type_reading(root, &param.type_text);
@@ -870,23 +1057,24 @@ impl<'r> Reader<'r> {
                     role: reading.role,
                     kind: reading.kind,
                     type_text: param.type_text.clone(),
+                    target: reading.target,
                 }
             })
-            .collect();
-        ModelMethod {
-            name: method.name.clone(),
-            receiver: method.receiver,
-            params,
-            returns: method
-                .returns
-                .as_ref()
-                .map(|returns| returns.written.clone())
-                .unwrap_or_default(),
-            error: method
-                .result
-                .as_ref()
-                .map(|(_, error)| error.core.clone())
-                .unwrap_or_default(),
+            .collect()
+    }
+
+    /// The variants of the error type when it is an enum in this file; none otherwise (an
+    /// error defined in another file, or no error).
+    fn error_variants(&self, error: &str) -> Vec<ErrorVariant> {
+        match self.type_named(error).map(|found| &found.form) {
+            Some(TypeForm::Enum(variants)) => variants
+                .iter()
+                .map(|variant| ErrorVariant {
+                    name: variant.name.clone(),
+                    data: variant.data,
+                })
+                .collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -922,6 +1110,66 @@ fn unknown(held: Held, presence: Presence, why: String) -> TypeReading {
         presence,
         problem: Some(why),
     }
+}
+
+/// A problem for each parameter of a function of the root that is not understood.
+fn param_problems(root: &str, function: &str, params: &[ModelParam]) -> Vec<ModelProblem> {
+    params
+        .iter()
+        .filter(|param| param.role == Role::Unknown)
+        .map(|param| {
+            let why = unknown_parameter_text(&param.name, &param.type_text.written);
+            problem(root, function, why)
+        })
+        .collect()
+}
+
+/// The return type as written; empty when none is.
+fn returns_of(method: &MethodShape) -> String {
+    method
+        .returns
+        .as_ref()
+        .map(|returns| returns.written.clone())
+        .unwrap_or_default()
+}
+
+/// The error type's core when the function returns the language's result; empty otherwise.
+fn error_of(method: &MethodShape) -> String {
+    method
+        .result
+        .as_ref()
+        .map(|(_, error)| error.core.clone())
+        .unwrap_or_default()
+}
+
+/// The edit method's name, when `model.toml` names one and the root has a changing method of
+/// that name.
+fn edit_of(methods: &[ModelMethod], conventions: &ModelConventions) -> Option<String> {
+    conventions
+        .edit
+        .as_ref()
+        .filter(|name| methods.iter().any(|method| &method.name == *name))
+        .cloned()
+}
+
+/// A public function with no receiver that gives the root back: itself, or the root's type,
+/// bare or as the language's result's value.
+///
+/// Example: `pub fn new(…) -> Self` and `pub fn new(…) -> Result<Workout, WorkoutError>` make a
+/// `Workout`; `fn new(…) -> Self` (private) and `pub fn new(&self) -> Self` do not.
+fn makes_the_root(method: &MethodShape, root: &TypeShape) -> bool {
+    let is_the_root = |found: &TypeText| {
+        found.is_itself()
+            || (found.core == root.name
+                && found.wrappers.is_empty()
+                && found.generic_args == GenericArgs::None)
+    };
+    let gives_it = method.returns.as_ref().is_some_and(is_the_root)
+        || method
+            .result
+            .as_ref()
+            .is_some_and(|(value, _)| is_the_root(value));
+    method.public == Visibility::Public && method.receiver == Receiver::None && gives_it
 }
 
 /// A public method whose receiver changes the value, or consumes it and gives itself back.

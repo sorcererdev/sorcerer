@@ -346,8 +346,10 @@ one. A list
    `changes_stop_text` or `layout_stop_text(stop, generator id)`. `Values::with_layout` keeps the
    `ProposedTables { layout, changes, dropped }` (`domain/proposed_tables.rs`): `bindings` binds the input's
    name to `layout.datum()`, `pairs` keeps the changes text. `Values::with_model` also keeps each
-   root's feature, which `pairs` gives as `<input>_feature` (`feature_name_of`; the load checks
-   know the name through `known_names`). Load checks: `tables_inputs_lay_out_an_earlier_root`
+   root's feature and facts (`root_pairs_of`), which `pairs` gives as `<input>_feature`
+   (`feature_name_of`) and `<input>_shared`, `<input>_has_constructor`, `<input>_has_edit`
+   (`ROOT_FACTS`, each `true` or `false`); the load checks know the names through `known_names`
+   (`root_pair_names`). Load checks: `tables_inputs_lay_out_an_earlier_root`
    (in `generator_checks.rs`) and, for a body, `BodyNames::record_schema_of`, which checks a
    tables input's paths against `layout_schema::LAYOUT` as a root input's against
    `model_schema::ROOT`. Then
@@ -1003,7 +1005,8 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 
 - `domain/model_conventions.rs`: `read_model_conventions(text)` reads `model.toml` (`MODEL_FILE`)
   key by key, refusing an unknown one with `unknown_key_text`. `ModelConventions { roots,
-  exclude, id, reference, owner, kinds: KindColumns, rebuild, stored }`; `roots` and `exclude`
+  exclude, id, reference, owner, kinds: KindColumns, rebuild, stored, constructor, edit }`
+  (the last two names, `None` when the key is left out); `roots` and `exclude`
   are `PathPattern`s, `roots` must have the `{feature}` slot (`FEATURE_SLOT`). `Convention` is a
   one-slot template read both ways: `written(name)` and `matched(type_core)`.
   `check_against(tables)` refuses a `kinds.table` that `tables.toml` lacks.
@@ -1013,7 +1016,11 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   (`NotAnAggregate::{NoRoot, TwoRoots, Generic, SameRootInFeature, NoShapes, NotUnderRoots,
   Excluded, Unreadable}`). `Aggregate::read(file, feature,
   shape, &ModelRules)` builds the rest; `ModelRules` carries the conventions, the kinds rows, the
-  `RootIndex` (every root's name → its features) and an `is_file` check for `stored`. Inside,
+  `RootIndex` (every root's name → its features, and `sharing_of(feature, name)`, a
+  `SharedTarget::{Yes, No, Unknown}` from `root_sharing`: no plain field of the `owner` type) and
+  an `is_file` check for `stored`. The `Reader` knows its own root's sharing (`own_sharing`), so
+  `sharing_of_target` gives a reference to a type of this file its root's, and another file's
+  root the index's; every `Target` carries `shared`. Inside,
   `Reader::type_reading` classifies one type: `wrapping` first (the generic-argument, optional
   list and two-wrapper sentences), then own id, owner, kind (`KindIndex`, the kinds table read
   backwards by the `type` cell's core and the `also` words, first key wins), owned (unless
@@ -1024,25 +1031,37 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   root (`visit`, `follow`), so only types the fields reach are owned; a type on the path to its
   holder is a problem, a type already read is not read again. `type_problems` adds an owned
   generic type and a struct without `rebuild`'s function. `changing_methods` keeps public methods
-  whose receiver changes, or consumes and returns `itself`. A field problem is a `ModelProblem`;
-  it never makes the file "not an aggregate".
+  whose receiver changes, or consumes and returns `itself`; `params` reads each parameter as a
+  field (a `ModelParam` has its `target`), `error_of` takes the result's error core and
+  `error_variants` reads that enum's variants when the file defines it (`ErrorVariant { name,
+  data }`). `constructor` gives `ConstructorRead::{NotLookedFor, Missing { name }, Found(ModelConstructor)}`:
+  a public, receiver-less function of `constructor`'s name that `makes_the_root` (itself or the
+  root's name, bare or as the result's value). `edit_of` keeps `edit`'s name when a changing
+  method has it. A field or parameter problem (`param_problems`, for methods and the
+  constructor) is a `ModelProblem`; it never makes the file "not an aggregate", and neither does a
+  missing constructor.
 - `domain/aggregate_datum.rs`: `Aggregate::datum()` is the model as templates read it (a `Datum` record: `name`, `feature`,
   `file`, `id`, `owner`, `shared`, `types[]` root first with `parent`, `parent_field`, `many`,
   `optional`, `depth`, `form`, `variants[]`, `fields[]`, `values[]`, `owns[]`, `references[]`; the
   root's own `fields`, `values`, `owns`, `references`; `all_references[]` with `in` and `variant` (`Aggregate::all_references` gives `HeldReference
   { holder, variant, field }`, a type's own fields then its variants', `address()` by type); `methods[]`
-  with `params[]`, `returns`, `error`; `problems[]`). Templates cannot recurse, so the nested
+  with `params[]`, `returns`, `error`, `error_variants[]` and the flag `edit`; `edit`; one
+  `constructor` record (`constructor_datum`, every part empty without one); `problems[]`).
+  `target_parts` gives a field's and a parameter's `target`, `target_feature` and
+  `target_shared`; `params_datum` and `error_variants_datum` serve methods and the constructor. Templates cannot recurse, so the nested
   model is a flat `types` list whose items name their parent. `Aggregate::json()` is the same
   record as JSON (`datum_json`), for `--json` and the editor.
 - `domain/aggregate_text.rs`: `read_back_text` (design §6.2's screen: `head_line`, `root_line`,
-  `held_lines` recursing into each owned type at `nested_line`'s indent through `inside_lines`,
-  which puts the type's own values first as a `fields` line, from `values_of`), `problem_lines` and
+  `constructor_line`, `held_lines` recursing into each owned type at `nested_line`'s indent
+  through `inside_lines`, which puts the type's own values first as a `fields` line, from
+  `values_of`; `reference_text` adds the target's sharing; `method_lines` puts one
+  `method_text` per line, with `· refuses …` and `· edit`), `problem_lines` and
   `not_an_aggregate_text`.
 - `usecases/find_aggregates.rs`: `find_aggregates(view, shapes, conventions, tables)` takes every
   file `roots` matches and no `exclude` does (`files_under_roots`, `feature_of`), reads its shape
   from the view's text (an editor's view gives unsaved buffers), builds the `RootIndex` from every
-  file's root names first (`roots_named_in`: the root, or the names of a `TwoRoots` or `Generic`
-  file, so a reference to them resolves), then reads each `Aggregate` against it, and
+  file's roots first (`roots_named_in`: the root with its sharing, or the names of a `TwoRoots`
+  or `Generic` file with `Unknown`, so a reference to them resolves), then reads each `Aggregate` against it, and
   `one_root_name_per_feature` turns two files of one feature with one root name into
   `SameRootInFeature`. `FoundAggregates` answers
   `aggregates()`, `named(name)` (a bare name, or `feature::Name` with `FEATURE_SEPARATOR`;
@@ -1053,13 +1072,15 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 ### The model in templates
 
 - `domain/model_schema.rs`: the datum's parts as constant tables, `Schema { called, parts }` with
-  `Part::{Value, Flag, List(&Schema), KindKey}`: `ROOT`, `TYPE`, `FIELD`, `REFERENCE`, `VARIANT`,
-  `METHOD`, `PARAM`, `PROBLEM`. `KindKey` marks text that is a key of `model.toml`'s kinds table
-  (`FIELD.kind`, `PARAM.kind`), so a template may look it up. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
+  `Part::{Value, Flag, List(&Schema), Record(&Schema), KindKey}`: `ROOT`, `TYPE`, `FIELD`,
+  `REFERENCE`, `VARIANT`, `METHOD`, `PARAM`, `ERROR_VARIANT`, `CONSTRUCTOR` (`ROOT.constructor`
+  is the one `Record` part; `record_of` and `list_of` name what a part holds), `PROBLEM`.
+  `KindKey` marks text that is a key of `model.toml`'s kinds table (`FIELD.kind`, `PARAM.kind`,
+  so `root.constructor.params[].kind` too), so a template may look it up. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
   against it, so the two cannot drift.
 - `domain/template_checks.rs`: `model_record` names the record a path's root is (a root input, or
   a loop item whose list, read with the loops outside it, ends on a model list), `model_end`
-  walks the steps through the schema, `model_path` refuses a bare record (`bare_record_text`),
+  walks the steps through the schema (a `Record` part goes on to its own parts), `model_path` refuses a bare record (`bare_record_text`),
   a list or a flag in a value node (`PathUse::Written`, from `written_paths`:
   `list_written_text`, `flag_written_text`), and `no_such_part_text` a part the record lacks.
   `key_is_checked_against` accepts a lookup's key when it is a list item's part `keys_of` checks

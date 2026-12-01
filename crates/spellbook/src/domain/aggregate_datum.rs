@@ -5,8 +5,9 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::template_blocks::Datum;
 
 use crate::domain::aggregate::{
-    Aggregate, Held, HeldReference, ModelField, ModelForm, ModelMethod, ModelProblem, ModelType,
-    ModelVariant, Presence, Role, Stored, TargetFound,
+    Aggregate, ErrorVariant, Held, HeldReference, ModelConstructor, ModelField, ModelForm,
+    ModelMethod, ModelParam, ModelProblem, ModelType, ModelVariant, Presence, Role, SharedTarget,
+    Stored, Target, TargetFound,
 };
 use crate::domain::file_shape::{Receiver, VariantData};
 
@@ -15,7 +16,9 @@ impl Aggregate {
     /// `shared`, its `types` (root first, each with `parent`, `fields`, `values`, `owns`,
     /// `references`), the root's own `fields`, `values`, `owns` and `references`,
     /// `all_references` (each with `in` and `variant`, an enum variant's fields included),
-    /// `methods` and `problems`.
+    /// `methods` (each with its `error_variants`, and `edit` marking the edit method), `edit`
+    /// (the edit method's name, or empty), `constructor` (one record, every part empty when the
+    /// root has none) and `problems`.
     ///
     /// Example: `{= for t in root.types =}{= t.name =} {= end =}` over the design example writes
     /// `Workout Entry Set Weight Unit `.
@@ -50,9 +53,14 @@ impl Aggregate {
                 Datum::List(
                     self.methods
                         .iter()
-                        .map(|method| method_datum(&self.name, method))
+                        .map(|method| method_datum(&self.name, method, self.edit.as_deref()))
                         .collect(),
                 ),
+            ),
+            ("edit", text(self.edit.as_deref().unwrap_or_default())),
+            (
+                "constructor",
+                constructor_datum(&self.name, self.constructor.found()),
             ),
             (
                 "problems",
@@ -132,12 +140,9 @@ fn reference_datum(held: &HeldReference) -> Datum {
 /// A field of the type named `holder`.
 fn field_datum(holder: &str, field: &ModelField) -> Datum {
     let target = field.target.as_ref();
-    let target_feature = match target.map(|target| &target.found) {
-        Some(TargetFound::In(feature)) => feature.as_str(),
-        _ => "",
-    };
     let written = target.is_some_and(|target| target.found != TargetFound::NotWritten);
     let stored = target.is_some_and(|target| target.stored == Stored::Yes);
+    let [target_name, target_feature, target_shared] = target_parts(target);
     record([
         ("name", text(&field.name)),
         ("address", text(&format!("{holder}.{}", field.name))),
@@ -145,11 +150,9 @@ fn field_datum(holder: &str, field: &ModelField) -> Datum {
         ("kind", text(&field.kind)),
         ("type", text(&field.type_text.written)),
         ("core", text(&field.type_text.core)),
-        (
-            "target",
-            text(target.map_or("", |target| target.name.as_str())),
-        ),
-        ("target_feature", text(target_feature)),
+        target_name,
+        target_feature,
+        target_shared,
         ("many", Datum::Flag(field.held == Held::Many)),
         (
             "optional",
@@ -160,36 +163,107 @@ fn field_datum(holder: &str, field: &ModelField) -> Datum {
     ])
 }
 
+/// A reference's `target` (the root it names), `target_feature` (where that root is, when one
+/// feature has it) and `target_shared` (yes only when that root is known to be shared); empty
+/// and no for anything that is not a reference.
+fn target_parts(target: Option<&Target>) -> [(&'static str, Datum); 3] {
+    let feature = match target.map(|target| &target.found) {
+        Some(TargetFound::In(feature)) => feature.as_str(),
+        _ => "",
+    };
+    let shared = target.is_some_and(|target| target.shared == SharedTarget::Yes);
+    [
+        (
+            "target",
+            text(target.map_or("", |target| target.name.as_str())),
+        ),
+        ("target_feature", text(feature)),
+        ("target_shared", Datum::Flag(shared)),
+    ]
+}
+
 /// A method of the root named `root`; each parameter's address is `Workout.log_set(reps)`.
-fn method_datum(root: &str, method: &ModelMethod) -> Datum {
+fn method_datum(root: &str, method: &ModelMethod, edit: Option<&str>) -> Datum {
     let receiver = match method.receiver {
         Receiver::Consumes => "consumes",
         _ => "changes",
     };
-    let params = method
-        .params
+    record([
+        ("name", text(&method.name)),
+        ("receiver", text(receiver)),
+        ("params", params_datum(root, &method.name, &method.params)),
+        ("returns", text(&method.returns)),
+        ("error", text(&method.error)),
+        (
+            "error_variants",
+            error_variants_datum(&method.error_variants),
+        ),
+        ("edit", Datum::Flag(edit == Some(method.name.as_str()))),
+    ])
+}
+
+/// The root's constructor; with none, every part is empty.
+fn constructor_datum(root: &str, constructor: Option<&ModelConstructor>) -> Datum {
+    let Some(constructor) = constructor else {
+        return record([
+            ("name", text("")),
+            ("params", Datum::List(Vec::new())),
+            ("returns", text("")),
+            ("error", text("")),
+            ("error_variants", Datum::List(Vec::new())),
+        ]);
+    };
+    record([
+        ("name", text(&constructor.name)),
+        (
+            "params",
+            params_datum(root, &constructor.name, &constructor.params),
+        ),
+        ("returns", text(&constructor.returns)),
+        ("error", text(&constructor.error)),
+        (
+            "error_variants",
+            error_variants_datum(&constructor.error_variants),
+        ),
+    ])
+}
+
+/// A function's parameters; each one's address is `Workout.log_set(reps)`.
+fn params_datum(root: &str, function: &str, params: &[ModelParam]) -> Datum {
+    let params = params
         .iter()
         .map(|param| {
+            let [target_name, target_feature, target_shared] = target_parts(param.target.as_ref());
             record([
                 ("name", text(&param.name)),
                 (
                     "address",
-                    text(&format!("{root}.{}({})", method.name, param.name)),
+                    text(&format!("{root}.{function}({})", param.name)),
                 ),
                 ("role", text(role_word(param.role))),
                 ("kind", text(&param.kind)),
                 ("type", text(&param.type_text.written)),
                 ("core", text(&param.type_text.core)),
+                target_name,
+                target_feature,
+                target_shared,
             ])
         })
         .collect();
-    record([
-        ("name", text(&method.name)),
-        ("receiver", text(receiver)),
-        ("params", Datum::List(params)),
-        ("returns", text(&method.returns)),
-        ("error", text(&method.error)),
-    ])
+    Datum::List(params)
+}
+
+fn error_variants_datum(variants: &[ErrorVariant]) -> Datum {
+    let variants = variants
+        .iter()
+        .map(|variant| {
+            record([
+                ("name", text(&variant.name)),
+                ("has_data", Datum::Flag(variant.data == VariantData::Fields)),
+            ])
+        })
+        .collect();
+    Datum::List(variants)
 }
 
 fn problem_datum(problem: &ModelProblem) -> Datum {

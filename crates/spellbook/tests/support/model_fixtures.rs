@@ -14,6 +14,8 @@ owner     = "UserId"
 kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
 rebuild   = "from_parts"
 stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
+constructor = "new"
+edit        = "edit"
 
 [tables]
 table    = "{= name|snake|plural =}"
@@ -119,9 +121,14 @@ pub enum Unit {
 
 pub enum WorkoutError {
     NoSuchEntry,
+    BadReps(u32),
 }
 
 impl Workout {
+    pub fn new(owner: UserId, performed_on: time::Date, notes: Option<String>) -> Self {
+        todo!()
+    }
+
     pub(crate) fn from_parts(
         id: WorkoutId,
         owner: UserId,
@@ -137,6 +144,10 @@ impl Workout {
     }
 
     pub fn log_set(&mut self, entry: usize, reps: u32, weight: Weight) -> Result<(), WorkoutError> {
+        todo!()
+    }
+
+    pub fn edit(&mut self, performed_on: time::Date, notes: Option<String>) {
         todo!()
     }
 

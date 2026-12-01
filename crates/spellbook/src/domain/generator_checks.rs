@@ -17,7 +17,7 @@ use crate::domain::generator::{
 };
 use crate::domain::generator_problems::function_style_text;
 use crate::domain::holes_table::{holes_table, missing_kind_text};
-use crate::domain::inputs::{PROJECT, TIMESTAMP, feature_name_of};
+use crate::domain::inputs::{PROJECT, TIMESTAMP, root_pair_names};
 use crate::domain::list_items::{AppliesWhen, FlagSpelling, PartKeys};
 use crate::domain::tables::TABLES_FILE;
 use crate::domain::template_checks::{BodyNames, check_body};
@@ -544,14 +544,15 @@ fn two_ways_text(name: &str, first_file: &str) -> String {
     )
 }
 
-/// The names a template may use: the inputs, each root input's feature (`root_feature`), the
-/// built-ins `project` and `timestamp`, and the derived names.
+/// The names a template may use: the inputs, each root input's feature and facts
+/// (`root_feature`, `root_shared`, …), the built-ins `project` and `timestamp`, and the derived
+/// names.
 fn known_names(generator: &Generator) -> Vec<String> {
     let features = generator
         .inputs
         .iter()
         .filter(|(_, input)| input.is_root())
-        .map(|(name, _)| feature_name_of(name));
+        .flat_map(|(name, _)| root_pair_names(name));
     generator
         .inputs
         .iter()
