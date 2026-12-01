@@ -284,3 +284,57 @@ pub fn model_project_with_stow() -> TempDir {
     write_generator(dir.path(), "stow", STOW_TOML, &[("stow.txt.dt", STOW_TXT)]);
     dir
 }
+
+/// A two-step sequence over the `peek` and `stow` generators: peek's file, then stow's with no
+/// hole open.
+pub const STASH_TOML: &str = r#"name    = "Stash"
+summary = "Peek at a root, then stow it"
+over    = "roots"
+input   = "root"
+
+[[steps]]
+name      = "Peek"
+generator = "peek"
+done      = { exists = ["peek/{= root|snake =}.txt"] }
+
+[[steps]]
+name      = "Stow"
+generator = "stow"
+done      = { exists = ["stow/{= root_feature =}/{= root|snake =}.txt"], holes = "none" }
+"#;
+
+/// Where the `stash` sequence lives in a project.
+pub const STASH_PATH: &str = ".sorcerer/spellbook/sequences/stash.toml";
+
+/// The sisyphus-like project with `peek`, `stow` and the `stash` sequence over them.
+pub fn model_project_with_stash() -> TempDir {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    write_file(dir.path(), STASH_PATH, STASH_TOML);
+    dir
+}
+
+/// Peek's file for Workout.
+pub const PEEK_FILE: &str = "peek/workout.txt";
+/// Stow's file for Workout.
+pub const STOW_FILE: &str = "stow/workouts/workout.txt";
+/// Workout's record.
+pub const WORKOUT_RECORD: &str = ".sorcerer/spellbook/records/workouts.workout.toml";
+
+/// The stash sequence with this check (and timeout) on its second step, both steps' files
+/// written for Workout.
+pub fn stash_checked_by(command: &[String], timeout_secs: u64) -> TempDir {
+    let dir = model_project_with_stash();
+    let check = toml::Value::Array(command.iter().cloned().map(toml::Value::String).collect());
+    write_file(
+        dir.path(),
+        STASH_PATH,
+        &STASH_TOML.replace(
+            "holes = \"none\" }",
+            &format!("holes = \"none\" }}\ncheck = {check}\ntimeout = {timeout_secs}"),
+        ),
+    );
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    write_file(dir.path(), STOW_FILE, "workouts: id\n");
+    dir
+}

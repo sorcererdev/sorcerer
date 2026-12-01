@@ -19,11 +19,12 @@ use sorcerer_lsp::uri_of;
 use spellbook::adapters::lsp::{ServerConfig, serve};
 use spellbook::ports::clock::Clock;
 use support::{
-    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_TOML,
-    PEEK_TXT, PlanRig, TWO_ROOTS_PATH, TWO_ROOTS_RS, WORKOUT_RS, bistro_project, bistro_rs_project,
-    bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix, model_project,
-    model_project_with_peek, model_project_with_stow, test_cache, use_corpus_rules,
-    vendored_project, write_file, write_generator,
+    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_FILE,
+    PEEK_TOML, PEEK_TXT, PlanRig, TWO_ROOTS_PATH, TWO_ROOTS_RS, WORKOUT_RECORD, WORKOUT_RS,
+    bistro_project, bistro_rs_project, bistro_rs_with_regions, bistro_with_listing,
+    bistro_with_the_fix, model_project, model_project_with_peek, model_project_with_stash,
+    model_project_with_stow, stash_checked_by, test_cache, use_corpus_rules, vendored_project,
+    write_file, write_generator,
 };
 use tempfile::TempDir;
 
@@ -275,7 +276,7 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 7] = [
+const COMMANDS: [&str; 9] = [
     "spellbook.generators",
     "spellbook.choices",
     "spellbook.form",
@@ -283,10 +284,12 @@ const COMMANDS: [&str; 7] = [
     "spellbook.apply",
     "spellbook.model",
     "spellbook.open",
+    "spellbook.steps",
+    "spellbook.check",
 ];
 
 #[test]
-fn the_handshake_announces_the_seven_commands_code_actions_and_full_text_sync() {
+fn the_handshake_announces_the_nine_commands_code_actions_and_full_text_sync() {
     let dir = bistro_project();
     let s = served(dir.path());
     let caps = s.handshake.borrow()["capabilities"].clone();
@@ -504,7 +507,7 @@ fn an_untrusted_project_is_refused() {
     ] {
         assert_eq!(s.command(command, arguments), json!({ "stop": sentence }));
     }
-    s.trust.trust(&s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
     assert!(s.command("spellbook.generators", json!([])).is_array());
     s.stop();
 }
@@ -2974,4 +2977,127 @@ fn code_action_outside_an_aggregate_offers_no_step() {
     );
     assert!(action_titles(&s, "src/main.rs").is_empty());
     s.stop();
+}
+
+// ---- Sequences: steps and checks ----
+
+const UNTRUSTED: &str = "spellbook: this project is not trusted; run \"spellbook trust\" in it";
+
+fn passing_check() -> Vec<String> {
+    sorcerer_core::adapters::platform::process::shell_words("echo fine", "echo fine")
+}
+
+fn failing_check() -> Vec<String> {
+    sorcerer_core::adapters::platform::process::shell_words(
+        "echo one; echo boom; exit 1",
+        "echo one; echo boom; exit 1",
+    )
+}
+
+#[test]
+fn generators_list_includes_sequences() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.generators", json!([]));
+    let sequences: Vec<&Value> = reply
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["kind"] == "sequence")
+        .collect();
+    assert_eq!(sequences.len(), 1, "{reply}");
+    assert_eq!(sequences[0]["id"], "stash");
+    assert_eq!(sequences[0]["name"], "Stash");
+    assert_eq!(sequences[0]["summary"], "Peek at a root, then stow it");
+    // the generators are still there, without a kind
+    assert!(
+        reply
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == "peek")
+    );
+}
+
+#[test]
+fn lsp_steps_reply() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let s = served(dir.path());
+    let reply = s.command("spellbook.steps", json!(["stash", "Workout"]));
+    assert_eq!(reply["sequence"], "stash", "{reply}");
+    assert_eq!(reply["root"], "Workout");
+    assert_eq!(reply["trusted"], false);
+    assert_eq!(reply["roots"].as_array().unwrap().len(), 2);
+    assert_eq!(reply["steps"][0]["status"], "done");
+    assert_eq!(reply["steps"][0]["line"], "workout.txt");
+    assert_eq!(reply["steps"][1]["status"], "not started");
+    assert_eq!(reply["output_tail"], Value::Null);
+
+    let reply = s.command("spellbook.steps", json!(["stew", "Workout"]));
+    assert_eq!(
+        reply["stop"],
+        "no sequence `stew` (spellbook steps lists them)"
+    );
+    let reply = s.command("spellbook.steps", json!(["stash", "Nope"]));
+    assert!(reply["stop"].as_str().unwrap().contains("Nope"), "{reply}");
+}
+
+#[test]
+fn lsp_steps_without_a_root_answers_for_the_first() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.steps", json!(["stash"]));
+    assert_eq!(reply["root"], "Exercise", "{reply}");
+    assert_eq!(
+        reply["roots"],
+        json!([
+            {"name": "Exercise", "feature": "exercises"},
+            {"name": "Workout", "feature": "workouts"}
+        ])
+    );
+    assert_eq!(reply["steps"][0]["status"], "not started");
+}
+
+#[test]
+fn lsp_check_replies_when_done() {
+    let dir = stash_checked_by(&passing_check(), 30);
+    let s = served(dir.path());
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
+    assert_eq!(reply["trusted"], true, "{reply}");
+    assert_eq!(reply["steps"][1]["status"], "done", "{reply}");
+    assert_eq!(reply["steps"][1]["check"]["state"], "passed");
+    assert_eq!(reply["output_tail"], Value::Null);
+    assert!(dir.path().join(WORKOUT_RECORD).exists());
+
+    let dir = stash_checked_by(&failing_check(), 30);
+    let s = served(dir.path());
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
+    assert_eq!(reply["steps"][1]["status"], "partial", "{reply}");
+    assert_eq!(reply["steps"][1]["check"]["state"], "failed");
+    assert_eq!(reply["output_tail"], json!(["one", "boom"]));
+
+    let reply = s.command("spellbook.check", json!(["stash", "Workout", 1]));
+    assert_eq!(reply["problem"], "the step Peek names no check", "{reply}");
+    assert_eq!(reply["steps"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn lsp_check_refused_when_untrusted() {
+    let dir = stash_checked_by(&passing_check(), 30);
+    let s = served(dir.path());
+    let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
+    assert_eq!(reply, json!({ "stop": UNTRUSTED }));
+    assert!(!dir.path().join(WORKOUT_RECORD).exists());
+
+    let reply = s.command("spellbook.steps", json!(["stash", "Workout"]));
+    let note = reply["steps"][1]["notes"][0].as_str().unwrap();
+    assert!(
+        note.starts_with(
+            "check not run: trust this project (spellbook trust) to let the editor run "
+        ),
+        "{note}"
+    );
 }

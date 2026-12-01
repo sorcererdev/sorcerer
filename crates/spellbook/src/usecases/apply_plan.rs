@@ -134,11 +134,14 @@ pub fn apply_plan(
         deps.timestamps.keep(issued)?;
     }
     let with_holes: Vec<String> = changed.iter().chain(&written).cloned().collect();
-    let open = remembered_outside(deps.holes.read()?, &written)
-        .into_iter()
-        .chain(open_holes_of(&plan, &with_holes))
-        .collect();
-    deps.holes.replace(sorted_open_holes(open))?;
+    let placed = open_holes_of(&plan, &with_holes);
+    deps.holes.change(&mut |saved| {
+        let open = remembered_outside(saved, &written)
+            .into_iter()
+            .chain(placed.iter().cloned())
+            .collect();
+        sorted_open_holes(open)
+    })?;
     Ok(AppliedGeneration {
         plan,
         changed,

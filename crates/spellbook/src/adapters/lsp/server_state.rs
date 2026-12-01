@@ -1,6 +1,6 @@
 //! What the main loop shares with the commands.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -9,6 +9,7 @@ use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::trust::needs_trust;
 use sorcerer_lsp::Client;
 
+use crate::adapters::process_check_runner::RunningChecks;
 use crate::adapters::wiring::{Wired, wired};
 use crate::domain::config::spellbook_config;
 use crate::domain::finding::Finding;
@@ -46,6 +47,12 @@ pub(super) struct Server {
     /// edit) its disk text is the old one, so its marks are read from this text: an editor that
     /// opens the file to land the edit must not get the disk's marks back.
     pub(super) landing: Mutex<HashMap<PathBuf, Landing>>,
+    /// The checks running on their threads, stopped with everything they started when the
+    /// editor quits.
+    pub(super) checks: RunningChecks,
+    /// The roots a check is running for: a second check of the same root waits until the first
+    /// ends, so the two never write the root's record over each other.
+    pub(super) checking: Mutex<BTreeSet<String>>,
 }
 
 impl Server {

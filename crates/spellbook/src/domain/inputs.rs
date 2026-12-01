@@ -126,12 +126,45 @@ fn built_ins_of(generator: &Generator, given: &Given) -> Vec<(String, String)> {
     project.into_iter().chain(timestamp).collect()
 }
 
-/// The name under which a root input's feature reaches a one-line template: the input's name
-/// and `_feature`.
+/// The names under which a root input's feature, file and sharing reach a one-line template:
+/// the input's name and `_feature`, `_file` and `_shared`.
 ///
-/// Example: for the root input `root`, `root_feature` (`workouts` for `Workout`).
-pub fn feature_name_of(root_input: &str) -> String {
-    format!("{root_input}_feature")
+/// Example: for the root input `root`, `root_feature`, `root_file` and `root_shared`.
+pub fn root_pair_names(root_input: &str) -> [String; 3] {
+    ["feature", "file", "shared"].map(|part| format!("{root_input}_{part}"))
+}
+
+/// A root by the names a one-line template reads it: the root's own name under the input's
+/// name, then its feature, its file (from the project's root, with `/`) and whether it is shared
+/// (`true` or `false`), each under [`root_pair_names`].
+///
+/// Example: for `root` and Workout's model, `root = Workout`, `root_feature = workouts`,
+/// `root_file = src/features/workouts/domain/workout.rs` and `root_shared = false`.
+pub fn root_pairs(root_input: &str, model: &Datum) -> Vec<(String, String)> {
+    let name = text_part(model, "name").unwrap_or_default().to_string();
+    std::iter::once((root_input.to_string(), name))
+        .chain(root_derived_pairs(root_input, model))
+        .collect()
+}
+
+/// A root's feature, file and sharing, under [`root_pair_names`].
+fn root_derived_pairs(root_input: &str, model: &Datum) -> Vec<(String, String)> {
+    let shared = match model {
+        Datum::Record(entries) => matches!(entries.get("shared"), Some(Datum::Flag(true))),
+        _ => false,
+    };
+    let [feature, file, shared_name] = root_pair_names(root_input);
+    vec![
+        (
+            feature,
+            text_part(model, "feature").unwrap_or_default().to_string(),
+        ),
+        (
+            file,
+            text_part(model, "file").unwrap_or_default().to_string(),
+        ),
+        (shared_name, shared.to_string()),
+    ]
 }
 
 /// The inputs resolved, then the derived names, in order: what a template may use. An ident is
@@ -140,7 +173,7 @@ pub fn feature_name_of(root_input: &str) -> String {
 /// template and `[[uses]] with` pass it on whole) and read into its items beside them. A root
 /// input is kept as it was given (what a generation's record and `[[uses]] with` see), and its
 /// model beside it: a template body sees the model, a one-line template the root's own name and
-/// its feature (`root_feature`). A tables input is kept as the changes given, and its tables
+/// its feature, file and sharing (`root_feature`, `root_file`, `root_shared`). A tables input is kept as the changes given, and its tables
 /// beside it: a template body sees the tables, a one-line template the changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Values {
@@ -148,8 +181,9 @@ pub struct Values {
     inputs: usize,
     lists: Vec<(String, Vec<ListItem>)>,
     models: Vec<(String, Datum)>,
-    /// Each root input's feature, by its `…_feature` name.
-    features: Vec<(String, String)>,
+    /// Each root input's feature, file and sharing, by their `…_feature`, `…_file` and
+    /// `…_shared` names.
+    root_pairs: Vec<(String, String)>,
     layouts: Vec<(String, ProposedTables)>,
     tables: Tables,
 }
@@ -178,11 +212,10 @@ impl Values {
         self
     }
 
-    /// These values and a root input's model and feature (its name is among the inputs
+    /// These values and a root input's model, feature, file and sharing (its name is among the inputs
     /// already).
     pub fn with_model(mut self, name: &str, model: Datum) -> Values {
-        let feature = text_part(&model, "feature").unwrap_or_default().to_string();
-        self.features.push((feature_name_of(name), feature));
+        self.root_pairs.extend(root_derived_pairs(name, &model));
         self.models.push((name.to_string(), model));
         self
     }
@@ -241,14 +274,14 @@ impl Values {
 
     /// Every name and value, as [`fill`] takes them for a one-line template (a path, a
     /// default, a derived name). A root input gives its root's own name, never the feature it
-    /// was spelled with, so a path stays a path; its feature is a name of its own
-    /// (`root_feature`).
+    /// was spelled with, so a path stays a path; its feature, file and sharing are names of
+    /// their own (`root_feature`, `root_file`, `root_shared`).
     ///
     /// Example: with `root = catalog::Exercise`, `peek/{= root|snake =}.txt` fills to
     /// `peek/exercise.txt`, and `src/features/{= root_feature =}/` to `src/features/catalog/`.
     pub fn pairs(&self) -> Vec<(&str, &str)> {
-        let features = self
-            .features
+        let root_pairs = self
+            .root_pairs
             .iter()
             .map(|(name, feature)| (name.as_str(), feature.as_str()));
         self.entries
@@ -257,7 +290,7 @@ impl Values {
                 let written = self.root_name_of(name).unwrap_or(value.as_str());
                 (name.as_str(), written)
             })
-            .chain(features)
+            .chain(root_pairs)
             .collect()
     }
 

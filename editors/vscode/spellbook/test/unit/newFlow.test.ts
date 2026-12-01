@@ -240,3 +240,16 @@ test('a_sync_with_nothing_to_do_says_the_regions_are_up_to_date_and_applies_noth
   assert.deepEqual(asker.shown, []);
   assert.deepEqual(server.calls.map(([name]) => name), ['spellbook.plan']);
 });
+
+test('a_sequence_row_is_not_offered_and_cannot_be_named_since_vs_code_has_no_checklist', async () => {
+  const sequence = { id: 'aggregate', name: 'Aggregate', summary: 'From a model to its tables', kind: 'sequence' };
+  const offered: string[][] = [];
+  const asker = { ...fakeAsker({ generator: 'command', choices: ['booking'], texts: ['cancel_table'] }),
+    pickGenerator: async (gs: Generator[]) => { offered.push(gs.map(g => g.id)); return gs.find(g => g.id === 'command'); } };
+  const server = bistro({ 'spellbook.generators': [sequence, command] });
+  assert.deepEqual(await newFlow(server, asker), applied);
+  assert.deepEqual(offered, [['command']]);
+  const named = fakeAsker({ generator: 'command' });
+  assert.equal(await newFlow(bistro({ 'spellbook.generators': [sequence, command] }), named, { generator: 'aggregate' }), undefined);
+  assert.deepEqual(named.said, [['warn', 'spellbook: no generator named aggregate']]);
+});
