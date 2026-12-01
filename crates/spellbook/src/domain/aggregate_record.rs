@@ -244,11 +244,20 @@ impl AggregateRecord {
             .iter()
             .flat_map(|approved| approved.layout.iter().map(|table| table.name.clone()))
             .collect();
+        let root_key = self
+            .tables
+            .iter()
+            .flat_map(|approved| approved.layout.first())
+            .flat_map(|table| &table.columns)
+            .find(|column| column.role == "id" || column.role == "surrogate")
+            .map(|column| column.name.clone())
+            .unwrap_or_default();
         OtherRecord {
             path: path.to_string(),
             root: self.root.clone(),
             feature: self.feature.clone(),
             tables,
+            root_key,
         }
     }
 

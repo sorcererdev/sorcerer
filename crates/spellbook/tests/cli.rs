@@ -1365,6 +1365,68 @@ fn a_record_without_tables_leaves_the_reference_to_the_convention() {
 }
 
 #[test]
+fn a_column_pointing_at_a_table_names_the_key_it_points_at() {
+    let dir = model_project_with_stow();
+    let (code, _, err) = run(
+        dir.path(),
+        &[
+            "new",
+            "stow",
+            "--set",
+            "root=Exercise",
+            "--set",
+            "tables=Exercise#id=exercise_key",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = run(
+        dir.path(),
+        &[
+            "tables",
+            "Workout",
+            "--json",
+            "--set",
+            "tables=Workout.entries#id=entry_key",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let datum: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let table = |name: &str| {
+        datum["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|table| table["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let column = |table: &serde_json::Value, name: &str| {
+        table["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|column| column["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let entries = table("entries");
+    assert_eq!(
+        column(&entries, "exercise_id")["target_column"],
+        "exercise_key"
+    );
+    assert_eq!(column(&entries, "workout_id")["target_column"], "id");
+    assert_eq!(
+        column(&table("sets"), "entry_id")["target_column"],
+        "entry_key"
+    );
+    assert_eq!(
+        column(&table("workouts"), "owner_id")["target_column"],
+        "id"
+    );
+    assert_eq!(column(&entries, "position")["target_column"], "");
+}
+
+#[test]
 fn cli_tables_json_is_the_datum() {
     let dir = model_project_with_stow();
     let (code, out, _) = run(dir.path(), &["tables", "Workout", "--json"]);

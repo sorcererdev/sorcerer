@@ -55,7 +55,13 @@ impl TableLayout {
             ("path", Datum::List(self.path_to(table))),
             (
                 "columns",
-                Datum::List(table.columns.iter().map(column_datum).collect()),
+                Datum::List(
+                    table
+                        .columns
+                        .iter()
+                        .map(|column| column_datum(column, &self.target_column_of(column)))
+                        .collect(),
+                ),
             ),
             ("inlined", Datum::List(self.inlined_into(table))),
         ])
@@ -100,7 +106,9 @@ impl TableLayout {
     }
 }
 
-fn column_datum(column: &Column) -> Datum {
+/// A column, with `target_column`: the key column of the table it points at, empty when it
+/// points at none.
+fn column_datum(column: &Column, target_column: &str) -> Datum {
     record([
         ("name", text(&column.name)),
         ("address", text(&column.address)),
@@ -115,6 +123,7 @@ fn column_datum(column: &Column) -> Datum {
             "target",
             text(column.target.as_ref().map_or("", TableRef::name)),
         ),
+        ("target_column", text(target_column)),
         ("core", text(&column.core)),
         ("refers_to", text(&column.refers_to)),
     ])

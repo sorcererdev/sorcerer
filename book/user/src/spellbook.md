@@ -1046,7 +1046,11 @@ recursion). `parent_column` and `position` are the columns' names as they stand,
 column has `name`, `address`, `kind` (a key of the kinds table), the flag `nullable`, `role` (`id`,
 `surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant` or `tag`), `field` (its
 path inside the table's type: `reps`, `weight.value`; empty for a column the rules add),
-`target` (the table a parent, reference or owner column points at), `core` (the type of the field
+`target` (the table a parent, reference or owner column points at), `target_column` (the key
+column of that table, as renamed: the parent table's key for a parent column, the key the other
+root's record approved for a reference, `Tag#id=tag_key` giving `tag_key`, else the `id`
+convention's name, which is also what an owner column gets when no record lays out the owner's
+table; empty for a column that points at no table), `core` (the type of the field
 it holds as the code writes it, `ExerciseId` or `u32`; empty for a column the rules add) and
 `refers_to` (the root a reference or owner column refers to, `Exercise`; empty for any other), so
 a template can type a reference wherever it sits, an enum variant's included.
@@ -1055,7 +1059,7 @@ A migration-like loop:
 
 ```text
 {= for t in tables.tables =}CREATE TABLE {= t.name =} (
-{= for c in t.columns =}  {= c.name =} {= kinds[c.kind].sqlite =}{= if c.nullable =}{= else =} NOT NULL{= end =}{= if c.target =} REFERENCES {= c.target =}(id){= end =}{= if loop.last =}{= else =},{= end =}
+{= for c in t.columns =}  {= c.name =} {= kinds[c.kind].sqlite =}{= if c.nullable =}{= else =} NOT NULL{= end =}{= if c.target =} REFERENCES {= c.target =}({= c.target_column =}){= end =}{= if loop.last =}{= else =},{= end =}
 {= end =});
 {= end =}
 ```

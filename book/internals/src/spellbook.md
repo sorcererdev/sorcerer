@@ -1112,7 +1112,10 @@ given name must be in, which `TableLayout::names_are_in_the_form` applies (`is_i
 enum with data needs come from `query_shapes.rs` (`Variant::fields`) through `aggregate.rs`
 (`ModelVariant`). `table_layout_datum.rs` gives `datum()` and `json()` (each table's `path` up to
 the root, `inlined`; each column's `core` and `refers_to`, set by `field_column`,
-`reference_column` and `owner_column`), checked against `layout_schema.rs` (`LAYOUT`, `TABLE`, `COLUMN`, whose `kind`
+`reference_column` and `owner_column`, and `target_column`, from `TableLayout::target_column_of`:
+the key (`LaidTable::key_column`) of the table of this layout it points at, as renamed, or the
+other root's `Column::target_key`, which `root_key_of` takes from that root's record
+(`OtherRecord::root_key`, `OtherTables::root_key_of`) else the `id` convention), checked against `layout_schema.rs` (`LAYOUT`, `TABLE`, `COLUMN`, whose `kind`
 is a `KindKey`) by `the_layout_schema_has_every_part_of_the_datum`. `table_layout_text.rs` draws
 the screen (`tables_text`) and the stops (`layout_stop_text`).
 

@@ -17,6 +17,7 @@ pub const COLUMN: Schema = Schema {
         ("refers_to", Part::Value),
         ("role", Part::Value),
         ("target", Part::Value),
+        ("target_column", Part::Value),
     ],
 };
 

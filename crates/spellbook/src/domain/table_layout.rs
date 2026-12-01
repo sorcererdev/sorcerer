@@ -68,7 +68,35 @@ pub struct LaidTable {
     pub status: RowStatus,
 }
 
+impl TableLayout {
+    /// The name of the key column a parent, reference or owner column points at: the key of
+    /// the table of this layout it points at, as renamed, or the other root's key; empty for a
+    /// column that points at no table.
+    ///
+    /// Example: with `Exercise#id=exercise_key` approved in Exercise's record, Workout's
+    /// `exercise_id` points at `exercises (exercise_key)`.
+    pub fn target_column_of(&self, column: &Column) -> String {
+        match &column.target {
+            Some(TableRef::Here { address, .. }) => self
+                .table_at(address)
+                .map(LaidTable::key_column)
+                .unwrap_or_default()
+                .to_string(),
+            Some(TableRef::Elsewhere { .. }) => column.target_key.clone(),
+            None => String::new(),
+        }
+    }
+}
+
 impl LaidTable {
+    /// The name of the table's key column: the type's own id or a surrogate.
+    pub fn key_column(&self) -> &str {
+        self.columns
+            .iter()
+            .find(|column| matches!(column.role, ColumnRole::Id | ColumnRole::Surrogate))
+            .map_or("", |column| column.name.as_str())
+    }
+
     /// The name of the column that says which parent row a row belongs to; empty for the
     /// root's table.
     pub fn parent_column(&self) -> &str {
@@ -125,6 +153,10 @@ pub struct Column {
     pub core: String,
     /// The root a reference or owner column refers to (`Exercise`); empty for any other.
     pub refers_to: String,
+    /// The key column of another root's table a reference or owner column points at (its
+    /// record's, else the `id` convention's); empty otherwise. A column pointing at a table of
+    /// this layout reads that table's key as renamed ([`TableLayout::target_column_of`]).
+    pub target_key: String,
     /// The judgement point that inlined this column, by address; `None` for the table's own.
     pub inlined_by: Option<String>,
     pub status: RowStatus,
@@ -258,6 +290,9 @@ pub struct OtherRecord {
     pub feature: String,
     /// Every table the record approved, the root's first; none when no step approved tables.
     pub tables: Vec<String>,
+    /// The name of the root table's key column as approved (`id`, or a rename such as
+    /// `tag_key`); empty when no step approved tables.
+    pub root_key: String,
 }
 
 impl OtherTables {
@@ -275,6 +310,17 @@ impl OtherTables {
             .filter(|record| feature.is_none_or(|feature| record.feature == feature))
             .find_map(|record| record.tables.first())
             .map(String::as_str)
+    }
+
+    /// The key column of another root's table, in this feature when one is given, when its
+    /// record approved tables; `None` leaves it to the `id` convention.
+    pub fn root_key_of(&self, root: &str, feature: Option<&str>) -> Option<&str> {
+        self.records
+            .iter()
+            .filter(|record| record.root == root)
+            .filter(|record| feature.is_none_or(|feature| record.feature == feature))
+            .find(|record| !record.root_key.is_empty())
+            .map(|record| record.root_key.as_str())
     }
 
     /// The record that holds a table of this name.

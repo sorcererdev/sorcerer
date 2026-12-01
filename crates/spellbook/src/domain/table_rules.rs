@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::domain::aggregate::{
-    Aggregate, Held, ModelField, ModelForm, ModelType, Presence, Role, Stored, TargetFound,
+    Aggregate, Held, ModelField, ModelForm, ModelType, Presence, Role, Stored, Target, TargetFound,
 };
 use crate::domain::file_shape::VariantData;
 use crate::domain::model_conventions::{
@@ -329,6 +329,7 @@ impl Rules<'_> {
         Ok(Some(Column {
             field,
             refers_to: owner.refers_to.clone(),
+            target_key: self.root_key_of(&owner.refers_to, None)?,
             target: Some(TableRef::Elsewhere {
                 name: self.root_table_of(&owner.refers_to, None)?,
             }),
@@ -355,6 +356,7 @@ impl Rules<'_> {
             target: None,
             core: String::new(),
             refers_to: String::new(),
+            target_key: String::new(),
             inlined_by: None,
             status: RowStatus::Rule,
         }
@@ -427,6 +429,7 @@ impl Rules<'_> {
             target: None,
             core: field.type_text.core.clone(),
             refers_to: String::new(),
+            target_key: String::new(),
             inlined_by: place.inlined_by.clone(),
             status: RowStatus::Rule,
         })
@@ -445,13 +448,19 @@ impl Rules<'_> {
     ) -> Result<Column, LayoutStop> {
         let address = place.address_of(&field.name);
         let target = self.reference_target(field, &address)?;
+        let (refers_to, feature) = match &field.target {
+            Some(Target {
+                name,
+                found: TargetFound::In(feature),
+                ..
+            }) => (name.clone(), Some(feature.as_str())),
+            Some(Target { name, .. }) => (name.clone(), None),
+            None => (String::new(), None),
+        };
         Ok(Column {
             target: Some(target),
-            refers_to: field
-                .target
-                .as_ref()
-                .map(|target| target.name.clone())
-                .unwrap_or_default(),
+            target_key: self.root_key_of(&refers_to, feature)?,
+            refers_to,
             ..self.field_column(
                 field,
                 place,
@@ -521,6 +530,7 @@ impl Rules<'_> {
         let kind = &self.conventions.kinds.owner;
         Ok(Column {
             refers_to: owner.refers_to.clone(),
+            target_key: self.root_key_of(&owner.refers_to, None)?,
             target: Some(TableRef::Elsewhere {
                 name: self.root_table_of(&owner.refers_to, None)?,
             }),
@@ -534,6 +544,14 @@ impl Rules<'_> {
         match self.other.root_table_of(root, feature) {
             Some(table) => Ok(table.to_string()),
             None => self.named(&self.conventions.table, &[("name", root)]),
+        }
+    }
+
+    /// The key column of another root's table: its record's, else the `id` convention's.
+    fn root_key_of(&self, root: &str, feature: Option<&str>) -> Result<String, LayoutStop> {
+        match self.other.root_key_of(root, feature) {
+            Some(key) => Ok(key.to_string()),
+            None => self.named(&self.conventions.id, &[]),
         }
     }
 
@@ -767,6 +785,7 @@ impl Rules<'_> {
             target: None,
             core: String::new(),
             refers_to: String::new(),
+            target_key: String::new(),
             inlined_by: place.inlined_by.clone(),
             status: RowStatus::Rule,
         };

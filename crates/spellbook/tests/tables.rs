@@ -155,7 +155,7 @@ fn owned_value_inline_is_not_reviewed() {
         &json!({
             "name": "weight_value", "address": "Workout.entries.sets.weight.value",
             "kind": "float", "nullable": false, "role": "value", "field": "weight.value",
-            "target": "", "core": "f64", "refers_to": ""
+            "target": "", "target_column": "", "core": "f64", "refers_to": ""
         })
     );
     assert_eq!(column(sets, "weight_unit")["role"], "variant");
@@ -569,6 +569,7 @@ fn exercise_record(root_table: &str) -> OtherTables {
         root: "Exercise".into(),
         feature: "exercises".into(),
         tables: vec![root_table.into()],
+        root_key: "id".into(),
     }])
 }
 
@@ -674,7 +675,7 @@ fn datum_lists_parents_first_with_paths() {
         &json!({
             "name": "entry_id", "address": "Workout.entries.sets#parent", "kind": "ref",
             "nullable": false, "role": "parent", "field": "", "target": "entries",
-            "core": "", "refers_to": ""
+            "target_column": "id", "core": "", "refers_to": ""
         })
     );
     let root = &tables[0];
