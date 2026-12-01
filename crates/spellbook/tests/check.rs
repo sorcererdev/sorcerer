@@ -222,3 +222,94 @@ fn a_panic_in_a_rust_command_is_a_finding() {
     let found = check(dir.path(), &[file]).unwrap();
     assert_eq!(lines(&found), [("commands-no-panic", 47)]);
 }
+
+// ---- a rule may skip the files written for a shared aggregate ----
+
+const TABLE_RECORD: &str = ".sorcerer/spellbook/records/booking.table.toml";
+
+/// Bistro whose `commands-use-ports` skips the files written for a shared aggregate, with the
+/// command holding `import sqlite3`.
+fn bistro_skipping_shared() -> tempfile::TempDir {
+    let dir = bistro_with(SQLITE_COMMAND);
+    let rules = dir.path().join(".sorcerer/spellbook/rules.toml");
+    let text = std::fs::read_to_string(&rules).unwrap().replacen(
+        "[rules.commands-use-ports]\n",
+        "[rules.commands-use-ports]\nexcept_written_for = \"shared\"\n",
+        1,
+    );
+    assert!(text.contains("except_written_for"), "{text}");
+    std::fs::write(rules, text).unwrap();
+    dir
+}
+
+fn table_record(shared: bool) -> String {
+    format!(
+        "root    = \"Table\"\nfeature = \"booking\"\nshared  = {shared}\n\n[shape]\nlines = []\n\n\
+         [steps.persistence]\nat    = \"2026-11-30T19:02:11-05:00\"\nfiles = [\"{COMMAND}\"]\n"
+    )
+}
+
+#[test]
+fn shared_record_files_are_skipped_by_the_rule() {
+    let dir = bistro_skipping_shared();
+    write_file(dir.path(), TABLE_RECORD, &table_record(true));
+    assert_eq!(check(dir.path(), &[COMMAND]).unwrap(), []);
+}
+
+#[test]
+fn owned_record_files_are_still_checked() {
+    let dir = bistro_skipping_shared();
+    write_file(dir.path(), TABLE_RECORD, &table_record(false));
+    let found = check(dir.path(), &[COMMAND]).unwrap();
+    assert_eq!(lines(&found), [("commands-use-ports", 4)]);
+}
+
+#[test]
+fn a_file_not_in_any_record_is_checked() {
+    let dir = bistro_skipping_shared();
+    let found = check(dir.path(), &[COMMAND]).unwrap();
+    assert_eq!(lines(&found), [("commands-use-ports", 4)]);
+}
+
+#[test]
+fn broken_record_skips_nothing_and_is_reported() {
+    let dir = bistro_skipping_shared();
+    write_file(
+        dir.path(),
+        TABLE_RECORD,
+        &table_record(true).replace("shared  = true", "shared  = true\ncolour = 1"),
+    );
+    let found = check(dir.path(), &[COMMAND]).unwrap();
+    assert_eq!(
+        lines(&found),
+        [("record-unreadable", 1), ("commands-use-ports", 4)],
+        "by file: the record's path sorts first"
+    );
+    let broken = &found[0];
+    assert_eq!(broken.file, TABLE_RECORD);
+    assert_eq!(broken.severity, Severity::Warn);
+    assert!(
+        broken.message.starts_with(
+            "commands-use-ports checks every file: the record cannot be read (unknown field `colour`"
+        ),
+        "{}",
+        broken.message
+    );
+}
+
+#[test]
+fn except_written_for_takes_only_shared() {
+    let dir = bistro_with(SQLITE_COMMAND);
+    let rules = dir.path().join(".sorcerer/spellbook/rules.toml");
+    let text = std::fs::read_to_string(&rules).unwrap().replacen(
+        "[rules.commands-use-ports]\n",
+        "[rules.commands-use-ports]\nexcept_written_for = \"owned\"\n",
+        1,
+    );
+    std::fs::write(rules, text).unwrap();
+    assert_eq!(
+        check(dir.path(), &[COMMAND]).unwrap_err(),
+        ".sorcerer/spellbook/rules.toml: rule commands-use-ports: except_written_for = \"owned\": \
+         write \"shared\" (the files the records list for a shared aggregate)"
+    );
+}

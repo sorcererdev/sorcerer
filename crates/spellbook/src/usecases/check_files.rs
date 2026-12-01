@@ -7,17 +7,19 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_core::{Error, Result};
 
+use crate::domain::aggregate_record::{AggregateRecord, RecordProblem, record_problem_text};
 use crate::domain::allow::{AllowComment, allow_comments, silencing};
 use crate::domain::baseline::Baseline;
 use crate::domain::finding::{
-    ALLOW_WITHOUT_REASON, Finding, RawFinding, UNKNOWN_RULE, fingerprint,
+    ALLOW_WITHOUT_REASON, Finding, RECORD_UNREADABLE, RawFinding, UNKNOWN_RULE, fingerprint,
 };
 use crate::domain::plan::plan_stop_text;
 use crate::domain::region::{REGIONS_FILE, Region};
 use crate::domain::report::sort_findings;
-use crate::domain::rule::{Rule, Severity};
+use crate::domain::rule::{Rule, Severity, WrittenFor};
 use crate::ports::clock::Clock;
 use crate::ports::grammars::Grammars;
+use crate::ports::records::Records;
 use crate::ports::report_store::ReportStore;
 use crate::ports::rule_runner::RuleRunner;
 use crate::usecases::sync_regions::region_findings;
@@ -38,6 +40,8 @@ pub struct CheckDeps<'a> {
     pub regions: &'a [Region],
     /// The findings recorded as known debt: each found again is marked existing.
     pub baseline: &'a Baseline,
+    /// The aggregates' records, which say the files written for a shared aggregate.
+    pub records: &'a dyn Records,
 }
 
 /// Checks the given files (relative to the root) and keeps the report's findings for just
@@ -63,14 +67,107 @@ pub(super) fn findings_of_files(deps: &CheckDeps, files: &[PathBuf]) -> Result<V
     Ok(deps.baseline.marked(found))
 }
 
-/// The rules' findings (and the allow comments' warnings) in the given files, unsorted.
+/// The rules' findings (and the allow comments' warnings) in the given files, unsorted, then a
+/// warning on each record a rule's `except_written_for` could not read.
 pub(super) fn rule_findings_of_files(deps: &CheckDeps, files: &[PathBuf]) -> Result<Vec<Finding>> {
     let excluded = excluded_files(deps.exclude)?;
+    let written = WrittenForShared::read(deps);
     let mut found = Vec::new();
     for file in files {
-        found.extend(findings_of_file(deps, &excluded, file)?);
+        found.extend(findings_of_file(deps, &excluded, &written, file)?);
     }
+    found.extend(written.broken_record_warnings());
     Ok(found)
+}
+
+/// The files the records list for a shared aggregate, and the records that could not be read,
+/// when a rule skips such files; nothing is read when none does.
+#[derive(Default)]
+struct WrittenForShared {
+    files: Vec<String>,
+    /// Each broken record's path and problem, with the rules that skip such files.
+    broken: Vec<(String, RecordProblem)>,
+    skipping: Vec<String>,
+}
+
+impl WrittenForShared {
+    /// Every `[steps.*].files` of every record saying `shared = true`; a broken record skips
+    /// nothing (so its files are checked) and is kept to be reported.
+    fn read(deps: &CheckDeps) -> WrittenForShared {
+        let skipping: Vec<String> = deps
+            .rules
+            .iter()
+            .filter(|rule| rule.except_written_for == Some(WrittenFor::SharedAggregate))
+            .map(|rule| rule.id.clone())
+            .collect();
+        if skipping.is_empty() {
+            return WrittenForShared::default();
+        }
+        let (read, broken): (Vec<_>, Vec<_>) = deps
+            .records
+            .all()
+            .into_iter()
+            .partition(|(_, record)| record.is_ok());
+        WrittenForShared {
+            files: read
+                .into_iter()
+                .filter_map(|(_, record)| record.ok())
+                .filter(|record| record.shared)
+                .flat_map(files_written)
+                .collect(),
+            broken: broken
+                .into_iter()
+                .filter_map(|(path, record)| Some((path, record.err()?)))
+                .collect(),
+            skipping,
+        }
+    }
+
+    /// Whether the rule leaves this file alone.
+    fn skips(&self, rule: &Rule, file: &str) -> bool {
+        rule.except_written_for == Some(WrittenFor::SharedAggregate)
+            && self.files.iter().any(|written| written == file)
+    }
+
+    /// A warning on each broken record: the rules that skip shared files check every file.
+    fn broken_record_warnings(&self) -> Vec<Finding> {
+        self.broken
+            .iter()
+            .map(|(path, problem)| Finding {
+                fingerprint: fingerprint(RECORD_UNREADABLE, path),
+                region: None,
+                rule: RECORD_UNREADABLE.to_string(),
+                file: path.clone(),
+                line: 1,
+                severity: Severity::Warn,
+                message: record_unreadable_text(&self.skipping, problem),
+                node_text: String::new(),
+                existing: false,
+            })
+            .collect()
+    }
+}
+
+/// Every file a record's steps created.
+fn files_written(record: AggregateRecord) -> Vec<String> {
+    record
+        .steps
+        .into_values()
+        .flat_map(|run| run.files)
+        .collect()
+}
+
+/// "commands-use-ports checks every file: the record cannot be read (unknown field `colour`, …)".
+fn record_unreadable_text(rules: &[String], problem: &RecordProblem) -> String {
+    let why = RecordProblem {
+        file: String::new(),
+        why: problem.why.clone(),
+    };
+    format!(
+        "{} checks every file: the record cannot be read ({})",
+        rules.join(", "),
+        record_problem_text(&why)
+    )
 }
 
 /// The findings of the regions in these files (every file when `None`); a region that cannot be
@@ -105,7 +202,12 @@ fn excluded_files(globs: &[String]) -> Result<GlobSet> {
 
 /// One file: what its rules find, less what an allow comment silences, plus the warnings on
 /// the allow comments themselves.
-fn findings_of_file(deps: &CheckDeps, excluded: &GlobSet, file: &Path) -> Result<Vec<Finding>> {
+fn findings_of_file(
+    deps: &CheckDeps,
+    excluded: &GlobSet,
+    written: &WrittenForShared,
+    file: &Path,
+) -> Result<Vec<Finding>> {
     let name = forward_slashes(file);
     if excluded.is_match(&name) {
         return Ok(Vec::new());
@@ -116,7 +218,11 @@ fn findings_of_file(deps: &CheckDeps, excluded: &GlobSet, file: &Path) -> Result
     let Ok(text) = deps.view.text(file) else {
         return Ok(Vec::new());
     };
-    let rules_here: Vec<&Rule> = deps.rules.iter().filter(|r| r.applies_to(&name)).collect();
+    let rules_here: Vec<&Rule> = deps
+        .rules
+        .iter()
+        .filter(|rule| rule.applies_to(&name) && !written.skips(rule, &name))
+        .collect();
     let raw = if rules_here.is_empty() {
         Vec::new()
     } else {

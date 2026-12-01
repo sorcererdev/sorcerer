@@ -55,6 +55,7 @@ fn workout_record(root: &Path) -> AggregateRecord {
     AggregateRecord {
         root: "Workout".into(),
         feature: "workouts".into(),
+        shared: false,
         shape: ShapeLines::of(&aggregate),
         tables: Some(ApprovedTables::of(&layout, &changes)),
         steps: BTreeMap::from([(
@@ -81,7 +82,8 @@ fn record_round_trips_through_text() {
             "# Written by spellbook when a step runs for Workout. Commit it.\n\
              # It remembers what the code cannot say. The project, not this file, decides what is done.\n\
              root    = \"Workout\"\n\
-             feature = \"workouts\"\n\n\
+             feature = \"workouts\"\n\
+             shared  = false\n\n\
              [shape]\n\
              lines = [\n  \"Entry.exercise: ExerciseId\",\n  \"Entry.sets: Vec<Set>\",\n"
         ),
@@ -331,4 +333,22 @@ fn remember_takes_the_default_from_the_record() {
         .find(|input| input.name == "writes")
         .unwrap();
     assert_eq!(writes.note, None, "a value given is not the record's");
+}
+
+#[test]
+fn a_record_says_whether_its_aggregate_is_shared() {
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Exercise")]).unwrap();
+    let record = record_planned(&plan);
+    assert!(record.shared);
+    let file = plan.files.iter().find(|f| f.record_of.is_some()).unwrap();
+    assert!(
+        file.text
+            .contains("feature = \"exercises\"\nshared  = true\n"),
+        "{}",
+        file.text
+    );
+    let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
+    assert!(!record_planned(&plan).shared);
 }

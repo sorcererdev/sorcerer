@@ -174,6 +174,7 @@ fn record_file(
     let record = AggregateRecord {
         root: aggregate.name.clone(),
         feature: aggregate.feature.clone(),
+        shared: aggregate.owner.is_none(),
         shape,
         tables,
         steps,

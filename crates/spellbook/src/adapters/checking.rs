@@ -79,6 +79,7 @@ impl Checking<'_> {
             exclude: &self.exclude,
             regions: &self.regions,
             baseline: &self.baseline,
+            records: &self.wired.records,
         }
     }
 }

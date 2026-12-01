@@ -8,6 +8,7 @@
 //! # It remembers what the code cannot say. The project, not this file, decides what is done.
 //! root    = "Workout"
 //! feature = "workouts"
+//! shared  = false                  # copied from the model on every write
 //!
 //! [shape]
 //! lines = ["Entry.exercise: ExerciseId", "Entry.sets: Vec<Set>", …]
@@ -78,6 +79,10 @@ pub fn is_a_record_path(path: &std::path::Path) -> bool {
 pub struct AggregateRecord {
     pub root: String,
     pub feature: String,
+    /// Whether the aggregate was shared (no owner field) when a step last wrote the record:
+    /// what a rule's `except_written_for = "shared"` reads. A record from before has `false`.
+    #[serde(default)]
+    pub shared: bool,
     pub shape: ShapeLines,
     #[serde(default)]
     pub tables: Option<ApprovedTables>,
@@ -238,10 +243,12 @@ impl AggregateRecord {
             "# Written by spellbook when a step runs for {}. Commit it.\n\
              # It remembers what the code cannot say. The project, not this file, decides what is done.\n\
              root    = {}\n\
-             feature = {}\n",
+             feature = {}\n\
+             shared  = {}\n",
             self.root,
             quoted(&self.root),
-            quoted(&self.feature)
+            quoted(&self.feature),
+            self.shared
         )
     }
 

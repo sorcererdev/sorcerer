@@ -990,7 +990,11 @@ contract grows by `files[].region`, `files[].set_up`, `notes`, the two finding c
    `baseline.toml` (`load_baseline`), and builds a `QueryRules` over the project's `CachedGrammars`.
 2. `check_files(deps, files)` (`usecases/check_files.rs`), for each file: skip it when it matches
    `[spellbook] exclude`, has no language (`Grammars::for_path`) or is not text; keep the rules whose
-   `files` pattern matches and no `exclude` does (`Rule::applies_to`); ask the `RuleRunner` for raw
+   `files` pattern matches and no `exclude` does (`Rule::applies_to`), less those whose
+   `except_written_for` (`WrittenFor::SharedAggregate`) skips it: `WrittenForShared::read` lists
+   every `[steps.*] files` of each record (`CheckDeps.records`, the `Records` port) saying
+   `shared = true`, read only when a rule needs it; a broken record skips nothing and becomes a
+   `record-unreadable` warning on the record (`broken_record_warnings`); ask the `RuleRunner` for raw
    findings; keep one a line for each rule; read the file's allow comments (`allow_comments` over `RuleRunner::comments_in`, the parser's comment nodes, so text in a string is never one; with the
    language's `CommentMarks`: the start right before `spellbook:allow`, and a closing `-->` taken off the reason) and drop each finding one names (`silencing`: its line or the one
    above); add an `allow-without-reason` or `unknown-rule` warning on each comment that needs it; add
@@ -1203,7 +1207,8 @@ the screen (`tables_text`) and the stops (`layout_stop_text`).
 ### The record of an aggregate
 
 `domain/aggregate_record.rs`: `AggregateRecord { root, feature, shape: ShapeLines, tables:
-Option<ApprovedTables>, steps, choices }` (`choices` by input name, each a `Choice { value,
+Option<ApprovedTables>, steps, choices, shared }` (`shared`, written by `record_step.rs` from
+the model's owner on every write and read by a rule's `except_written_for`) (`choices` by input name, each a `Choice { value,
 left_out }`, written by `choices_text` as `[choices.<input>]`), read strictly by serde (`deny_unknown_fields` at every depth) in
 `read`, and from a file by `read_file`, which also refuses changes that do not read
 (`TableChanges::of_pairs`) and a `root`/`feature` its path is not named for (`misnamed_record_text`), and written by hand in a stable order by `written` (`head_text`, `shape_text`,

@@ -1588,6 +1588,7 @@ This rule names no severity, so it is an error.
 | `message` | the sentence a finding says. Required |
 | `severity` | `hint`, `warn` or `error` (the default: a rule that names no severity is an error) |
 | `since`, `why` | free text for people: when the convention began and why it holds |
+| `except_written_for` | `"shared"`: the rule leaves alone every file an aggregate's record lists (`[steps.*] files`) when that record says `shared = true`. A pack's `user-scoped-sql` uses it: a shared aggregate's SQL has no owner to scope by, so its adapters need no allow comment. A record that cannot be read skips nothing (its files are checked) and is reported as a `record-unreadable` warning on the record, naming the rules that now check every file. Any other value is refused when the rules load |
 
 | `fix`, `[[rules.ID.fixes]]` | the generators that repair a finding: see [Fixes](#fixes) |
 
@@ -2597,6 +2598,7 @@ the code cannot say:
 # It remembers what the code cannot say. The project, not this file, decides what is done.
 root    = "Workout"
 feature = "workouts"
+shared  = false
 
 [shape]
 lines = [
@@ -2625,6 +2627,8 @@ files = [
 ]
 ```
 
+- `shared` says whether the aggregate had no owner field when a step last wrote the record (a
+  rule's `except_written_for = "shared"` reads it); a record from before it is `false`.
 - `[shape]` is the model as one sorted line per field and per enum variant, readable in a diff:
   the model the tables were approved for. A step without a tables input keeps the shape and the
   tables as they were, so tables approved for an earlier model never pass for current; a record
