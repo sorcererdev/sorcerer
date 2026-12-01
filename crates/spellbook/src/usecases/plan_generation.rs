@@ -1,6 +1,7 @@
 //! A generation planned: every file's path and text, every change to a file that is there, every
 //! hole, checked (paths, existing files, anchors, parsing) before anything is written.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -321,19 +322,26 @@ fn rows_of(text: &str) -> i64 {
     text.split_inclusive('\n').count() as i64
 }
 
-/// The generator's own edits planned, their holes counted, its notes filled.
+/// The generator's own edits planned (see [`edits_to_make`]), their holes counted, its notes
+/// filled.
 fn own_edits(
     deps: &PlanDeps,
     generator: &Generator,
     values: &Values,
 ) -> Result<PlanSoFar, PlanStop> {
-    let drafts = generator
-        .edits
-        .iter()
-        .enumerate()
-        .try_fold(Vec::new(), |drafts, (number, edit)| {
-            draft_edit(deps, generator, values, drafts, number + 1, edit)
-        })?;
+    let drafts =
+        edits_to_make(generator, values)
+            .into_iter()
+            .try_fold(Vec::new(), |drafts, made| {
+                draft_edit(
+                    deps,
+                    generator,
+                    &made.values,
+                    drafts,
+                    made.number,
+                    made.edit,
+                )
+            })?;
     let drafts: Vec<Draft> = drafts.into_iter().map(Draft::finished).collect();
     let holes = drafts
         .iter()
@@ -353,6 +361,45 @@ fn own_edits(
         notes: Vec::new(),
     };
     Ok(none_yet.with_notes(notes))
+}
+
+/// One edit to make, by its number in the file, with the values it is made with: the
+/// generator's, or those with `item` bound for one item of an `each`.
+struct EditToMake<'g> {
+    number: usize,
+    edit: &'g Edit,
+    values: Cow<'g, Values>,
+}
+
+/// The generator's edits in the file's order: an edit whose `when_input` does not hold is left
+/// out, and an `each` edit is made once per item of its input, in the model's order.
+///
+/// Example: `verbs` over Workout with `methods = "log_set,add_entry"` makes `find.txt`,
+/// `create.txt` (Workout has a constructor), then `add_entry.txt` and `log_set.txt`.
+fn edits_to_make<'g>(generator: &'g Generator, values: &'g Values) -> Vec<EditToMake<'g>> {
+    let pairs = values.pairs();
+    generator
+        .edits
+        .iter()
+        .enumerate()
+        .filter(|(_, edit)| edit.when_input().holds(&pairs))
+        .flat_map(|(at, edit)| match edit.each() {
+            Some(input) => values
+                .items_of(input)
+                .into_iter()
+                .map(|item| EditToMake {
+                    number: at + 1,
+                    edit,
+                    values: Cow::Owned(values.with_item(item)),
+                })
+                .collect(),
+            None => vec![EditToMake {
+                number: at + 1,
+                edit,
+                values: Cow::Borrowed(values),
+            }],
+        })
+        .collect()
 }
 
 /// The plan so far with one `[[uses]]` planned over it, over a view of the project with the

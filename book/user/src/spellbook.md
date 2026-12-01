@@ -96,10 +96,10 @@ class {= Command =}:
 |---|---|
 | `name`, `summary`, `description`, `examples` | shown by `spellbook list` and `spellbook show` |
 | `language` | the language the generator is for; it must be one of the project's languages (every language sorcerer ships counts, so a generator runs in an empty project, see [Starting from nothing](#starting-from-nothing-or-from-a-pack)) |
-| `[inputs.X]` | `type`: `ident` (a name in any case style: `cancel_table`, `CancelTable` and `cancel-table` are the same name), `enum` (its values are `one_of` a query over the project's files, `one_of = "roots"` for the aggregates the project has (see [A root as an input](#a-root-as-an-input)), or a fixed list, `choices = ["command", "query"]`, whose `default` must be one of them; not both), `text`, or `list` (items in one line of text, read by its `item` pattern, a part checked against a table by `keys_of`, each part described by `[inputs.X.parts.Y]`, see [Loops, branches and lists](#loops-branches-and-lists)); `label`, a short name the editors show beside the input (`Feature`), and `help`, one plain sentence shown while it is focused (`prompt`, the older one-string question, stands in for either; an input needs `label` or `prompt`); `allow_new = true` on an enum with `one_of`: a name the query does not find is taken as a new value (below); `optional`; `default`, what the input is when nobody gives it, a template over the built-ins and the inputs before it (below). Inputs are asked in the order the file writes them |
+| `[inputs.X]` | `type`: `ident` (a name in any case style: `cancel_table`, `CancelTable` and `cancel-table` are the same name), `enum` (its values are `one_of` a query over the project's files, `one_of = "roots"` for the aggregates the project has (see [A root as an input](#a-root-as-an-input)), or a fixed list, `choices = ["command", "query"]`, whose `default` must be one of them; not both), `text`, `list` (items in one line of text, read by its `item` pattern, a part checked against a table by `keys_of`, each part described by `[inputs.X.parts.Y]`, see [Loops, branches and lists](#loops-branches-and-lists)), or `picks` (tick boxes over a list in a root's model: `of`, `from`, `made`, `unless`, see [Inputs over a root's lists](#inputs-over-a-roots-lists)); `asked_when`, which root facts the input is asked for, and `remember = true`, which keeps the value in the root's record (same section); `label`, a short name the editors show beside the input (`Feature`), and `help`, one plain sentence shown while it is focused (`prompt`, the older one-string question, stands in for either; an input needs `label` or `prompt`); `allow_new = true` on an enum with `one_of`: a name the query does not find is taken as a new value (below); `optional`; `default`, what the input is when nobody gives it, a template over the built-ins and the inputs before it (below). Inputs are asked in the order the file writes them |
 | `[query.X]` | `glob`, a template over the inputs before the one that uses it; `exclude`, an optional list of such templates, paths the query leaves out (`["src/{= app =}/ports/mod.rs"]`); and `value`: `"parent folder"`, `"stem"` or `"path"` of each match. In the glob `*` stays inside one folder and `**` crosses folders; a glob may name folders as well as files |
 | `[derive]` | names computed from the inputs, in order; each may use the ones before it |
-| `[[edits]]` | `create` (the path, a template), then one of `template` (a file under `templates/`), `text` (written as it is) or `copy` (a file under the generator's `files/`, copied byte for byte, below), and `on_exists`: `"error"` (the default: the plan stops, nothing is written) or `"skip"`. Or `insert`: lines put in a file that is there (below) |
+| `[[edits]]` | `create` (the path, a template), then one of `template` (a file under `templates/`), `text` (written as it is) or `copy` (a file under the generator's `files/`, copied byte for byte, below), and `on_exists`: `"error"` (the default: the plan stops, nothing is written) or `"skip"`; `each = "<input>"` makes one file per ticked item of a picks input (or item of a list input). Or `insert`: lines put in a file that is there (below). Either takes `when_input = { <input> = ["…", …] }`: the edit is made only when that input (or a root's fact) has one of those values (see [Inputs over a root's lists](#inputs-over-a-roots-lists)) |
 | `[holes.X]` | `source = "derived"` and `value`: a hole filled from the inputs. Or, with no `source`, `guide = "<name>"`: the hole is filled by a person or a model, and `guidance/<name>.md` beside `generator.toml` is sent with it (see [Holes and who fills them](#holes-and-who-fills-them)) |
 | `[[uses]]` | another generator planned into the same plan after this one's edits: `generator` (its id) and `with` (its inputs, templates over this generator's values). Its files, changes and holes join the plan, and it sees the files planned before it (`add-port` uses `port`, then `use-port`, which finds the port `port` just planned). `unless = { exists = "<path>" }` (a template) skips it when that path is on disk or planned already (a folder is there when a file under it is); `first = true` plans it before this generator's own edits, so they may insert into the files it creates (below). A used generator that is missing, a `with` input it does not take, a chain deeper than four or a cycle is refused when the generator loads |
 | `[notes]` | `after = ["…", …]`: lines printed once the plan lands (and in `--json` as the plan's `notes`), each a template like a path: what to run next, a file to fill in. A `[[uses]]` chain prints every generator's notes in order, each line once |
@@ -238,7 +238,10 @@ input's type, never from a pack key. An `ident` or `text` is a text box, an `enu
 editor with one column per part (a menu for a part `keys_of` ties to a table, its choices labelled
 by the table's `label` column when it has one; text with the part's suggestions otherwise), then a
 checkbox column per flag (`Unique`, then the built-in `Optional`). A cell or checkbox whose
-`applies_when` does not match the row is left out of that row. Each input shows its `label`, and
+`applies_when` does not match the row is left out of that row. A `picks` input is a column of tick
+boxes, one per item of the root's list, each `new`, `left out` or `made` (a made one is shown and
+cannot be ticked). An input whose `asked_when` does not hold is not in the form at all, and a
+remembered input whose value came from the root's record carries the note `from the record`. Each input shows its `label`, and
 its `help` while focused, so write the help in the form's words (`The fields each task has, one per
 row.`), never the comma syntax. `spellbook show <generator> --form` prints the same form in the
 terminal, so you can see what your labels, help, defaults and suggestions look like without an
@@ -914,6 +917,88 @@ chosen aggregate (the screen above, and its problems), or why the name gives non
 the form, its menus and the plan all read the files as the editor has them, unsaved changes
 included: a field just typed shows in the root's lines, and an unsaved new aggregate is on the
 menu.
+
+### Inputs over a root's lists
+
+A step such as the pack's use cases writes one file per changing method the person ticks, a
+file per lifecycle action once, some files only for some roots, and remembers what it was told.
+Five keys say that, none of them about use cases:
+
+```toml
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+
+[inputs.writes]
+type       = "enum"
+choices    = ["any-signed-in", "read-only"]
+default    = "any-signed-in"
+label      = "Who may change it"
+asked_when = { root_shared = "true" }   # asked only for a shared root
+remember   = true                       # kept in the root's record: [choices.writes]
+
+[inputs.methods]
+type     = "picks"                      # tick boxes over a list of the root's model
+of       = "root"                       # the root input before it
+from     = "methods"                    # a list of the model whose items have a name
+unless   = "edit"                       # never offer an item whose flag `edit` is set
+made     = "src/features/{= root_feature =}/usecases/{= item|snake =}.rs"
+remember = true                         # unticked items: [choices.methods] left_out
+label    = "Methods"
+
+[[edits]]
+create    = "src/features/{= root_feature =}/usecases/find_{= root|snake =}.rs"
+template  = "find.rs.dt"
+on_exists = "skip"                      # a lifecycle file: written once, skipped after
+
+[[edits]]
+create     = "src/features/{= root_feature =}/usecases/create_{= root|snake =}.rs"
+template   = "create.rs.dt"
+on_exists  = "skip"
+when_input = { writes = ["any-signed-in", ""], root_has_constructor = ["true"] }
+
+[[edits]]
+create   = "src/features/{= root_feature =}/usecases/{= item|snake =}.rs"
+template = "method.rs.dt"
+each     = "methods"                    # one file per ticked method
+```
+
+- **`type = "picks"`** offers each item of the list `from` names in the model of the root input
+  `of` (`methods`, `fields`, `types`, … : any list whose items have a `name`). An item whose
+  `made` file (a one-line template over the values and `item`, the item's name) exists is
+  *made*: shown, never offered. An item whose flag `unless` names is set is never shown (`unless
+  = "edit"` keeps the edit method out of the method use cases). Every other item is *new*, or
+  *left out* when the root's record remembers it unticked. The value is a comma list of the
+  ticked names; nobody giving one ticks every new item, so a left-out item stays unticked until
+  someone ticks it. A name that is not offered stops the plan, naming the items: `methods:
+  "rename" is not one of: add_entry, log_set`. In a one-line template the input is its comma
+  text; in a template body it is the list of the ticked items' records, in the model's order
+  (`{= for m in methods =}{= m.name =}{= end =}`).
+- **`each = "<input>"`** on a `create` makes one file per ticked item of a picks input (or per
+  item of a list input whose items have a `name`). While it is made, `item` is the item: its
+  name in the path (`{= item|snake =}`), its record in the template (`{= item.name =}`, `{= for p
+  in item.params =}`, `{= for v in item.error_variants =}`). `each` on an `insert` is refused when
+  the generator loads, and so is `item` anywhere else.
+- **`when_input = { … }`** on any edit makes it only when each named value is one of those
+  listed: an input with choices (`""` is an input not asked), or a root's fact (`root_shared`,
+  `root_has_constructor`, `root_has_edit`, each `"true"` or `"false"`). A value that is not one
+  of the input's choices is refused when the generator loads.
+- **`asked_when = { root_shared = "true" }`** asks an input only when each named fact of a root
+  input before it has that value. Otherwise the form leaves the input out and its value is `""`
+  (what `when_input` tests as not asked).
+- **`remember = true`** keeps an input in the record of its root (a picks input's `of`, else the
+  last root input before it): a plain input's value as `[choices.<input>] value`, which the next
+  run takes as its default (the form says `from the record`); a picks input's unticked offered
+  items as `[choices.<input>] left_out`. An input not asked is not remembered. Two generators
+  with an input of the same name share it, so a later step opens with an earlier step's answer.
+
+Over Workout (one person's, with `new`, `edit` and the methods `add_entry` and `log_set`), the
+example asks only the root and the methods. Nothing given ticks `add_entry` and `log_set` and
+writes `find_workout.rs`, `create_workout.rs`, `add_entry.rs` and `log_set.rs`; given `methods =
+log_set`, the record keeps `left_out = ["add_entry"]`, and the next run offers `add_entry`
+unticked and `log_set` as made. Over Exercise (shared, no constructor) it also asks `writes`, and
+writes no create whatever the answer.
 
 ### Tables from the model
 
@@ -2530,6 +2615,10 @@ files = [
   feature folder was moved or renamed) is left out of both; delete it when you are sure.
 - `[steps.<generator>]` says when the step last ran and which files it created, over all its
   runs (a run that skips files already there keeps the list the first run made).
+- `[choices.<input>]` keeps what a `remember = true` input was told (see [Inputs over a root's
+  lists](#inputs-over-a-roots-lists)): `value = "any-signed-in"` for a plain input, `left_out =
+  ["add_entry"]` for tick boxes (the offered items left unticked). A step writes its own inputs'
+  choices and keeps the others'.
 
 The record never says what is done: the project does. It only seeds the next proposal, and
 only while its shape is the model's now. When the shape has changed the record is ignored and the

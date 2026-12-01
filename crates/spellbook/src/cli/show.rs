@@ -17,7 +17,7 @@ use crate::domain::list_items::Choice;
 use crate::ports::generators::Generators;
 use crate::usecases::choices_for::choices_for;
 use crate::usecases::describe_form::{
-    Control, FormDescription, FormInput, FormPart, PartControl, describe_form,
+    Control, FormDescription, FormInput, FormPart, FormPick, PartControl, describe_form,
 };
 
 use super::format::columns;
@@ -159,6 +159,7 @@ fn form_row(input: &FormInput) -> Vec<String> {
             "tables",
             "changes as address=value (spellbook tables)".into(),
         ),
+        Control::Picks { items } => ("picks", picks_text(items)),
     };
     let value = if input.value.is_empty() {
         "(empty)".to_string()
@@ -174,6 +175,15 @@ fn format_row(input: &FormInput) -> Option<Vec<String>> {
         Control::Rows { format, .. } => Some(vec![input.label.clone(), format.clone()]),
         _ => None,
     }
+}
+
+/// `add_entry (new), log_set (made)`: each tick box with its state.
+fn picks_text(items: &[FormPick]) -> String {
+    items
+        .iter()
+        .map(|item| format!("{} ({})", item.name, item.state))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// `follows model` for a default that reads other inputs; nothing otherwise.

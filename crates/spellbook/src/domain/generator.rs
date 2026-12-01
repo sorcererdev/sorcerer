@@ -94,6 +94,24 @@ impl Generator {
     }
 }
 
+impl Generator {
+    /// The root input whose record keeps an input's value (`remember`): a picks input's `of`,
+    /// else the last root input before it; `None` when there is none.
+    ///
+    /// Example: in a generator with `root` then `writes`, `writes` is kept in `root`'s record.
+    pub fn root_input_of(&self, input: &str) -> Option<&str> {
+        let at = self.inputs.iter().position(|(name, _)| name == input)?;
+        if let InputKind::Picks { of, .. } = &self.inputs[at].1.kind {
+            return Some(of);
+        }
+        self.inputs[..at]
+            .iter()
+            .rev()
+            .find(|(_, earlier)| earlier.is_root())
+            .map(|(name, _)| name.as_str())
+    }
+}
+
 /// `[[uses]]`: another generator planned into the same plan, its inputs templates over this
 /// generator's values.
 ///
@@ -136,6 +154,75 @@ pub struct Input {
     /// What the input is when nobody gives it: a template over the built-ins (`project`,
     /// `timestamp`) and the inputs before it, such as `"{= model|plural =}"`.
     pub default: Option<String>,
+    /// When the input is asked at all (`asked_when`); always when the key is absent.
+    pub asked_when: AskedWhen,
+    /// Whether the record of its root keeps the value (`remember = true`), so the next run
+    /// starts from it.
+    pub remember: Remember,
+}
+
+/// `asked_when = { root_shared = "true" }`: the input is asked only when each of a root's
+/// one-line names has the value given. When it does not hold the form leaves the input out and
+/// its value is empty.
+///
+/// Example: with `asked_when = { root_shared = "true" }`, `writes` is asked for `Exercise`
+/// (shared) and not for `Workout` (one person's), where its value is `""`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AskedWhen(pub BTreeMap<String, String>);
+
+/// Whether an input is asked, or left out with an empty value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    Yes,
+    No,
+}
+
+impl AskedWhen {
+    /// Whether the input is asked over these one-line values (a name not among them is empty).
+    pub fn asked(&self, pairs: &[(&str, &str)]) -> Asked {
+        let holds = self
+            .0
+            .iter()
+            .all(|(name, wanted)| value_named(pairs, name) == wanted);
+        match holds {
+            true => Asked::Yes,
+            false => Asked::No,
+        }
+    }
+}
+
+/// Whether a root's record keeps an input's value (`remember = true`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remember {
+    Yes,
+    No,
+}
+
+/// `when_input = { writes = ["any-signed-in", ""] }`: the edit is made only when each named
+/// value is one of the ones listed (`""` is an input not asked). Always made when the key is
+/// absent. A name is an input with choices, or a root's fact (`root_has_constructor`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WhenInput(pub BTreeMap<String, Vec<String>>);
+
+impl WhenInput {
+    /// Whether the edit is made over these one-line values.
+    ///
+    /// Example: `{ writes = ["any-signed-in", ""] }` holds when `writes` is `""` and not when
+    /// it is `read-only`.
+    pub fn holds(&self, pairs: &[(&str, &str)]) -> bool {
+        self.0.iter().all(|(name, allowed)| {
+            let value = value_named(pairs, name);
+            allowed.iter().any(|one| one == value)
+        })
+    }
+}
+
+/// The value of a name among one-line values; empty when it is not there.
+fn value_named<'p>(pairs: &[(&'p str, &'p str)], name: &str) -> &'p str {
+    pairs
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map_or("", |(_, value)| value)
 }
 
 impl Input {
@@ -163,6 +250,11 @@ impl Input {
     /// for the root input it names (`of`).
     pub fn lays_out_tables(&self) -> bool {
         matches!(self.kind, InputKind::Tables { .. })
+    }
+
+    /// Whether the input is tick boxes over a list of a root's model.
+    pub fn is_picks(&self) -> bool {
+        matches!(self.kind, InputKind::Picks { .. })
     }
 
     /// Whether a value is a new one rather than one of the choices: no choice has the same
@@ -236,6 +328,20 @@ pub enum InputKind {
     ///
     /// Example: `[inputs.tables] type = "tables"`, `of = "root"`.
     Tables { of: String },
+    /// Tick boxes over a list in the model of the root input `of` (`from`, a list whose items
+    /// have a `name`, such as `methods`). The value is a comma list of the ticked names; a
+    /// template body sees the ticked items' records. An item whose `made` file (a one-line
+    /// template over the values and `item`, the item's name) exists is not offered, and nor is
+    /// an item whose flag `unless` names is set.
+    ///
+    /// Example: `type = "picks"`, `of = "root"`, `from = "methods"`, `unless = "edit"`,
+    /// `made = "src/features/{= root_feature =}/usecases/{= item|snake =}.rs"`.
+    Picks {
+        of: String,
+        from: String,
+        made: Option<String>,
+        unless: Option<String>,
+    },
 }
 
 /// Whether an enum from a query takes a value the query does not find (`allow_new = true`).
@@ -292,6 +398,7 @@ impl InputKind {
             InputKind::Text => "text",
             InputKind::List { .. } => "list",
             InputKind::Tables { .. } => "tables",
+            InputKind::Picks { .. } => "picks",
         }
     }
 }
@@ -324,6 +431,10 @@ pub enum Edit {
         path: String,
         body: EditBody,
         on_exists: OnExists,
+        /// `each = "<input>"`: one file per ticked item of a picks input (or item of a list
+        /// input), each made with `item` bound to that item.
+        each: Option<String>,
+        when_input: WhenInput,
     },
     /// `insert`: lines put in a file that is there (or that an earlier edit of the plan creates).
     ///
@@ -340,6 +451,7 @@ pub enum Edit {
         /// A phrase (a template): the edit happens only when it resolves in the file.
         when: Option<String>,
         on_missing: OnMissing,
+        when_input: WhenInput,
     },
 }
 
@@ -355,6 +467,21 @@ impl Edit {
     pub fn body(&self) -> &EditBody {
         match self {
             Edit::Create { body, .. } | Edit::Insert { body, .. } => body,
+        }
+    }
+
+    /// When the edit is made (`when_input`), over the one-line values.
+    pub fn when_input(&self) -> &WhenInput {
+        match self {
+            Edit::Create { when_input, .. } | Edit::Insert { when_input, .. } => when_input,
+        }
+    }
+
+    /// The input a create makes one file per item of (`each`); `None` for an insert.
+    pub fn each(&self) -> Option<&str> {
+        match self {
+            Edit::Create { each, .. } => each.as_deref(),
+            Edit::Insert { .. } => None,
         }
     }
 
@@ -492,6 +619,11 @@ const INPUT_KEYS: &[&str] = &[
     "prompt",
     "optional",
     "default",
+    "from",
+    "made",
+    "unless",
+    "remember",
+    "asked_when",
 ];
 const PART_KEYS: &[&str] = &[
     "label",
@@ -516,8 +648,10 @@ const EDIT_KEYS: &[&str] = &[
     "unless",
     "when",
     "on_missing",
+    "each",
+    "when_input",
 ];
-const CREATE_ONLY: &[&str] = &["on_exists", "copy"];
+const CREATE_ONLY: &[&str] = &["on_exists", "copy", "each"];
 const INSERT_ONLY: &[&str] = &["at", "unless", "when", "on_missing"];
 const HOLE_KEYS: &[&str] = &["source", "value", "guide"];
 
@@ -635,11 +769,12 @@ fn input(name: &str, table: &Table, flag_order: &[String]) -> Result<Input, Stri
         "enum" => enum_kind(&keys, table)?,
         "list" => list_kind(&keys, flag_order)?,
         "tables" => tables_kind(&keys)?,
+        "picks" => picks_kind(&keys)?,
         other => {
             return Err(keys.at(&unknown_value_text(
                 "type",
                 other,
-                &["ident", "enum", "text", "list", "tables"],
+                &["ident", "enum", "text", "list", "tables", "picks"],
             )));
         }
     };
@@ -665,6 +800,28 @@ fn input(name: &str, table: &Table, flag_order: &[String]) -> Result<Input, Stri
         help: keys.text("help")?,
         optional: keys.flag("optional")?,
         default,
+        asked_when: AskedWhen(keys.text_table("asked_when")?),
+        remember: match keys.flag("remember")? {
+            true => Remember::Yes,
+            false => Remember::No,
+        },
+    })
+}
+
+/// A picks input's `of` (the root input) and `from` (the list of its model), both required,
+/// and its optional `made` and `unless`.
+fn picks_kind(keys: &Keys) -> Result<InputKind, String> {
+    let of = keys.text("of")?.ok_or_else(|| {
+        keys.at("a picks input needs `of`, the root input whose model it ticks over (\"root\")")
+    })?;
+    let from = keys.text("from")?.ok_or_else(|| {
+        keys.at("a picks input needs `from`, the list of the model it ticks over (\"methods\")")
+    })?;
+    Ok(InputKind::Picks {
+        of,
+        from,
+        made: keys.text("made")?,
+        unless: keys.text("unless")?,
     })
 }
 
@@ -683,6 +840,7 @@ fn refuse_keys_of_other_types(keys: &Keys, kind: &InputKind) -> Result<(), Strin
     let is_list = matches!(kind, InputKind::List { .. });
     let is_query_enum = matches!(kind, InputKind::Enum { .. });
     let is_tables = matches!(kind, InputKind::Tables { .. });
+    let is_picks = matches!(kind, InputKind::Picks { .. });
     let others = [
         ("one_of", "enum", is_enum),
         ("choices", "enum", is_enum),
@@ -691,7 +849,10 @@ fn refuse_keys_of_other_types(keys: &Keys, kind: &InputKind) -> Result<(), Strin
         ("keys_of", "list", is_list),
         ("parts", "list", is_list),
         ("flags", "list", is_list),
-        ("of", "tables", is_tables),
+        ("of", "tables or picks", is_tables || is_picks),
+        ("from", "picks", is_picks),
+        ("made", "picks", is_picks),
+        ("unless", "picks", is_picks),
     ];
     match others
         .iter()
@@ -949,6 +1110,8 @@ fn edit(number: usize, table: &Table) -> Result<Edit, String> {
             Ok(Edit::Create {
                 path,
                 body,
+                each: keys.text("each")?,
+                when_input: keys.when_input()?,
                 on_exists: match keys.text("on_exists")?.as_deref() {
                     None | Some("error") => OnExists::Error,
                     Some("skip") => OnExists::Skip,
@@ -970,6 +1133,7 @@ fn edit(number: usize, table: &Table) -> Result<Edit, String> {
                 body,
                 unless: keys.inner_text("unless", "matches")?,
                 when: keys.inner_text("when", "found")?,
+                when_input: keys.when_input()?,
                 on_missing: match keys.text("on_missing")?.as_deref() {
                     None | Some("error") => OnMissing::Error,
                     Some("skip") => OnMissing::Skip,
@@ -1239,6 +1403,32 @@ impl<'t> Keys<'t> {
             .map(|(part, value)| Ok((part.clone(), values(value).ok_or_else(shape)?)))
             .collect::<Result<_, String>>()
             .map(AppliesWhen)
+    }
+
+    /// `when_input = { writes = ["any-signed-in", ""] }`: each value one text or a list of
+    /// them; always when the key is absent.
+    fn when_input(&self) -> Result<WhenInput, String> {
+        let Some(value) = self.table.get("when_input") else {
+            return Ok(WhenInput::default());
+        };
+        let shape = || {
+            self.at("when_input is a table, `{ input = \"value\" }` or `{ input = [\"a\", \"\"] }`")
+        };
+        let values = |value: &Value| match value {
+            Value::String(one) => Some(vec![one.clone()]),
+            Value::Array(list) => list
+                .iter()
+                .map(|item| item.as_str().map(str::to_string))
+                .collect(),
+            _ => None,
+        };
+        value
+            .as_table()
+            .ok_or_else(shape)?
+            .iter()
+            .map(|(name, value)| Ok((name.clone(), values(value).ok_or_else(shape)?)))
+            .collect::<Result<_, String>>()
+            .map(WhenInput)
     }
 
     fn texts(&self, key: &str) -> Result<Vec<String>, String> {

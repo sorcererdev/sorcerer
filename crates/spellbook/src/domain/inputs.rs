@@ -11,8 +11,9 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::template_blocks::{Bindings, Datum};
 use sorcerer_core::domain::templates::fill;
 
-use crate::domain::generator::{Generator, Input, QueryValue};
+use crate::domain::generator::{Asked, Generator, Input, QueryValue};
 use crate::domain::list_items::ListItem;
+use crate::domain::picks::{Picked, name_of};
 use crate::domain::proposed_tables::ProposedTables;
 use crate::domain::tables::Tables;
 use crate::domain::timestamp::Timestamp;
@@ -182,7 +183,10 @@ fn root_pairs_of(root_input: &str, model: &Datum) -> Vec<(String, String)> {
 /// input is kept as it was given (what a generation's record and `[[uses]] with` see), and its
 /// model beside it: a template body sees the model, a one-line template the root's own name and
 /// its feature (`root_feature`). A tables input is kept as the changes given, and its tables
-/// beside it: a template body sees the tables, a one-line template the changes.
+/// beside it: a template body sees the tables, a one-line template the changes. A picks input
+/// is kept as its comma text, and its ticked items beside it: a template body sees the items.
+/// An input not asked (`asked_when`) is empty. While an `each` edit is made, `item` is the item:
+/// its name in a one-line template, its record in a body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Values {
     entries: Vec<(String, String)>,
@@ -193,7 +197,15 @@ pub struct Values {
     root_pairs: Vec<(String, String)>,
     layouts: Vec<(String, ProposedTables)>,
     tables: Tables,
+    picks: Vec<(String, Picked)>,
+    /// The inputs `asked_when` left out.
+    unasked: Vec<String>,
+    /// The item an `each` edit is being made for.
+    item: Option<Datum>,
 }
+
+/// The name an `each` edit's item has in its path and its template.
+pub const ITEM: &str = "item";
 
 impl Values {
     /// Inputs resolved so far, in the generator's order.
@@ -225,6 +237,63 @@ impl Values {
         self.root_pairs.extend(root_pairs_of(name, &model));
         self.models.push((name.to_string(), model));
         self
+    }
+
+    /// These values and an input `asked_when` left out: empty, and marked not asked.
+    pub fn with_unasked(self, name: &str) -> Values {
+        let mut values = self.with_input(name, "");
+        values.unasked.push(name.to_string());
+        values
+    }
+
+    /// Whether an input was asked (`asked_when`); an input these values lack counts as asked.
+    pub fn asked(&self, name: &str) -> Asked {
+        match self.unasked.iter().any(|unasked| unasked == name) {
+            true => Asked::No,
+            false => Asked::Yes,
+        }
+    }
+
+    /// These values and a picks input's ticked items (its text is among the inputs already).
+    pub fn with_picks(mut self, name: &str, picked: Picked) -> Values {
+        self.picks.push((name.to_string(), picked));
+        self
+    }
+
+    /// What a picks input ticked and left out, by the input's name.
+    pub fn picked(&self, name: &str) -> Option<&Picked> {
+        self.picks
+            .iter()
+            .find(|(input, _)| input == name)
+            .map(|(_, picked)| picked)
+    }
+
+    /// The items an `each` walks: a picks input's ticked items, or a list input's items.
+    pub fn items_of(&self, name: &str) -> Vec<Datum> {
+        if let Some(picked) = self.picked(name) {
+            return picked.ticked.clone();
+        }
+        self.lists
+            .iter()
+            .find(|(input, _)| input == name)
+            .map(|(_, items)| items.iter().map(ListItem::datum).collect())
+            .unwrap_or_default()
+    }
+
+    /// These values with `item` bound to one item of an `each`.
+    pub fn with_item(&self, item: Datum) -> Values {
+        Values {
+            item: Some(item),
+            ..self.clone()
+        }
+    }
+
+    /// A root input's model, by the input's name.
+    pub fn model(&self, name: &str) -> Option<&Datum> {
+        self.models
+            .iter()
+            .find(|(input, _)| input == name)
+            .map(|(_, model)| model)
     }
 
     /// These values and a tables input's tables (its changes are among the inputs already).
@@ -268,12 +337,22 @@ impl Values {
             .layouts
             .iter()
             .map(|(name, proposed)| (name.clone(), proposed.layout.datum()));
+        let picks = self
+            .picks
+            .iter()
+            .map(|(name, picked)| (name.clone(), Datum::List(picked.ticked.clone())));
+        let item = self
+            .item
+            .iter()
+            .map(|item| (ITEM.to_string(), item.clone()));
         tables
             .into_iter()
             .chain(Bindings::from_pairs(&self.pairs()).0)
             .chain(lists)
             .chain(models)
             .chain(layouts)
+            .chain(picks)
+            .chain(item)
             .fold(Bindings::default(), |bindings, (name, datum)| {
                 bindings.with(&name, datum)
             })
@@ -291,6 +370,7 @@ impl Values {
             .root_pairs
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()));
+        let item = self.item.iter().map(|item| (ITEM, name_of(item)));
         self.entries
             .iter()
             .map(|(name, value)| {
@@ -298,6 +378,7 @@ impl Values {
                 (name.as_str(), written)
             })
             .chain(root_pairs)
+            .chain(item)
             .collect()
     }
 

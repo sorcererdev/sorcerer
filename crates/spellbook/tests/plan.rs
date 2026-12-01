@@ -1623,3 +1623,183 @@ fn placeholder_carries_the_guide_path() {
         "its first case, from the test file beside it"
     );
 }
+
+// ---- tick boxes over the model (`picks`), one file per pick (`each`), `when_input`, `asked_when` ----
+
+/// The paths a plan creates, records left out, in plan order.
+fn created(plan: &spellbook::domain::plan::Plan) -> Vec<String> {
+    use spellbook::domain::plan::FileStatus;
+    plan.files
+        .iter()
+        .filter(|file| file.status == FileStatus::New && file.record_of.is_none())
+        .map(|file| file.path.clone())
+        .collect()
+}
+
+fn verbs_plan_stop(rig: &PlanRig, inputs: &[(&str, &str)]) -> String {
+    match rig.plan("verbs", inputs) {
+        Ok(plan) => panic!("planned {:?}", created(&plan)),
+        Err(stop) => spellbook::domain::plan::plan_stop_text(&stop),
+    }
+}
+
+#[test]
+fn picks_offers_methods_without_a_file() {
+    let dir = model_project_with_verbs();
+    write_file(dir.path(), "verbs/workouts/add_entry.txt", "made by hand\n");
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
+    assert_eq!(
+        plan.inputs["methods"], "log_set",
+        "add_entry is made, edit is never offered"
+    );
+    assert_eq!(
+        created(&plan),
+        [
+            "verbs/workouts/find.txt",
+            "verbs/workouts/create.txt",
+            "verbs/workouts/log_set.txt"
+        ]
+    );
+}
+
+#[test]
+fn picks_default_ticks_all_but_left_out() {
+    let dir = model_project_with_verbs();
+    write_file(
+        dir.path(),
+        WORKOUT_RECORD_PATH,
+        &workout_record_with("[choices.methods]\nleft_out = [\"add_entry\"]\n"),
+    );
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.inputs["methods"], "log_set");
+    let plan = rig
+        .plan(
+            "verbs",
+            &[("root", "Workout"), ("methods", "add_entry,log_set")],
+        )
+        .unwrap();
+    assert!(created(&plan).contains(&"verbs/workouts/add_entry.txt".to_string()));
+}
+
+#[test]
+fn each_writes_one_file_per_ticked_item() {
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "verbs",
+            &[("root", "Workout"), ("methods", "log_set, add_entry")],
+        )
+        .unwrap();
+    let text_of = |path: &str| {
+        plan.files
+            .iter()
+            .find(|file| file.path == path)
+            .unwrap_or_else(|| panic!("no {path}"))
+            .text
+            .clone()
+    };
+    assert_eq!(
+        text_of("verbs/workouts/add_entry.txt"),
+        "add_entry(exercise) NoSuchEntry BadReps\n"
+    );
+    assert_eq!(
+        text_of("verbs/workouts/log_set.txt"),
+        "log_set(entry, reps, weight) NoSuchEntry BadReps\n"
+    );
+    let order = created(&plan);
+    assert_eq!(
+        order[2..],
+        ["verbs/workouts/add_entry.txt", "verbs/workouts/log_set.txt"],
+        "in the model's order, not the order ticked"
+    );
+
+    let plan = rig
+        .plan("verbs", &[("root", "Workout"), ("methods", "")])
+        .unwrap();
+    assert_eq!(
+        created(&plan),
+        ["verbs/workouts/find.txt", "verbs/workouts/create.txt"]
+    );
+}
+
+#[test]
+fn when_input_skips_the_edit() {
+    let dir = model_project_with_verbs();
+    write_file(dir.path(), EXERCISE_PATH, &exercise_with_new());
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "verbs",
+            &[("root", "Exercise"), ("writes", "any-signed-in")],
+        )
+        .unwrap();
+    assert!(created(&plan).contains(&"verbs/exercises/create.txt".to_string()));
+    let plan = rig
+        .plan("verbs", &[("root", "Exercise"), ("writes", "read-only")])
+        .unwrap();
+    assert_eq!(
+        created(&plan),
+        ["verbs/exercises/find.txt", "verbs/exercises/rename.txt"]
+    );
+
+    write_file(dir.path(), EXERCISE_PATH, EXERCISE_RS);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "verbs",
+            &[("root", "Exercise"), ("writes", "any-signed-in")],
+        )
+        .unwrap();
+    assert!(
+        !created(&plan).contains(&"verbs/exercises/create.txt".to_string()),
+        "no constructor, no create"
+    );
+}
+
+#[test]
+fn asked_when_false_leaves_the_input_out_of_the_form_and_empty() {
+    use spellbook::usecases::describe_form::describe_form;
+
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
+    assert_eq!(
+        plan.inputs["writes"], "",
+        "an owned root is changed by its owner only"
+    );
+    assert!(created(&plan).contains(&"verbs/workouts/create.txt".to_string()));
+
+    let sources = InputSources::new(&rig.view, &rig.shapes, &rig.records);
+    let generator = rig.generator("verbs");
+    let names = |root: &str| -> Vec<String> {
+        describe_form(&sources, &generator, &given(&[("root", root)]), None)
+            .inputs
+            .into_iter()
+            .map(|input| input.name)
+            .collect()
+    };
+    assert_eq!(names("Workout"), ["root", "methods"]);
+    assert_eq!(names("Exercise"), ["root", "writes", "methods"]);
+    let plan = rig.plan("verbs", &[("root", "Exercise")]).unwrap();
+    assert_eq!(plan.inputs["writes"], "any-signed-in");
+}
+
+#[test]
+fn unknown_pick_is_refused_naming_the_items() {
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    assert_eq!(
+        verbs_plan_stop(
+            &rig,
+            &[("root", "Workout"), ("methods", "add_entry,rename")]
+        ),
+        "methods: \"rename\" is not one of: add_entry, log_set"
+    );
+    assert_eq!(
+        verbs_plan_stop(&rig, &[("root", "Workout"), ("methods", "edit")]),
+        "methods: \"edit\" is not one of: add_entry, log_set"
+    );
+}

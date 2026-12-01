@@ -7,18 +7,23 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Serialize;
+use sorcerer_core::domain::template_blocks::Datum;
 
 use crate::domain::aggregate_text::{problem_lines, read_back_text};
-use crate::domain::generator::{Generator, Input, InputKind, ItemPartHints, NewValues, Suggestion};
+use crate::domain::generator::{
+    Asked, Generator, Input, InputKind, ItemPartHints, NewValues, Suggestion,
+};
 use crate::domain::inputs::{Given, InputStop, Values, input_stop_text};
 use crate::domain::list_items::{
     AppliesWhen, Choice, FlagSpelling, ItemFlag, ItemPart, ItemPattern, PartKeys, ReadItem,
     ReadItems,
 };
+use crate::domain::picks::PickOffer;
 use crate::usecases::choices_for::{
     InputSources, aggregates_for, enum_choices, query_choice_holding_here, query_values,
-    resolve_one, root_choices, root_named, targets_exist,
+    resolve_one, root_choices, root_model, root_named, targets_exist,
 };
+use crate::usecases::pick_offer::{pick_offer, remembered_value};
 use crate::usecases::propose_tables::{TablesAsked, aggregate_of, propose_tables, record_seen};
 use crate::usecases::tables_form::{FormRecord, TablesShown, form_record, form_tables};
 
@@ -60,7 +65,14 @@ pub struct FormInput {
     /// JSON otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_read: Option<String>,
+    /// A word on where the value came from: `from the record` when a remembered input takes
+    /// the value its root's record keeps. Left out of the JSON otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
+
+/// The note on a value a remembered input takes from its root's record.
+pub const FROM_THE_RECORD: &str = "from the record";
 
 /// What was read in a root input's aggregate: the read-back screen's lines and its problems,
 /// each one line.
@@ -99,6 +111,23 @@ pub enum Control {
     /// The tables laid out for the input's root, as rows with their statuses, and the record
     /// they were seeded from (see [`TablesShown`]).
     Tables(TablesShown),
+    /// Tick boxes over a list of the root's model: every item in the model's order with its
+    /// state. A `made` item is shown and is not a choice; the value is a comma list of the
+    /// ticked names.
+    Picks {
+        items: Vec<FormPick>,
+    },
+}
+
+/// One tick box: the item's name, its label, and `new`, `left out` or `made`.
+///
+/// Example (JSON): `{ "name": "log_set", "label": "log_set(entry, reps, weight)", "state":
+/// "new" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FormPick {
+    pub name: String,
+    pub label: String,
+    pub state: String,
 }
 
 /// One part of a list's item, as a column of the row editor.
@@ -168,7 +197,8 @@ pub struct FormItem {
 /// is described over the inputs before it as the plan would resolve them, but a problem does not
 /// stop the walk: the input keeps the text it was given (or none) and the next input is
 /// described after it. `here` is the editor's current file, relative to the root: an enum from a
-/// query with no default takes the choice whose match holds it.
+/// query with no default takes the choice whose match holds it. An input `asked_when` leaves
+/// out is not in the form, and is empty for the inputs after it.
 ///
 /// Example: with `model = task` given and `plural`'s default `{= model|plural =}`, `plural` is
 /// `tasks`; with `fields = "title:text,name:te"`, `fields` has the items `title` and `name`,
@@ -183,6 +213,9 @@ pub fn describe_form(
     let (_, inputs) = generator.inputs.iter().fold(
         (Values::default(), Vec::new()),
         |(before, mut inputs), (name, input)| {
+            if input.asked_when.asked(&before.pairs()) == Asked::No {
+                return (before.with_unasked(name), inputs);
+            }
             let form = FormContext {
                 sources,
                 generator,
@@ -204,15 +237,21 @@ struct FormContext<'a> {
     before: &'a Values,
 }
 
-/// One input described, with its list items (for the inputs after it).
+/// One input described, with its list items and its root's model (for the inputs after it).
 struct Described {
     input: FormInput,
     read: Option<ReadItems>,
+    model: Option<Datum>,
 }
 
 impl Described {
-    /// The values the next input is described over: these, this input's value and its items.
+    /// The values the next input is described over: these, this input's model when it is a
+    /// root, its value and its items.
     fn values_after(&self, before: Values, name: &str) -> Values {
+        let before = match &self.model {
+            Some(model) => before.with_model(name, model.clone()),
+            None => before,
+        };
         let values = before.with_input(name, &self.input.value);
         match &self.read {
             Some(read) => values.with_list(name, read.items()),
@@ -249,13 +288,17 @@ impl FormContext<'_> {
         };
         let listed = self.list_read(name, input, &value);
         let laid = self.tables_read(name, input, &value);
+        let offer = self.picks_offered(name, input);
         let choices_now = choices.as_ref().map(Vec::as_slice).unwrap_or_default();
         let problem = first_problem([
             choices.as_ref().err(),
             resolved.as_ref().err(),
             listed.problem.as_ref(),
             laid.problem.as_ref(),
+            offer.as_ref().err(),
         ]);
+        let note = self.note_on(&given, name, input);
+        let model = self.root_model_of(name, input, &value);
         let (read, not_read) = self.model_read(name, input, &value);
         Described {
             input: FormInput {
@@ -268,6 +311,7 @@ impl FormContext<'_> {
                     &value,
                     listed.read.as_ref(),
                     laid.shown,
+                    offer.ok(),
                 ),
                 value,
                 default_uses: input.default_uses(),
@@ -275,9 +319,36 @@ impl FormContext<'_> {
                 problem,
                 read,
                 not_read,
+                note,
             },
             read: listed.read,
+            model,
         }
+    }
+
+    /// A root input's model, when its value names an aggregate; nothing for another input.
+    fn root_model_of(&self, name: &str, input: &Input, value: &str) -> Option<Datum> {
+        if !input.is_root() || value.is_empty() {
+            return None;
+        }
+        root_model(self.sources, self.generator, name, value).ok()
+    }
+
+    /// What a picks input offers now; nothing for another input.
+    fn picks_offered(&self, name: &str, input: &Input) -> Result<PickOffer, InputStop> {
+        match input.is_picks() {
+            true => pick_offer(self.sources, self.generator, self.before, name),
+            false => Ok(PickOffer::default()),
+        }
+    }
+
+    /// `from the record` when the input was not given and its root's record keeps its value.
+    fn note_on(&self, given: &Given, name: &str, input: &Input) -> Option<String> {
+        if given.get(name).is_some() {
+            return None;
+        }
+        remembered_value(self.sources, self.generator, self.before, name, input)
+            .map(|_| FROM_THE_RECORD.to_string())
     }
 
     /// For a root input with a value, what was read in its aggregate, or why its value names
@@ -419,10 +490,14 @@ impl FormContext<'_> {
         value: &str,
         read: Option<&ReadItems>,
         tables: TablesShown,
+        offer: Option<PickOffer>,
     ) -> Control {
         match &input.kind {
             InputKind::Ident | InputKind::Text => Control::Text,
             InputKind::Tables { .. } => Control::Tables(tables),
+            InputKind::Picks { .. } => Control::Picks {
+                items: offer.map(form_picks).unwrap_or_default(),
+            },
             InputKind::Enum { .. } if input.is_root() => Control::Menu {
                 choices: self.labelled_root_choices(),
                 allow_new: false,
@@ -551,6 +626,19 @@ struct ListRead {
     problem: Option<InputStop>,
 }
 
+/// Each item of an offer as a tick box.
+fn form_picks(offer: PickOffer) -> Vec<FormPick> {
+    offer
+        .items
+        .into_iter()
+        .map(|item| FormPick {
+            name: item.name,
+            label: item.label,
+            state: item.state.word().to_string(),
+        })
+        .collect()
+}
+
 fn form_item(read: &ReadItem) -> FormItem {
     FormItem {
         parts: read.item.parts.iter().cloned().collect(),
@@ -583,7 +671,7 @@ fn plain_choices(choices: &[String]) -> Vec<Choice> {
 }
 
 /// The sentence of the first stop met describing an input: its choices, then its value, then
-/// its list items or its tables. `None` when none stopped.
-fn first_problem(stops: [Option<&InputStop>; 4]) -> Option<String> {
+/// its list items, its tables or its tick boxes. `None` when none stopped.
+fn first_problem(stops: [Option<&InputStop>; 5]) -> Option<String> {
     stops.into_iter().flatten().next().map(input_stop_text)
 }

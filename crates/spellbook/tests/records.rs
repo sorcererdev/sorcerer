@@ -67,6 +67,7 @@ fn workout_record(root: &Path) -> AggregateRecord {
                 ],
             },
         )]),
+        choices: BTreeMap::new(),
     }
 }
 
@@ -241,4 +242,93 @@ fn records_all_skips_nothing_and_reports_broken_ones() {
     );
     assert!(all[0].1.is_err());
     assert_eq!(all[1].1.as_ref().unwrap(), &record);
+}
+
+// ---- remembered choices: `[choices.<input>]` ----
+
+fn record_planned(plan: &spellbook::domain::plan::Plan) -> AggregateRecord {
+    let file = plan
+        .files
+        .iter()
+        .find(|file| file.record_of.is_some())
+        .expect("the plan writes a record");
+    AggregateRecord::read(&file.text).unwrap()
+}
+
+#[test]
+fn unticked_is_remembered_as_left_out() {
+    let dir = model_project_with_verbs();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan("verbs", &[("root", "Workout"), ("methods", "log_set")])
+        .unwrap();
+    let file = plan.files.iter().find(|f| f.record_of.is_some()).unwrap();
+    assert!(
+        file.text
+            .contains("[choices.methods]\nleft_out = [\"add_entry\"]\n"),
+        "{}",
+        file.text
+    );
+    let record = record_planned(&plan);
+    assert_eq!(record.choices["methods"].left_out, ["add_entry"]);
+    assert!(
+        !record.choices.contains_key("writes"),
+        "an input not asked is not remembered"
+    );
+}
+
+#[test]
+fn remember_takes_the_default_from_the_record() {
+    use spellbook::domain::inputs::Given;
+    use spellbook::usecases::choices_for::InputSources;
+    use spellbook::usecases::describe_form::describe_form;
+
+    let dir = model_project_with_verbs();
+    write_file(dir.path(), EXERCISE_PATH, &exercise_with_new());
+    write_file(
+        dir.path(),
+        EXERCISE_RECORD_PATH,
+        "root    = \"Exercise\"\nfeature = \"exercises\"\n\n[shape]\nlines = []\n\n\
+         [choices.writes]\nvalue = \"read-only\"\n",
+    );
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Exercise")]).unwrap();
+    assert_eq!(plan.inputs["writes"], "read-only");
+    assert!(
+        !plan
+            .files
+            .iter()
+            .any(|f| f.path == "verbs/exercises/create.txt"),
+        "read-only writes no create"
+    );
+    assert_eq!(
+        record_planned(&plan).choices["writes"].value.as_deref(),
+        Some("read-only")
+    );
+
+    let sources = InputSources::new(&rig.view, &rig.shapes, &rig.records);
+    let given = Given([("root".to_string(), "Exercise".to_string())].into());
+    let form = describe_form(&sources, &rig.generator("verbs"), &given, None);
+    let writes = form
+        .inputs
+        .iter()
+        .find(|input| input.name == "writes")
+        .unwrap();
+    assert_eq!(writes.value, "read-only");
+    assert_eq!(writes.note.as_deref(), Some("from the record"));
+
+    let given = Given(
+        [
+            ("root".to_string(), "Exercise".to_string()),
+            ("writes".to_string(), "any-signed-in".to_string()),
+        ]
+        .into(),
+    );
+    let form = describe_form(&sources, &rig.generator("verbs"), &given, None);
+    let writes = form
+        .inputs
+        .iter()
+        .find(|input| input.name == "writes")
+        .unwrap();
+    assert_eq!(writes.note, None, "a value given is not the record's");
 }

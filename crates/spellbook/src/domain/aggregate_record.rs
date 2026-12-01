@@ -22,6 +22,11 @@
 //! [steps.persistence]
 //! at    = "2026-11-30T19:02:11-05:00"
 //! files = ["migrations/20261130190211_create_workouts.sql", …]
+//!
+//! [choices.methods]                # a remembered picks input: the items left unticked
+//! left_out = ["rename"]
+//! [choices.writes]                 # a remembered plain input: its value
+//! value = "any-signed-in"
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,6 +83,20 @@ pub struct AggregateRecord {
     pub tables: Option<ApprovedTables>,
     #[serde(default)]
     pub steps: BTreeMap<String, StepRun>,
+    /// The values remembered for inputs with `remember = true`, by input name.
+    #[serde(default)]
+    pub choices: BTreeMap<String, Choice>,
+}
+
+/// What the record keeps of one remembered input: a plain input's `value`, or the items a
+/// picks input left unticked (`left_out`), so the next run starts from them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
+    pub left_out: Vec<String>,
 }
 
 /// The model as one sorted line per field (`Set.reps: u32`) and per variant (`Unit.Kg`,
@@ -206,6 +225,7 @@ impl AggregateRecord {
             shape_text(&self.shape),
             self.tables.as_ref().map(tables_text).unwrap_or_default(),
             steps_text(&self.steps),
+            choices_text(&self.choices),
         ]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -430,6 +450,27 @@ fn steps_text(steps: &BTreeMap<String, StepRun>) -> String {
                 quoted(&run.at),
                 list_text(&run.files)
             )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `[choices.<input>]` per remembered input, by name: `value` for a plain input, `left_out`
+/// for a picks input.
+fn choices_text(choices: &BTreeMap<String, Choice>) -> String {
+    choices
+        .iter()
+        .map(|(input, choice)| {
+            let value = choice
+                .value
+                .as_ref()
+                .map(|value| format!("value = {}\n", quoted(value)))
+                .unwrap_or_default();
+            let left_out = match (&choice.value, choice.left_out.is_empty()) {
+                (Some(_), true) => String::new(),
+                _ => format!("left_out = {}", inline_list_text(&choice.left_out)),
+            };
+            format!("[choices.{input}]\n{value}{left_out}")
         })
         .collect::<Vec<_>>()
         .join("\n")

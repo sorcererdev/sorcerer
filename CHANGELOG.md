@@ -11,6 +11,13 @@
   `root_has_constructor` and `root_has_edit` (`true` or `false`). The "what I read" screen shows
   the constructor (or `no constructor new: create is left out`), one method per line with
   `· refuses …` and `· edit`, and whether a reference's root is shared.
+- **Tick boxes over the model, one file per pick, remembered choices.** A `picks` input (`of`,
+  `from`, `made`, `unless`) offers the items of a list in a root's model, each `new`, `left out`
+  or `made`; its value is a comma list and a template body sees the ticked items. `each =
+  "<input>"` on a create makes one file per ticked item, with `item` bound. `when_input` makes an
+  edit only for some values of an input or some root facts; `asked_when` asks an input only for
+  some roots; `remember = true` keeps an input in the root's record (`[choices.<input>]`), and
+  the form says `from the record`. Old binaries refuse a record with `[choices]`.
 
 ## 0.10.0 — 2026-11-30
 

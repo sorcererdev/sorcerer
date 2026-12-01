@@ -9,16 +9,19 @@ use sorcerer_core::domain::template_blocks::{
 
 use crate::domain::generator::{Generator, InputKind};
 use crate::domain::generator_problems::function_style_text;
+use crate::domain::inputs::ITEM;
 use crate::domain::layout_schema::LAYOUT;
 use crate::domain::list_items::ItemPattern;
 use crate::domain::model_schema::{Part, ROOT, Schema};
 use crate::domain::tables::Rows;
 
-/// What a body may name: the generator (its inputs, list patterns and tables) and the names a
-/// template may use (inputs, the built-ins and derived names).
+/// What a body may name: the generator (its inputs, list patterns and tables), the names a
+/// template may use (inputs, the built-ins and derived names), and the input an `each` edit
+/// that writes this template walks (its `item` is one of that input's items).
 pub struct BodyNames<'g> {
     pub generator: &'g Generator,
     pub known: &'g [&'g str],
+    pub each: Option<&'g str>,
 }
 
 /// Checks a body's tree: each loop walks a list input, or a list in a root input's model, under
@@ -72,6 +75,9 @@ fn loop_list_problem(
     names: &BodyNames,
 ) -> Option<String> {
     let tag = loop_tag(item, list);
+    if names.picks_list(list).is_some() {
+        return None;
+    }
     if let Some(model) = model_record(list.root, scope, names) {
         return match model_end(list, &model) {
             Ok(ModelEnd::List(_)) => None,
@@ -153,6 +159,9 @@ fn check_path(
     scope: &Scope<'_, '_>,
     names: &BodyNames,
 ) -> Result<(), String> {
+    if let Some(list) = names.each_list_input(path.root) {
+        return item_path(path, list, names);
+    }
     if let Some(model) = model_record(path.root, scope, names) {
         return model_path(path, used, &model);
     }
@@ -218,8 +227,8 @@ enum ModelEnd {
 }
 
 /// The model record a path's root names: a root input (its model), a tables input (its
-/// tables, see `layout_schema`), or a loop item whose list (read with the loops outside that
-/// loop) ends on a list of one.
+/// tables, see `layout_schema`), the `item` of an `each` over a picks input, or a loop item whose
+/// list (read with the loops outside that loop) is a picks input or ends on a list of one.
 ///
 /// Example: inside `{= for t in root.types =}`, `t` is a type of `root`; inside
 /// `{= for c in t.columns =}` over `tables.tables`, `c` is a column of `tables`.
@@ -230,8 +239,14 @@ fn model_record(root: &str, scope: &Scope<'_, '_>, names: &BodyNames) -> Option<
             schema,
         });
     }
+    if let Some(record) = names.each_item_record(root) {
+        return Some(record);
+    }
     let at = scope.loops.iter().rposition(|(item, _)| *item == root)?;
     let list = scope.loops[at].1;
+    if let Some(record) = names.picks_list(list) {
+        return Some(record);
+    }
     let outside = Scope {
         loops: scope.loops[..at].to_vec(),
     };
@@ -540,6 +555,47 @@ impl BodyNames<'_> {
             _ if input.is_root() => Some(&ROOT),
             _ => None,
         }
+    }
+
+    /// The record a picks input's list holds, when the path is that input alone; with the root
+    /// input it ticks over.
+    ///
+    /// Example: for `methods` (`of = "root"`, `from = "methods"`), a method of `root`.
+    fn picks_list(&self, list: &Path<'_>) -> Option<ModelRecord> {
+        if !list.steps.is_empty() {
+            return None;
+        }
+        self.picks_schema(list.root)
+    }
+
+    /// The schema of a picks input's items, with its root input.
+    fn picks_schema(&self, name: &str) -> Option<ModelRecord> {
+        let (_, input) = self
+            .generator
+            .inputs
+            .iter()
+            .find(|(input, _)| input == name)?;
+        match &input.kind {
+            InputKind::Picks { of, from, .. } => Some(ModelRecord {
+                input: of.clone(),
+                schema: ROOT.list_of(from)?,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The record `item` is in a template an `each` over a picks input writes.
+    fn each_item_record(&self, root: &str) -> Option<ModelRecord> {
+        match (root == ITEM, self.each) {
+            (true, Some(each)) => self.picks_schema(each),
+            _ => None,
+        }
+    }
+
+    /// The list input an `each` walks, when `root` is its `item`.
+    fn each_list_input(&self, root: &str) -> Option<&str> {
+        let each = self.each.filter(|_| root == ITEM)?;
+        self.list_pattern(each).map(|_| each)
     }
 
     /// What a name already is, when a loop item may not take it: an input, a derived name or

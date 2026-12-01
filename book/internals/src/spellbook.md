@@ -40,6 +40,25 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   workspace's `toml` sorts a table's keys, so the order of `[inputs.X]` headers and `[derive]`
   lines (which is the order inputs are asked and names derived) is read from the text with a
   regular expression (`section_order`, `derive_order`).
+  Over a root's model: `InputKind::Picks { of, from, made, unless }` (`picks_kind`; `Input::is_picks`),
+  `Input.asked_when: AskedWhen` (`asked(pairs)` gives `Asked::{Yes, No}`) and `Input.remember:
+  Remember::{Yes, No}`; `Edit::Create.each` (create-only, so `refuse_keys_of_the_other` refuses
+  it on an insert) and `when_input: WhenInput` on both edits (`Keys::when_input`; `holds(pairs)`,
+  a name not among the values counting as empty), read through `Edit::each` and
+  `Edit::when_input`. `Generator::root_input_of(input)` is the root input whose record keeps a
+  remembered input: a picks input's `of`, else the last root input before it.
+- `model_input_checks.rs`: `check_model_inputs`, called from `check_generator`:
+  `picks_tick_a_list_of_an_earlier_root` (`of` a root input before it, `from` a list of
+  `model_schema::ROOT` whose items have a `name`, `unless` a flag of those items),
+  `remembered_inputs_have_a_root`, `asked_when_tests_earlier_root_facts` (only `<root>_<fact>`
+  of `ROOT_FACTS`, each `true` or `false`), `each_walks_picks_or_a_list` and
+  `when_input_names_choices_or_facts` (a `Fixed` input's choices or `""`, or a root's fact).
+- `picks.rs`: `PickOffer { input, items: Vec<OfferedItem { name, label, state, datum }> }` with
+  `PickState::{New, LeftOut, Made}` (`word()`: `new`, `left out`, `made`); `default_value` (every
+  new item) and `picked(value)` → `Picked { ticked, left_out }` (the ticked items' records in the
+  model's order, the offered names left unticked), a name not offered being
+  `InputStop::NotAChoice` with the offered names; `name_of` and the label
+  (`log_set(entry, reps, weight)`, from a `params` list when the item has one).
 - `generator_problems.rs`: `GeneratorProblem { generator, file, why }` and the sentences:
   `unknown_key_text` (`content` → `text`, olifant's later keys → "arrives in milestone 2", else
   the nearest key by edit distance), `unknown_value_text`, `function_style_text`
@@ -78,7 +97,11 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   (`with_built_ins` over `built_ins_of`, not counted among the recorded inputs, each left out when
   the generator declares an input of that name), then derived names, in order, as `fill` takes
   them; `with_derived`; `default_of` fills an input's `default` over the built-ins and the inputs
-  so far, an empty result counting as no default),
+  so far, an empty result counting as no default; `with_unasked` keeps an input `asked_when`
+  left out as `""` and `asked(name)` says so; `with_picks`/`picked` keep a picks input's
+  `Picked`, which `bindings` gives as the list of ticked records; `with_item` binds `ITEM` for one
+  item of an `each`, its name in `pairs` and its record in `bindings`; `items_of` gives an
+  `each` its items; `model(name)` a root input's model),
   `InputStop` and `input_stop_text` (`InputStop::NoChoices { input, query: EmptyQuery { glob,
   exclude, known } }` is an enum whose filled glob matched nothing, with its filled excludes and
   the inputs resolved before it: `port: nothing matches src/features/progress/ports/*.rs`;
@@ -132,7 +155,12 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `walk_paths`, with the loops in force) is an item's part or flag (`item_path`),
   `loop.first/last/index` (`loop_path`), a plain name (`plain_name_path`), or
   `table[item.part].column` where `keys_of` maps that part to the table and every row has the
-  column (`table_path`, `key_is_checked_against`).
+  column (`table_path`, `key_is_checked_against`). `BodyNames.each` is the input an `each` edit
+  that writes the template walks (`generator_checks.rs::each_writing`): `item` is then a record of
+  that picks input's list (`each_item_record`) or an item of that list input (`each_list_input`,
+  through `item_path`), and a loop over a picks input walks its items (`picks_list`).
+  `generator_checks.rs::templates_with_item` lets an `each` edit's path and a picks input's
+  `made` use `item` (`ITEM`); nothing else may.
 - `holes.rs`: `Hole { name, kind, instruction, source: HoleOrigin, guide, places }` (`guide`, the
   path of the guide `[holes.X]` names, also on `OpenHole` in `record.rs`, so `spellbook holes`
   prints it under the row),
@@ -232,7 +260,11 @@ aggregate's record).
 
 `usecases/`: `list_generators.rs` (`GeneratorSummary`, also the editor's picker reply),
 `describe_form.rs` (`describe_form`, `FormDescription`: the form `spellbook.form` replies with),
-`choices_for.rs` (`resolve_inputs`, `choices_for`, over `&InputSources` (`InputSources::new(view, shapes)`: the files and the
+`pick_offer.rs` (`pick_offer`: a picks input's items from the model `before.model(of)` holds,
+without those whose `unless` flag is set, each `made` when its `made` path, filled with
+`Values::with_item`, exists, else `left out` when `remembered` says so, else `new`;
+`remembered`: the root's record's `Choice` for an input with `remember`, read through
+`Records`; `remembered_value`: a plain input's value from it), `choices_for.rs` (`resolve_inputs`, `choices_for`, over `&InputSources` (`InputSources::new(view, shapes)`: the files and the
 shape reader a root input needs, and a `OnceLock` that keeps the aggregates once `aggregates_for` has read them, so one request reads them once; build one per request); `root_model`, `root_named`, `aggregates_for`, `root_choices`), `plan_generation.rs` (`PlanDeps`, which
 carries `anchors`, `shapes`, `regions` and `timestamps` (`input_sources()` pairs its view with its shapes), and whose `timestamp_to_issue` is
 `Timestamp::next(timestamps.last(), clock.now())`; `plan_generation` = `plan_edits` then `refresh_regions`; `plan_edits`'s `Insert` places an insert edit and its `with_used` plans each
@@ -311,7 +343,12 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    takes no new name (`takes_new_names` is false: an `allow_new` enum never takes its one choice
    unasked), else empty when optional, else `InputStop::Missing { input, label, choices }`. The
    default comes before the only choice because the form (`describe_form`, over the same
-   `resolve_one`) shows it, and the command line must take what the form shows. A root input (`Input::is_root`: an enum whose
+   `resolve_one`) shows it, and the command line must take what the form shows. A remembered
+   input's value in its root's record (`remembered_value`) stands in for its default.
+   `resolve_up_to` first asks `Input::asked_when` over the values so far (`Asked::No` gives
+   `Values::with_unasked`), takes a picks input through `resolve_picks` (the value given, else
+   `PickOffer::default_value`; `PickOffer::picked` keeps its items), and any other through
+   `resolved_input`. A root input (`Input::is_root`: an enum whose
    `one_of` is `ROOTS`, spellbook's own query) takes its choices from `find_aggregates`
    (`found_by_query` → `found_roots`, the menu values of `FoundAggregates::choices`); a given value
    goes through `root_named` instead of the choice check, so a shared name stops with
@@ -355,7 +392,10 @@ one. A list
    `model_schema::ROOT`. Then
    `Values::with_built_ins` adds the timestamp, `with_tables` the lookup tables, and
    `Values::with_derived` adds `[derive]` in order.
-3. `plan_edits` (`own_edits`), for each edit: fill the path and keep it (`relative_path`, then
+3. `plan_edits` (`own_edits`) takes the edits `edits_to_make` gives (in the file's order, an
+   edit whose `WhenInput` does not hold over `Values::pairs` left out, an `each` edit once per
+   `Values::items_of` its input, each an `EditToMake { number, edit, values }` whose values bind
+   `item`), and for each: fill the path and keep it (`relative_path`, then
    `Fences::allows_relative`); an existing file is skipped or stops the plan; the body is a
    text, a `copy` (`PlannedFile::copied`: the bytes as they are), or a template rendered with `render`
    (bindings → `parse_body` → `expand` → holes placed) and the placeholders of **the language of the
@@ -381,6 +421,9 @@ one. A list
    `PlannedFile::record_of`, built on the record planned before it when there is one
    (`PlannedSoFar::record_at`: a `[[uses]]` over the same root, or an earlier root input of this
    generator on the same root, so each step keeps its entry and the plan has one file per record);
+   `choices_remembered` gives the `[choices]` this step keeps for that root (each asked input with
+   `remember` whose `root_input_of` is it: a picks input's `Picked::left_out`, another's value),
+   and `choices_after` lays them over the record's earlier ones;
    a step's `files` are those it created over its runs (`files_created`), and `PlanSoFar::created`
    leaves the records out; `PlanSoFar::with_records` puts it in place of a record a `[[uses]]`
    planned. Then the id is made. Nothing is written. In an empty project this is the same: every shipped
@@ -614,7 +657,11 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   \"owner\" points to." }`. The editor sends as given only the inputs the person edited, so a
   default keeps following the inputs it reads until it is typed over; `describe_form` walks the
   inputs with a fold, each `FormContext::described` over the values before it (`resolve_one`,
-  `enum_choices`, `list_read`, `control_of`). `cli/show.rs::show_form` (`spellbook show
+  `enum_choices`, `list_read`, `control_of`); an input `asked_when` leaves out is skipped and
+  kept as `Values::with_unasked`, and a root input's model is kept for the inputs after it
+  (`Described::model`, from `root_model_of`). A picks input is `Control::Picks { items:
+  Vec<FormPick { name, label, state }> }` (`picks_offered`, `form_picks`); `FormInput.note` is
+  `FROM_THE_RECORD` when a remembered input took its root's record's value (`note_on`). `cli/show.rs::show_form` (`spellbook show
   <generator> --form`) prints the same description as columns (`form_text`, `form_row`), with a
   `format:` section of each list's format line (`format_row`). `cli/new.rs::list_format_text`
   prints the same line after a stop on a list input, so the command line still teaches the comma
@@ -1143,7 +1190,8 @@ the screen (`tables_text`) and the stops (`layout_stop_text`).
 ### The record of an aggregate
 
 `domain/aggregate_record.rs`: `AggregateRecord { root, feature, shape: ShapeLines, tables:
-Option<ApprovedTables>, steps }`, read strictly by serde (`deny_unknown_fields` at every depth) in
+Option<ApprovedTables>, steps, choices }` (`choices` by input name, each a `Choice { value,
+left_out }`, written by `choices_text` as `[choices.<input>]`), read strictly by serde (`deny_unknown_fields` at every depth) in
 `read`, and from a file by `read_file`, which also refuses changes that do not read
 (`TableChanges::of_pairs`) and a `root`/`feature` its path is not named for (`misnamed_record_text`), and written by hand in a stable order by `written` (`head_text`, `shape_text`,
 `tables_text`, `steps_text`). `ShapeLines::of` makes the sorted lines; `age` compares them with

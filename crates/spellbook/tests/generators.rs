@@ -977,3 +977,113 @@ fn hole_without_source_is_allowed() {
         "{why}"
     );
 }
+
+// ---- picks, each, when_input, asked_when and remember, checked at load ----
+
+/// The first load problem of the `verbs` generator after replacing `from` with `to` in its
+/// file (and its template with `template`), in the sisyphus-like project.
+fn verbs_problem(from: &str, to: &str, template: &str) -> String {
+    let dir = model_project();
+    assert!(VERBS_TOML.contains(from), "{from}");
+    let toml = VERBS_TOML.replace(from, to);
+    write_generator(dir.path(), "verbs", &toml, &[("verb.txt.dt", template)]);
+    let (project, _) = project_with_vendored_grammars(dir.path());
+    let problem = generators_in(&project)
+        .into_iter()
+        .find_map(Result::err)
+        .expect("the generator is refused");
+    format!("{}: {}", problem.file, problem.why)
+}
+
+#[test]
+fn the_verbs_generator_loads() {
+    let dir = model_project_with_verbs();
+    let (project, _) = project_with_vendored_grammars(dir.path());
+    let loaded = generators_in(&project);
+    assert!(loaded.iter().all(Result::is_ok), "{loaded:?}");
+}
+
+#[test]
+fn each_on_an_insert_is_refused_at_load() {
+    assert_eq!(
+        verbs_problem(
+            "create   = \"verbs/{= root_feature =}/{= item|snake =}.txt\"",
+            "insert   = \"verbs/{= root_feature =}/all.txt\"\nat = \"end of file\"",
+            VERB_TXT,
+        ),
+        "generator.toml: [[edits]] 3: `each` does not go with insert"
+    );
+    assert_eq!(
+        verbs_problem("each     = \"methods\"", "each     = \"writes\"", VERB_TXT),
+        "generator.toml: [[edits]] 3: each = \"writes\": name a picks or list input"
+    );
+}
+
+#[test]
+fn item_is_known_only_where_each_gives_it() {
+    assert_eq!(
+        verbs_problem(
+            "\"verbs/{= root_feature =}/find.txt\"",
+            "\"verbs/{= item =}/find.txt\"",
+            VERB_TXT
+        ),
+        "generator.toml: [[edits]] 1 create: `item` is not an input or a derived name (they \
+         are: root, writes, methods, root_feature, root_shared, root_has_constructor, \
+         root_has_edit, project, timestamp)"
+    );
+    assert_eq!(
+        verbs_problem(
+            "unless   = \"edit\"",
+            "unless   = \"edit\"",
+            "{= item.colour =}\n"
+        ),
+        "templates/verb.txt.dt: `item.colour` (line 1): a method of `root` has edit, error, \
+         error_variants, name, params, receiver, returns"
+    );
+}
+
+#[test]
+fn picks_keys_are_checked_against_the_model() {
+    assert_eq!(
+        verbs_problem("from     = \"methods\"", "from     = \"name\"", VERB_TXT),
+        "generator.toml: [inputs.methods] from = \"name\": name a list of the model whose \
+         items have a name (all_references, fields, methods, owns, references, types, \
+         values)"
+    );
+    assert_eq!(
+        verbs_problem("unless   = \"edit\"", "unless   = \"name\"", VERB_TXT),
+        "generator.toml: [inputs.methods] unless = \"name\": name a flag of a method of \
+         `root` (edit)"
+    );
+    assert_eq!(
+        verbs_problem("of       = \"root\"", "of       = \"writes\"", VERB_TXT),
+        "generator.toml: [inputs.methods] of = \"writes\": name a root input before it"
+    );
+}
+
+#[test]
+fn when_input_and_asked_when_are_checked_at_load() {
+    assert_eq!(
+        verbs_problem("[\"any-signed-in\", \"\"]", "[\"anyone\"]", VERB_TXT),
+        "generator.toml: [[edits]] 2: when_input writes = \"anyone\" is not one of its \
+         choices (any-signed-in, read-only) or \"\" (not asked)"
+    );
+    assert_eq!(
+        verbs_problem(
+            "root_has_constructor = [\"true\"]",
+            "root_has_constructor = [\"yes\"]",
+            VERB_TXT
+        ),
+        "generator.toml: [[edits]] 2: when_input root_has_constructor = \"yes\": write \
+         \"true\" or \"false\""
+    );
+    assert_eq!(
+        verbs_problem(
+            "asked_when = { root_shared = \"true\" }",
+            "asked_when = { methods = \"x\" }",
+            VERB_TXT
+        ),
+        "generator.toml: [inputs.writes] asked_when names `methods`: it tests a root's \
+         facts (root_shared, root_has_constructor, root_has_edit) of a root input before it"
+    );
+}

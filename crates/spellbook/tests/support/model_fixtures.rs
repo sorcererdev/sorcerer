@@ -295,3 +295,82 @@ pub fn model_project_with_stow() -> TempDir {
     write_generator(dir.path(), "stow", STOW_TOML, &[("stow.txt.dt", STOW_TXT)]);
     dir
 }
+
+/// A generator that writes one file per ticked method of a root, like the pack's use cases: a
+/// root, who may change a shared root (asked only for a shared one, remembered), the methods
+/// as tick boxes (remembered; the edit method is never offered), a lifecycle file written once,
+/// a create written only when the root has a constructor and may be changed, and a file per
+/// ticked method.
+pub const VERBS_TOML: &str = r#"name     = "Verbs"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+
+[inputs.writes]
+type       = "enum"
+choices    = ["any-signed-in", "read-only"]
+default    = "any-signed-in"
+label      = "Who may change it"
+asked_when = { root_shared = "true" }
+remember   = true
+
+[inputs.methods]
+type     = "picks"
+of       = "root"
+from     = "methods"
+unless   = "edit"
+made     = "verbs/{= root_feature =}/{= item|snake =}.txt"
+remember = true
+label    = "Methods"
+
+[[edits]]
+create    = "verbs/{= root_feature =}/find.txt"
+text      = "find\n"
+on_exists = "skip"
+
+[[edits]]
+create     = "verbs/{= root_feature =}/create.txt"
+text       = "create\n"
+on_exists  = "skip"
+when_input = { writes = ["any-signed-in", ""], root_has_constructor = ["true"] }
+
+[[edits]]
+create   = "verbs/{= root_feature =}/{= item|snake =}.txt"
+template = "verb.txt.dt"
+each     = "methods"
+"#;
+
+pub const VERB_TXT: &str = "{= item.name =}({= for p in item.params =}{= p.name =}{= if not loop.last =}, {= end =}{= end =}){= for v in item.error_variants =} {= v.name =}{= end =}\n";
+
+/// The sisyphus-like project with the `verbs` generator.
+pub fn model_project_with_verbs() -> TempDir {
+    let dir = model_project();
+    write_generator(
+        dir.path(),
+        "verbs",
+        VERBS_TOML,
+        &[("verb.txt.dt", VERB_TXT)],
+    );
+    dir
+}
+
+/// `Exercise` with a constructor, so a create is written for it.
+pub fn exercise_with_new() -> String {
+    EXERCISE_RS.replace(
+        "    pub fn rename",
+        "    pub fn new(name: String) -> Self {\n        todo!()\n    }\n\n    pub fn rename",
+    )
+}
+
+pub const EXERCISE_PATH: &str = "src/features/exercises/domain/exercise.rs";
+
+/// A record of `Workout` holding remembered choices, as the plan writes it.
+pub fn workout_record_with(choices: &str) -> String {
+    format!("root    = \"Workout\"\nfeature = \"workouts\"\n\n[shape]\nlines = []\n\n{choices}")
+}
+
+pub const WORKOUT_RECORD_PATH: &str = ".sorcerer/spellbook/records/workouts.workout.toml";
+pub const EXERCISE_RECORD_PATH: &str = ".sorcerer/spellbook/records/exercises.exercise.toml";
