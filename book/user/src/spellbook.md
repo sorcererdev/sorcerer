@@ -1203,8 +1203,10 @@ have `[tables]` (`[inputs.tables] lays out tables, and model.toml has no [tables
 that name tables and columns)`).
 
 **In a one-line template** the input is its changes as text. A root input also gives its feature,
-as `<input>_feature`: `create = "migrations/{= timestamp =}_create_{= root_feature =}.sql"` writes
-`…_create_workouts.sql` for `Workout`. **In a template body** it is the tables, parent first:
+as `<input>_feature`, its file as `<input>_file` (from the project's root, with `/`) and whether it
+is shared as `<input>_shared` (`true` or `false`): `create =
+"migrations/{= timestamp =}_create_{= root_feature =}.sql"` writes `…_create_workouts.sql` for
+`Workout`, and `root_file` is `src/features/workouts/domain/workout.rs`. **In a template body** it is the tables, parent first:
 
 | part | what it is |
 |---|---|
@@ -1373,6 +1375,132 @@ table's name followed into the columns that point at it. `spellbook new persiste
 root=TodoList --set tables="…"` then plans the migration, the repository and the aggregate's
 record. The pack's templates loop over the same tables (see [A tables input](#a-tables-input));
 the record keeps the two changes for the next run, while the model's shape stays the same.
+
+## Sequences
+
+A pack takes a root through several generators in order: the domain model, its storage, its use
+cases, its pages. A **sequence** names those steps, and spellbook works out where each root
+stands from the project itself, every time it is asked. It is a file under
+`.sorcerer/spellbook/sequences/`, one per sequence, named for its id:
+
+```toml
+# .sorcerer/spellbook/sequences/aggregate.toml
+name    = "Aggregate"
+summary = "From a domain model to pages: storage, use cases, routes"
+over    = "roots"     # what it walks over: the aggregates model.toml finds
+input   = "root"      # the input each step's generator takes the root by
+
+[[steps]]
+name      = "Domain model"
+generator = "aggregate"
+done      = { exists = ["{= root_file =}"] }
+
+[[steps]]
+name      = "Persistence"
+generator = "persistence"
+done      = { exists = ["src/features/{= root_feature =}/ports/{= root|snake =}_repo.rs"], holes = "none" }
+```
+
+| key | what it is |
+|---|---|
+| `name`, `summary` | what the checklist and the editor's picker show |
+| `over` | only `"roots"` is known: the aggregates `spellbook model` lists |
+| `input` | the input every step's generator takes the root by; a generator without it is refused |
+| `[[steps]] name` | the step's name in the checklist |
+| `[[steps]] generator` | the generator that takes the step; one generator is one step only |
+| `[[steps]] done.exists` | the files the step makes, at least one; templates over the root's pairs |
+| `[[steps]] done.holes` | `"none"`: a hole open in the step's files keeps it from done (the only value) |
+| `[[steps]] check` | the command that checks the step, an array with one argument each (no shell): `["make", "test-{= root_feature =}"]`. On Windows a program is found only as an `.exe`: write `npm.cmd`, not `npm`, or call a script |
+| `[[steps]] timeout` | seconds the check may run, required with `check` (there is no default) |
+
+Every template sees only the root's pairs: `root` (its name), `root_feature`, `root_file` and
+`root_shared` (`true` or `false`), with the usual filters (`{= root|snake =}`). The file is read
+strictly when it is used, and each mistake is named with the file and the key:
+
+| written | refused with |
+|---|---|
+| a key it does not know | `.sorcerer/spellbook/sequences/aggregate.toml: unknown field `colour`, …` |
+| `over = "tables"` | `over = "tables": only "roots" is known` |
+| a generator the project lacks | `[[steps]] 2 (Persistence): the project has no generator `persistance`` |
+| a generator without the input | `[[steps]] 1 (Domain model): generator `aggregate` has no input `root` (the sequence's input)` |
+| the same generator twice | `[[steps]] 3 (…): generator `aggregate` is already step 1 (a generator is one step: it keys the record's [checks])` |
+| another name in a template | `[[steps]] 1 (…): done.exists: `dir` in `{= dir =}/x.rs` is not a name a sequence's template may use (they are: root, root_feature, root_file, root_shared)` |
+| `exists = ["../x.rs"]` or an absolute path | `done.exists: `../x.rs` leads out of the project: write a path from the project's root` |
+| `holes = "some"` | `done.holes = "some": the only value is "none"` |
+| `check = "make test"` | `check is the command as an array, one argument each, no shell: check = ["make", "test"]` |
+| `check` without `timeout` | `a check needs timeout, in seconds: spellbook has no default for it` |
+
+**A step's status** comes from the project, in order:
+
+- a step whose step before is not done **waits**, and says for which (`waits for step 1`);
+- otherwise it is **not started** when none of its `exists` files is there;
+- otherwise it is **partial**, with each reason on its own line: `missing <path>`; with
+  `holes = "none"`, `<n> holes open in <path>` for each file it covers (its `exists` files, the
+  files the record says its generator wrote, and the aggregate's own file) and for each file
+  where its generator left a hole for this root (`holes.json` says which generation left each
+  hole, and the generations say for which root; a hole whose generation is not known counts);
+  and, for a step with a check, `check not run`, `check failed <at>` or `files changed since the
+  check`;
+- otherwise it is **done**. A step with no `check` is done without one.
+
+**A check** is the pack's own command for a step (`make test-workouts`), run in the project's root
+for one root, its templates filled. It runs only when every `exists` file is there and no hole is
+open in the files it covers (it would only fail on the placeholders): otherwise it waits
+(`check waits: 2 holes open in …`). It is stopped at its `timeout`, with every program it started,
+and that counts as a failure (`stopped after 600 s`). When it ends, any program it left running
+(a database or a server its tests started) is stopped too, and so is every check still running
+when the editor quits. Its result goes into the root's record (`[checks.<sequence>.<generator>]`,
+below) with the command that ran and a fingerprint of the files it covered; a record that does
+not read stops the check and is left as it is. Whatever was written to the record while the
+check ran (a step applied meanwhile) stays: the check puts its result into the record as it is
+when it ends. When a covered file changes while the check runs (a formatter, a save), nothing is
+kept: `files changed while the check ran (…): run it again`.
+
+The checklist counts a result only for the same command in the same sequence, and only while
+the covered files are unchanged: edit one and the step reads `files changed since the check`;
+change the step's `check` (or update the pack) and it reads `check not run`. Only the covered
+files are watched: a change elsewhere that the check also depends on (`Cargo.toml`, shared code,
+another step's migrations) leaves a passed check standing, so run the checks again after such a
+change.
+
+A check runs the project's code, so the editor's server runs one only in a project on your
+trust list, trusted with its check commands as they are now: `spellbook trust` lists each step's
+`check` among what needs trust (`.sorcerer/spellbook/sequences/aggregate.toml [[steps]] 2
+(Persistence) check = make test-{= root_feature =}`) and remembers a digest of them beside the
+root. A `git pull` or a pack update that changes a check command makes the editor ask again
+(`check not run: trust this project …`), and `spellbook doctor` says `the check commands changed
+since "spellbook trust"`. The command line always may: typing the command is the consent.
+
+The record (below) never says a step is done: delete it and the checklist shows the same files
+and holes, with every check `not run`.
+
+**On the command line**, `spellbook steps` lists the sequences (`aggregate   Aggregate   From a
+domain model to pages…`, and a broken one with why it does not load).
+`spellbook steps aggregate --set root=Workout` prints the checklist above. Without `--set
+root=` it prints the first root's (in the order `model.toml` finds them), then the roots to pick
+from (`roots (pick one with --set root=NAME):` and a line `workouts · Workout` each). `--check` first runs
+the check of every step whose files are there with no hole open (a step that waits says why on
+the error stream), keeps each result in the record, prints the checklist, and under it the last
+lines of each check that failed (`step 2 (Persistence) failed; its last lines:`). `--json`
+prints what the editor's server replies (`spellbook.steps`). The exit code is 0 when printed, 1
+when a check ran and failed (or its result could not be kept), 2 for an unknown sequence or root.
+
+**In the editor**, the generator picker lists the sequences too. The server's
+`spellbook.steps` gives the checklist, every line of text built on the server; its `trusted`
+says whether the editor may run checks, and its `roots` (`[{name, feature}]`, in the order
+`model.toml` finds them) feed the window's root picker. Asked with no root, it answers for the
+first. `spellbook.check` runs one step's check on a thread, only in a project on your trust
+list (otherwise it answers `spellbook: this project is not trusted; run "spellbook trust" in
+it`), one check per root at a time (`a check for Workout is running already: wait for it to
+end`), and answers the checklist again with the failed check's last lines. The checklist, as `spellbook steps` prints it:
+
+```
+Aggregate   workouts · Workout
+
+  ✔ 1  Domain model  workout.rs
+  ◐ 2  Persistence   workout_repo.rs
+         1 hole open in src/features/workouts/adapters/sqlite_workout_repo.rs
+```
 
 ## Holes and who fills them
 
@@ -1569,7 +1697,10 @@ spellbook sync [--init NAME] [--check] [--plan] [--json]
                                    refresh the owned regions (see Owned regions below)
 spellbook doctor                   the config, the generators, the rules, the regions, the languages and their hole kinds,
                                    whether conjure is installed, trust, holes.json, report.json, generations.jsonl
-spellbook trust [--revoke]         let the editor's server run here although the project's config runs code
+spellbook steps [SEQUENCE [--set root=NAME] [--check] [--json]]
+                                   the sequences, or where a root stands in one (see Sequences)
+spellbook trust [--revoke]         let the editor's server run here although the project's config runs code,
+                                   and run a sequence's checks as they are now
 spellbook lsp                      the editor's language server (the editor starts it; see below)
 ```
 
@@ -2396,6 +2527,12 @@ not read as an aggregate, the reason takes their place on the form's Problem lin
 "holds two roots, Plan and Routine: keep one aggregate per file"), and the plan waits until you
 pick another root.
 
+### A sequence's checklist
+
+A sequence, such as the pack's `aggregate`, appears in the generator list of `:Spellbook new` with the others. Enter on it opens its checklist instead of a form: one line per step with its mark (done, partly done, waiting), the step's name and what exists, and under it, dimmed, the notes that say why it is not done ("log_set new", "check not run", "waits for step 3"). The root the checklist is about is on its top line. The checklist opens on the aggregate the file you are in declares, else on the project's first aggregate; `o` lists the project's aggregates (by feature and name) to pick another. A step whose check is already running, or whose files changed while it ran, says so under the step.
+
+Keys: Enter on a step opens that step's generator window with the root already filled in (a step that waits says what it waits for and does not open); `r` runs the step's check, the line showing `checking…` until the answer, and a failed check shows the last lines of its output in a split; `R` asks again; `o` changes the root; Esc closes. Running a check runs your project's own command (such as `cargo test …`), so the editor does it only in a trusted project; in an untrusted one the line says how to trust it (`spellbook trust`). After you apply a step from the checklist, a trusted project checks that step by itself, unless the apply left holes to fill, and the checklist comes back with the new marks.
+
 ### Without the window
 
 On a screen under 110 columns, with `spellbook.window = false`, or with a spellbook older than 0.9
@@ -2643,10 +2780,18 @@ files = [
   "migrations/20261130190211_create_workouts.sql",
   …
 ]
+
+[checks.aggregate.persistence]
+result  = "passed"
+at      = "2026-12-01T06:12:03+00:00"
+command = ["cargo", "test", "--lib", "features::workouts::adapters"]
+covers  = "sha256:…"
+files   = [
+  "src/features/workouts/domain/workout.rs",
+  …
+]
 ```
 
-- `shared` says whether the aggregate had no owner field when a step last wrote the record (a
-  rule's `except_written_for = "shared"` reads it); a record from before it is `false`.
 - `[shape]` is the model as one sorted line per field and per enum variant, readable in a diff:
   the model the tables were approved for. A step without a tables input keeps the shape and the
   tables as they were, so tables approved for an earlier model never pass for current; a record
@@ -2661,6 +2806,14 @@ files = [
   lists](#inputs-over-a-roots-lists)): `value = "any-signed-in"` for a plain input, `left_out =
   ["add_entry"]` for tick boxes (the offered items left unticked). A step writes its own inputs'
   choices and keeps the others'.
+- `shared` (after `feature`) is copied from the model on every write: `true` for a root with no
+  owner field in any wrapper. A rule's `except_written_for = "shared"` reads it, confirmed
+  against the model read now; a record from before it has none.
+- `[checks.<sequence>.<generator>]` is a step's last check in that sequence (see "Sequences"):
+  `result` (`passed` or `failed`), `at`, the `command` that ran (filled, one argument each),
+  `covers` (`sha256:` over the covered files' paths and what each read as: its text, missing, or
+  not text) and those `files`. A check writes it, making the record when there is none; a step
+  keeps it. The output is never kept.
 
 The record never says what is done: the project does. It only seeds the next proposal, and
 only while its shape is the model's now. When the shape has changed the record is ignored and the

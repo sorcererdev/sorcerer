@@ -30,9 +30,9 @@ pub struct ThisStep<'a> {
 /// approved, with the model's shape, else kept with the shape they were approved for (a record
 /// without tables takes the model's shape);
 /// (3) this step's run put in (its time now, the files it created now and before), the other
-/// steps' kept; (4) the inputs it remembers for this root put in (`[choices.<input>]`, see
-/// [`choices_remembered`]), the others kept. Each is a new file, or the record
-/// changed as a whole.
+/// steps' and the checks kept, `shared` copied from the model; (4) the inputs it remembers for
+/// this root put in (`[choices.<input>]`, see [`choices_remembered`]), the others kept. Each is
+/// a new file, or the record changed as a whole.
 ///
 /// Example: `persistence` with `root = Workout` and
 /// `tables = "Workout.entries.sets.weight=table"` plans
@@ -159,7 +159,9 @@ fn record_file(
     };
     let (shape, tables) = shape_and_tables(aggregate, kept.approved, earlier.as_ref());
     let choices = choices_after(earlier.as_ref(), kept.remembered);
-    let mut steps = earlier.map(|record| record.steps).unwrap_or_default();
+    let (mut steps, checks) = earlier
+        .map(|record| (record.steps, record.checks))
+        .unwrap_or_default();
     let created_before = steps
         .get(&step.generator.id)
         .map(|run| run.files.clone())
@@ -174,10 +176,11 @@ fn record_file(
     let record = AggregateRecord {
         root: aggregate.name.clone(),
         feature: aggregate.feature.clone(),
-        shared: aggregate.sharing == SharedTarget::Yes,
         shape,
         tables,
         steps,
+        shared: Some(aggregate.sharing == SharedTarget::Yes),
+        checks,
         choices,
     };
     let text = record.written();

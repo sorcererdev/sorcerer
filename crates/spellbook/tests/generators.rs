@@ -1028,8 +1028,8 @@ fn item_is_known_only_where_each_gives_it() {
             VERB_TXT
         ),
         "generator.toml: [[edits]] 1 create: `item` is not an input or a derived name (they \
-         are: root, writes, methods, root_feature, root_shared, root_has_constructor, \
-         root_has_edit, project, timestamp)"
+         are: root, writes, methods, root_feature, root_file, root_shared, \
+         root_has_constructor, root_has_edit, project, timestamp)"
     );
     assert_eq!(
         verbs_problem(

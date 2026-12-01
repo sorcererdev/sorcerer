@@ -8,7 +8,7 @@
 //! # It remembers what the code cannot say. The project, not this file, decides what is done.
 //! root    = "Workout"
 //! feature = "workouts"
-//! shared  = false                  # copied from the model on every write
+//! shared  = false
 //!
 //! [shape]
 //! lines = ["Entry.exercise: ExerciseId", "Entry.sets: Vec<Set>", …]
@@ -28,14 +28,26 @@
 //! left_out = ["rename"]
 //! [choices.writes]                 # a remembered plain input: its value
 //! value = "any-signed-in"
+//!
+//! [checks.aggregate.persistence]
+//! result  = "passed"
+//! at      = "2026-12-01T06:12:03+00:00"
+//! command = ["cargo", "test", "--lib", "features::workouts::adapters"]
+//! covers  = "sha256:…"
+//! files   = ["src/features/workouts/domain/workout.rs", …]
 //! ```
+//!
+//! `shared` (written after `feature`) is copied from the model on every write. A check's result
+//! is kept by sequence and generator, with the command that ran and the fingerprint of the
+//! files it covered (`covers`): the status counts it only for that same command and while the
+//! files still give that fingerprint, so the record alone never makes a step done.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use sorcerer_core::domain::name_forms::apply_filter;
 
-use crate::domain::aggregate::{Aggregate, ModelForm, Presence};
+use crate::domain::aggregate::{Aggregate, ModelForm, Presence, SharedTarget};
 use crate::domain::file_shape::VariantData;
 use crate::domain::table_changes::{TableChanges, changes_stop_text};
 use crate::domain::table_layout::{OtherRecord, TableLayout};
@@ -79,15 +91,19 @@ pub fn is_a_record_path(path: &std::path::Path) -> bool {
 pub struct AggregateRecord {
     pub root: String,
     pub feature: String,
-    /// Whether the aggregate was shared (no owner field) when a step last wrote the record:
-    /// what a rule's `except_written_for = "shared"` reads. A record from before has `false`.
-    #[serde(default)]
-    pub shared: bool,
     pub shape: ShapeLines,
     #[serde(default)]
     pub tables: Option<ApprovedTables>,
     #[serde(default)]
     pub steps: BTreeMap<String, StepRun>,
+    /// Whether the root is shared (has no owner), as the model said at the last write: what a
+    /// rule's `except_written_for = "shared"` reads, confirmed against the model now. A record
+    /// from before has none.
+    #[serde(default)]
+    pub shared: Option<bool>,
+    /// Each step's last check, by its sequence, then its generator.
+    #[serde(default)]
+    pub checks: ChecksBySequence,
     /// The values remembered for inputs with `remember = true`, by input name.
     #[serde(default)]
     pub choices: BTreeMap<String, Choice>,
@@ -102,6 +118,43 @@ pub struct Choice {
     pub value: Option<String>,
     #[serde(default)]
     pub left_out: Vec<String>,
+}
+
+/// The last check of each step, by the sequence's id, then the step's generator:
+/// `checks["aggregate"]["persistence"]`. Two sequences that share a generator keep a result
+/// each.
+pub type ChecksBySequence = BTreeMap<String, BTreeMap<String, CheckRun>>;
+
+/// A step's last check: how it ended, when (RFC 3339), the command that ran (filled, one
+/// argument each), and the fingerprint of the files it covered then, with those files.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckRun {
+    pub result: CheckResult,
+    pub at: String,
+    pub command: Vec<String>,
+    /// `sha256:` and 64 hex digits (see `fingerprint_files`).
+    pub covers: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+/// How a check ended: its command exited with success, or not (a timeout is a failure).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckResult {
+    Passed,
+    Failed,
+}
+
+impl CheckResult {
+    /// `passed` or `failed`, as the record writes it.
+    pub fn word(self) -> &'static str {
+        match self {
+            CheckResult::Passed => "passed",
+            CheckResult::Failed => "failed",
+        }
+    }
 }
 
 /// The model as one sorted line per field (`Set.reps: u32`) and per variant (`Unit.Kg`,
@@ -231,6 +284,7 @@ impl AggregateRecord {
             self.tables.as_ref().map(tables_text).unwrap_or_default(),
             steps_text(&self.steps),
             choices_text(&self.choices),
+            checks_text(&self.checks),
         ]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -243,13 +297,45 @@ impl AggregateRecord {
             "# Written by spellbook when a step runs for {}. Commit it.\n\
              # It remembers what the code cannot say. The project, not this file, decides what is done.\n\
              root    = {}\n\
-             feature = {}\n\
-             shared  = {}\n",
+             feature = {}\n{}",
             self.root,
             quoted(&self.root),
             quoted(&self.feature),
             self.shared
+                .map(|shared| format!("shared  = {shared}\n"))
+                .unwrap_or_default()
         )
+    }
+
+    /// A new record for the aggregate: its root, its feature and the model's shape, nothing
+    /// else yet.
+    pub fn new_for(aggregate: &Aggregate) -> AggregateRecord {
+        AggregateRecord {
+            root: aggregate.name.clone(),
+            feature: aggregate.feature.clone(),
+            shape: ShapeLines::of(aggregate),
+            tables: None,
+            steps: Default::default(),
+            shared: Some(aggregate.sharing == SharedTarget::Yes),
+            checks: Default::default(),
+            choices: BTreeMap::new(),
+        }
+    }
+
+    /// The last check of the step with this generator in this sequence, when it ran.
+    pub fn check_of(&self, sequence: &str, generator: &str) -> Option<&CheckRun> {
+        self.checks.get(sequence)?.get(generator)
+    }
+
+    /// The record with this check kept for the step with this generator in this sequence, in
+    /// place of the one before.
+    pub fn with_check(self, sequence: &str, generator: &str, run: CheckRun) -> AggregateRecord {
+        let mut checks = self.checks;
+        checks
+            .entry(sequence.to_string())
+            .or_default()
+            .insert(generator.to_string(), run);
+        AggregateRecord { checks, ..self }
     }
 
     /// Whether the record's shape is the model's now, and if not what changed.
@@ -478,6 +564,26 @@ fn choices_text(choices: &BTreeMap<String, Choice>) -> String {
                 _ => format!("left_out = {}", inline_list_text(&choice.left_out)),
             };
             format!("[choices.{input}]\n{value}{left_out}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn checks_text(checks: &ChecksBySequence) -> String {
+    checks
+        .iter()
+        .flat_map(|(sequence, runs)| {
+            runs.iter().map(move |(generator, run)| {
+                format!(
+                    "[checks.{sequence}.{generator}]\nresult  = {}\nat      = {}\n\
+                     command = {}covers  = {}\nfiles   = {}",
+                    quoted(run.result.word()),
+                    quoted(&run.at),
+                    inline_list_text(&run.command),
+                    quoted(&run.covers),
+                    list_text(&run.files)
+                )
+            })
         })
         .collect::<Vec<_>>()
         .join("\n")

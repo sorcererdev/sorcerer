@@ -134,7 +134,7 @@ impl WrittenForShared {
         let (confirmed, stale): (Vec<_>, Vec<_>) = read
             .into_iter()
             .filter_map(|(path, record)| Some((path, record.ok()?)))
-            .filter(|(_, record)| record.shared)
+            .filter(|(_, record)| record.shared == Some(true))
             .map(|(path, record)| {
                 let why = model_disagrees(model.as_ref(), &record);
                 (path, record, why)

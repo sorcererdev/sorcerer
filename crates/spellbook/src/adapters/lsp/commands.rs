@@ -1,4 +1,4 @@
-//! The seven commands the editor's pickers, its generator window, its "what I read" screen and
+//! The nine commands the editor's pickers, its generator window, its "what I read" screen and
 //! its step actions run, and the capabilities that announce them.
 //!
 //! - `spellbook.generators []`
@@ -20,6 +20,9 @@
 //!   problems), `{ not_aggregate, path }` for a file that is not one, or `{ stop }`. With
 //!   `show`, the server also shows the screen as a message, so an editor with no code of its
 //!   own for it (VS Code) shows it from the code action alone
+//! - `spellbook.steps [sequence, root]`: where the root stands in the sequence, the checklist
+//!   (`steps.rs`); `spellbook.check [sequence, root, step]` runs that step's check (from 1) on a
+//!   thread, only in a trusted project, and answers the same with `output_tail` or `problem`
 //! - `spellbook.open [generator, inputs, show?]`: the step a code action offers over a root.
 //!   sorcerer.nvim runs it itself (its window on the generator, the inputs given); the server
 //!   answers `{ message }`, the command line to run, and with `show` shows it, for VS Code
@@ -63,7 +66,7 @@ use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::choices_for::{InputSources, choices_for};
 use crate::usecases::describe_form::describe_form;
 use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates};
-use crate::usecases::list_generators::list_generators;
+use crate::usecases::list_generators::{list_generators, list_sequences};
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
 use crate::usecases::plan_generation::{PlanDeps, plan_generation};
 use crate::usecases::planned_view::PlannedView;
@@ -79,9 +82,15 @@ pub(super) const MODEL: &str = "spellbook.model";
 /// (sorcerer.nvim) runs it itself; the server's answer is the command line to run, for an editor
 /// with none.
 pub(super) const OPEN: &str = "spellbook.open";
+/// Where a root stands in a sequence (`steps.rs`).
+pub(super) const STEPS: &str = "spellbook.steps";
+/// Runs one step's check, then answers as `spellbook.steps` (`steps.rs`).
+pub(super) const CHECK: &str = "spellbook.check";
 
 /// Every command the server runs, as the capabilities announce them.
-const COMMANDS: [&str; 7] = [GENERATORS, CHOICES, FORM, PLAN, APPLY, MODEL, OPEN];
+const COMMANDS: [&str; 9] = [
+    GENERATORS, CHOICES, FORM, PLAN, APPLY, MODEL, OPEN, STEPS, CHECK,
+];
 
 /// What a sync asked to set a region up without naming it is told.
 const INIT_NAMES_NO_REGION: &str =
@@ -90,7 +99,7 @@ const INIT_NAMES_NO_REGION: &str =
 /// What an apply of an unknown, expired or already applied plan is told.
 const PLAN_GONE: &str = "that plan is gone (plans last ten minutes); make it again";
 
-/// The seven commands, and code actions (a finding's fixes, and what was read in an aggregate).
+/// The nine commands, and code actions (a finding's fixes, and what was read in an aggregate).
 pub(super) fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
@@ -128,6 +137,8 @@ impl Server {
             PLAN => reply.send(self.plan(&wired, arguments)),
             MODEL => reply.send(self.model(&wired, arguments)),
             OPEN => reply.send(self.open_step(arguments)),
+            STEPS => reply.send(self.steps(&wired, arguments)),
+            CHECK => self.check(&wired, arguments, reply),
             _ => self.apply(&wired, arguments, reply),
         }
     }
@@ -155,15 +166,24 @@ impl Server {
             .map_err(|e| format!("spellbook: {e:#}"))
     }
 
-    /// The generators for the picker; a broken one is left out and logged.
+    /// The generators for the picker, then the sequences (each with `kind = "sequence"`); a
+    /// broken one is left out and logged.
     fn generators(&self, wired: &Wired) -> Value {
         let mut summaries = Vec::new();
         for loaded in list_generators(&wired.generators, &wired.project.root) {
             match loaded {
-                Ok(summary) => summaries.push(summary),
+                Ok(summary) => summaries.push(json!(summary)),
                 Err(problem) => self
                     .client
                     .log(&format!("spellbook: a generator was left out: {problem}")),
+            }
+        }
+        for loaded in list_sequences(&wired.sequences) {
+            match loaded {
+                Ok(summary) => summaries.push(json!(summary)),
+                Err(problem) => self
+                    .client
+                    .log(&format!("spellbook: a sequence was left out: {problem}")),
             }
         }
         json!(summaries)
@@ -212,7 +232,7 @@ impl Server {
 
     /// The project as the editor has it: an open file's unsaved text over the disk. What the
     /// form, the choices, the plan and `spellbook.model` all read, so they agree.
-    fn view_as_edited<'w>(&self, wired: &'w Wired) -> PlannedView<'w> {
+    pub(super) fn view_as_edited<'w>(&self, wired: &'w Wired) -> PlannedView<'w> {
         PlannedView::new(&wired.view, self.editor_documents(wired).texts)
     }
 
@@ -616,7 +636,7 @@ fn open_step_text(generator: &str, given: &Given) -> String {
     format!("run spellbook new {generator}{sets}")
 }
 
-fn text_argument(arguments: &[Value], at: usize) -> Result<String, ResponseError> {
+pub(super) fn text_argument(arguments: &[Value], at: usize) -> Result<String, ResponseError> {
     arguments
         .get(at)
         .and_then(Value::as_str)

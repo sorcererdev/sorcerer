@@ -15,9 +15,11 @@ use crate::adapters::generator_dir::GeneratorDirs;
 use crate::adapters::json_holes::JsonHoles;
 use crate::adapters::json_report::JsonReport;
 use crate::adapters::jsonl_generation_store::JsonlGenerationStore;
+use crate::adapters::process_check_runner::ProcessCheckRunner;
 use crate::adapters::query_anchors::QueryAnchors;
 use crate::adapters::query_shapes::QueryShapes;
 use crate::adapters::regions_toml::load_regions;
+use crate::adapters::sequence_dir::SequenceDirs;
 use crate::adapters::system_clock::SystemClock;
 use crate::adapters::timestamp_file::TimestampFile;
 use crate::adapters::toml_records::TomlRecords;
@@ -27,12 +29,16 @@ use crate::usecases::apply_plan::ApplyDeps;
 use crate::usecases::choices_for::InputSources;
 use crate::usecases::open_holes::HolesDeps;
 use crate::usecases::plan_generation::PlanDeps;
+use crate::usecases::run_check::CheckDeps;
+use crate::usecases::sequence_status::StatusDeps;
 
 /// Every adapter a command may use, for one project.
 pub struct Wired {
     pub project: Arc<Project>,
     pub view: FilesView,
     pub generators: GeneratorDirs,
+    /// The sequences (`.sorcerer/spellbook/sequences/`), read against the generators.
+    pub sequences: SequenceDirs,
     pub grammars: CachedGrammars,
     /// Where an `insert` edit's phrase points, over the same grammars.
     pub anchors: QueryAnchors<CachedGrammars>,
@@ -49,6 +55,8 @@ pub struct Wired {
     pub regions: DeclaredRegions,
     /// The aggregates' records, read from the disk.
     pub records: TomlRecords<'static>,
+    /// Where a sequence's checks run.
+    pub check_runner: ProcessCheckRunner,
 }
 
 /// Builds the wiring for a project; the tests pass their own (vendored grammars, a fixed clock).
@@ -66,6 +74,7 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
     Ok(Wired {
         view: FilesView::new(project.clone(), cache.clone()),
         generators: GeneratorDirs::new(project.clone()),
+        sequences: SequenceDirs::new(project.clone()),
         anchors: QueryAnchors::new(CachedGrammars {
             languages: project.languages.clone(),
             cache: cache.clone(),
@@ -91,6 +100,7 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
             view: Box::new(FilesView::new(project.clone(), cache.clone())),
             root: project.root.clone(),
         },
+        check_runner: ProcessCheckRunner::default(),
         fences,
         clock,
         project,
@@ -134,6 +144,31 @@ impl Wired {
         HolesDeps {
             view: &self.view,
             holes: &self.holes,
+        }
+    }
+
+    /// What working out a checklist reads, over these sources (one per request): the holes are
+    /// looked for in the same files as everything else, so in the editor both read its buffers.
+    pub fn status_deps<'a>(&'a self, sources: &'a InputSources<'a>) -> StatusDeps<'a> {
+        StatusDeps {
+            sources,
+            generators: &self.generators,
+            holes: HolesDeps {
+                view: sources.view,
+                holes: &self.holes,
+            },
+            generations: &self.generations,
+        }
+    }
+
+    /// What running a check reads and writes, over these sources (one per request).
+    pub fn check_deps<'a>(&'a self, sources: &'a InputSources<'a>) -> CheckDeps<'a> {
+        CheckDeps {
+            status: self.status_deps(sources),
+            runner: &self.check_runner,
+            workspace: &self.workspace,
+            clock: self.clock.as_ref(),
+            project_root: &self.project.root,
         }
     }
 }

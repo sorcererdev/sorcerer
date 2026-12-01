@@ -19,6 +19,8 @@ pub mod plan_generation;
 pub mod planned_view;
 pub mod propose_tables;
 pub mod record_step;
+pub mod run_check;
+pub mod sequence_status;
 pub mod sync_regions;
 pub mod tables_form;
 // spellbook:end usecases-modules

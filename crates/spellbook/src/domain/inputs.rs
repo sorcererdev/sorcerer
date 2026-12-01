@@ -127,37 +127,46 @@ fn built_ins_of(generator: &Generator, given: &Given) -> Vec<(String, String)> {
     project.into_iter().chain(timestamp).collect()
 }
 
-/// The name under which a root input's feature reaches a one-line template: the input's name
-/// and `_feature`.
-///
-/// Example: for the root input `root`, `root_feature` (`workouts` for `Workout`).
-pub fn feature_name_of(root_input: &str) -> String {
-    format!("{root_input}_feature")
-}
-
 /// The yes-or-no facts about a root a one-line template, a `when_input` and an `asked_when`
 /// read, each written `true` or `false`, after the root input's name: whether it is shared
 /// (`root_shared`), whether it has a constructor (`root_has_constructor`) and an edit method
 /// (`root_has_edit`).
 pub const ROOT_FACTS: &[&str] = &["shared", "has_constructor", "has_edit"];
 
-/// Every name a root input adds for one-line templates: its feature, then its facts.
+/// Every name a root input adds for one-line templates: its feature, its file (from the
+/// project's root, with `/`), then its facts.
 ///
-/// Example: for the root input `root`, `root_feature`, `root_shared`, `root_has_constructor`
-/// and `root_has_edit`.
+/// Example: for the root input `root`, `root_feature`, `root_file`, `root_shared`,
+/// `root_has_constructor` and `root_has_edit`.
 pub fn root_pair_names(root_input: &str) -> Vec<String> {
     let facts = ROOT_FACTS.iter().map(|fact| format!("{root_input}_{fact}"));
-    [feature_name_of(root_input)]
-        .into_iter()
-        .chain(facts)
+    [
+        format!("{root_input}_feature"),
+        format!("{root_input}_file"),
+    ]
+    .into_iter()
+    .chain(facts)
+    .collect()
+}
+
+/// A root by the names a one-line template reads it: the root's own name under the input's
+/// name, then the names of [`root_pair_names`] (what a sequence's templates read too).
+///
+/// Example: for `root` and Workout's model, `root = Workout`, `root_feature = workouts`,
+/// `root_file = src/features/workouts/domain/workout.rs`, `root_shared = false`, ….
+pub fn root_pairs(root_input: &str, model: &Datum) -> Vec<(String, String)> {
+    let name = text_part(model, "name").unwrap_or_default().to_string();
+    std::iter::once((root_input.to_string(), name))
+        .chain(root_pairs_of(root_input, model))
         .collect()
 }
 
 /// A root input's names for one-line templates and their values, from its model: the feature,
-/// then each fact as `true` or `false`.
+/// the file, then each fact as `true` or `false`.
 ///
 /// Example: for `root = Workout` (one person's, with `new` and `edit`): `root_feature =
-/// workouts`, `root_shared = false`, `root_has_constructor = true`, `root_has_edit = true`.
+/// workouts`, `root_file = src/features/workouts/domain/workout.rs`, `root_shared = false`,
+/// `root_has_constructor = true`, `root_has_edit = true`.
 fn root_pairs_of(root_input: &str, model: &Datum) -> Vec<(String, String)> {
     let shared = matches!(part_of(model, "shared"), Some(Datum::Flag(true)));
     let constructor = part_of(model, "constructor").and_then(|found| text_part(found, "name"));
@@ -167,8 +176,10 @@ fn root_pairs_of(root_input: &str, model: &Datum) -> Vec<(String, String)> {
         constructor.is_some_and(|name| !name.is_empty()),
         has_edit,
     ];
-    let values = [text_part(model, "feature").unwrap_or_default().to_string()]
+    let place = ["feature", "file"].map(|part| text_part(model, part).unwrap_or_default());
+    let values = place
         .into_iter()
+        .map(str::to_string)
         .chain(facts.iter().map(bool::to_string));
     root_pair_names(root_input)
         .into_iter()

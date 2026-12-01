@@ -9,8 +9,8 @@ use std::path::Path;
 use spellbook::adapters::generator_dir::{project_model_conventions, project_tables};
 use spellbook::domain::aggregate::Aggregate;
 use spellbook::domain::aggregate_record::{
-    AggregateRecord, ApprovedTables, RecordAge, ShapeLines, StepRun, record_path,
-    record_problem_text,
+    AggregateRecord, ApprovedTables, CheckResult, CheckRun, RecordAge, ShapeLines, StepRun,
+    record_path, record_problem_text,
 };
 use spellbook::domain::table_changes::TableChanges;
 use spellbook::domain::table_layout::{OtherTables, TableLayout};
@@ -55,7 +55,6 @@ fn workout_record(root: &Path) -> AggregateRecord {
     AggregateRecord {
         root: "Workout".into(),
         feature: "workouts".into(),
-        shared: false,
         shape: ShapeLines::of(&aggregate),
         tables: Some(ApprovedTables::of(&layout, &changes)),
         steps: BTreeMap::from([(
@@ -68,6 +67,8 @@ fn workout_record(root: &Path) -> AggregateRecord {
                 ],
             },
         )]),
+        shared: Some(false),
+        checks: BTreeMap::new(),
         choices: BTreeMap::new(),
     }
 }
@@ -341,7 +342,7 @@ fn a_record_says_whether_its_aggregate_is_shared() {
     let rig = PlanRig::new(dir.path());
     let plan = rig.plan("verbs", &[("root", "Exercise")]).unwrap();
     let record = record_planned(&plan);
-    assert!(record.shared);
+    assert_eq!(record.shared, Some(true));
     let file = plan.files.iter().find(|f| f.record_of.is_some()).unwrap();
     assert!(
         file.text
@@ -350,5 +351,105 @@ fn a_record_says_whether_its_aggregate_is_shared() {
         file.text
     );
     let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
-    assert!(!record_planned(&plan).shared);
+    assert_eq!(record_planned(&plan).shared, Some(false));
+}
+
+#[test]
+fn record_with_checks_round_trips() {
+    let dir = stored_project();
+    let record = AggregateRecord {
+        shared: Some(false),
+        checks: BTreeMap::from([(
+            "aggregate".to_string(),
+            BTreeMap::from([(
+                "persistence".to_string(),
+                CheckRun {
+                    result: CheckResult::Passed,
+                    at: "2026-12-01T01:12:03-05:00".into(),
+                    command: vec!["make".into(), "test".into()],
+                    covers: "sha256:abc".into(),
+                    files: vec!["src/features/workouts/ports/workout_repo.rs".into()],
+                },
+            )]),
+        )]),
+        ..workout_record(dir.path())
+    };
+    let text = record.written();
+    assert!(
+        text.contains("feature = \"workouts\"\nshared  = false\n"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "[checks.aggregate.persistence]\nresult  = \"passed\"\nat      = \"2026-12-01T01:12:03-05:00\"\n\
+             command = [\"make\", \"test\"]\ncovers  = \"sha256:abc\"\nfiles   = [\n  \"src/features/workouts/ports/workout_repo.rs\",\n]\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(AggregateRecord::read(&text).unwrap(), record);
+
+    let failed = text.replace("result  = \"passed\"", "result  = \"failed\"");
+    assert_eq!(
+        AggregateRecord::read(&failed).unwrap().checks["aggregate"]["persistence"].result,
+        CheckResult::Failed
+    );
+    let unknown = text.replace("result  = \"passed\"", "result  = \"green\"");
+    assert!(AggregateRecord::read(&unknown).is_err());
+}
+
+#[test]
+fn plan_keeps_checks_and_choices_in_the_record() {
+    let dir = model_project_with_stow();
+    let kept = "[checks.stash.peek]\nresult = \"failed\"\nat     = \"2026-12-01T01:12:03-05:00\"\n\
+                command = [\"make\"]\ncovers = \"sha256:abc\"\nfiles  = [\"peek/workout.txt\"]\n";
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/records/workouts.workout.toml",
+        &format!("root = \"Workout\"\nfeature = \"workouts\"\n\n[shape]\nlines = []\n\n{kept}"),
+    );
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("stow", &[("root", "Workout")]).unwrap();
+    let record = plan
+        .files
+        .iter()
+        .find(|file| file.path.ends_with("workouts.workout.toml"))
+        .unwrap();
+    let read = AggregateRecord::read(&record.text).unwrap();
+    assert_eq!(read.shared, Some(false), "{}", record.text);
+    assert_eq!(read.checks["stash"]["peek"].covers, "sha256:abc");
+    assert_eq!(read.checks["stash"]["peek"].result, CheckResult::Failed);
+    assert!(read.steps.contains_key("stow"));
+    assert_eq!(read.choices, BTreeMap::new());
+
+    let plan = rig.plan("stow", &[("root", "Exercise")]).unwrap();
+    let record = plan
+        .files
+        .iter()
+        .find(|file| file.path.ends_with("exercises.exercise.toml"))
+        .unwrap();
+    assert!(record.text.contains("shared  = true\n"), "{}", record.text);
+}
+
+#[test]
+fn a_plan_after_a_check_keeps_the_check_and_the_choices() {
+    let dir = model_project_with_verbs();
+    let check = "[checks.aggregate.verbs]\nresult  = \"passed\"\nat      = \"2026-12-01T01:12:03-05:00\"\n\
+                 command = [\"make\"]\ncovers  = \"sha256:abc\"\nfiles   = []\n";
+    write_file(
+        dir.path(),
+        WORKOUT_RECORD_PATH,
+        &workout_record_with(&format!(
+            "[choices.methods]\nleft_out = [\"add_entry\"]\n\n{check}"
+        )),
+    );
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("verbs", &[("root", "Workout")]).unwrap();
+    let record = record_planned(&plan);
+    assert_eq!(record.checks["aggregate"]["verbs"].covers, "sha256:abc");
+    assert_eq!(
+        record.checks["aggregate"]["verbs"].result,
+        CheckResult::Passed
+    );
+    assert_eq!(record.choices["methods"].left_out, ["add_entry"]);
+    assert!(record.steps.contains_key("verbs"));
 }

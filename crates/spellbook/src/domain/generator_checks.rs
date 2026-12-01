@@ -621,8 +621,8 @@ fn two_ways_text(name: &str, first_file: &str) -> String {
     )
 }
 
-/// The names a template may use: the inputs, each root input's feature and facts
-/// (`root_feature`, `root_shared`, …), the built-ins `project` and `timestamp`, and the derived
+/// The names a template may use: the inputs, each root input's feature, file and facts
+/// (`root_feature`, `root_file`, `root_shared`, …), the built-ins `project` and `timestamp`, and the derived
 /// names.
 fn known_names(generator: &Generator) -> Vec<String> {
     let features = generator
