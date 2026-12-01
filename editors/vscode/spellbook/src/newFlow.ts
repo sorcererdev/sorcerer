@@ -115,9 +115,18 @@ class Talk {
   }
 }
 
+// A row of `spellbook.generators`: a generator, or a sequence (`kind: 'sequence'`, no `inputs`).
+type GeneratorRow = Generator | { id: string; kind: 'sequence' };
+
+// withInputs is the generators among the rows. A sequence is left out: VS Code has no checklist
+// yet, and the New flow asks a generator's inputs, which a sequence has none of.
+function withInputs(rows: GeneratorRow[]): Generator[] {
+  return rows.filter((row): row is Generator => !('kind' in row && row.kind === 'sequence'));
+}
+
 async function chosenGenerator(talk: Talk, named: string | undefined): Promise<Generator | undefined> {
   if (named === SYNC) return SYNC_GENERATOR;
-  const generators = await talk.reply<Generator[]>('spellbook.generators', []);
+  const generators = withInputs(await talk.reply<GeneratorRow[]>('spellbook.generators', []));
   if (named) return generators.find(g => g.id === named) ?? talk.end('warn', `spellbook: no generator named ${named}`);
   if (generators.length === 0) talk.end('warn', 'spellbook: this project has no generators');
   return talk.asker.pickGenerator(generators);
