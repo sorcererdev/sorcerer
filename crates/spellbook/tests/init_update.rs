@@ -502,6 +502,47 @@ fn a_folder_the_pack_turns_into_a_file_is_replaced() {
     );
 }
 
+/// The pack with a branch `feature`, one commit past v2, that is not the branch the clone opens on.
+fn pack_with_a_second_branch() -> (PackRepository, String) {
+    let pack = pack_repository();
+    let root = pack.folder.path();
+    git(root, &["checkout", "-q", "-b", "feature"]);
+    write_file(root, ".sorcerer/spellbook/rules.toml", "# rules feature\n");
+    git(root, &["add", "-A", "-f"]);
+    git(root, &["commit", "-q", "-m", "feature"]);
+    let tip = git(root, &["rev-parse", "HEAD"]);
+    git(root, &["checkout", "-q", "-"]);
+    (pack, tip)
+}
+
+#[test]
+fn init_pack_takes_a_branch_that_is_not_the_default_and_records_its_commit() {
+    let (pack, tip) = pack_with_a_second_branch();
+    for address in [pack.at("feature"), pack.at("v1"), pack.at(&tip)] {
+        let project = tempfile::tempdir().unwrap();
+        let (code, _, err) = run(project.path(), &["init", "--pack", &address]);
+        assert_eq!(code, 0, "{address}: {err}");
+        let want = if address.ends_with("feature") || address.ends_with(&tip) {
+            &tip
+        } else {
+            &pack.v1
+        };
+        assert_eq!(&recorded_rev(project.path()), want, "{address}");
+    }
+}
+
+#[test]
+fn update_with_a_pack_address_takes_a_branch_that_is_not_the_default() {
+    let (pack, tip) = pack_with_a_second_branch();
+    let project = project_at_v1(&pack);
+    let (code, _, err) = run(
+        project.path(),
+        &["init", "--update", "--pack", &pack.at("feature")],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(recorded_rev(project.path()), tip);
+}
+
 #[test]
 fn a_revision_that_reads_as_an_option_is_refused() {
     let pack = pack_repository();

@@ -70,10 +70,8 @@ fn clone(address: &PackAddress, into: &Path, history: History) -> Result<(), Pac
 /// root `pack.toml` and the `.sorcerer/` files.
 fn read_at(dir: &Path, rev: Option<&str>) -> Result<FetchedPack, PackStop> {
     if let Some(rev) = rev {
-        git(
-            dir,
-            &["checkout", "--quiet", "--detach", "--end-of-options", rev],
-        )?;
+        let commit = commit_named(dir, rev)?;
+        git(dir, &["checkout", "--quiet", "--detach", &commit])?;
     }
     let rev = git(dir, &["rev-parse", "HEAD"])?.trim().to_string();
     let sorcerer = dir.join(".sorcerer");
@@ -85,6 +83,31 @@ fn read_at(dir: &Path, rev: Option<&str>) -> Result<FetchedPack, PackStop> {
         manifest: std::fs::read_to_string(dir.join("pack.toml")).ok(),
         files: files_under(&sorcerer)?,
     })
+}
+
+/// The full commit a revision names in a clone: a tag, a commit, or a branch. A clone has only
+/// its default branch as a local one, so any other branch is looked for as `origin/<rev>`.
+/// Example: `feature` gives the commit `origin/feature` points at.
+fn commit_named(dir: &Path, rev: &str) -> Result<String, PackStop> {
+    let remote_branch = format!("origin/{rev}");
+    [rev, remote_branch.as_str()]
+        .iter()
+        .find_map(|name| {
+            let spec = format!("{name}^{{commit}}");
+            git(
+                dir,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    "--end-of-options",
+                    &spec,
+                ],
+            )
+            .ok()
+        })
+        .map(|commit| commit.trim().to_string())
+        .ok_or_else(|| PackStop::Fetch(format!("git checkout: no commit named `{rev}`")))
 }
 
 /// Example: `the commit .sorcerer/pack.toml records (1a2b3c4d5e6f) is not in the pack's
