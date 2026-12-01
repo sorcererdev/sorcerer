@@ -5,13 +5,17 @@ mod support;
 
 use std::path::Path;
 
+use sorcerer_core::adapters::platform::process::{is_running, shell_words};
+use spellbook::adapters::sequence_dir::sequence_trust_reasons;
 use spellbook::adapters::wiring::Wired;
+use spellbook::domain::aggregate_record::{AggregateRecord, CheckResult};
 use spellbook::domain::inputs::root_pairs;
 use spellbook::domain::record::OpenHole;
 use spellbook::domain::sequence::{HolesRule, Over, Sequence};
 use spellbook::domain::step_status::{Checklist, Trusted, steps_text};
 use spellbook::ports::holes_store::HolesStore;
 use spellbook::ports::sequences::Sequences;
+use spellbook::usecases::run_check::{CheckRan, CheckStop, run_check};
 use spellbook::usecases::sequence_status::{StatusDeps, sequence_status};
 use support::*;
 
@@ -360,5 +364,243 @@ fn root_pairs_include_file_and_shared() {
     assert!(
         created.contains(&"peek/true/src/features/exercises/domain/exercise.rs.txt".to_string()),
         "{created:?}"
+    );
+}
+
+// Checks.
+
+const WORKOUT_RECORD: &str = ".sorcerer/spellbook/records/workouts.workout.toml";
+
+/// The stash sequence with this check on its second step, both steps' files written.
+fn stash_checked_by(command: &[String], timeout_secs: u64) -> tempfile::TempDir {
+    let dir = model_project_with_stash();
+    let check = toml::Value::Array(command.iter().cloned().map(toml::Value::String).collect());
+    write_file(
+        dir.path(),
+        STASH_PATH,
+        &STASH_TOML.replace(
+            "holes = \"none\" }",
+            &format!("holes = \"none\" }}\ncheck = {check}\ntimeout = {timeout_secs}"),
+        ),
+    );
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    write_file(dir.path(), STOW_FILE, "workouts: id\n");
+    dir
+}
+
+fn passing() -> Vec<String> {
+    shell_words("echo all good", "echo all good")
+}
+
+fn failing() -> Vec<String> {
+    shell_words("echo one; echo boom; exit 1", "echo one; echo boom; exit 1")
+}
+
+/// Runs step `number`'s check of the stash sequence for Workout.
+fn check_step(wired: &Wired, number: usize) -> Result<CheckRan, CheckStop> {
+    let sources = wired.input_sources();
+    let deps = wired.check_deps(&sources);
+    let sequence = wired.sequences.named("stash").unwrap().unwrap();
+    run_check(&deps, &sequence, "Workout", number)
+}
+
+fn record_of(dir: &Path) -> AggregateRecord {
+    AggregateRecord::read(&std::fs::read_to_string(dir.join(WORKOUT_RECORD)).unwrap()).unwrap()
+}
+
+#[test]
+fn check_passes_and_is_kept_against_the_fingerprint() {
+    let dir = stash_checked_by(&passing(), 30);
+    let wired = wired_at(dir.path());
+    let before = checklist_with(&wired, "Workout");
+    assert_eq!(
+        statuses(&before)[1],
+        ("partial", vec!["check not run".to_string()])
+    );
+    let ran = check_step(&wired, 2).unwrap();
+    assert_eq!(ran.result, CheckResult::Passed);
+    let record = record_of(dir.path());
+    let kept = &record.checks["stow"];
+    assert_eq!(kept.result, CheckResult::Passed);
+    assert!(kept.covers.starts_with("sha256:"), "{}", kept.covers);
+    assert_eq!(
+        kept.files,
+        vec![
+            "src/features/workouts/domain/workout.rs".to_string(),
+            STOW_FILE.to_string()
+        ]
+    );
+    let after = checklist_with(&wired, "Workout");
+    assert_eq!(statuses(&after)[1], ("done", vec![]));
+    let check = after.steps[1].check.as_ref().unwrap();
+    assert_eq!(check.state, "passed");
+    assert_eq!(check.at.as_deref(), Some(kept.at.as_str()));
+}
+
+#[test]
+fn edit_to_a_covered_file_makes_the_check_files_changed() {
+    let dir = stash_checked_by(&passing(), 30);
+    let wired = wired_at(dir.path());
+    check_step(&wired, 2).unwrap();
+    write_file(dir.path(), STOW_FILE, "workouts: id, name\n");
+    let after = checklist_with(&wired, "Workout");
+    assert_eq!(
+        statuses(&after)[1],
+        ("partial", vec!["files changed since the check".to_string()])
+    );
+    assert_eq!(
+        after.steps[1].check.as_ref().unwrap().state,
+        "files changed"
+    );
+
+    // an edit outside what it covers changes nothing
+    write_file(dir.path(), STOW_FILE, "workouts: id\n");
+    write_file(dir.path(), "elsewhere.txt", "anything\n");
+    assert_eq!(statuses(&checklist_with(&wired, "Workout"))[1].0, "done");
+}
+
+#[test]
+fn failed_check_is_kept_with_its_time() {
+    let dir = stash_checked_by(&failing(), 30);
+    let wired = wired_at(dir.path());
+    let ran = check_step(&wired, 2).unwrap();
+    assert_eq!(ran.result, CheckResult::Failed);
+    assert_eq!(ran.output_tail, vec!["one".to_string(), "boom".to_string()]);
+    let kept = &record_of(dir.path()).checks["stow"];
+    assert_eq!(kept.result, CheckResult::Failed);
+    let after = checklist_with(&wired, "Workout");
+    assert_eq!(
+        statuses(&after)[1],
+        ("partial", vec![format!("check failed {}", kept.at)])
+    );
+    let text = std::fs::read_to_string(dir.path().join(WORKOUT_RECORD)).unwrap();
+    assert!(!text.contains("boom"), "the output is never kept: {text}");
+}
+
+#[test]
+fn check_is_stopped_at_its_timeout_with_its_children() {
+    let starts_a_child = shell_words(
+        "sleep 30 & echo $! > child.pid; wait",
+        "$c = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden; \
+         Set-Content -Path child.pid -Value $c.Id; Wait-Process -Id $c.Id",
+    );
+    let dir = stash_checked_by(&starts_a_child, 2);
+    let wired = wired_at(dir.path());
+    let started = std::time::Instant::now();
+    let ran = check_step(&wired, 2).unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert_eq!(ran.result, CheckResult::Failed);
+    assert_eq!(
+        ran.output_tail.last().map(String::as_str),
+        Some("stopped after 2 s")
+    );
+    let pid: u32 = std::fs::read_to_string(dir.path().join("child.pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let gone = (0..50).any(|_| {
+        if is_running(pid) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            false
+        } else {
+            true
+        }
+    });
+    assert!(gone, "the child {pid} outlived the timeout");
+}
+
+#[test]
+fn check_waits_while_holes_are_open() {
+    let dir = stash_checked_by(&passing(), 30);
+    write_file(dir.path(), STOW_FILE, "workouts: TODO_BODY\n");
+    let wired = wired_at(dir.path());
+    wired
+        .holes
+        .replace(vec![
+            hole_in(STOW_FILE, 1, "TODO_BODY"),
+            hole_in(STOW_FILE, 1, "TODO_BODY"),
+        ])
+        .unwrap();
+    let stop = check_step(&wired, 2).unwrap_err();
+    assert_eq!(
+        stop,
+        CheckStop::Waits(format!("check waits: 2 holes open in {STOW_FILE}"))
+    );
+    assert!(!dir.path().join(WORKOUT_RECORD).exists());
+
+    std::fs::remove_file(dir.path().join(STOW_FILE)).unwrap();
+    let stop = check_step(&wired, 2).unwrap_err();
+    assert_eq!(
+        stop,
+        CheckStop::Waits(format!("check waits: missing {STOW_FILE}"))
+    );
+}
+
+#[test]
+fn check_creates_the_record_when_missing() {
+    let dir = stash_checked_by(&passing(), 30);
+    let wired = wired_at(dir.path());
+    assert!(!dir.path().join(WORKOUT_RECORD).exists());
+    check_step(&wired, 2).unwrap();
+    let record = record_of(dir.path());
+    assert_eq!(record.root, "Workout");
+    assert_eq!(record.feature, "workouts");
+    assert_eq!(record.shared, Some(false));
+    assert!(
+        record.shape.lines.contains(&"Set.reps: u32".to_string()),
+        "{record:?}"
+    );
+    assert!(record.steps.is_empty());
+    assert_eq!(record.checks.len(), 1);
+}
+
+#[test]
+fn broken_record_stops_the_check_and_writes_nothing() {
+    let dir = stash_checked_by(&passing(), 30);
+    let broken = "root = \"Workout\"\nfeature = \"workouts\"\ncolour = \"red\"\n";
+    write_file(dir.path(), WORKOUT_RECORD, broken);
+    let wired = wired_at(dir.path());
+    let stop = check_step(&wired, 2).unwrap_err();
+    let CheckStop::Record(said) = stop else {
+        panic!("{stop:?}")
+    };
+    assert!(said.starts_with(WORKOUT_RECORD), "{said}");
+    assert!(said.contains("colour"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(WORKOUT_RECORD)).unwrap(),
+        broken
+    );
+}
+
+#[test]
+fn sequence_check_needs_trust() {
+    let dir = stash_checked_by(&["make".to_string(), "{= root_feature =}".to_string()], 30);
+    let reasons = sequence_trust_reasons(dir.path());
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert_eq!(
+        reasons[0].key,
+        ".sorcerer/spellbook/sequences/stash.toml [[steps]] 2 (Stow) check"
+    );
+    assert_eq!(reasons[0].value, "make {= root_feature =}");
+
+    let plain = model_project_with_stash();
+    assert!(sequence_trust_reasons(plain.path()).is_empty());
+
+    let env = sorcerer_core::adapters::env::MapEnv::default().with_user_dirs(dir.path());
+    let mut out = Vec::new();
+    let code = spellbook::cli::main_with(
+        vec!["spellbook".into(), "trust".into()],
+        dir.path(),
+        &env,
+        &|project: sorcerer_core::domain::project::Project| Ok(wired_at(&project.root)),
+        &mut out,
+        &mut Vec::new(),
+    );
+    assert_eq!(code, 0);
+    let printed = String::from_utf8(out).unwrap();
+    assert!(
+        printed.contains(".sorcerer/spellbook/sequences/stash.toml [[steps]] 2 (Stow) check = make {= root_feature =}"),
+        "{printed}"
     );
 }

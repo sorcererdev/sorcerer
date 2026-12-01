@@ -28,7 +28,7 @@ pub struct ThisStep<'a> {
 /// approved, with the model's shape, else kept with the shape they were approved for (a record
 /// without tables takes the model's shape);
 /// (3) this step's run put in (its time now, the files it created now and before), the other
-/// steps' kept. Each is a new file, or the record
+/// steps', the checks and the choices kept, and `shared` copied from the model. Each is a new file, or the record
 /// changed as a whole.
 ///
 /// Example: `persistence` with `root = Workout` and
@@ -112,7 +112,9 @@ fn record_file(
             .map_err(PlanStop::RecordUnreadable)?,
     };
     let (shape, tables) = shape_and_tables(aggregate, approved, earlier.as_ref());
-    let mut steps = earlier.map(|record| record.steps).unwrap_or_default();
+    let (mut steps, checks, choices) = earlier
+        .map(|record| (record.steps, record.checks, record.choices))
+        .unwrap_or_default();
     let created_before = steps
         .get(&step.generator.id)
         .map(|run| run.files.clone())
@@ -130,6 +132,9 @@ fn record_file(
         shape,
         tables,
         steps,
+        shared: Some(aggregate.owner.is_none()),
+        checks,
+        choices,
     };
     let text = record.written();
     let file = match sources.view.text(Path::new(&path)) {

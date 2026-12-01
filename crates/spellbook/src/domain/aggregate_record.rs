@@ -22,7 +22,17 @@
 //! [steps.persistence]
 //! at    = "2026-11-30T19:02:11-05:00"
 //! files = ["migrations/20261130190211_create_workouts.sql", …]
+//!
+//! [checks.persistence]
+//! result = "passed"
+//! at     = "2026-12-01T01:12:03-05:00"
+//! covers = "sha256:…"
+//! files  = ["src/features/workouts/domain/workout.rs", …]
 //! ```
+//!
+//! `shared` (written after `feature`) is copied from the model on every write. A check's result
+//! is kept against the fingerprint of the files it covered (`covers`): the status compares it
+//! with the files as they are now, so the record alone never makes a step done.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -78,7 +88,53 @@ pub struct AggregateRecord {
     pub tables: Option<ApprovedTables>,
     #[serde(default)]
     pub steps: BTreeMap<String, StepRun>,
+    /// Whether the root is shared (has no owner), as the model said at the last write.
+    #[serde(default)]
+    pub shared: Option<bool>,
+    /// Each step's last check, by its generator.
+    #[serde(default)]
+    pub checks: BTreeMap<String, CheckRun>,
+    /// The inputs a step remembers for this root (spellbook 4b); none yet.
+    #[serde(default)]
+    pub choices: Choices,
 }
+
+/// A step's last check: how it ended, when (RFC 3339), and the fingerprint of the files it
+/// covered then, with those files.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckRun {
+    pub result: CheckResult,
+    pub at: String,
+    /// `sha256:` and 64 hex digits (see `fingerprint_files`).
+    pub covers: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+/// How a check ended: its command exited with success, or not (a timeout is a failure).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckResult {
+    Passed,
+    Failed,
+}
+
+impl CheckResult {
+    /// `passed` or `failed`, as the record writes it.
+    pub fn word(self) -> &'static str {
+        match self {
+            CheckResult::Passed => "passed",
+            CheckResult::Failed => "failed",
+        }
+    }
+}
+
+/// The inputs a step remembers for this root, by input (spellbook 4b fills it; any key is
+/// refused until then).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choices {}
 
 /// The model as one sorted line per field (`Set.reps: u32`) and per variant (`Unit.Kg`,
 /// `Load.Added.kg: f64`): readable in a diff, compared as a whole.
@@ -206,6 +262,7 @@ impl AggregateRecord {
             shape_text(&self.shape),
             self.tables.as_ref().map(tables_text).unwrap_or_default(),
             steps_text(&self.steps),
+            checks_text(&self.checks),
         ]
         .into_iter()
         .filter(|part| !part.is_empty())
@@ -218,10 +275,13 @@ impl AggregateRecord {
             "# Written by spellbook when a step runs for {}. Commit it.\n\
              # It remembers what the code cannot say. The project, not this file, decides what is done.\n\
              root    = {}\n\
-             feature = {}\n",
+             feature = {}\n{}",
             self.root,
             quoted(&self.root),
-            quoted(&self.feature)
+            quoted(&self.feature),
+            self.shared
+                .map(|shared| format!("shared  = {shared}\n"))
+                .unwrap_or_default()
         )
     }
 
@@ -428,6 +488,22 @@ fn steps_text(steps: &BTreeMap<String, StepRun>) -> String {
             format!(
                 "[steps.{step}]\nat    = {}\nfiles = {}",
                 quoted(&run.at),
+                list_text(&run.files)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn checks_text(checks: &BTreeMap<String, CheckRun>) -> String {
+    checks
+        .iter()
+        .map(|(generator, run)| {
+            format!(
+                "[checks.{generator}]\nresult = {}\nat     = {}\ncovers = {}\nfiles  = {}",
+                quoted(run.result.word()),
+                quoted(&run.at),
+                quoted(&run.covers),
                 list_text(&run.files)
             )
         })

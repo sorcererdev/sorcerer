@@ -107,7 +107,10 @@ impl StepStatus {
                 path: path.clone(),
                 count: *count,
             });
-        let check = found.check.holds_back().then(|| NotYet::Check(found.check.clone()));
+        let check = found
+            .check
+            .holds_back()
+            .then(|| NotYet::Check(found.check.clone()));
         let reasons: Vec<NotYet> = missing.chain(holes).chain(check).collect();
         match reasons.is_empty() {
             true => StepStatus::Done,

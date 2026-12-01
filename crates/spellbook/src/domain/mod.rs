@@ -12,6 +12,7 @@ pub mod change;
 pub mod config;
 pub mod file_shape;
 pub mod finding;
+pub mod fingerprint_files;
 pub mod fix;
 pub mod generator;
 pub mod generator_checks;

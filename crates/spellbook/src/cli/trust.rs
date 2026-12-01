@@ -14,8 +14,10 @@ use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::trust::{TrustReason, needs_trust};
 use sorcerer_core::ports::env::Env;
 
+use crate::adapters::sequence_dir::sequence_trust_reasons;
+
 /// Trusts the project's root (always, also when nothing needs trust today) and prints what in
-/// its config needed it; with `revoke`, takes the root off the list.
+/// its config needed it (a sequence's checks among them: the editor runs them only once trusted); with `revoke`, takes the root off the list.
 pub(super) fn trust(
     project: &Project,
     env: &dyn Env,
@@ -30,7 +32,11 @@ pub(super) fn trust(
         write!(out, "{}", revoked_text(root, was_there))?;
     } else {
         list.trust(root)?;
-        write!(out, "{}", trusted_text(root, &needs_trust(project)))?;
+        let reasons: Vec<TrustReason> = needs_trust(project)
+            .into_iter()
+            .chain(sequence_trust_reasons(root))
+            .collect();
+        write!(out, "{}", trusted_text(root, &reasons))?;
     }
     Ok(0)
 }

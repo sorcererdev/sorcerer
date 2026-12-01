@@ -1169,6 +1169,32 @@ in `domain/step_status.rs` decides `Done`, `Partial(Vec<NotYet>)`, `NotStarted` 
 (every note's text is built there: `not_yet_text`, `waits_text`), and `Checklist` is the whole
 reply; `steps_text` draws it for the command line.
 
+A step's check state comes from `sequence_status::check_state`: the record's
+`[checks.<generator>]` (`CheckRun { result: CheckResult, at, covers, files }` in
+`domain/aggregate_record.rs`) counts only while `covered_fingerprint` of `covered_files` now is
+its `covers`, else `FilesChanged`; no entry is `NotRun`. `domain/fingerprint_files.rs`
+(`Fingerprint::of`) hashes the sorted `(path, text)` pairs, each with its length first.
+
+`usecases/run_check.rs` runs one: `run_check(deps, sequence, root, number)` (1) finds the root
+and reads its record strictly (`record_as_it_reads`: a broken record is `CheckStop::Record`, and
+nothing is written), (2) `ready_to_check` (every `exists` file there, no hole in the covered
+files, else `CheckStop::Waits`), (3) fingerprints, (4) calls `ports/check_runner.rs`'s
+`CheckRunner::run(args, dir, timeout) -> CheckRan { result, output_tail }`, and (5)
+`keep_in_record` writes the record whole through the `Workspace` port (`write_changed` over the
+text it read, or `write_new`), making it when missing. `adapters/process_check_runner.rs`
+(`ProcessCheckRunner`, `Wired::check_runner`) starts the command with
+`sorcerer_core::adapters::platform::process::start` (its own process group or job object),
+reads both pipes on threads into the last 40 lines (`LastLines`), polls `try_wait`, and at the
+timeout `Running::stop`s the whole group. `Wired::status_deps` and `Wired::check_deps` put the
+dependencies together over one request's `InputSources`.
+
+`AggregateRecord` also gained `shared: Option<bool>` (written after `feature`) and `choices`
+(an empty `Choices` until spellbook 4b); `record_step::record_file` keeps `checks` and `choices`
+and sets `shared` from the model. Trust stays in sorcerer-core's `needs_trust` for the server as
+a whole; a sequence's checks are spellbook's own reasons, `adapters/sequence_dir.rs`'s
+`sequence_trust_reasons` (read loosely, so a broken sequence still lists its commands), which
+`cli/trust.rs` prints and `cli/doctor.rs`'s `trust_row` reads.
+
 ## Why a grammars port
 
 `scripts/layers` refuses `sorcerer_core::adapters` in `usecases/`, and loading a grammar

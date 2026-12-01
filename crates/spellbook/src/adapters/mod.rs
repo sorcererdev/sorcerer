@@ -11,6 +11,7 @@ pub mod git_pack_source;
 pub mod json_holes;
 pub mod json_report;
 pub mod jsonl_generation_store;
+pub mod process_check_runner;
 pub mod query_anchors;
 pub mod query_rules;
 pub mod query_shapes;

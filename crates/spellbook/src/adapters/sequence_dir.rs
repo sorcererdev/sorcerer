@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sorcerer_core::domain::project::Project;
+use sorcerer_core::domain::trust::TrustReason;
 
 use crate::adapters::generator_dir::generators_in;
 use crate::domain::generator::Generator;
@@ -76,4 +77,57 @@ fn load_sequence(
     };
     let text = std::fs::read_to_string(path).map_err(|e| problem(e.to_string()))?;
     Sequence::read(id, &text, generators).map_err(problem)
+}
+
+/// Each step's `check` in the project's sequences, as a setting that needs trust: the editor's
+/// server runs one only in a project on the user's trust list. The files are read loosely (any
+/// `[[steps]]` with a `check` array counts, even in a sequence that does not load), so a broken
+/// sequence never hides a command.
+///
+/// Example: `aggregate.toml`'s second step gives the key
+/// `.sorcerer/spellbook/sequences/aggregate.toml [[steps]] 2 (Persistence) check` and the value
+/// `make test-{= root_feature =}`.
+pub fn sequence_trust_reasons(root: &Path) -> Vec<TrustReason> {
+    sequence_files(root)
+        .into_iter()
+        .flat_map(|(id, path)| {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            checks_in(&id, &text)
+        })
+        .collect()
+}
+
+/// The `check` arrays of a sequence file's steps, as reasons.
+fn checks_in(id: &str, text: &str) -> Vec<TrustReason> {
+    let Ok(file) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let steps = file
+        .get("steps")
+        .and_then(toml::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    steps
+        .iter()
+        .enumerate()
+        .filter_map(|(index, step)| {
+            let args: Vec<String> = step
+                .get("check")?
+                .as_array()?
+                .iter()
+                .map(|arg| arg.as_str().unwrap_or_default().to_string())
+                .collect();
+            let name = step
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .unwrap_or_default();
+            Some(TrustReason {
+                key: format!(
+                    "{SEQUENCES_DIR}/{id}.toml [[steps]] {} ({name}) check",
+                    index + 1
+                ),
+                value: args.join(" "),
+            })
+        })
+        .collect()
 }

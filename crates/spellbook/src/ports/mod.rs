@@ -2,6 +2,7 @@
 
 // spellbook:region ports-modules (from crates/spellbook/src/ports/*.rs; edit .sorcerer/spellbook/regions.toml, not this block)
 pub mod anchors;
+pub mod check_runner;
 pub mod clock;
 pub mod generation_store;
 pub mod generators;

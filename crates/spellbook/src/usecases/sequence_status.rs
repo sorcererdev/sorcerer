@@ -4,9 +4,11 @@
 use std::path::Path;
 
 use sorcerer_core::domain::paths::forward_slashes;
+use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::aggregate::Aggregate;
-use crate::domain::aggregate_record::AggregateRecord;
+use crate::domain::aggregate_record::{AggregateRecord, CheckResult};
+use crate::domain::fingerprint_files::Fingerprint;
 use crate::domain::record::OpenHole;
 use crate::domain::sequence::{RootPairs, Sequence, Step};
 use crate::domain::step_status::{
@@ -40,7 +42,8 @@ pub struct RootInSequence<'s> {
 ///
 /// Story: (1) find the root among the project's aggregates; (2) fill the root's pairs into each
 /// step; (3) for each step in order: which of its files exist, the holes open in the files it
-/// covers, its check's state, and whether it waits on the step before.
+/// covers, its check's state (the record's last result, kept only while the covered files'
+/// fingerprint is the same), and whether it waits on the step before.
 ///
 /// Example: for Workout with only `workout.rs` written, step 1 is done and step 2 not started.
 pub fn sequence_status(
@@ -158,7 +161,7 @@ fn step_found(
         exists,
         holes_open: holes_open_in(&covered, holes),
         holes: step.done.holes,
-        check: check_state(step),
+        check: check_state(view, step, here),
     }
 }
 
@@ -193,12 +196,42 @@ fn holes_open_in(covered: &[String], holes: &[OpenHole]) -> Vec<(String, usize)>
         .collect()
 }
 
-/// The step's check: none declared, or not run.
-fn check_state(step: &Step) -> CheckState {
-    match step.check {
-        None => CheckState::NotDeclared,
-        Some(_) => CheckState::NotRun,
+/// The step's check for the files as they are now: the record's last result when the covered
+/// files' fingerprint is still the one it was taken against, `FilesChanged` when not, `NotRun`
+/// when the record has none.
+fn check_state(view: &dyn CodebaseView, step: &Step, here: &RootInSequence) -> CheckState {
+    if step.check.is_none() {
+        return CheckState::NotDeclared;
     }
+    let kept = here
+        .record
+        .as_ref()
+        .and_then(|record| record.checks.get(&step.generator));
+    let Some(kept) = kept else {
+        return CheckState::NotRun;
+    };
+    let now = covered_fingerprint(view, &covered_files(step, here));
+    match (now.text() == kept.covers, kept.result) {
+        (false, _) => CheckState::FilesChanged,
+        (true, CheckResult::Passed) => CheckState::Passed {
+            at: kept.at.clone(),
+        },
+        (true, CheckResult::Failed) => CheckState::Failed {
+            at: kept.at.clone(),
+        },
+    }
+}
+
+/// The fingerprint of these files as the view has them now (a missing file counts as empty).
+pub fn covered_fingerprint(view: &dyn CodebaseView, files: &[String]) -> Fingerprint {
+    let texts: Vec<(String, String)> = files
+        .iter()
+        .map(|file| {
+            let text = view.text(Path::new(file)).unwrap_or_default();
+            (file.clone(), text)
+        })
+        .collect();
+    Fingerprint::of(&texts)
 }
 
 /// Every aggregate as the menu at the top offers it.

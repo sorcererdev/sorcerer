@@ -88,6 +88,31 @@ impl Running {
     }
 }
 
+/// The words that run a script in the platform's shell, one argument each: `sh -c <unix>` on
+/// Unix, `powershell -NoProfile -Command <windows>` on Windows. For tests that need a command
+/// that passes, fails or starts a child, without naming the platform themselves.
+///
+/// Example: `shell_words("exit 1", "exit 1")` is a command that fails everywhere.
+#[doc(hidden)]
+pub fn shell_words(unix: &str, windows: &str) -> Vec<String> {
+    shell_words_here(unix, windows)
+}
+
+#[cfg(unix)]
+fn shell_words_here(unix: &str, _windows: &str) -> Vec<String> {
+    vec!["sh".into(), "-c".into(), unix.into()]
+}
+
+#[cfg(windows)]
+fn shell_words_here(_unix: &str, windows: &str) -> Vec<String> {
+    vec![
+        "powershell".into(),
+        "-NoProfile".into(),
+        "-Command".into(),
+        windows.into(),
+    ]
+}
+
 /// Whether a process with this id is running, for tests that check a stop reached a child.
 /// A process that has exited but not been collected yet (a zombie on Unix) is not running.
 #[doc(hidden)]

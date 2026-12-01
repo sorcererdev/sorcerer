@@ -20,6 +20,7 @@ use crate::adapters::json_report::REPORT_FILE;
 use crate::adapters::jsonl_generation_store::JsonlGenerationStore;
 use crate::adapters::regions_toml::load_regions;
 use crate::adapters::rules_toml::{RULES_FILE, load_rules};
+use crate::adapters::sequence_dir::sequence_trust_reasons;
 use crate::domain::config::spellbook_config;
 use crate::domain::finding::{REGION_BROKEN, REGION_NOT_SET_UP, REGION_STALE};
 use crate::domain::holes_table::holes_table;
@@ -129,12 +130,20 @@ fn conjure_row(env: &dyn Env) -> String {
 }
 
 fn trust_row(project: &Project, list: Option<&TrustList>) -> String {
-    if needs_trust(project).is_empty() {
+    let server_needs_it = !needs_trust(project).is_empty();
+    let checks_need_it = !sequence_trust_reasons(&project.root).is_empty();
+    if !server_needs_it && !checks_need_it {
         return "not needed".into();
     }
-    match list.is_some_and(|list| list.is_trusted(&project.root)) {
-        true => "trusted".into(),
-        false => "needed: the editor's server waits for \"spellbook trust\"".into(),
+    match (
+        list.is_some_and(|list| list.is_trusted(&project.root)),
+        server_needs_it,
+    ) {
+        (true, _) => "trusted".into(),
+        (false, true) => "needed: the editor's server waits for \"spellbook trust\"".into(),
+        (false, false) => "needed for the checks: the editor runs a sequence's check only after \
+             \"spellbook trust\""
+            .into(),
     }
 }
 
