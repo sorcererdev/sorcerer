@@ -1233,7 +1233,7 @@ fn cli_tables_prints_the_screen() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(
         out,
-        "workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+        "workouts   id ref, owner_id user → users, performed_on date, notes text optional
 entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
 sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
            weight_value float, weight_unit text
@@ -1279,6 +1279,20 @@ record: .sorcerer/spellbook/records/workouts.workout.toml · none yet
     let (code, _, err) = run(bare.path(), &["tables", "Workout"]);
     assert_eq!(code, 2);
     assert!(err.contains("no generator lays out tables"), "{err}");
+
+    // a generator that does not load is named with its problem
+    write_generator(
+        bare.path(),
+        "stow",
+        "name = \"Stow\"\nlanguage = \"rust\"\ncolour = 1\n",
+        &[],
+    );
+    let (code, _, err) = run(bare.path(), &["tables", "Workout"]);
+    assert_eq!(code, 2);
+    assert!(
+        err.contains("\n  generator stow (generator.toml): "),
+        "{err}"
+    );
 }
 
 #[test]

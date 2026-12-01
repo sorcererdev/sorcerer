@@ -103,7 +103,7 @@ fn design_example_by_rule() {
     let dir = stored_project();
     assert_eq!(
         screen(&layout(dir.path(), "Workout", "")),
-        "workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+        "workouts   id ref, owner_id user → users, performed_on date, notes text optional
 entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
 sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
            weight_value float, weight_unit text
@@ -122,7 +122,7 @@ fn the_screen_shows_the_kinds_column_shown_names() {
     let shown = screen(&layout(dir.path(), "Workout", ""));
     assert!(
         shown.starts_with(
-            "workouts   id TEXT, owner_id INTEGER → users, performed_on TEXT, notes TEXT NULL"
+            "workouts   id TEXT, owner_id INTEGER → users, performed_on TEXT, notes TEXT optional"
         ),
         "{shown}"
     );
@@ -171,7 +171,7 @@ fn owned_value_as_table() {
     let found = layout(dir.path(), "Workout", "Workout.entries.sets.weight=table");
     assert_eq!(
         screen(&found),
-        "workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+        "workouts   id ref, owner_id user → users, performed_on date, notes text optional
 entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
 sets       id ref (surrogate), entry_id ref → entries, position int, reps int
 weights    id ref (surrogate), set_id ref → sets, value float, unit text
@@ -197,7 +197,8 @@ fn optional_owned_value_inline_is_nullable() {
     let dir = with_workout_changed("    weight: Weight,\n", "    weight: Option<Weight>,\n");
     let found = layout(dir.path(), "Workout", "");
     assert!(
-        screen(&found).contains("           weight_value float NULL, weight_unit text NULL\n"),
+        screen(&found)
+            .contains("           weight_value float optional, weight_unit text optional\n"),
         "{}",
         screen(&found)
     );
@@ -215,7 +216,7 @@ fn enum_with_data_inline_has_a_tag() {
     let shown = screen(&found);
     assert!(
         shown.contains(
-            "           load_kind text, load_added_kg float NULL, load_band_0 text NULL\n           load: inline columns · default · not reviewed · alternative: own table"
+            "           load_kind text, load_added_kg float optional, load_band_0 text optional\n           load: inline columns · default · not reviewed · alternative: own table"
         ),
         "{shown}"
     );
@@ -232,7 +233,7 @@ fn enum_with_data_inline_has_a_tag() {
     let as_table = layout(dir.path(), "Workout", "Workout.entries.sets.load=table");
     assert!(
         screen(&as_table).contains(
-            "loads      id ref (surrogate), set_id ref → sets, load_kind text, added_kg float NULL, band_0 text NULL"
+            "loads      id ref (surrogate), set_id ref → sets, load_kind text, added_kg float optional, band_0 text optional"
         ),
         "{}",
         screen(&as_table)
@@ -248,7 +249,7 @@ fn simple_enum_is_a_variant_column() {
     let found = layout(dir.path(), "Workout", "");
     assert!(
         screen(&found).starts_with(
-            "workouts   id ref, owner_id user → users, performed_on date, notes text NULL, feel text\n"
+            "workouts   id ref, owner_id user → users, performed_on date, notes text optional, feel text\n"
         ),
         "{}",
         screen(&found)
@@ -333,7 +334,7 @@ fn shared_root_has_no_owner_column() {
     let found = layout(dir.path(), "Exercise", "");
     assert_eq!(
         screen(&found),
-        "exercises   id ref, name text, muscle_group text NULL"
+        "exercises   id ref, name text, muscle_group text optional"
     );
     let datum = found.json();
     assert_eq!(datum["shared"], true);
@@ -698,7 +699,7 @@ fn rule_choices_come_from_the_conventions() {
     let found = layout(dir.path(), "Workout", "");
     assert_eq!(
         screen(&found),
-        "workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+        "workouts   id ref, owner_id user → users, performed_on date, notes text optional
 entries    id ref (surrogate), workout_id ref → workouts, owner_id user → users, exercise_id ref → exercises
 sets       id ref (surrogate), entry_id ref → entries, owner_id user → users, reps int
 weights    id ref (surrogate), set_id ref → sets, owner_id user → users, value float, unit text
@@ -1290,6 +1291,6 @@ fn template_path_outside_the_layout_schema_is_refused() {
     assert_eq!(
         stow_load_problem(dir.path()),
         "templates/stow.txt.dt: `{= kinds[c.name].sqlite =}` (line 1): `c.name` is not a kind; \
-         look up `f.kind`"
+         look up the `kind` of a field or a column (`f.kind`, `c.kind`)"
     );
 }

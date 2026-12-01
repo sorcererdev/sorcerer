@@ -139,15 +139,10 @@ fn tables_inputs_lay_out_an_earlier_root(generator: &Generator) -> Result<(), St
             .iter()
             .any(|(earlier, found)| earlier == of && found.is_root());
         if !root_before {
-            return Err(format!(
-                "{place} of = \"{of}\": no root input of that name comes before it (a tables \
-                 input lays out the aggregate a root input names)"
-            ));
+            return Err(no_root_before_text(&place, of));
         }
         if input.optional {
-            return Err(format!(
-                "{place} cannot be optional: a template always reads its tables"
-            ));
+            return Err(optional_tables_text(&place));
         }
         roots_have_a_model(generator, &place)?;
         if generator
@@ -155,13 +150,28 @@ fn tables_inputs_lay_out_an_earlier_root(generator: &Generator) -> Result<(), St
             .as_ref()
             .is_some_and(|model| model.tables.is_none())
         {
-            return Err(format!(
-                "{place} lays out tables, and model.toml has no [tables] (the conventions that \
-                 name tables and columns)"
-            ));
+            return Err(no_tables_section_text(&place));
         }
     }
     Ok(())
+}
+
+fn no_root_before_text(place: &str, of: &str) -> String {
+    format!(
+        "{place} of = \"{of}\": no root input of that name comes before it (a tables input lays \
+         out the aggregate a root input names)"
+    )
+}
+
+fn optional_tables_text(place: &str) -> String {
+    format!("{place} cannot be optional: a template always reads its tables")
+}
+
+fn no_tables_section_text(place: &str) -> String {
+    format!(
+        "{place} lays out tables, and model.toml has no [tables] (the conventions that name \
+         tables and columns)"
+    )
 }
 
 /// What reads `roots` (at `place`) needs the project's `model.toml`, which says where

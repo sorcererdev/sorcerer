@@ -850,7 +850,7 @@ its row up, as it does with a list item's part that `keys_of` checks:
 
 Over `Workout`, with a kinds table whose `sqlite` column says `TEXT` for `date` and `text`, that
 writes `performed_on: TEXT` and `notes: TEXT`. Only `kind` is a key: ``{= kinds[f.name].rust =}`
-(line 2): `f.name` is not a kind; look up `f.kind`` is refused when the generator loads. An id,
+(line 2): `f.name` is not a kind; look up the `kind` of a field or a column (`f.kind`, `c.kind`)`` is refused when the generator loads. An id,
 an owned type or a reference has no kind (its `kind` is empty), so looking one up stops the plan:
 ``kinds[f.kind]` (line 2): `Workout.entries` has no kind: test `f.kind` first``. Loop over
 `t.values`, or test `{= if f.kind =}` (or `{= if f.role == "value" =}`) before the lookup.
@@ -929,7 +929,7 @@ value gets a key and a parent column, and no position.
 Over design §6.1's `Workout`, with no change, the tables screen shows:
 
 ```text
-workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+workouts   id ref, owner_id user → users, performed_on date, notes text optional
 entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
 sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
            weight_value float, weight_unit text
@@ -1050,7 +1050,7 @@ spellbook tables Workout --json                                     the tables a
 ```
 
 ```text
-workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+workouts   id ref, owner_id user → users, performed_on date, notes text optional
 entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
 sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
            weight_value float, weight_unit text

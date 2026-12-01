@@ -18,7 +18,8 @@ use crate::usecases::propose_tables::{TablesAsked, aggregate_of, propose_tables,
 /// record's changes and the given ones, and prints the screen and the record's line (or, with
 /// `--json`, the datum a template reads). Exit 0 when the tables are laid out, 1 for a stop (the
 /// sentence on the error stream), 2 when no generator lays out tables (which also covers a
-/// project without `model.toml` or its `[tables]`: such a generator does not load).
+/// project without `model.toml` or its `[tables]`: such a generator does not load, and each
+/// generator that did not load is named under the sentence with its problem).
 ///
 /// Example: `spellbook tables Workout --set tables=Workout.entries.sets.weight=table` prints
 /// `weights` below `sets`.
@@ -30,6 +31,9 @@ pub(super) fn tables(
 ) -> Result<i32> {
     let Some((generator, input, of)) = generator_laying_out_tables(wired) else {
         writeln!(err, "{}", no_tables_generator_text())?;
+        for problem in wired.generators.all().into_iter().filter_map(Result::err) {
+            writeln!(err, "  {problem}")?;
+        }
         return Ok(2);
     };
     let given = Given::from_pairs(&asked.set)

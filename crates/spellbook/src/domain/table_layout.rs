@@ -112,7 +112,7 @@ pub struct Column {
     pub address: String,
     /// A key of the kinds table.
     pub kind: String,
-    /// `Optional` when the column may be empty (`NULL`).
+    /// `Optional` when the column may be empty (optional).
     pub presence: Presence,
     pub role: ColumnRole,
     /// The field path inside the table's type (`reps`, `weight.value`, `load.Added.kg`); empty

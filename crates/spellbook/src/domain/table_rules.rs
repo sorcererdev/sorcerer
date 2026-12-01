@@ -212,7 +212,7 @@ impl Rules<'_> {
         let added: Vec<Column> = [
             Some(self.key_column(place)?),
             self.parent_column(place)?,
-            self.position_column(&place.address, place.held),
+            self.position_column(&place.address, place.held)?,
             self.owner_column(place)?,
         ]
         .into_iter()
@@ -299,16 +299,16 @@ impl Rules<'_> {
     }
 
     /// The position of a row in its list, when the pack keeps lists in order.
-    fn position_column(&self, address: &str, held: Held) -> Option<Column> {
+    fn position_column(&self, address: &str, held: Held) -> Result<Option<Column>, LayoutStop> {
         match (held, self.conventions.ordered_lists) {
-            (Held::Many, ListOrder::ByPosition) => Some(self.added_column(
+            (Held::Many, ListOrder::ByPosition) => Ok(Some(self.added_column(
                 address,
                 "position",
-                self.named(&self.conventions.position, &[]).ok()?,
+                self.named(&self.conventions.position, &[])?,
                 &self.conventions.kinds.position,
                 ColumnRole::Position,
-            )),
-            _ => None,
+            ))),
+            _ => Ok(None),
         }
     }
 
@@ -626,7 +626,7 @@ impl Rules<'_> {
                     ColumnRole::Parent,
                 )
             }),
-            self.position_column(&address, Held::Many),
+            self.position_column(&address, Held::Many)?,
             Some(self.added_column(
                 &address,
                 "value",

@@ -173,15 +173,20 @@ fn other_tables(
 /// The `[tables]` conventions and the kinds table's rows (loading checked both are there).
 fn conventions_of(generator: &Generator) -> Result<(&TableConventions, &Rows), String> {
     let model = generator.model.as_ref().ok_or_else(no_model_toml_text)?;
-    let conventions = model
-        .tables
-        .as_ref()
-        .ok_or_else(|| "model.toml has no [tables]".to_string())?;
+    let conventions = model.tables.as_ref().ok_or_else(no_tables_section_text)?;
     let kinds = generator
         .tables
         .rows(&model.kinds.table)
-        .ok_or_else(|| format!("tables.toml has no [{}]", model.kinds.table))?;
+        .ok_or_else(|| no_kinds_table_text(&model.kinds.table))?;
     Ok((conventions, kinds))
+}
+
+fn no_tables_section_text() -> String {
+    "model.toml has no [tables]".to_string()
+}
+
+fn no_kinds_table_text(table: &str) -> String {
+    format!("tables.toml has no [{table}]")
 }
 
 fn layout_stop(asked: &TablesAsked, why: String) -> InputStop {

@@ -45,11 +45,14 @@ fn guide_line(row: &str, guide: &str) -> String {
     format!("{}guide: {guide}", " ".repeat(under))
 }
 
+/// One hole's cells, each on one line (a line break would split the row from its guide line).
 fn hole_row(hole: &OpenHole) -> Vec<String> {
-    vec![
+    [
         hole.name.clone(),
         format!("{}:{}", hole.file, hole.line),
         hole.kind.clone(),
         hole.instruction.clone(),
     ]
+    .map(|cell| cell.replace(['\r', '\n'], " "))
+    .to_vec()
 }

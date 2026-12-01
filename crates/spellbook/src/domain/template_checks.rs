@@ -418,7 +418,7 @@ fn table_path(
 /// `model.toml`'s kinds table.
 ///
 /// Example: `{= kinds[f.name].rust =}` over a model field is refused with "`f.name` is not a
-/// kind; look up `f.kind`".
+/// kind; look up the `kind` of a field or a column (`f.kind`, `c.kind`)".
 fn key_is_checked_against(
     key: &Path<'_>,
     table: &str,
@@ -457,10 +457,12 @@ fn model_key_is_a_kind(
     }
 }
 
-/// "`{= kinds[f.name].rust =}` (line 2): `f.name` is not a kind; look up `f.kind`".
+/// "`{= kinds[f.name].rust =}` (line 2): `f.name` is not a kind; look up the `kind` of a field
+/// or a column (`f.kind`, `c.kind`)": a model field's and a table column's kind both are.
 fn not_a_kind_text(key: &Path<'_>, path: &Path<'_>) -> String {
     format!(
-        "`{{= {path} =}}` (line {}): `{key}` is not a kind; look up `f.kind`",
+        "`{{= {path} =}}` (line {}): `{key}` is not a kind; look up the `kind` of a field or a \
+         column (`f.kind`, `c.kind`)",
         path.line
     )
 }

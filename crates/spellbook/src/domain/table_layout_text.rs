@@ -1,7 +1,7 @@
 //! The tables screen (design §6.4) and the sentences of a stopped proposal.
 //!
 //! ```text
-//! workouts   id ref, owner_id user → users, performed_on date, notes text NULL
+//! workouts   id ref, owner_id user → users, performed_on date, notes text optional
 //! sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
 //!            weight_value float, weight_unit text
 //!            weight: inline columns · default · not reviewed · alternative: own table
@@ -84,11 +84,11 @@ fn judgement_at<'l>(layout: &'l TableLayout, address: &str) -> Option<&'l Judgem
         .find(|point| point.address == address)
 }
 
-/// `entry_id ref → entries`, `notes text NULL`, `id ref (surrogate)`, `reps int · renamed`.
+/// `entry_id ref → entries`, `notes text optional`, `id ref (surrogate)`, `reps int · renamed`.
 fn cell_text(layout: &TableLayout, column: &Column) -> String {
     let kind = layout.shown_kind(&column.kind);
     let null = match column.presence {
-        Presence::Optional => " NULL",
+        Presence::Optional => " optional",
         Presence::Always => "",
     };
     let target = column

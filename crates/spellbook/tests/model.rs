@@ -1163,7 +1163,7 @@ fn kinds_lookup_over_a_model_name_is_refused_at_load() {
     assert_eq!(
         load_problem(dir.path()),
         "templates/peek.txt.dt: `{= kinds[f.name].rust =}` (line 2): `f.name` is not a kind; \
-         look up `f.kind`"
+         look up the `kind` of a field or a column (`f.kind`, `c.kind`)"
     );
 
     let template = "{= kinds[root.name].rust =}\n";
@@ -1171,7 +1171,7 @@ fn kinds_lookup_over_a_model_name_is_refused_at_load() {
     assert_eq!(
         load_problem(dir.path()),
         "templates/peek.txt.dt: `{= kinds[root.name].rust =}` (line 1): `root.name` is not a \
-         kind; look up `f.kind`"
+         kind; look up the `kind` of a field or a column (`f.kind`, `c.kind`)"
     );
 }
 
