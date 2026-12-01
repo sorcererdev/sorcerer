@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 — 2026-11-30
 
 - **Breaking: only `.sorcerer/state/` is fenced now.** Models may read the rest of `.sorcerer/`
   (`config.toml`, `scry.toml`, spellbook's generators, guides and records, your notes); `claude -p`
@@ -36,6 +36,55 @@
   rule's name, the record's line, a note on every row); `spellbook.form` describes it. In an
   aggregate's file, `vim.lsp.buf.code_action()` offers `Spellbook: <generator> for <Root>` for
   each generator with a root input; the new `spellbook.open` command is its server side.
+- **Breaking for editors that read `spellbook.form`: the reply is in full words.** A list input
+  carries `flags` (each with `name`, `word`, `label`, `help`, `applies_when`) in place of `flag`;
+  every `choices` entry is `{value, label?}` instead of a string; each item carries `flags` and its
+  own `problem`; a part carries `applies_when`. A list input also carries `format`, the syntax line.
+  `sorcerer.nvim` is updated; any other client reading the old shape must follow.
+- **Breaking: a list item that names a missing table stops with a new sentence.** It is
+  ``"people" does not exist yet: make it first with crud.`` and is the first item's problem; plans
+  and forms now stop on the same sentence.
+- **Word flags on list items.** A generator declares `[inputs.X.flags.unique]` with a `word`,
+  `label` and `help`; a row reads `title:text:unique` or `title:text:unique?` (flags in any order,
+  `?` still means optional) and a template sees `f.unique` beside `f.optional`. A flag word that is
+  also a value of a part's table is refused at load.
+- **`applies_when` on parts and flags.** `applies_when = { kind = "ref" }` shows a cell only when
+  the row's other part matches, and a part that does not apply is not required. A value filled where
+  it does not apply is a problem: ``"title" is text, so it points to nothing: clear "projects".``
+- **Plain problems, one per row.** `Choose a kind for "date".`, ``"dat" is not a kind: choose
+  text, int, …``, `Choose what "project" points to.`, ``"My Field!" is not a name: use letters,
+  digits and _.`` The form and the plan's stop use the same words.
+- **The format line is generated.** `spellbook new` and `show --form` print `Write each as
+  name:kind[:target][:unique][?], separated by commas.` after a stop on a list input; the pack's
+  `help` speaks only to the form. The comma text keeps working unchanged.
+- **Choice labels from a table.** A `label` column in a `keys_of` table shows beside each choice
+  (`reference: points to a row in another table`). A menu part's `except` leaves keys of its table
+  out of the menu and refuses them in an item.
+- **The spellbook window fills like a form** (`sorcerer.nvim`). Generators sit across the top, the
+  form and preview below. Tab, `j`/`k` and the arrows move field to field, and cell to cell in a
+  fields table; typing starts editing; finishing a field moves on, and a menu opens by itself when
+  you arrive. `a` adds a field: Name, then Kind, then Points to when it applies. Headers are full
+  words (Name, Kind, Points to, Unique, Optional), the focused row's problem shows as `Problem: …`,
+  and columns hold still while you type.
+- **Spellbook reads your domain model.** With a `.sorcerer/spellbook/model.toml` (`roots`, `id`,
+  `owner`, `exclude`, `stored`) spellbook reads a hand-written aggregate from plain code, with no
+  annotation: the root, the types it owns, the roots it refers to, its owner and its public methods
+  that change it. Rust is covered by the shipped language's queries; a language without them reads
+  nothing and says so. A bad `model.toml` key is refused with the nearest valid one.
+- **`spellbook model`** lists the aggregates and the matched files that are not one (with why:
+  `holds two roots, A and B: keep one aggregate per file`). `spellbook model Workout` (or
+  `workouts::Workout`, or a file path) prints what was read; `--json` prints the datum. Exit 1 for
+  an unknown or ambiguous name or a file that is not an aggregate, 2 without `model.toml`.
+- **A root as a generator input.** An `enum` input with `one_of = "roots"` offers the project's
+  aggregates; templates walk the model (`root.types`, `t.fields`), checked at load. A template loop
+  now walks a path, not only a bare list input. The window preselects the root under the cursor and
+  shows what was read; a generator can stop with a root's own sentence, and `must_exist` works
+  over roots.
+- **`spellbook.model` and a "what I read" code action** (`:Spellbook model` in Neovim) show the
+  read of the aggregate under the cursor in a float, as `spellbook model` prints it.
+- **A default comes before an enum's only choice.** `spellbook new aggregate --set root=Exercise`
+  with one feature in the project wrote into that feature instead of `exercises`. An `allow_new`
+  enum never takes its only choice unasked; with no default it stops with "Feature is missing".
 
 ## 0.9.0 — 2026-11-29
 
