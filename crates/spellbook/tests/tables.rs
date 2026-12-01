@@ -521,7 +521,6 @@ fn exercise_record(root_table: &str) -> OtherTables {
     OtherTables::of(vec![OtherRecord {
         path: ".sorcerer/spellbook/records/exercises.exercise.toml".into(),
         root: "Exercise".into(),
-        root_table: root_table.into(),
         tables: vec![root_table.into()],
     }])
 }

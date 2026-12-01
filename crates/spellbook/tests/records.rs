@@ -108,7 +108,7 @@ fn record_round_trips_through_text() {
     );
     assert_eq!(AggregateRecord::read(&text).unwrap(), record);
     let other = record.other_record(".sorcerer/spellbook/records/workouts.workout.toml");
-    assert_eq!(other.root_table, "workouts");
+    assert_eq!(other.tables[0], "workouts");
     assert_eq!(other.tables, ["workouts", "entries", "sets", "weights"]);
 }
 

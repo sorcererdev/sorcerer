@@ -1109,7 +1109,9 @@ Option<ApprovedTables>, steps }`, read strictly by serde (`deny_unknown_fields` 
 the model now (`changes_to`: `Set gained rpe`, `Set.reps is now i64`, `Entry lost notes`) into a
 `RecordAge`. `ApprovedTables::of(layout, changes)` is what a step approved; `changes()` gives
 them back to a proposal marked `ChangeOrigin::Record`, and `other_record` what another
-aggregate's proposal needs (`OtherRecord`). `record_path` and `RECORDS_DIR` place the file.
+aggregate's proposal needs (`OtherRecord { path, root, tables }`; `OtherTables::root_table_of` takes the
+first table of a record that has any, so a record a step without tables wrote leaves a reference to
+the `table` convention). `record_path` and `RECORDS_DIR` place the file.
 
 `ports/records.rs` (`Records`: `read(feature, root)`, `all()`) is read by
 `adapters/toml_records.rs`: `TomlRecords { view, root }` reads each file through the view it

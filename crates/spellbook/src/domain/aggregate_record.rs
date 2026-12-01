@@ -219,7 +219,6 @@ impl AggregateRecord {
         OtherRecord {
             path: path.to_string(),
             root: self.root.clone(),
-            root_table: tables.first().cloned().unwrap_or_default(),
             tables,
         }
     }

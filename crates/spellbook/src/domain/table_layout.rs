@@ -236,8 +236,7 @@ pub struct OtherRecord {
     /// The record's path from the project's root.
     pub path: String,
     pub root: String,
-    pub root_table: String,
-    /// Every table the record approved.
+    /// Every table the record approved, the root's first; none when no step approved tables.
     pub tables: Vec<String>,
 }
 
@@ -246,12 +245,14 @@ impl OtherTables {
         OtherTables { records }
     }
 
-    /// The table of another root, when its record says.
+    /// The table of another root, when its record approved tables; a record that holds no
+    /// tables (only another step's run) says nothing, so the `table` convention names it.
     pub fn root_table_of(&self, root: &str) -> Option<&str> {
         self.records
             .iter()
-            .find(|record| record.root == root)
-            .map(|record| record.root_table.as_str())
+            .filter(|record| record.root == root)
+            .find_map(|record| record.tables.first())
+            .map(String::as_str)
     }
 
     /// The record that holds a table of this name.

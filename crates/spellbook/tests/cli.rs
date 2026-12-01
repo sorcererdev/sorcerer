@@ -1320,6 +1320,35 @@ fn shape_lines_of_workout(root: &Path) -> String {
 }
 
 #[test]
+fn a_record_without_tables_leaves_the_reference_to_the_convention() {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    let (code, _, err) = run(dir.path(), &["new", "peek", "--set", "root=Exercise"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        dir.path()
+            .join(".sorcerer/spellbook/records/exercises.exercise.toml")
+            .exists()
+    );
+    let (code, out, err) = run(dir.path(), &["tables", "Workout", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let datum: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let entries = datum["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|table| table["name"] == "entries")
+        .unwrap();
+    let exercise = entries["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|column| column["name"] == "exercise_id")
+        .unwrap();
+    assert_eq!(exercise["target"], "exercises", "{exercise}");
+}
+
+#[test]
 fn cli_tables_json_is_the_datum() {
     let dir = model_project_with_stow();
     let (code, out, _) = run(dir.path(), &["tables", "Workout", "--json"]);
