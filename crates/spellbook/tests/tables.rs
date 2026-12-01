@@ -1029,6 +1029,31 @@ fn a_record_under_the_persons_not_evidence_is_refused() {
     assert_eq!(path, RECORD_PATH);
     assert_eq!(why, spellbook::ports::workspace::WriteRefused::Fenced);
     assert!(!dir.path().join(RECORD_PATH).exists());
+    // refused before anything was written: the step is not half applied
+    assert!(!dir.path().join(STOW_OUTPUT).exists());
+    assert!(applied.written.is_empty(), "{:?}", applied.written);
+}
+
+#[test]
+fn a_changed_record_waits_for_the_new_files() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    rig.apply(planned(&rig, None));
+    std::fs::remove_file(dir.path().join(STOW_OUTPUT)).unwrap();
+    let before = std::fs::read_to_string(dir.path().join(RECORD_PATH)).unwrap();
+
+    let plan = planned(&rig, Some("Workout.notes=remarks"));
+    write_file(dir.path(), STOW_OUTPUT, "appeared after the plan\n");
+    let applied = rig.apply(plan);
+
+    assert_eq!(
+        applied.refused.map(|(path, _)| path).as_deref(),
+        Some(STOW_OUTPUT)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(RECORD_PATH)).unwrap(),
+        before
+    );
 }
 
 #[test]

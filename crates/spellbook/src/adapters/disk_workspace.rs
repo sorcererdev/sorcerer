@@ -42,6 +42,16 @@ impl Workspace for DiskWorkspace {
             .map_err(|e| WriteRefused::Disk(e.to_string()))
     }
 
+    fn could_write_new(&self, path: &Path) -> Result<(), WriteRefused> {
+        if !self.may_write(path) {
+            return Err(WriteRefused::Fenced);
+        }
+        match std::fs::symlink_metadata(self.root.join(path)) {
+            Ok(_) => Err(WriteRefused::Exists),
+            Err(_) => Ok(()),
+        }
+    }
+
     fn still_holds(&self, path: &Path, before: &str) -> Result<(), WriteRefused> {
         let full = self.root.join(path);
         if !self.may_write(path) {

@@ -382,7 +382,11 @@ one. A list
    refuses with `Fences::allows`, which follows links, and opens with `create_new`, so a file
    that appeared since the plan is never overwritten; `DiskWorkspace::may_write` also
    refuses anything in `.sorcerer/` but an aggregate's record, `is_in_sorcerer_dir` and
-   `is_a_record_path`; `kept_path` refuses a generator's output there at plan time), stops at the first refusal, appends the
+   `is_a_record_path`; `kept_path` refuses a generator's output there at plan time), stops at the first refusal,
+   then writes the aggregate records last and only when nothing was refused (`records_to_disk`,
+   `write_records`; `first_changed_file_refused` checks them first, a new one with
+   `Workspace::could_write_new`, so a refused record writes nothing and a record never names
+   files that were not written), appends the
    record for what was written (with the units each file got whole, `units_written_in`, which
    skips the aggregate records), keeps the
    plan's `issued_timestamp` through `IssuedTimestamps::keep`, and adds the placeholder places to `holes.json`. Rows kept for

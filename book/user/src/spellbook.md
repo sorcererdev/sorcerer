@@ -1065,7 +1065,9 @@ steps as they were. A record that does not read stops the plan instead (`….wor
 field `colour`, …: fix it or delete it (a step rewrites the record whole, and would lose what it
 says of the other steps)`). It is the one file a plan writes in `.sorcerer/`; the fences still
 hold for it, so a `[model] not_evidence` entry that covers it refuses it, and a records folder
-that is a link out of the project or onto `.sorcerer/state/` is refused. It holds no
+that is a link out of the project or onto `.sorcerer/state/` is refused. A refused record is
+found before anything is written, so the step writes nothing. The record is written last, so
+when a new file is refused (it appeared after the plan), the record stays as it was. It holds no
 units for scry and is never a region.
 
 ## Holes and who fills them

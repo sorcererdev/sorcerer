@@ -36,6 +36,10 @@ pub trait Workspace: Send + Sync {
     /// root, its folders created; never over a file that is there.
     fn write_new(&self, path: &Path, bytes: &[u8]) -> Result<(), WriteRefused>;
 
+    /// Whether `write_new` could write a file at this path now: it may be written there and no
+    /// file is there yet. Nothing is written.
+    fn could_write_new(&self, path: &Path) -> Result<(), WriteRefused>;
+
     /// Whether `write_changed` could replace the file now: it is inside the project, off the
     /// fences, and still holds `before` (the text a plan was made from). Nothing is written.
     fn still_holds(&self, path: &Path, before: &str) -> Result<(), WriteRefused>;
