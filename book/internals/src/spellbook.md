@@ -227,7 +227,8 @@ finding), `anchors.rs` (`Anchors::resolve(file, text, anchor)`, and
 `resolve_inserting(file, text, anchor, inserting)`, which an insert's `at` uses so a target may
 choose by the text; its default is `resolve`), `report_store.rs`, `pack_source.rs` (`PackSource::fetch`
 → `FetchedPack { rev, manifest, files: Vec<PackFile> }`, and `SorcererDir` (`holds`, `write`):
-the project's `.sorcerer/`, which the `Workspace` port fences off).
+the project's `.sorcerer/`; the `Workspace` port refuses a generator's writes there, but for an
+aggregate's record).
 
 `usecases/`: `list_generators.rs` (`GeneratorSummary`, also the editor's picker reply),
 `describe_form.rs` (`describe_form`, `FormDescription`: the form `spellbook.form` replies with),

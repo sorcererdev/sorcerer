@@ -332,7 +332,7 @@ asked again only when it changes. `cited_code(text, line)` is eight lines either
 `{:>4} {text}`.
 
 `citations(view, fences, evidence)` checks each cited range by its first line: a relative path,
-allowed by `Fences::allows` (so not `.env*`, not `.sorcerer/`, not outside the root), readable
+allowed by `Fences::allows` (so not `.env*`, not `.sorcerer/state/`, not outside the root), readable
 through the view, first line in `1..=lines`. The end line is ignored, as the claim checker
 clamps it: 50-60 of a 59-line file holds. Any failure is
 `Err("cited code not found")`, no evidence at all `Err("no evidence cited")`; both make the

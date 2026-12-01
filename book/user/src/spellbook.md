@@ -964,6 +964,25 @@ table sets; a table name is used once`. A reference to a root with no repository
 layout, naming the generator being planned: `Workout.entries.exercise refers to Exercise, which
 has no repository yet: run persistence for Exercise first`.
 
+Some shapes are not laid out yet, and stop the layout with a sentence naming the field
+(`Workout.entries.load: a list of Load, an enum with data, is not laid out yet: hold a struct
+holding it`):
+
+- a list of an enum with data;
+- an owned type reached only from an enum variant;
+- a value with its own id inlined into its holder (`weight: Weight` where `Weight` has an id):
+  give it its own table with `…=table`;
+- a reference to a type of the same aggregate that is not its root (a reference to the aggregate's
+  own root works);
+- a field that was not understood (the sentence is the model's problem for it), and a reference
+  that two features share (the sentence names them).
+
+A reference to a root that is not written yet stops with `Workout.entries.exercise refers to
+Exercise, which is not written yet: write Exercise first`. The same tables as a template reads
+them are in [A tables input](#a-tables-input), a walkthrough from one `model.toml` to the screen
+is [From a model to tables](#from-a-model-to-tables), and the window draws them as
+[the tables](#the-spellbook-window).
+
 Each row's status is worked out every time: `rule`; `default · not reviewed`; `chosen` (a
 judgement picked, even the default); `renamed`; `from the record` (a change the aggregate's record
 gave, not this form).
@@ -994,7 +1013,12 @@ the changes given, which win address by address. A stale record is left aside, n
 record that does not read is left aside by the proposal (the form and `spellbook tables` show
 the tables and say why), but the plan stops on it, naming the file and the reason, and writes
 nothing: rewriting it would lose what it says of the other steps, so fix it or delete it. A change no row has, a bad name or a reference to a root with no
-repository stops the plan with its sentence, and nothing is written.
+repository stops the plan with its sentence, and nothing is written. A change from the record that
+no row takes any more (a column the pack's conventions no longer make, the name of a table whose
+choice was put back) is not a stop: it is dropped and the tables are proposed again, and the form
+and `spellbook tables` name what was dropped. The window shows the tables at [the
+tables](#the-spellbook-window), and the record is described under [The files it
+writes](#the-files-it-writes).
 
 A tables input is checked when the generator loads: `of` must name a root input before it
 (`[inputs.tables] of = "aggregate": no root input of that name comes before it (a tables input
@@ -1075,10 +1099,100 @@ steps as they were. A record that does not read stops the plan instead (`….wor
 field `colour`, …: fix it or delete it (a step rewrites the record whole, and would lose what it
 says of the other steps)`). It is the one file a plan writes in `.sorcerer/`; the fences still
 hold for it, so a `[model] not_evidence` entry that covers it refuses it, and a records folder
-that is a link out of the project or onto `.sorcerer/state/` is refused. A refused record is
+that is a link (out of the project, onto `.sorcerer/state/`, or anywhere else) is refused. A refused record is
 found before anything is written, so the step writes nothing. The record is written last, so
 when a new file is refused (it appeared after the plan), the record stays as it was. It holds no
 units for scry and is never a region.
+
+### From a model to tables
+
+This walks the `persistence` generator of the Rust web pack over its `TodoList` aggregate, to show
+where each word on the screen comes from. Spellbook holds no table convention of its own: every
+name and every rule choice is a line of the pack's `model.toml`.
+
+The aggregate is plain Rust: `TodoList` has `id: TodoListId`, `owner: UserId`, `title`,
+`due_on: Option<Date>`, `tag: TagId` and `items: Vec<Item>`; an `Item` has a `text`, a `done`, an
+`estimate: Option<Estimate>` (`amount`, `unit`, `category: TagId`) and `steps: Vec<Step>`. The
+pack's `model.toml` says how it is read (`roots`, `id`, `reference`, `owner`, as above) and, in its
+`[tables]` section, how it is stored:
+
+```toml
+[tables]
+table    = "{= name|snake|plural =}"
+parent   = "{= parent|snake =}_id"
+position = "position"
+column   = "{= field =}{= suffix =}"
+inline   = "{= field =}_{= part =}"
+shown    = "sqlite"
+judgement     = "inline"
+owner_on      = "root"
+child_key     = "surrogate"
+ordered_lists = true
+# … list, id, tag, variant, value, names and kinds as in "Tables from the model"
+```
+
+`spellbook tables TodoList` lays the model out by those lines:
+
+```text
+todo_lists   id TEXT, owner_id TEXT → users, title TEXT, due_on TEXT optional, tag_id TEXT → tags
+items        id TEXT, todo_list_id TEXT → todo_lists, position INTEGER, text TEXT, done INTEGER,
+             estimate_amount INTEGER optional, estimate_unit TEXT optional, estimate_category_id TEXT optional → tags
+             estimate: inline columns · default · not reviewed · alternative: own table
+steps        id TEXT (surrogate), item_id TEXT → items, position INTEGER, text TEXT
+
+record: .sorcerer/spellbook/records/todos.todo_list.toml · none yet
+```
+
+Read it back to the file:
+
+- `todo_lists`, `items` and `steps` are `table` over each type's name (`TodoList`, `Item`,
+  `Step`), snake and plural. `todo_list_id` and `item_id` are `parent` over the type that holds
+  the table. `tag_id` is `column`: the field `tag` and the suffix `_id` that the kinds table gives a
+  `ref`.
+- `estimate_amount` is `inline`: the field `estimate` and the part `amount`.
+- `TEXT` and `INTEGER` are the `sqlite` cell of each kind, because `shown = "sqlite"`; without
+  `shown` the screen would say `ref` and `int`.
+- `position` is there because `ordered_lists = true`, and only on the tables that hold a list.
+  `owner_id` is on the root only because `owner_on = "root"`. `steps` has a `(surrogate)` key
+  because `child_key = "surrogate"` and a `Step` has no id of its own.
+- `estimate` is a judgement point, and takes `inline` because `judgement = "inline"`.
+
+Change one line and the same model lays out differently. With `owner_on = "every"`,
+`judgement = "table"` and `ordered_lists = false` in the pack's `model.toml`, and nothing else
+changed:
+
+```text
+todo_lists   id TEXT, owner_id TEXT → users, title TEXT, due_on TEXT optional, tag_id TEXT → tags
+items        id TEXT, todo_list_id TEXT → todo_lists, owner_id TEXT → users, text TEXT, done INTEGER
+estimates    id TEXT (surrogate), item_id TEXT → items, owner_id TEXT → users, amount INTEGER, unit TEXT, category_id TEXT → tags
+             estimate: own table · default · not reviewed · alternative: inline columns
+steps        id TEXT (surrogate), item_id TEXT → items, owner_id TEXT → users, text TEXT
+```
+
+A word a pack's `model.toml` cannot give is refused when it loads, not guessed: `[tables]
+child_key = "composite": write surrogate` makes every generator that lays out tables fail to
+load, and `spellbook tables` exits 2 saying which.
+
+The person then reviews the proposal, in the window or on the command line, by address:
+
+```
+spellbook tables TodoList --set tables="TodoList.items.estimate=table,TodoList.items=entries"
+```
+
+```text
+todo_lists   id TEXT, owner_id TEXT → users, title TEXT, due_on TEXT optional, tag_id TEXT → tags
+entries      id TEXT, todo_list_id TEXT → todo_lists, position INTEGER, text TEXT, done INTEGER
+             table name: renamed
+estimates    id TEXT (surrogate), item_id TEXT → entries, amount INTEGER, unit TEXT, category_id TEXT → tags
+             estimate: own table · chosen
+steps        id TEXT (surrogate), item_id TEXT → entries, position INTEGER, text TEXT
+```
+
+The pick of `table` moved the estimate's columns out of `items` into `estimates`, and the renamed
+table's name followed into the columns that point at it. `spellbook new persistence --set
+root=TodoList --set tables="…"` then plans the migration, the repository and the aggregate's
+record. The pack's templates loop over the same tables (see [A tables input](#a-tables-input));
+the record keeps the two changes for the next run, while the model's shape stays the same.
 
 ## Holes and who fills them
 
@@ -1182,7 +1296,7 @@ generator in this project writes there: create one first`. `spellbook fix` stops
 
 Before anything is written, the whole generation is planned and checked: every path stays
 inside the project (no `..` out, no absolute path) and off the fences (`.env` files,
-`.sorcerer/`, `.git/`, `[model] not_evidence`); an existing file stops the plan unless its edit
+`.sorcerer/state/`, `.git/`, `[model] not_evidence`); an existing file stops the plan unless its edit
 says `skip`; and every new file a language covers is parsed, so a template mistake names the
 template and the line instead of landing broken code. Writing then refuses again any file that
 appeared since the plan, and any path a link leads out of the project.
@@ -1265,6 +1379,8 @@ spellbook check [FILE…] [--json]   run the rules over the project (or the name
 spellbook rules FILE [--json]       the rules that look at a file: id, severity, message, why (what conjure tells its writer)
 spellbook model [NAME|FILE] [--json]
                                    the aggregates read from the code, or what was read of one (see The domain model)
+spellbook tables ROOT [--set tables=CHANGES] [--json]
+                                   the tables a root is laid out as, and its record (see A tables input)
 spellbook sync [--init NAME] [--check] [--plan] [--json]
                                    refresh the owned regions (see Owned regions below)
 spellbook doctor                   the config, the generators, the rules, the regions, the languages and their hole kinds,
@@ -1958,9 +2074,12 @@ aggregate is said on the message line instead of a float.
 In an aggregate's file the same menu then offers the next steps over it: one action a generator
 that takes a root, in the generator picker's order, such as `Spellbook: Persistence for Workout`.
 Picking one opens [the spellbook window](#the-spellbook-window) on that generator with the root
-given, so the tables are the first thing you see. In VS Code, which has no window of its own for
-it yet, picking it shows the command line instead (`run spellbook new persistence --set
-root=Workout`). A file that is not an aggregate offers no step.
+given, as `:Spellbook new persistence root=Workout` does, so the tables are the first thing you
+see. On a screen under 110 columns, or with `spellbook.window = false`, it asks the generator's
+remaining prompts instead, the root filled in. A name two features share shows as the root input's
+problem in the form. In VS Code, which has no window of its own for it yet, picking it shows the
+command line instead (`run spellbook new persistence --set root=Workout`). A file that is not an
+aggregate offers no step.
 
 `:Spellbook model` does the same for the file you are in. `:Spellbook model Workout` reads an
 aggregate by name, from any file; write `workouts::Workout` when two features have a `Workout`.
@@ -2050,10 +2169,14 @@ alternative: own table` until you pick, then `chosen`. Every row has such a note
 which record the tables were seeded from (`workouts.workout.toml · current`), and why it was left
 aside when it is stale or broken. Tab visits the names and the choices only. `i`, Enter or `c` on
 a table or column name types a new name in the pack's `names` form (no comma or equals sign; Enter finishes), and
-`u` puts back the name the rules propose; Enter on a choice opens a menu of the alternatives.
-Picking `own table` moves the value's columns into a table of their own, drawn under its holder;
-its name is renamed like any other (its address ends in `#table`), and the pick stays.
-A pick is kept even when it is the default, because picking marks the row reviewed. A name or a
+`u` puts back the name the rules propose: it drops the rename you gave, and on a row marked
+`from the record` it sends the proposed name as a pair, so the record's rename no longer applies
+and the row reads `rule` (typing the proposed name over a record's rename does the same). Enter on
+a choice opens a menu of the alternatives. Picking `own table` removes the value's inline columns
+from its holder and draws a table after it, named by the rule (`weights`); that table is renamed
+on its own, as `Workout.entries.sets.weight#table=set_weights`, while the `…weight=table` pair
+stays, and picking `inline columns` again drops that name. A pick is kept even when it is the
+default, because picking marks the row reviewed. A name or a
 choice the record gave is marked `from the record`; changing it here wins over the record. A
 record change that no row takes any more (the name of a value's own table once you put it back
 inline, a column the pack's conventions no longer make) is dropped rather than stopping the form,
@@ -2287,7 +2410,8 @@ names).
 
 Besides the files you ask for by name, `.sorcerer/spellbook/baseline.toml` when you run `spellbook
 check --baseline`, and a pack's `.sorcerer/` files and `.sorcerer/pack.toml` when you run `spellbook
-init --pack`, spellbook writes only its own state under `.sorcerer/state/spellbook/`:
+init --pack`, and the records of the aggregates it laid tables out for (below), spellbook writes
+only its own state under `.sorcerer/state/spellbook/`:
 
 | file | what it holds |
 |---|---|

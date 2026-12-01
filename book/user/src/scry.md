@@ -243,7 +243,7 @@ again, so the finding comes back: code a finding was closed on does not count as
 
 A file nobody committed yet, or any file in a repository with no commit, is all new: every
 unit is in scope. A renamed file is a new file at its new path. Scry leaves out files no
-language covers, files matching `exclude`, fenced files (`.env*`, `.sorcerer/`, your
+language covers, files matching `exclude`, fenced files (`.env*`, `.sorcerer/state/`, your
 `[model] not_evidence`) and files that are not text.
 
 ### Code spellbook wrote
@@ -282,7 +282,7 @@ ones are still left out without `--generated`.
 
 Generated code can still be wrong for inputs the pack's own tests never tried (two references
 to one model, a field named like a keyword), so run `scry --generated` before a release. A
-template edited inside your project is not reviewed either (scry never reads `.sorcerer/`), and
+template edited inside your project (`.rs.dt` is no language's file) is not reviewed either, and
 what it writes is left out like the rest.
 
 ## Issue types
@@ -378,7 +378,7 @@ maintenance cost.
 Steering is configuration, so a mistake is an error, not a warning: scry exits 2 naming
 `.sorcerer/scry.toml` and the key. An unknown key, a malformed or repeated id, an empty
 `text` or include, and an include that is missing, not text, absolute, outside the project or
-fenced (such as `.env` or anything under `.sorcerer/`) are each refused. The rendered steering
+fenced (such as `.env` or anything under `.sorcerer/state/`) are each refused. The rendered steering
 may be at most 32 KB (about 8,000 tokens, sent with every review call); over that is an
 error naming its size and its largest part, and nothing is cut. With no `scry.toml`, the
 reviewer gets no steering, which is fine.
