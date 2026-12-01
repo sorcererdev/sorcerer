@@ -1153,15 +1153,14 @@ fn broken_record_stops_the_plan_and_is_left_as_it_is() {
     assert_eq!(tables.tables.len(), 3);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_record_through_a_link_is_refused() {
     let dir = model_project_with_stow();
     let elsewhere = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".sorcerer/spellbook")).unwrap();
-    std::os::unix::fs::symlink(
+    sorcerer_core::adapters::platform::paths::link_to(
         elsewhere.path(),
-        dir.path().join(".sorcerer/spellbook/records"),
+        &dir.path().join(".sorcerer/spellbook/records"),
     )
     .unwrap();
     let rig = PlanRig::new(dir.path());

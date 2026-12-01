@@ -102,7 +102,6 @@ fn a_guide_through_a_link_or_under_a_fence_is_not_read() {
     assert!(!shown.contains("Return early"), "{shown}");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_guide_whose_folder_is_a_link_into_the_state_is_not_read() {
     let dir = bistro_with_a_guided_command();
@@ -112,7 +111,11 @@ fn a_guide_whose_folder_is_a_link_into_the_state_is_not_read() {
         .join(".sorcerer/spellbook/generators/command/guidance");
     std::fs::create_dir_all(dir.path().join(".sorcerer/state")).unwrap();
     std::fs::rename(&guidance, dir.path().join(".sorcerer/state/guidance")).unwrap();
-    std::os::unix::fs::symlink(dir.path().join(".sorcerer/state/guidance"), &guidance).unwrap();
+    sorcerer_core::adapters::platform::paths::link_to(
+        &dir.path().join(".sorcerer/state/guidance"),
+        &guidance,
+    )
+    .unwrap();
     commit(dir.path(), "a new command");
     let text = std::fs::read_to_string(dir.path().join(MAIN)).unwrap();
     let hole_line = 1 + text
