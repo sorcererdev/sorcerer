@@ -860,7 +860,7 @@ body** it is the model that was read, a record; write its name as `{= root.name 
 
 A parameter (of a method or the constructor) has `name`, `address` (`Workout.log_set(reps)`,
 `Workout.new(owner)`), `role`, `kind`, `type`, `core`, and for a reference `target`,
-`target_feature` and the flag `target_shared`.
+`target_feature` and the flags `target_shared` and `target_part`.
 
 A type has `name`, `parent` and `parent_field` (the type and field that hold it, empty for the
 root), `many` and `optional` (flags: how its holder holds it), `depth` (`0` for the root), `form`
@@ -869,7 +869,10 @@ root), `many` and `optional` (flags: how its holder holds it), `depth` (`0` for 
 or `unknown`), `kind` (a row of the kinds table, for a value), `type` (as written), `core` (the
 type inside its wrappers), `target` and `target_feature` (for a reference), and the flags `many`,
 `optional`, `written` (the target is written), `stored` (its repository exists) and
-`target_shared` (the target root has no owner; no when it is one person's, or not known).
+`target_shared` (the target root has no owner; no when it is one person's, or not known) and
+`target_part` (the reference names a part of this same aggregate, such as `entry: EntryId` in
+`Workout`, not a root; no when not known). A template checking that a reference is the
+person's own skips it only for a part or a shared root, so anything unknown is checked.
 
 For Workout, `{= for p in root.constructor.params =}{= if p.kind =}{= p.name =}: {=
 kinds[p.kind].rust =} {= end =}{= end =}` writes `performed_on: time::Date notes: String `, and
@@ -992,6 +995,23 @@ each     = "methods"                    # one file per ticked method
   run takes as its default (the form says `from the record`); a picks input's unticked offered
   items as `[choices.<input>] left_out`. An input not asked is not remembered. Two generators
   with an input of the same name share it, so a later step opens with an earlier step's answer.
+
+**A hole named after its item.** In a template an `each` edit writes, a hole's name may hold
+values, and so may any hole's instruction (filters, `if` and `for` too). They are filled before
+the hole is read; inside a hole tag a bare `item` is the item's name, as in a path:
+
+```text
+{= ? refuse_{= item|snake =}: block | set up a saved {= root.name =} and the input for which {= item.name =} refuses with{= for v in item.error_variants =} {= v.name =}{= end =} =}
+```
+
+Over Workout's `log_set` that is the hole `refuse_log_set`, instruction `set up a saved Workout
+and the input for which log_set refuses with NoSuchEntry BadReps`. `[holes.X]` names it as
+written, quoted: `[holes."refuse_{= item|snake =}"] guide = "refusals"`. Values in a hole's name
+in any other template are refused when the generator loads (`the hole `refuse_{= root|snake =}`
+has values in its name: only a template an `each` edit writes may name a hole after its item`),
+and so is a name or part the generator does not give; the filled instruction must stay plain (no
+quote, backslash, brace or new line). In the files an `each` writes, holes of the same name stay
+separate holes, one per file. A hole inside `{= for =}` is still refused.
 
 Over Workout (one person's, with `new`, `edit` and the methods `add_entry` and `log_set`), the
 example asks only the root and the methods. Nothing given ticks `add_entry` and `log_set` and

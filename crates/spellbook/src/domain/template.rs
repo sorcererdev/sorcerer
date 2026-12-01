@@ -9,6 +9,7 @@ use sorcerer_core::domain::template_blocks::{Expanded, expand, parse_body};
 use sorcerer_core::domain::templates::fill;
 
 use crate::domain::generator::HoleSource;
+use crate::domain::hole_values::holes_filled;
 use crate::domain::holes::{HoleAt, HoleOrigin};
 use crate::domain::inputs::Values;
 
@@ -19,8 +20,9 @@ pub struct Rendered {
     pub holes: Vec<HoleAt>,
 }
 
-/// Renders a template body: its loops and branches expanded against the values (see
-/// [`expand`]), then each hole filled. A hole `holes` derives is filled from its value template;
+/// Renders a template body: the values inside its hole tags filled first (see
+/// `hole_values`), its loops and branches expanded against the values (see [`expand`]), then
+/// each hole filled. `[holes.X]` is looked up by the hole's name as written. A hole `holes` derives is filled from its value template;
 /// any other is replaced by `placeholder_of(kind, name, instruction)`, which sits where the hole
 /// sat, so a block placeholder keeps the indentation the template gave the hole. A hole whose
 /// `[holes.X]` names a guide ends its instruction with ` (guide: <path>)`, so whoever fills it
@@ -36,8 +38,11 @@ pub fn render(
     holes: &BTreeMap<String, HoleSource>,
     placeholder_of: &dyn Fn(&str, &str, &str) -> Result<String, String>,
 ) -> Result<Rendered, String> {
+    let bindings = values.bindings();
+    let filled = holes_filled(template, &bindings)?;
+    let template = filled.text.as_str();
     let nodes = parse_body(template)?;
-    let expanded = expand(&nodes, &values.bindings(), template)?;
+    let expanded = expand(&nodes, &bindings, template)?;
     let pairs = values.pairs();
     let mut writing = Writing::default();
     for part in expanded {
@@ -48,8 +53,10 @@ pub fn render(
                 kind,
                 instruction,
             } => {
-                let guide = guide_of(holes.get(name));
-                let (filled, source) = match holes.get(name) {
+                refuse_an_instruction_that_is_not_plain(name, instruction)?;
+                let source_of = holes.get(filled.written_name(name));
+                let guide = guide_of(source_of);
+                let (filled, source) = match source_of {
                     Some(HoleSource::Derived { value }) => {
                         (fill(value, &pairs)?, HoleOrigin::Derived)
                     }
@@ -70,6 +77,18 @@ pub fn render(
         }
     }
     Ok(writing.finished())
+}
+
+/// A filled instruction goes inside the placeholder's string, so its values must not bring a
+/// quote, a backslash, a brace or a new line.
+fn refuse_an_instruction_that_is_not_plain(name: &str, instruction: &str) -> Result<(), String> {
+    match instruction.contains(['"', '\\', '\n', '\r', '{', '}']) {
+        true => Err(format!(
+            "the hole {name}'s instruction, once filled, holds a quote, backslash, brace or new \
+             line: {instruction}"
+        )),
+        false => Ok(()),
+    }
 }
 
 /// The path of the guide a hole's `[holes.X]` names, when it names one.

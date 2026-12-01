@@ -1410,3 +1410,40 @@ fn root_pairs_say_shared_constructor_and_edit() {
     let plan = rig.plan("peek", &[("root", "Exercise")]).unwrap();
     assert_eq!(plan.files[0].path, "peek/exercise-true-false-false.txt");
 }
+
+#[test]
+fn a_reference_to_a_part_of_the_same_aggregate_is_marked() {
+    let text = WORKOUT_RS
+        .replace(
+            "pub struct Entry {\n    exercise",
+            "pub struct Entry {\n    id: EntryId,\n    exercise",
+        )
+        .replace(
+            "    pub fn total_sets",
+            "    pub fn remove_entry(&mut self, entry: EntryId) {}\n\n    pub fn total_sets",
+        )
+        .replace(
+            "crate::id_newtype!(WorkoutId);",
+            "crate::id_newtype!(WorkoutId);\n\npub struct EntryId(u64);",
+        );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    let remove = &model["methods"][3];
+    assert_eq!(remove["params"][0]["target"], "Entry");
+    assert_eq!(remove["params"][0]["target_part"], true);
+    let exercise = &model["methods"][0]["params"][0];
+    assert_eq!(exercise["target_part"], false, "another root");
+    assert_eq!(
+        model["methods"][1]["params"][0]["target_part"], false,
+        "not a reference"
+    );
+    assert_eq!(field_of(&model, "Entry", "exercise")["target_part"], false);
+    assert_eq!(model["all_references"][0]["target_part"], false);
+    assert_eq!(model["constructor"]["params"][0]["target_part"], false);
+
+    let plan = read_with(PLAN_PATH, PLAN_RS, "Plan");
+    assert_eq!(
+        field_of(&plan, "Plan", "workout")["target_part"],
+        false,
+        "a root in another file"
+    );
+}

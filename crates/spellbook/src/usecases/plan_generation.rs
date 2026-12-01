@@ -16,6 +16,7 @@ use sorcerer_core::ports::view::CodebaseView;
 use crate::domain::anchor::{Anchor, Resolution, resolution_text};
 use crate::domain::change::{TextChange, apply_changes, change_at};
 use crate::domain::generator::{Edit, EditBody, Generator, OnExists, OnMissing, Use, UseOrder};
+use crate::domain::hole_values::holes_stood_in;
 use crate::domain::holes::{Hole, HoleAt, HoleBook, HolePlace};
 use crate::domain::holes_table::placeholder;
 use crate::domain::inputs::{Given, TIMESTAMP, Values};
@@ -329,24 +330,30 @@ fn own_edits(
     generator: &Generator,
     values: &Values,
 ) -> Result<PlanSoFar, PlanStop> {
-    let drafts =
-        edits_to_make(generator, values)
-            .into_iter()
-            .try_fold(Vec::new(), |drafts, made| {
-                draft_edit(
-                    deps,
-                    generator,
-                    &made.values,
-                    drafts,
-                    made.number,
-                    made.edit,
-                )
-            })?;
+    let (drafts, each_files) = edits_to_make(generator, values).into_iter().try_fold(
+        (Vec::new(), Vec::new()),
+        |(drafts, each_files), made| {
+            let drafts = draft_edit(
+                deps,
+                generator,
+                &made.values,
+                drafts,
+                made.number,
+                made.edit,
+            )?;
+            Ok::<_, PlanStop>((drafts, with_each_file(each_files, &made)))
+        },
+    )?;
     let drafts: Vec<Draft> = drafts.into_iter().map(Draft::finished).collect();
     let holes = drafts
         .iter()
         .try_fold(HoleBook::default(), |book, draft| {
-            book.with_file(&draft.file.path, &draft.holes)
+            // A file an `each` writes keeps its holes to itself: the same name in two items'
+            // files is two holes, each filled for its own item.
+            match each_files.contains(&draft.file.path) {
+                true => book.with_file_alone(&draft.file.path, &draft.holes),
+                false => book.with_file(&draft.file.path, &draft.holes),
+            }
         })
         .map_err(PlanStop::Template)?
         .holes();
@@ -369,6 +376,16 @@ struct EditToMake<'g> {
     number: usize,
     edit: &'g Edit,
     values: Cow<'g, Values>,
+}
+
+/// The paths `each` edits wrote so far, with the one this edit wrote when it is one.
+fn with_each_file(mut each_files: Vec<String>, made: &EditToMake<'_>) -> Vec<String> {
+    if made.edit.each().is_some()
+        && let Ok(path) = fill(made.edit.path(), &made.values.pairs())
+    {
+        each_files.push(path);
+    }
+    each_files
 }
 
 /// The generator's edits in the file's order: an edit whose `when_input` does not hold is left
@@ -861,11 +878,15 @@ fn render_in_language(
         .map_err(|why| PlanStop::Template(format!("{path}: {why}")))
 }
 
-/// The first hole in a template that no `[holes.X]` fills (in any branch, taken or not).
+/// The first hole in a template that no `[holes.X]` fills (in any branch, taken or not), by its
+/// name as written.
 fn first_placeholder_hole(template: &str, generator: &Generator) -> Option<String> {
-    let nodes = parse_body(template).ok()?;
+    let stood = holes_stood_in(template).ok()?;
+    let nodes = parse_body(&stood.text).ok()?;
     holes_in(&nodes).into_iter().find_map(|hole| match hole {
-        Node::Hole { name, .. } if !generator.holes.contains_key(*name) => Some(name.to_string()),
+        Node::Hole { name, .. } if !generator.holes.contains_key(stood.written_name(name)) => {
+            Some(stood.written_name(name).to_string())
+        }
         _ => None,
     })
 }

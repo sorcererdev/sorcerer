@@ -18,6 +18,11 @@
   edit only for some values of an input or some root facts; `asked_when` asks an input only for
   some roots; `remember = true` keeps an input in the root's record (`[choices.<input>]`), and
   the form says `from the record`. Old binaries refuse a record with `[choices]`.
+- **A hole named after its item.** In a template an `each` edit writes, a hole's name may hold
+  values (`{= ? refuse_{= item|snake =}: block | … =}`), and any hole's instruction may hold
+  values, `if` and `for`; `[holes."refuse_{= item|snake =}"]` names it as written. Same-named
+  holes in different `each` files stay separate. Parameters, fields and `all_references` gain
+  `target_part` (the reference names a part of this same aggregate).
 
 ## 0.10.0 — 2026-11-30
 

@@ -374,3 +374,47 @@ pub fn workout_record_with(choices: &str) -> String {
 
 pub const WORKOUT_RECORD_PATH: &str = ".sorcerer/spellbook/records/workouts.workout.toml";
 pub const EXERCISE_RECORD_PATH: &str = ".sorcerer/spellbook/records/exercises.exercise.toml";
+
+/// A generator like the pack's use-case tests: one Rust file per ticked method, each with one
+/// hole named after its method whose instruction lists the method's error variants.
+pub const REFUSE_TOML: &str = r#"name     = "Refuse"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+
+[inputs.methods]
+type  = "picks"
+of    = "root"
+from  = "methods"
+label = "Methods"
+
+[holes."refuse_{= item|snake =}"]
+guide = "refusals"
+
+[[edits]]
+create   = "refuse/{= root_feature =}/{= item|snake =}.rs"
+template = "refuse.rs.dt"
+each     = "methods"
+"#;
+
+pub const REFUSE_RS: &str = "fn {= item.name =}_refuses() {\n    {= ? refuse_{= item|snake =}: block | set up a saved {= root.name =} and the input for which {= item.name =} refuses with{= for v in item.error_variants =} {= v.name =}{= end =} =}\n    {= ? setup: block | anything else =}\n}\n";
+
+/// The sisyphus-like project with the `refuse` generator and its guide.
+pub fn model_project_with_refuse(template: &str) -> TempDir {
+    let dir = model_project();
+    write_generator(
+        dir.path(),
+        "refuse",
+        REFUSE_TOML,
+        &[("refuse.rs.dt", template)],
+    );
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/generators/refuse/guidance/refusals.md",
+        "# Refusals\n",
+    );
+    dir
+}

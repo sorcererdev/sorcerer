@@ -112,6 +112,15 @@ impl HoleBook {
         Ok(self)
     }
 
+    /// The book with one more file's holes, kept apart from every hole gathered so far: a hole
+    /// of the same name in an earlier file stays its own hole (an `each` edit's files).
+    pub fn with_file_alone(self, file: &str, found: &[HoleAt]) -> Result<HoleBook, String> {
+        let alone = HoleBook::default().with_file(file, found)?;
+        Ok(HoleBook {
+            holes: [self.holes, alone.holes].concat(),
+        })
+    }
+
     /// The holes, in the order they first appear.
     pub fn holes(self) -> Vec<Hole> {
         self.holes

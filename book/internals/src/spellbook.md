@@ -59,6 +59,16 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   model's order, the offered names left unticked), a name not offered being
   `InputStop::NotAChoice` with the offered names; `name_of` and the label
   (`log_set(entry, reps, weight)`, from a `params` list when the item has one).
+- `hole_values.rs`: values inside a hole tag. `holes_filled(template, bindings)` (called first
+  by `template.rs::render`) expands each hole tag's inside as a body (`item_named` makes a bare
+  `item` read `item.name`) and keeps each filled name's written name (`HolesFilled::written_name`,
+  what `[holes.X]` is looked up by); `holes_stood_in` gives the load checks the template with
+  each value standing in as `x`, the insides to check as bodies, and the written names
+  (`names_with_values`). Tags are found by `{=`/`=}` depth (`next_hole_tag`, `tag_end`).
+  `generator_checks.rs::body_is_well_formed` refuses values in a hole name outside an `each`
+  template and checks each inside with `check_body`; `holes_agree`, `cli/show.rs::hole_rows` and
+  `plan_generation.rs::first_placeholder_hole` read the stood-in text. `render` refuses a filled
+  instruction that is not plain (`refuse_an_instruction_that_is_not_plain`).
 - `generator_problems.rs`: `GeneratorProblem { generator, file, why }` and the sentences:
   `unknown_key_text` (`content` → `text`, olifant's later keys → "arrives in milestone 2", else
   the nearest key by edit distance), `unknown_value_text`, `function_style_text`
@@ -423,7 +433,9 @@ one. A list
    generator on the same root, so each step keeps its entry and the plan has one file per record);
    `choices_remembered` gives the `[choices]` this step keeps for that root (each asked input with
    `remember` whose `root_input_of` is it: a picks input's `Picked::left_out`, another's value),
-   and `choices_after` lays them over the record's earlier ones;
+   and `choices_after` lays them over the record's earlier ones; the holes of a file an `each`
+   wrote (`with_each_file`) are gathered by `HoleBook::with_file_alone`, so a name repeated in
+   another item's file is another hole;
    a step's `files` are those it created over its runs (`files_created`), and `PlanSoFar::created`
    leaves the records out; `PlanSoFar::with_records` puts it in place of a record a `[[uses]]`
    planned. Then the id is made. Nothing is written. In an empty project this is the same: every shipped
@@ -1067,7 +1079,8 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   `SharedTarget::{Yes, No, Unknown}` from `root_sharing`: no plain field of the `owner` type) and
   an `is_file` check for `stored`. The `Reader` knows its own root's sharing (`own_sharing`), so
   `sharing_of_target` gives a reference to a type of this file its root's, and another file's
-  root the index's; every `Target` carries `shared`. Inside,
+  root the index's; every `Target` carries `shared`, and `is: TargetIs::{PartOfThisAggregate,
+  Root}` (a type of this file other than its root, `root_name`, is a part). Inside,
   `Reader::type_reading` classifies one type: `wrapping` first (the generic-argument, optional
   list and two-wrapper sentences), then own id, owner, kind (`KindIndex`, the kinds table read
   backwards by the `type` cell's core and the `also` words, first key wins), owned (unless
@@ -1094,8 +1107,8 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   { holder, variant, field }`, a type's own fields then its variants', `address()` by type); `methods[]`
   with `params[]`, `returns`, `error`, `error_variants[]` and the flag `edit`; `edit`; one
   `constructor` record (`constructor_datum`, every part empty without one); `problems[]`).
-  `target_parts` gives a field's and a parameter's `target`, `target_feature` and
-  `target_shared`; `params_datum` and `error_variants_datum` serve methods and the constructor. Templates cannot recurse, so the nested
+  `target_parts` gives a field's and a parameter's `target`, `target_feature`,
+  `target_shared` and `target_part`; `params_datum` and `error_variants_datum` serve methods and the constructor. Templates cannot recurse, so the nested
   model is a flat `types` list whose items name their parent. `Aggregate::json()` is the same
   record as JSON (`datum_json`), for `--json` and the editor.
 - `domain/aggregate_text.rs`: `read_back_text` (design §6.2's screen: `head_line`, `root_line`,

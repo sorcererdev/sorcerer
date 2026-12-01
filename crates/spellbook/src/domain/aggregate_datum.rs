@@ -7,7 +7,7 @@ use sorcerer_core::domain::template_blocks::Datum;
 use crate::domain::aggregate::{
     Aggregate, ErrorVariant, Held, HeldReference, ModelConstructor, ModelField, ModelForm,
     ModelMethod, ModelParam, ModelProblem, ModelType, ModelVariant, Presence, Role, SharedTarget,
-    Stored, Target, TargetFound,
+    Stored, Target, TargetFound, TargetIs,
 };
 use crate::domain::file_shape::{Receiver, VariantData};
 
@@ -142,7 +142,7 @@ fn field_datum(holder: &str, field: &ModelField) -> Datum {
     let target = field.target.as_ref();
     let written = target.is_some_and(|target| target.found != TargetFound::NotWritten);
     let stored = target.is_some_and(|target| target.stored == Stored::Yes);
-    let [target_name, target_feature, target_shared] = target_parts(target);
+    let [target_name, target_feature, target_shared, target_part] = target_parts(target);
     record([
         ("name", text(&field.name)),
         ("address", text(&format!("{holder}.{}", field.name))),
@@ -153,6 +153,7 @@ fn field_datum(holder: &str, field: &ModelField) -> Datum {
         target_name,
         target_feature,
         target_shared,
+        target_part,
         ("many", Datum::Flag(field.held == Held::Many)),
         (
             "optional",
@@ -164,14 +165,16 @@ fn field_datum(holder: &str, field: &ModelField) -> Datum {
 }
 
 /// A reference's `target` (the root it names), `target_feature` (where that root is, when one
-/// feature has it) and `target_shared` (yes only when that root is known to be shared); empty
-/// and no for anything that is not a reference.
-fn target_parts(target: Option<&Target>) -> [(&'static str, Datum); 3] {
+/// feature has it), `target_shared` (yes only when that root is known to be shared) and
+/// `target_part` (yes when it names a part of this same aggregate); empty and no for anything
+/// that is not a reference.
+fn target_parts(target: Option<&Target>) -> [(&'static str, Datum); 4] {
     let feature = match target.map(|target| &target.found) {
         Some(TargetFound::In(feature)) => feature.as_str(),
         _ => "",
     };
     let shared = target.is_some_and(|target| target.shared == SharedTarget::Yes);
+    let part = target.is_some_and(|target| target.is == TargetIs::PartOfThisAggregate);
     [
         (
             "target",
@@ -179,6 +182,7 @@ fn target_parts(target: Option<&Target>) -> [(&'static str, Datum); 3] {
         ),
         ("target_feature", text(feature)),
         ("target_shared", Datum::Flag(shared)),
+        ("target_part", Datum::Flag(part)),
     ]
 }
 
@@ -233,7 +237,8 @@ fn params_datum(root: &str, function: &str, params: &[ModelParam]) -> Datum {
     let params = params
         .iter()
         .map(|param| {
-            let [target_name, target_feature, target_shared] = target_parts(param.target.as_ref());
+            let [target_name, target_feature, target_shared, target_part] =
+                target_parts(param.target.as_ref());
             record([
                 ("name", text(&param.name)),
                 (
@@ -247,6 +252,7 @@ fn params_datum(root: &str, function: &str, params: &[ModelParam]) -> Datum {
                 target_name,
                 target_feature,
                 target_shared,
+                target_part,
             ])
         })
         .collect();

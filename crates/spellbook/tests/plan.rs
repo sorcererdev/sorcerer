@@ -1803,3 +1803,79 @@ fn unknown_pick_is_refused_naming_the_items() {
         "methods: \"edit\" is not one of: add_entry, log_set"
     );
 }
+
+// ---- a hole named after an `each` item ----
+
+#[test]
+fn each_hole_name_and_instruction_use_the_item() {
+    let dir = model_project_with_refuse(REFUSE_RS);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "refuse",
+            &[("root", "Workout"), ("methods", "add_entry,log_set")],
+        )
+        .unwrap();
+    let hole = |name: &str| {
+        plan.holes
+            .iter()
+            .find(|hole| hole.name == name)
+            .unwrap_or_else(|| panic!("no hole {name}: {:?}", plan.holes))
+    };
+    let log_set = hole("refuse_log_set");
+    assert_eq!(log_set.kind, "block");
+    assert_eq!(
+        log_set.instruction,
+        "set up a saved Workout and the input for which log_set refuses with NoSuchEntry BadReps"
+    );
+    assert_eq!(log_set.places.len(), 1);
+    assert_eq!(log_set.places[0].file, "refuse/workouts/log_set.rs");
+    assert!(
+        log_set
+            .guide
+            .as_deref()
+            .unwrap_or_default()
+            .ends_with("guidance/refusals.md"),
+        "[holes.\"refuse_{{= item|snake =}}\"] names its guide: {:?}",
+        log_set.guide
+    );
+    assert_eq!(
+        hole("refuse_add_entry").places[0].file,
+        "refuse/workouts/add_entry.rs"
+    );
+    let text = &plan
+        .files
+        .iter()
+        .find(|file| file.path == "refuse/workouts/log_set.rs")
+        .unwrap()
+        .text;
+    assert!(
+        text.contains("todo!(\"hole refuse_log_set: set up a saved Workout"),
+        "{text}"
+    );
+}
+
+#[test]
+fn same_named_holes_in_each_files_stay_separate() {
+    let dir = model_project_with_refuse(REFUSE_RS);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "refuse",
+            &[("root", "Workout"), ("methods", "add_entry,log_set")],
+        )
+        .unwrap();
+    let setups: Vec<&str> = plan
+        .holes
+        .iter()
+        .filter(|hole| hole.name == "setup")
+        .map(|hole| {
+            assert_eq!(hole.places.len(), 1, "one place each");
+            hole.places[0].file.as_str()
+        })
+        .collect();
+    assert_eq!(
+        setups,
+        ["refuse/workouts/add_entry.rs", "refuse/workouts/log_set.rs"]
+    );
+}

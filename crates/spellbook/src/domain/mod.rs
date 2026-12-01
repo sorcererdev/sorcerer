@@ -16,6 +16,7 @@ pub mod fix;
 pub mod generator;
 pub mod generator_checks;
 pub mod generator_problems;
+pub mod hole_values;
 pub mod holes;
 pub mod holes_table;
 pub mod inputs;

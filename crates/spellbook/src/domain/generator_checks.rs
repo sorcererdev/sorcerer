@@ -16,6 +16,7 @@ use crate::domain::generator::{
     Edit, EditBody, FILES_DIR, Generator, HoleSource, InputKind, ROOTS, Suggestion,
 };
 use crate::domain::generator_problems::function_style_text;
+use crate::domain::hole_values::holes_stood_in;
 use crate::domain::holes_table::{holes_table, missing_kind_text};
 use crate::domain::inputs::{ITEM, PROJECT, TIMESTAMP, root_pair_names};
 use crate::domain::list_items::{AppliesWhen, FlagSpelling, PartKeys};
@@ -478,7 +479,9 @@ fn each_writing<'g>(generator: &'g Generator, template: &str) -> Option<&'g str>
 }
 
 /// A template body reads as a tree, and every name, part, loop, lookup and hole in it is one
-/// the generator gives (see [`check_body`]).
+/// the generator gives (see [`check_body`]); so do the values inside each hole tag, each inside
+/// checked as a body of its own. Only a template an `each` edit writes may put values in a
+/// hole's name.
 fn body_is_well_formed(
     generator: &Generator,
     text: &str,
@@ -486,14 +489,31 @@ fn body_is_well_formed(
     each: Option<&str>,
 ) -> Result<(), String> {
     refuse_function_style(text)?;
-    let nodes = parse_body(text)?;
+    let stood = holes_stood_in(text)?;
+    let nodes = parse_body(&stood.text)?;
     refuse_braced_name(text, known)?;
     let names = BodyNames {
         generator,
         known,
         each,
     };
-    check_body(&nodes, &names)
+    check_body(&nodes, &names)?;
+    if let (None, Some(name)) = (each, stood.names_with_values().next()) {
+        return Err(values_in_a_hole_name_text(name));
+    }
+    stood.insides.iter().try_for_each(|inside| {
+        let nodes = parse_body(inside)?;
+        check_body(&nodes, &names)
+    })
+}
+
+/// "the hole `refuse_{= root|snake =}` has values in its name: only a template an `each` edit
+/// writes may name a hole after its item".
+fn values_in_a_hole_name_text(name: &str) -> String {
+    format!(
+        "the hole `{name}` has values in its name: only a template an `each` edit writes may \
+         name a hole after its item"
+    )
 }
 
 /// `{= pascalCase(command) =}` is olifant's style: say the filter to write instead.
@@ -532,13 +552,14 @@ fn refuse_braced_name(text: &str, known: &[&str]) -> Result<(), String> {
 /// Every hole name has one kind and one instruction across the templates; the instruction is
 /// plain text; a hole no `[holes.X]` fills has a kind the generator's language has.
 fn holes_agree(generator: &Generator, languages: &Languages) -> Result<(), CheckProblem> {
-    let mut seen: BTreeMap<&str, (&str, &str, &str)> = BTreeMap::new();
+    let mut seen: BTreeMap<String, (String, String, String)> = BTreeMap::new();
     for (file, text) in &generator.templates {
         let in_template = |why: String| CheckProblem {
             file: format!("templates/{file}"),
             why,
         };
-        let nodes = parse_body(text).map_err(in_template)?;
+        let stood = holes_stood_in(text).map_err(in_template)?;
+        let nodes = parse_body(&stood.text).map_err(in_template)?;
         for hole in holes_in(&nodes) {
             let Node::Hole {
                 name,
@@ -550,9 +571,10 @@ fn holes_agree(generator: &Generator, languages: &Languages) -> Result<(), Check
                 continue;
             };
             instruction_is_plain(name, instruction).map_err(in_template)?;
+            let name = stood.written_name(name);
             match seen.get(name) {
                 Some((first_file, first_kind, first_instruction))
-                    if (*first_kind, *first_instruction) != (kind, instruction) =>
+                    if (first_kind.as_str(), first_instruction.as_str()) != (kind, instruction) =>
                 {
                     return Err(in_template(two_ways_text(name, first_file)));
                 }
@@ -561,7 +583,8 @@ fn holes_agree(generator: &Generator, languages: &Languages) -> Result<(), Check
                     if !generator.holes.contains_key(name) {
                         kind_is_known(generator, languages, kind).map_err(in_template)?;
                     }
-                    seen.insert(name, (file, kind, instruction));
+                    let first = (file.clone(), kind.to_string(), instruction.to_string());
+                    seen.insert(name.to_string(), first);
                 }
             }
         }

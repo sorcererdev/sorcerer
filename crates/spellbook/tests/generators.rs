@@ -1087,3 +1087,45 @@ fn when_input_and_asked_when_are_checked_at_load() {
          facts (root_shared, root_has_constructor, root_has_edit) of a root input before it"
     );
 }
+
+#[test]
+fn values_in_a_hole_are_checked_at_load() {
+    let problem = |template: &str| {
+        let dir = model_project_with_refuse(template);
+        let (project, _) = project_with_vendored_grammars(dir.path());
+        let problem = generators_in(&project)
+            .into_iter()
+            .find_map(Result::err)
+            .expect("the generator is refused");
+        format!("{}: {}", problem.file, problem.why)
+    };
+    assert_eq!(
+        problem("fn f() {\n    {= ? refuse_{= item|snake =}: block | {= item.colour =} =}\n}\n"),
+        "templates/refuse.rs.dt: `item.colour` (line 1): a method of `root` has edit, error, \
+         error_variants, name, params, receiver, returns"
+    );
+    let dir = model_project_with_refuse(REFUSE_RS);
+    let toml = REFUSE_TOML.replace("each     = \"methods\"", "").replace(
+        "create   = \"refuse/{= root_feature =}/{= item|snake =}.rs\"",
+        "create   = \"refuse/{= root_feature =}/all.rs\"",
+    );
+    write_generator(
+        dir.path(),
+        "refuse",
+        &toml,
+        &[(
+            "refuse.rs.dt",
+            "fn f() {\n    {= ? refuse_{= root|snake =}: block | set up =}\n}\n",
+        )],
+    );
+    let (project, _) = project_with_vendored_grammars(dir.path());
+    let refused = generators_in(&project)
+        .into_iter()
+        .find_map(Result::err)
+        .expect("refused");
+    assert_eq!(
+        format!("{}: {}", refused.file, refused.why),
+        "templates/refuse.rs.dt: the hole `refuse_{= root|snake =}` has values in its name: \
+         only a template an `each` edit writes may name a hole after its item"
+    );
+}

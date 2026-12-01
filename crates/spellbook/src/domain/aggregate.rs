@@ -164,6 +164,16 @@ pub struct Target {
     pub found: TargetFound,
     pub stored: Stored,
     pub shared: SharedTarget,
+    pub is: TargetIs,
+}
+
+/// Whether a reference names another root, or a part of this same aggregate (a child with its
+/// own id, such as `entry: EntryId` in `Workout`). Generated code checks ownership only of what
+/// is not a part, so a reference not known to be a part is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetIs {
+    PartOfThisAggregate,
+    Root,
 }
 
 /// Whether the root a reference names is shared (its type has no owner field) or one
@@ -492,7 +502,7 @@ impl Aggregate {
     ) -> Result<Aggregate, NotAnAggregate> {
         let root = root_of(file, shape, rules.conventions)?;
         let sharing = root_sharing(root, &shape.words, rules.conventions);
-        let reader = Reader::new(shape, feature, rules, sharing);
+        let reader = Reader::new(shape, feature, rules, sharing, &root.name);
         let walk = reader.walk_owned(root);
         let (methods, method_problems) = reader.changing_methods(root);
         let (constructor, constructor_problems) = reader.constructor(root);
@@ -600,6 +610,8 @@ struct Reader<'r> {
     kinds: KindIndex,
     /// Whether this file's root is shared: what a reference to a type of this file is.
     own_sharing: SharedTarget,
+    /// This file's root: a reference to it names a root, to another type of the file a part.
+    root_name: &'r str,
 }
 
 /// What a field's or parameter's type was read as, and the problem when it was not understood.
@@ -618,6 +630,7 @@ impl<'r> Reader<'r> {
         feature: &'r str,
         rules: &'r ModelRules<'r>,
         own_sharing: SharedTarget,
+        root_name: &'r str,
     ) -> Reader<'r> {
         Reader {
             shape,
@@ -626,6 +639,7 @@ impl<'r> Reader<'r> {
             words: &shape.words,
             kinds: KindIndex::of(rules.kinds, rules.conventions, &shape.words),
             own_sharing,
+            root_name,
         }
     }
 
@@ -881,6 +895,10 @@ impl<'r> Reader<'r> {
             _ => Stored::NotYet,
         };
         let shared = self.sharing_of_target(&found, target);
+        let is = match self.type_named(target) {
+            Some(_) if target != self.root_name => TargetIs::PartOfThisAggregate,
+            _ => TargetIs::Root,
+        };
         TypeReading {
             role: Role::Reference,
             kind: String::new(),
@@ -889,6 +907,7 @@ impl<'r> Reader<'r> {
                 found,
                 stored,
                 shared,
+                is,
             }),
             held,
             presence,
