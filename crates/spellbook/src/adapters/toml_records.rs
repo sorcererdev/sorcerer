@@ -23,7 +23,7 @@ impl TomlRecords<'_> {
             file: path.to_string(),
             why: e.to_string(),
         })?;
-        AggregateRecord::read(&text).map_err(|problem| problem.in_file(path))
+        AggregateRecord::read_file(path, &text)
     }
 }
 

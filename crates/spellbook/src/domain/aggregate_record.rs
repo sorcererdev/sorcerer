@@ -31,7 +31,7 @@ use sorcerer_core::domain::name_forms::apply_filter;
 
 use crate::domain::aggregate::{Aggregate, ModelForm, Presence};
 use crate::domain::file_shape::VariantData;
-use crate::domain::table_changes::TableChanges;
+use crate::domain::table_changes::{TableChanges, changes_stop_text};
 use crate::domain::table_layout::{OtherRecord, TableLayout};
 
 /// The folder under `.sorcerer/spellbook/` that holds the records.
@@ -163,6 +163,34 @@ pub fn record_problem_text(problem: &RecordProblem) -> String {
 }
 
 impl AggregateRecord {
+    /// Reads the record in the file at `path` (from the project's root): it must read (see
+    /// [`AggregateRecord::read`]), its `[tables] changes` must each be `address=value` with
+    /// each address once, and its `root` and `feature` must be the ones its file is named for,
+    /// so a copied record never speaks for another aggregate.
+    ///
+    /// Example: `workouts.workout.toml` saying `root = "Exercise"` is refused with "it says root
+    /// = \"Exercise\", feature = \"workouts\", whose record is …/workouts.exercise.toml: was it
+    /// copied? Fix it or delete it".
+    pub fn read_file(path: &str, text: &str) -> Result<AggregateRecord, RecordProblem> {
+        let problem = |why: String| RecordProblem {
+            file: path.to_string(),
+            why,
+        };
+        let record = AggregateRecord::read(text).map_err(|found| found.in_file(path))?;
+        let changes: Vec<&str> = record
+            .tables
+            .iter()
+            .flat_map(|approved| approved.changes.iter().map(String::as_str))
+            .collect();
+        TableChanges::of_pairs(&changes)
+            .map_err(|stop| problem(format!("[tables] changes: {}", changes_stop_text(&stop))))?;
+        let named_for = record_path(&record.feature, &record.root);
+        if named_for != path {
+            return Err(problem(misnamed_record_text(&record, &named_for)));
+        }
+        Ok(record)
+    }
+
     /// Reads a record, refusing any key it does not know, at any depth.
     pub fn read(text: &str) -> Result<AggregateRecord, RecordProblem> {
         toml::from_str(text).map_err(|e| RecordProblem {
@@ -230,6 +258,7 @@ impl AggregateRecord {
             .iter()
             .flat_map(|approved| approved.changes.iter().map(String::as_str))
             .collect();
+        // `read_file` refused a record whose changes do not read.
         TableChanges::of_pairs(&pairs)
             .unwrap_or_default()
             .from_the_record()
@@ -419,4 +448,12 @@ fn inline_list_text(items: &[String]) -> String {
 /// Text as a TOML string, escaped.
 fn quoted(text: &str) -> String {
     toml::Value::String(text.to_string()).to_string()
+}
+
+fn misnamed_record_text(record: &AggregateRecord, named_for: &str) -> String {
+    format!(
+        "it says root = \"{}\", feature = \"{}\", whose record is {named_for}: was it copied? \
+         Fix it or delete it",
+        record.root, record.feature
+    )
 }

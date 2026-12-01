@@ -2339,6 +2339,9 @@ only while its shape is the model's now. When the shape has changed the record i
 form says what changed (`record from an earlier shape (Set gained rpe): the tables are proposed
 afresh`). Deleted, it is written again on the next step, and the window asks again for what it
 had remembered. Keys are strict: a key it does not know is refused, naming the file and the key.
+So is a change that is not `address=value` (or names a row twice), and a record whose `root` and
+`feature` are not the ones its file is named for (a copied record), so it never speaks for another
+aggregate. Such a record is `broken`: the form says why, and a step stops until you fix it.
 
 ## Settings
 

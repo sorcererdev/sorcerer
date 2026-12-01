@@ -142,6 +142,38 @@ fn record_unknown_key_is_refused_with_file_and_key() {
 }
 
 #[test]
+fn record_with_unreadable_changes_or_the_wrong_name_is_broken() {
+    let dir = stored_project();
+    let path = record_path("workouts", "Workout");
+    let wired = wired_at(dir.path());
+
+    let text = workout_record(dir.path())
+        .written()
+        .replace("changes = [", "changes = [\"Workout.entries\", ");
+    assert!(text.contains("\"Workout.entries\", "), "{text}");
+    write_file(dir.path(), &path, &text);
+    let shown = record_problem_text(&wired.records.read("workouts", "Workout").unwrap_err());
+    assert_eq!(
+        shown,
+        ".sorcerer/spellbook/records/workouts.workout.toml: [tables] changes: `Workout.entries`: \
+         write address=value, such as Workout.entries=workout_entries or \
+         Workout.entries.sets.weight=table"
+    );
+
+    let copied = workout_record(dir.path())
+        .written()
+        .replace("root    = \"Workout\"", "root    = \"Exercise\"");
+    write_file(dir.path(), &path, &copied);
+    let shown = record_problem_text(&wired.records.read("workouts", "Workout").unwrap_err());
+    assert_eq!(
+        shown,
+        ".sorcerer/spellbook/records/workouts.workout.toml: it says root = \"Exercise\", \
+         feature = \"workouts\", whose record is \
+         .sorcerer/spellbook/records/workouts.exercise.toml: was it copied? Fix it or delete it"
+    );
+}
+
+#[test]
 fn shape_change_makes_the_record_stale_and_says_what() {
     let dir = stored_project();
     let record = workout_record(dir.path());

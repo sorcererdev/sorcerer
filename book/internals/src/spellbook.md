@@ -1114,7 +1114,8 @@ the screen (`tables_text`) and the stops (`layout_stop_text`).
 
 `domain/aggregate_record.rs`: `AggregateRecord { root, feature, shape: ShapeLines, tables:
 Option<ApprovedTables>, steps }`, read strictly by serde (`deny_unknown_fields` at every depth) in
-`read`, and written by hand in a stable order by `written` (`head_text`, `shape_text`,
+`read`, and from a file by `read_file`, which also refuses changes that do not read
+(`TableChanges::of_pairs`) and a `root`/`feature` its path is not named for (`misnamed_record_text`), and written by hand in a stable order by `written` (`head_text`, `shape_text`,
 `tables_text`, `steps_text`). `ShapeLines::of` makes the sorted lines; `age` compares them with
 the model now (`changes_to`: `Set gained rpe`, `Set.reps is now i64`, `Entry lost notes`) into a
 `RecordAge`. `ApprovedTables::of(layout, changes)` is what a step approved; `changes()` gives
