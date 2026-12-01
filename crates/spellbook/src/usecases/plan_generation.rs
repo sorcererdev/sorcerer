@@ -141,7 +141,7 @@ pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Resu
         at: deps.clock.now().to_rfc3339(),
         created: planned.created(),
     };
-    let records = record_edits(&sources, &values, &step)?;
+    let records = record_edits(&sources, &values, &step, &planned.files)?;
     let planned = planned.with_records(records);
     let inputs = values.inputs();
     Ok(Plan {
@@ -250,17 +250,18 @@ impl PlanSoFar {
         }
     }
 
-    /// The paths of the files the plan so far creates.
+    /// The paths of the files the plan so far creates, but the aggregate records.
     fn created(&self) -> Vec<String> {
         self.files
             .iter()
-            .filter(|file| file.status == FileStatus::New)
+            .filter(|file| file.status == FileStatus::New && file.record_of.is_none())
             .map(|file| file.path.clone())
             .collect()
     }
 
     /// The plan so far with these records, each in place of any file at its path (a `[[uses]]`
-    /// over the same root planned its record before the generator's own).
+    /// over the same root planned its record before the generator's own, and the generator's
+    /// record carries that one's steps).
     fn with_records(self, records: Vec<PlannedFile>) -> PlanSoFar {
         let replaced = |file: &PlannedFile| records.iter().any(|record| record.path == file.path);
         let kept: Vec<PlannedFile> = self.files.into_iter().filter(|f| !replaced(f)).collect();

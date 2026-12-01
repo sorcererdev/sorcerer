@@ -903,6 +903,64 @@ fn a_record_rename_whose_row_is_gone_is_dropped_not_a_stop() {
 }
 
 #[test]
+fn a_rerun_that_skips_its_files_keeps_what_the_step_created() {
+    let dir = model_project_with_stow();
+    let skipping = STOW_TOML.replace(
+        "template = \"stow.txt.dt\"",
+        "template = \"stow.txt.dt\"\non_exists = \"skip\"",
+    );
+    write_generator(dir.path(), "stow", &skipping, &[("stow.txt.dt", STOW_TXT)]);
+    let rig = PlanRig::new(dir.path());
+    rig.apply(planned(&rig, None));
+    rig.apply(planned(&rig, Some("Workout.notes=remarks")));
+    assert_eq!(
+        record_on_disk(dir.path()).steps["stow"].files,
+        [STOW_OUTPUT]
+    );
+}
+
+#[test]
+fn a_used_step_over_the_same_root_keeps_its_entry() {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    let outer = r#"name     = "Outer"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+help   = "The aggregate to read"
+
+[inputs.other]
+type   = "enum"
+one_of = "roots"
+label  = "Other"
+help   = "Another aggregate"
+
+[[uses]]
+generator = "peek"
+with      = { root = "{= root =}" }
+"#;
+    write_generator(dir.path(), "outer", outer, &[]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan("outer", &[("root", "Workout"), ("other", "Workout")])
+        .unwrap();
+    let records: Vec<&str> = plan
+        .files
+        .iter()
+        .filter(|file| file.path == RECORD_PATH)
+        .map(|file| file.text.as_str())
+        .collect();
+    assert_eq!(records.len(), 1, "{records:?}");
+    let record = spellbook::domain::aggregate_record::AggregateRecord::read(records[0]).unwrap();
+    let steps: Vec<&String> = record.steps.keys().collect();
+    assert_eq!(steps, ["outer", "peek"]);
+    assert_eq!(record.steps["peek"].files, ["peek/workout.txt"]);
+}
+
+#[test]
 fn stale_record_is_not_a_seed() {
     let dir = model_project_with_stow();
     let rig = PlanRig::new(dir.path());

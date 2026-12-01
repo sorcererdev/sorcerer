@@ -374,7 +374,11 @@ one. A list
    tables input of that root approved with the shape now (`tables_approved_for`), else the
    record's tables with the shape they were approved for (`shape_and_tables`, so an earlier
    approval never seeds a changed model), this step's run beside the others, as a new file or a whole-file change marked
-   `PlannedFile::record_of`; `PlanSoFar::with_records` puts it in place of a record a `[[uses]]`
+   `PlannedFile::record_of`, built on the record planned before it when there is one
+   (`PlannedSoFar::record_at`: a `[[uses]]` over the same root, or an earlier root input of this
+   generator on the same root, so each step keeps its entry and the plan has one file per record);
+   a step's `files` are those it created over its runs (`files_created`), and `PlanSoFar::created`
+   leaves the records out; `PlanSoFar::with_records` puts it in place of a record a `[[uses]]`
    planned. Then the id is made. Nothing is written. In an empty project this is the same: every shipped
    language is in `Project.languages`, so `check_generator`'s language check passes with no file
    of the language there.

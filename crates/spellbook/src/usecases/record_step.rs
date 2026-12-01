@@ -21,12 +21,14 @@ pub struct ThisStep<'a> {
     pub created: Vec<String>,
 }
 
-/// The record of each root input's aggregate, as the plan leaves it: (1) the record there now
+/// The record of each root input's aggregate, as the plan leaves it, one file per record: (1)
+/// the record there now, or as this plan has it so far
 /// (one that does not read stops the plan, [`PlanStop::RecordUnreadable`]: rewriting it would
 /// lose its other steps); (2) its tables replaced by those a tables input of this root
 /// approved, with the model's shape, else kept with the shape they were approved for (a record
 /// without tables takes the model's shape);
-/// (3) this step's run put in, the other steps' kept. Each is a new file, or the record
+/// (3) this step's run put in (its time now, the files it created now and before), the other
+/// steps' kept. Each is a new file, or the record
 /// changed as a whole.
 ///
 /// Example: `persistence` with `root = Workout` and
@@ -37,20 +39,44 @@ pub fn record_edits(
     sources: &InputSources,
     values: &Values,
     step: &ThisStep,
+    planned: &[PlannedFile],
 ) -> Result<Vec<PlannedFile>, PlanStop> {
     step.generator
         .inputs
         .iter()
         .filter(|(_, input)| input.is_root())
         .filter_map(|(name, _)| Some((name, values.get(name).filter(|v| !v.is_empty())?)))
-        .map(|(name, value)| {
+        .try_fold(Vec::new(), |records: Vec<PlannedFile>, (name, value)| {
             let aggregate = aggregates_for(sources, step.generator)
                 .and_then(|found| root_named(found, name, value))
                 .map_err(PlanStop::Input)?;
             let approved = tables_approved_for(step.generator, values, name);
-            record_file(sources, aggregate, approved, step)
+            let planned_before = PlannedSoFar {
+                plan: planned,
+                records: &records,
+            };
+            let record = record_file(sources, aggregate, approved, step, &planned_before)?;
+            let path = record.path.clone();
+            let others = records.into_iter().filter(|file| file.path != path);
+            Ok(others.chain([record]).collect())
         })
-        .collect()
+}
+
+/// The files planned before a record is made: the plan's (a `[[uses]]` may have planned a
+/// record already) and the records this step made for its earlier root inputs.
+struct PlannedSoFar<'a> {
+    plan: &'a [PlannedFile],
+    records: &'a [PlannedFile],
+}
+
+impl PlannedSoFar<'_> {
+    /// The record planned at this path, the latest first; `None` when none is.
+    fn record_at(&self, path: &str) -> Option<&PlannedFile> {
+        self.records
+            .iter()
+            .chain(self.plan)
+            .find(|file| file.path == path && file.record_of.is_some())
+    }
 }
 
 /// The tables a tables input of this root input approved; `None` when the generator has none.
@@ -67,25 +93,35 @@ fn tables_approved_for(
         .map(|proposed| ApprovedTables::of(&proposed.layout, &proposed.changes))
 }
 
-/// One aggregate's record rewritten for this step, as a planned file.
+/// One aggregate's record rewritten for this step, as a planned file: built on the record
+/// planned before it in this plan when there is one (a used step's, an earlier root input's),
+/// else on the record on disk.
 fn record_file(
     sources: &InputSources,
     aggregate: &Aggregate,
     approved: Option<ApprovedTables>,
     step: &ThisStep,
+    planned_before: &PlannedSoFar,
 ) -> Result<PlannedFile, PlanStop> {
     let path = record_path(&aggregate.feature, &aggregate.name);
-    let earlier = sources
-        .records
-        .read(&aggregate.feature, &aggregate.name)
-        .map_err(PlanStop::RecordUnreadable)?;
+    let earlier = match planned_before.record_at(&path) {
+        Some(file) => AggregateRecord::read(&file.text).ok(),
+        None => sources
+            .records
+            .read(&aggregate.feature, &aggregate.name)
+            .map_err(PlanStop::RecordUnreadable)?,
+    };
     let (shape, tables) = shape_and_tables(aggregate, approved, earlier.as_ref());
     let mut steps = earlier.map(|record| record.steps).unwrap_or_default();
+    let created_before = steps
+        .get(&step.generator.id)
+        .map(|run| run.files.clone())
+        .unwrap_or_default();
     steps.insert(
         step.generator.id.clone(),
         StepRun {
             at: step.at.clone(),
-            files: step.created.clone(),
+            files: files_created(created_before, &step.created),
         },
     );
     let record = AggregateRecord {
@@ -128,4 +164,12 @@ fn shape_and_tables(
         ) => (shape.clone(), Some(tables.clone())),
         (None, _) => (ShapeLines::of(aggregate), None),
     }
+}
+
+/// The files a step has created over its runs: those it created before, then those it creates
+/// now, each once. A run whose files are all there already (`on_exists = "skip"`) creates none,
+/// and must not make the record forget the first run's.
+fn files_created(before: Vec<String>, now: &[String]) -> Vec<String> {
+    let new_now = now.iter().filter(|path| !before.contains(path)).cloned();
+    before.iter().cloned().chain(new_now).collect()
 }

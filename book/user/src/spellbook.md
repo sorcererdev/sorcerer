@@ -2331,7 +2331,8 @@ files = [
   without tables takes the model's shape now.
 - `[tables]` holds the changes you approved and the tables in full; other aggregates read it to
   point a reference at this root's table and to keep their table names apart.
-- `[steps.<generator>]` says when the step last ran and which files it created.
+- `[steps.<generator>]` says when the step last ran and which files it created, over all its
+  runs (a run that skips files already there keeps the list the first run made).
 
 The record never says what is done: the project does. It only seeds the next proposal, and
 only while its shape is the model's now. When the shape has changed the record is ignored and the
