@@ -16,6 +16,7 @@ pub mod query_rules;
 pub mod query_shapes;
 pub mod regions_toml;
 pub mod rules_toml;
+pub mod sequence_dir;
 pub mod system_clock;
 pub mod timestamp_file;
 pub mod toml_records;

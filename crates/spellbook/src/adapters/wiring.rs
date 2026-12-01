@@ -18,6 +18,7 @@ use crate::adapters::jsonl_generation_store::JsonlGenerationStore;
 use crate::adapters::query_anchors::QueryAnchors;
 use crate::adapters::query_shapes::QueryShapes;
 use crate::adapters::regions_toml::load_regions;
+use crate::adapters::sequence_dir::SequenceDirs;
 use crate::adapters::system_clock::SystemClock;
 use crate::adapters::timestamp_file::TimestampFile;
 use crate::adapters::toml_records::TomlRecords;
@@ -33,6 +34,8 @@ pub struct Wired {
     pub project: Arc<Project>,
     pub view: FilesView,
     pub generators: GeneratorDirs,
+    /// The sequences (`.sorcerer/spellbook/sequences/`), read against the generators.
+    pub sequences: SequenceDirs,
     pub grammars: CachedGrammars,
     /// Where an `insert` edit's phrase points, over the same grammars.
     pub anchors: QueryAnchors<CachedGrammars>,
@@ -66,6 +69,7 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
     Ok(Wired {
         view: FilesView::new(project.clone(), cache.clone()),
         generators: GeneratorDirs::new(project.clone()),
+        sequences: SequenceDirs::new(project.clone()),
         anchors: QueryAnchors::new(CachedGrammars {
             languages: project.languages.clone(),
             cache: cache.clone(),

@@ -1140,6 +1140,35 @@ edited view) and lists the folder on disk (the view's listing leaves hidden fold
 `Wired::records` reads the disk; the server's `records_as_edited` reads the buffers.
 `InputSources::records` and `PlanDeps::records` carry it to the proposal and the plan.
 
+## Sequences
+
+A sequence is read in `domain/sequence.rs`: `Sequence::read(id, text, generators)` deserialises
+`SequenceFile` strictly, then checks each step (`step_of`: `generator_takes`, `done_of`,
+`check_of`) and `each_generator_once`; every template goes through `reads_only_root_pairs`
+(`pieces` for the names, then `fill` over sample values for the filters). Its types say what it
+guarantees: `Sequence { id, name, summary, over: Over::Roots, input, steps }`, `Step { name,
+generator, done: DoneTest { exists, holes: HolesRule, picks }, check: Option<Check> }`.
+`RootPairs::of(model)` fills a step's templates (`Step::exists_paths`, `Step::check_args`) from
+`inputs::root_pairs`, the same pairs a generator's one-line templates see
+(`Values::with_model` keeps `root_derived_pairs`; `generator_checks::known_names` allows
+`root_pair_names`). A problem is a `SequenceProblem { sequence, why }`, shown with its file.
+
+`ports/sequences.rs` (`Sequences`: `all`, `named`) is read by `adapters/sequence_dir.rs`
+(`SequenceDirs`), which lists `SEQUENCES_DIR` on disk and loads the project's generators once per
+call to check the steps against. `Wired::sequences` carries it.
+
+The status is worked out in `usecases/sequence_status.rs`, never kept. `sequence_status(deps,
+sequence, root, trusted)`: (1) `aggregates_of` reads the aggregates with the first step's
+generator's `model.toml` (`choices_for::aggregates_for`, the same cache a root input uses) and
+`root_in_sequence` finds the root, its `RootPairs` and its record (a record that does not read
+counts as none); (2) `open_holes` once; (3) `step_lines` folds over the steps: `step_found`
+gathers a `StepFound` (each `exists` path and whether the view has it, the holes open in
+`covered_files`, the step's `HolesRule`, its `CheckState`), and `StepStatus::of(before, found)`
+in `domain/step_status.rs` decides `Done`, `Partial(Vec<NotYet>)`, `NotStarted` or
+`Waits { on }`. `StepLine::shown(trusted)` turns each into the `StepShown` the reply carries
+(every note's text is built there: `not_yet_text`, `waits_text`), and `Checklist` is the whole
+reply; `steps_text` draws it for the command line.
+
 ## Why a grammars port
 
 `scripts/layers` refuses `sorcerer_core::adapters` in `usecases/`, and loading a grammar

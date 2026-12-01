@@ -1027,8 +1027,10 @@ have `[tables]` (`[inputs.tables] lays out tables, and model.toml has no [tables
 that name tables and columns)`).
 
 **In a one-line template** the input is its changes as text. A root input also gives its feature,
-as `<input>_feature`: `create = "migrations/{= timestamp =}_create_{= root_feature =}.sql"` writes
-`…_create_workouts.sql` for `Workout`. **In a template body** it is the tables, parent first:
+as `<input>_feature`, its file as `<input>_file` (from the project's root, with `/`) and whether it
+is shared as `<input>_shared` (`true` or `false`): `create =
+"migrations/{= timestamp =}_create_{= root_feature =}.sql"` writes `…_create_workouts.sql` for
+`Workout`, and `root_file` is `src/features/workouts/domain/workout.rs`. **In a template body** it is the tables, parent first:
 
 | part | what it is |
 |---|---|
@@ -1197,6 +1199,75 @@ table's name followed into the columns that point at it. `spellbook new persiste
 root=TodoList --set tables="…"` then plans the migration, the repository and the aggregate's
 record. The pack's templates loop over the same tables (see [A tables input](#a-tables-input));
 the record keeps the two changes for the next run, while the model's shape stays the same.
+
+## Sequences
+
+A pack takes a root through several generators in order: the domain model, its storage, its use
+cases, its pages. A **sequence** names those steps, and spellbook works out where each root
+stands from the project itself, every time it is asked. It is a file under
+`.sorcerer/spellbook/sequences/`, one per sequence, named for its id:
+
+```toml
+# .sorcerer/spellbook/sequences/aggregate.toml
+name    = "Aggregate"
+summary = "From a domain model to pages: storage, use cases, routes"
+over    = "roots"     # what it walks over: the aggregates model.toml finds
+input   = "root"      # the input each step's generator takes the root by
+
+[[steps]]
+name      = "Domain model"
+generator = "aggregate"
+done      = { exists = ["{= root_file =}"] }
+
+[[steps]]
+name      = "Persistence"
+generator = "persistence"
+done      = { exists = ["src/features/{= root_feature =}/ports/{= root|snake =}_repo.rs"], holes = "none" }
+```
+
+| key | what it is |
+|---|---|
+| `name`, `summary` | what the checklist and the editor's picker show |
+| `over` | only `"roots"` is known: the aggregates `spellbook model` lists |
+| `input` | the input every step's generator takes the root by; a generator without it is refused |
+| `[[steps]] name` | the step's name in the checklist |
+| `[[steps]] generator` | the generator that takes the step; one generator is one step only |
+| `[[steps]] done.exists` | the files the step makes, at least one; templates over the root's pairs |
+| `[[steps]] done.holes` | `"none"`: a hole open in the step's files keeps it from done (the only value) |
+
+Every template sees only the root's pairs: `root` (its name), `root_feature`, `root_file` and
+`root_shared` (`true` or `false`), with the usual filters (`{= root|snake =}`). The file is read
+strictly when it is used, and each mistake is named with the file and the key:
+
+| written | refused with |
+|---|---|
+| a key it does not know | `.sorcerer/spellbook/sequences/aggregate.toml: unknown field `colour`, …` |
+| `over = "tables"` | `over = "tables": only "roots" is known` |
+| a generator the project lacks | `[[steps]] 2 (Persistence): the project has no generator `persistance`` |
+| a generator without the input | `[[steps]] 1 (Domain model): generator `aggregate` has no input `root` (the sequence's input)` |
+| the same generator twice | `[[steps]] 3 (…): generator `aggregate` is already step 1 (a generator is one step: it keys the record's [checks])` |
+| another name in a template | `[[steps]] 1 (…): done.exists: `dir` in `{= dir =}/x.rs` is not a name a sequence's template may use (they are: root, root_feature, root_file, root_shared)` |
+| `holes = "some"` | `done.holes = "some": the only value is "none"` |
+
+**A step's status** comes from the project, in order:
+
+- a step whose step before is not done **waits**, and says for which (`waits for step 1`);
+- otherwise it is **not started** when none of its `exists` files is there;
+- otherwise it is **partial**, with each reason on its own line: `missing <path>`, and with
+  `holes = "none"` `<n> holes open in <path>` for each file it covers (its `exists` files, the
+  files the record says its generator wrote, and the aggregate's own file);
+- otherwise it is **done**.
+
+The record (below) never says a step is done: delete it and the checklist shows the same files
+and holes. The checklist, as `spellbook steps` prints it:
+
+```
+Aggregate   workouts · Workout
+
+  ✔ 1  Domain model  workout.rs
+  ◐ 2  Persistence   workout_repo.rs
+         1 hole open in src/features/workouts/adapters/sqlite_workout_repo.rs
+```
 
 ## Holes and who fills them
 

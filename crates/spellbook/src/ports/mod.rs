@@ -12,6 +12,7 @@ pub mod pack_source;
 pub mod records;
 pub mod report_store;
 pub mod rule_runner;
+pub mod sequences;
 pub mod shapes;
 pub mod workspace;
 // spellbook:end ports-modules

@@ -284,3 +284,32 @@ pub fn model_project_with_stow() -> TempDir {
     write_generator(dir.path(), "stow", STOW_TOML, &[("stow.txt.dt", STOW_TXT)]);
     dir
 }
+
+/// A two-step sequence over the `peek` and `stow` generators: peek's file, then stow's with no
+/// hole open.
+pub const STASH_TOML: &str = r#"name    = "Stash"
+summary = "Peek at a root, then stow it"
+over    = "roots"
+input   = "root"
+
+[[steps]]
+name      = "Peek"
+generator = "peek"
+done      = { exists = ["peek/{= root|snake =}.txt"] }
+
+[[steps]]
+name      = "Stow"
+generator = "stow"
+done      = { exists = ["stow/{= root_feature =}/{= root|snake =}.txt"], holes = "none" }
+"#;
+
+/// Where the `stash` sequence lives in a project.
+pub const STASH_PATH: &str = ".sorcerer/spellbook/sequences/stash.toml";
+
+/// The sisyphus-like project with `peek`, `stow` and the `stash` sequence over them.
+pub fn model_project_with_stash() -> TempDir {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    write_file(dir.path(), STASH_PATH, STASH_TOML);
+    dir
+}
