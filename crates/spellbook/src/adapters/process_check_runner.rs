@@ -1,11 +1,13 @@
 //! A check as a process: started in a group of its own (`platform::process::start`), its output
-//! read as it comes, and the whole group stopped at the timeout.
+//! read as it comes, and the whole group stopped at the timeout, when the check ends (a program
+//! it left behind is not left running), and when the editor's server stops
+//! ([`RunningChecks::stop_all`]).
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use sorcerer_core::adapters::platform::process::{Running, start};
@@ -24,32 +26,71 @@ const POLL: Duration = Duration::from_millis(50);
 const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 
 /// Runs checks as processes on this machine.
-pub struct ProcessCheckRunner;
+#[derive(Default)]
+pub struct ProcessCheckRunner {
+    /// The checks running now, so the editor's server can stop them when it stops.
+    pub running: RunningChecks,
+}
+
+/// The checks running now, shared between the threads that run them and whoever may need to
+/// stop them all (the editor's server, when the editor quits mid-check).
+#[derive(Debug, Clone, Default)]
+pub struct RunningChecks(Arc<Mutex<Vec<Weak<Mutex<Running>>>>>);
+
+impl RunningChecks {
+    /// Stops every check still running, with everything it started, and waits until they are
+    /// gone. Each check then ends as stopped.
+    pub fn stop_all(&self) {
+        let running: Vec<Arc<Mutex<Running>>> =
+            self.listed().iter().filter_map(Weak::upgrade).collect();
+        for check in running {
+            lock(&check).stop_group();
+        }
+    }
+
+    /// Lists a check, forgetting those that have ended.
+    fn add(&self, check: &Arc<Mutex<Running>>) {
+        let mut listed = self.listed();
+        listed.retain(|weak| weak.strong_count() > 0);
+        listed.push(Arc::downgrade(check));
+    }
+
+    fn listed(&self) -> std::sync::MutexGuard<'_, Vec<Weak<Mutex<Running>>>> {
+        lock(&self.0)
+    }
+}
+
+/// A lock that a thread which panicked while holding it does not poison.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 impl CheckRunner for ProcessCheckRunner {
-    /// Story: start the command with its output piped; read both streams into the last lines;
-    /// wait for it, stopping the group at the timeout; the result is its exit, or a failure.
+    /// Story: start the command with its output piped, and list it as running; read both
+    /// streams into the last lines; wait for it, stopping the group at the timeout; stop what
+    /// it left behind; the result is its exit, or a failure.
     fn run(&self, args: &[String], dir: &Path, timeout: Duration) -> CheckRan {
-        let mut running = match start(command_of(args, dir)) {
+        let mut started = match start(command_of(args, dir)) {
             Ok(running) => running,
             Err(e) => return could_not_start(args, &e),
         };
         let tail = LastLines::default();
-        let readers = read_output(&mut running, &tail);
-        let ended = wait_or_stop(&mut running, timeout);
+        let readers = read_output(&mut started, &tail);
+        let running = Arc::new(Mutex::new(started));
+        self.running.add(&running);
+        let ended = wait_or_stop(&running, timeout);
+        lock(&running).stop_group();
         readers.wait(OUTPUT_GRACE);
-        let mut lines = tail.lines();
-        let result = match ended {
-            Ended::Exited { success: true } => CheckResult::Passed,
-            Ended::Exited { success: false } => CheckResult::Failed,
-            Ended::TimedOut => {
-                lines.push(stopped_text(timeout));
-                CheckResult::Failed
-            }
-        };
         CheckRan {
-            result,
-            output_tail: last_of(lines),
+            result: ended.result(),
+            output_tail: last_of(
+                tail.lines()
+                    .into_iter()
+                    .chain(ended_text(&ended, timeout))
+                    .collect(),
+            ),
         }
     }
 }
@@ -67,24 +108,45 @@ fn command_of(args: &[String], dir: &Path) -> Command {
 
 /// How the check's process ended.
 enum Ended {
-    Exited { success: bool },
+    Exited {
+        success: bool,
+    },
     TimedOut,
+    /// The system could not say whether it is still running; it was stopped.
+    Lost(String),
+}
+
+impl Ended {
+    /// Only an exit with success passes.
+    fn result(&self) -> CheckResult {
+        match self {
+            Ended::Exited { success: true } => CheckResult::Passed,
+            Ended::Exited { success: false } | Ended::TimedOut | Ended::Lost(_) => {
+                CheckResult::Failed
+            }
+        }
+    }
 }
 
 /// Waits for the process, and stops it with everything it started once `timeout` has passed.
-fn wait_or_stop(running: &mut Running, timeout: Duration) -> Ended {
+fn wait_or_stop(running: &Mutex<Running>, timeout: Duration) -> Ended {
     let started = Instant::now();
     loop {
-        match running.try_wait() {
+        let now = lock(running).try_wait();
+        match now {
             Ok(Some(status)) => {
                 return Ended::Exited {
                     success: status.success(),
                 };
             }
             Ok(None) if started.elapsed() < timeout => std::thread::sleep(POLL),
-            Ok(None) | Err(_) => {
-                running.stop();
+            Ok(None) => {
+                lock(running).stop();
                 return Ended::TimedOut;
+            }
+            Err(e) => {
+                lock(running).stop();
+                return Ended::Lost(e.to_string());
             }
         }
     }
@@ -169,9 +231,14 @@ fn last_of(lines: Vec<String>) -> Vec<String> {
 
 // The runner's text.
 
-/// `stopped after 600 s`.
-fn stopped_text(timeout: Duration) -> String {
-    format!("stopped after {} s", timeout.as_secs())
+/// The line after the output that says how the check ended, when its exit does not:
+/// `stopped after 600 s`, or `stopped: the system lost track of it (…)`.
+fn ended_text(ended: &Ended, timeout: Duration) -> Option<String> {
+    match ended {
+        Ended::Exited { .. } => None,
+        Ended::TimedOut => Some(format!("stopped after {} s", timeout.as_secs())),
+        Ended::Lost(why) => Some(format!("stopped: the system lost track of it ({why})")),
+    }
 }
 
 fn could_not_start(args: &[String], e: &std::io::Error) -> CheckRan {

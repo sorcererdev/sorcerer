@@ -252,13 +252,17 @@ fn record_with_checks_round_trips() {
     let record = AggregateRecord {
         shared: Some(false),
         checks: BTreeMap::from([(
-            "persistence".to_string(),
-            CheckRun {
-                result: CheckResult::Passed,
-                at: "2026-12-01T01:12:03-05:00".into(),
-                covers: "sha256:abc".into(),
-                files: vec!["src/features/workouts/ports/workout_repo.rs".into()],
-            },
+            "aggregate".to_string(),
+            BTreeMap::from([(
+                "persistence".to_string(),
+                CheckRun {
+                    result: CheckResult::Passed,
+                    at: "2026-12-01T01:12:03-05:00".into(),
+                    command: vec!["make".into(), "test".into()],
+                    covers: "sha256:abc".into(),
+                    files: vec!["src/features/workouts/ports/workout_repo.rs".into()],
+                },
+            )]),
         )]),
         ..workout_record(dir.path())
     };
@@ -269,27 +273,27 @@ fn record_with_checks_round_trips() {
     );
     assert!(
         text.ends_with(
-            "[checks.persistence]\nresult = \"passed\"\nat     = \"2026-12-01T01:12:03-05:00\"\n\
-             covers = \"sha256:abc\"\nfiles  = [\n  \"src/features/workouts/ports/workout_repo.rs\",\n]\n"
+            "[checks.aggregate.persistence]\nresult  = \"passed\"\nat      = \"2026-12-01T01:12:03-05:00\"\n\
+             command = [\"make\", \"test\"]\ncovers  = \"sha256:abc\"\nfiles   = [\n  \"src/features/workouts/ports/workout_repo.rs\",\n]\n"
         ),
         "{text}"
     );
     assert_eq!(AggregateRecord::read(&text).unwrap(), record);
 
-    let failed = text.replace("result = \"passed\"", "result = \"failed\"");
+    let failed = text.replace("result  = \"passed\"", "result  = \"failed\"");
     assert_eq!(
-        AggregateRecord::read(&failed).unwrap().checks["persistence"].result,
+        AggregateRecord::read(&failed).unwrap().checks["aggregate"]["persistence"].result,
         CheckResult::Failed
     );
-    let unknown = text.replace("result = \"passed\"", "result = \"green\"");
+    let unknown = text.replace("result  = \"passed\"", "result  = \"green\"");
     assert!(AggregateRecord::read(&unknown).is_err());
 }
 
 #[test]
 fn plan_keeps_checks_and_choices_in_the_record() {
     let dir = model_project_with_stow();
-    let kept = "[checks.peek]\nresult = \"failed\"\nat     = \"2026-12-01T01:12:03-05:00\"\n\
-                covers = \"sha256:abc\"\nfiles  = [\"peek/workout.txt\"]\n";
+    let kept = "[checks.stash.peek]\nresult = \"failed\"\nat     = \"2026-12-01T01:12:03-05:00\"\n\
+                command = [\"make\"]\ncovers = \"sha256:abc\"\nfiles  = [\"peek/workout.txt\"]\n";
     write_file(
         dir.path(),
         ".sorcerer/spellbook/records/workouts.workout.toml",
@@ -304,8 +308,8 @@ fn plan_keeps_checks_and_choices_in_the_record() {
         .unwrap();
     let read = AggregateRecord::read(&record.text).unwrap();
     assert_eq!(read.shared, Some(false), "{}", record.text);
-    assert_eq!(read.checks["peek"].covers, "sha256:abc");
-    assert_eq!(read.checks["peek"].result, CheckResult::Failed);
+    assert_eq!(read.checks["stash"]["peek"].covers, "sha256:abc");
+    assert_eq!(read.checks["stash"]["peek"].result, CheckResult::Failed);
     assert!(read.steps.contains_key("stow"));
     assert_eq!(read.choices, Choices::default());
 

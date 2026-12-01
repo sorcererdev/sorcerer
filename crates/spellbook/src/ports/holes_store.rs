@@ -9,4 +9,7 @@ pub trait HolesStore: Send + Sync {
     fn read(&self) -> Result<Vec<OpenHole>>;
     /// Saves these as the open holes, in place of what was there.
     fn replace(&self, holes: Vec<OpenHole>) -> Result<()>;
+    /// Reads the saved holes and saves what `change` makes of them, with no other writer in
+    /// between (the store is locked from the read to the write).
+    fn change(&self, change: &mut dyn FnMut(Vec<OpenHole>) -> Vec<OpenHole>) -> Result<()>;
 }

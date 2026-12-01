@@ -28,8 +28,8 @@ pub struct ThisStep<'a> {
 /// approved, with the model's shape, else kept with the shape they were approved for (a record
 /// without tables takes the model's shape);
 /// (3) this step's run put in (its time now, the files it created now and before), the other
-/// steps', the checks and the choices kept, and `shared` copied from the model. Each is a new file, or the record
-/// changed as a whole.
+/// steps', the checks and the choices kept, and `shared` copied from the model. Each is a new
+/// file, or the record changed as a whole.
 ///
 /// Example: `persistence` with `root = Workout` and
 /// `tables = "Workout.entries.sets.weight=table"` plans

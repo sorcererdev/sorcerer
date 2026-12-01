@@ -86,6 +86,22 @@ impl Running {
             self.ended = Some(status);
         }
     }
+
+    /// Ends every program the first one started that is still running, also when the first
+    /// one has already exited: a test harness may leave a database or a server behind, holding
+    /// the output pipes open. Waits for the first program when it was still running.
+    ///
+    /// On Unix the group's id cannot be given to another group while one of its programs is
+    /// left, so signalling it after the first program has exited reaches only those programs
+    /// (or no one). On Windows the job is ended, which ends every process in it.
+    pub fn stop_group(&mut self) {
+        let _ = self.child.start_kill();
+        if self.ended.is_none()
+            && let Ok(status) = self.child.wait()
+        {
+            self.ended = Some(status);
+        }
+    }
 }
 
 /// The words that run a script in the platform's shell, one argument each: `sh -c <unix>` on
@@ -180,6 +196,23 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("stop after the exit returns at once");
         assert_eq!(after_stop, status);
+    }
+
+    #[test]
+    fn stopping_the_group_after_the_exit_returns_at_once() {
+        let mut exited = start(quick_exit()).unwrap();
+        while exited.try_wait().unwrap().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let status = exited.try_wait().unwrap();
+        exited.stop_group();
+        assert_eq!(exited.try_wait().unwrap(), status);
+
+        let mut running = start(long_sleep()).unwrap();
+        let pid = running.id();
+        running.stop_group();
+        assert!(!is_running(pid));
+        assert!(running.try_wait().unwrap().is_some());
     }
 
     #[test]

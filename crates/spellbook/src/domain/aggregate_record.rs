@@ -23,16 +23,18 @@
 //! at    = "2026-11-30T19:02:11-05:00"
 //! files = ["migrations/20261130190211_create_workouts.sql", …]
 //!
-//! [checks.persistence]
-//! result = "passed"
-//! at     = "2026-12-01T01:12:03-05:00"
-//! covers = "sha256:…"
-//! files  = ["src/features/workouts/domain/workout.rs", …]
+//! [checks.aggregate.persistence]
+//! result  = "passed"
+//! at      = "2026-12-01T06:12:03+00:00"
+//! command = ["cargo", "test", "--lib", "features::workouts::adapters"]
+//! covers  = "sha256:…"
+//! files   = ["src/features/workouts/domain/workout.rs", …]
 //! ```
 //!
 //! `shared` (written after `feature`) is copied from the model on every write. A check's result
-//! is kept against the fingerprint of the files it covered (`covers`): the status compares it
-//! with the files as they are now, so the record alone never makes a step done.
+//! is kept by sequence and generator, with the command that ran and the fingerprint of the
+//! files it covered (`covers`): the status counts it only for that same command and while the
+//! files still give that fingerprint, so the record alone never makes a step done.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -91,21 +93,27 @@ pub struct AggregateRecord {
     /// Whether the root is shared (has no owner), as the model said at the last write.
     #[serde(default)]
     pub shared: Option<bool>,
-    /// Each step's last check, by its generator.
+    /// Each step's last check, by its sequence, then its generator.
     #[serde(default)]
-    pub checks: BTreeMap<String, CheckRun>,
+    pub checks: ChecksBySequence,
     /// The inputs a step remembers for this root (spellbook 4b); none yet.
     #[serde(default)]
     pub choices: Choices,
 }
 
-/// A step's last check: how it ended, when (RFC 3339), and the fingerprint of the files it
-/// covered then, with those files.
+/// The last check of each step, by the sequence's id, then the step's generator:
+/// `checks["aggregate"]["persistence"]`. Two sequences that share a generator keep a result
+/// each.
+pub type ChecksBySequence = BTreeMap<String, BTreeMap<String, CheckRun>>;
+
+/// A step's last check: how it ended, when (RFC 3339), the command that ran (filled, one
+/// argument each), and the fingerprint of the files it covered then, with those files.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckRun {
     pub result: CheckResult,
     pub at: String,
+    pub command: Vec<String>,
     /// `sha256:` and 64 hex digits (see `fingerprint_files`).
     pub covers: String,
     #[serde(default)]
@@ -283,6 +291,37 @@ impl AggregateRecord {
                 .map(|shared| format!("shared  = {shared}\n"))
                 .unwrap_or_default()
         )
+    }
+
+    /// A new record for the aggregate: its root, its feature and the model's shape, nothing
+    /// else yet.
+    pub fn new_for(aggregate: &Aggregate) -> AggregateRecord {
+        AggregateRecord {
+            root: aggregate.name.clone(),
+            feature: aggregate.feature.clone(),
+            shape: ShapeLines::of(aggregate),
+            tables: None,
+            steps: Default::default(),
+            shared: None,
+            checks: Default::default(),
+            choices: Choices::default(),
+        }
+    }
+
+    /// The last check of the step with this generator in this sequence, when it ran.
+    pub fn check_of(&self, sequence: &str, generator: &str) -> Option<&CheckRun> {
+        self.checks.get(sequence)?.get(generator)
+    }
+
+    /// The record with this check kept for the step with this generator in this sequence, in
+    /// place of the one before.
+    pub fn with_check(self, sequence: &str, generator: &str, run: CheckRun) -> AggregateRecord {
+        let mut checks = self.checks;
+        checks
+            .entry(sequence.to_string())
+            .or_default()
+            .insert(generator.to_string(), run);
+        AggregateRecord { checks, ..self }
     }
 
     /// Whether the record's shape is the model's now, and if not what changed.
@@ -495,17 +534,21 @@ fn steps_text(steps: &BTreeMap<String, StepRun>) -> String {
         .join("\n")
 }
 
-fn checks_text(checks: &BTreeMap<String, CheckRun>) -> String {
+fn checks_text(checks: &ChecksBySequence) -> String {
     checks
         .iter()
-        .map(|(generator, run)| {
-            format!(
-                "[checks.{generator}]\nresult = {}\nat     = {}\ncovers = {}\nfiles  = {}",
-                quoted(run.result.word()),
-                quoted(&run.at),
-                quoted(&run.covers),
-                list_text(&run.files)
-            )
+        .flat_map(|(sequence, runs)| {
+            runs.iter().map(move |(generator, run)| {
+                format!(
+                    "[checks.{sequence}.{generator}]\nresult  = {}\nat      = {}\n\
+                     command = {}covers  = {}\nfiles   = {}",
+                    quoted(run.result.word()),
+                    quoted(&run.at),
+                    inline_list_text(&run.command),
+                    quoted(&run.covers),
+                    list_text(&run.files)
+                )
+            })
         })
         .collect::<Vec<_>>()
         .join("\n")

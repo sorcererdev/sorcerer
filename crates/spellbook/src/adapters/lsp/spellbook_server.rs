@@ -36,6 +36,8 @@ impl SpellbookServer {
             published: Mutex::new(HashMap::new()),
             plans: Mutex::new(Default::default()),
             landing: Mutex::new(HashMap::new()),
+            checks: Default::default(),
+            checking: Default::default(),
         });
         SpellbookServer { server }
     }
@@ -82,5 +84,9 @@ impl Product for SpellbookServer {
         }
     }
 
-    fn shutdown(&mut self) {}
+    /// The checks still running are stopped, with everything they started: nothing else would
+    /// stop them once the server is gone.
+    fn shutdown(&mut self) {
+        self.server.checks.stop_all();
+    }
 }

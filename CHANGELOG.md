@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Sequences.** A pack's `.sorcerer/spellbook/sequences/<id>.toml` takes a root through its
+  generators in order. `spellbook steps <id> [--set root=NAME] [--check] [--json]` and the
+  editor's `spellbook.steps` / `spellbook.check` show where the root stands, worked out from the
+  project every time: its files, the holes open in them or left by the step's generator for the
+  root, and the step's check. With no root named, the first root's checklist is shown, with the
+  roots to pick from (`roots: [{name, feature}]` in the reply).
+- **Checks.** A step's `check` (an array, no shell, with a `timeout`) runs in the project's
+  root; its result goes into the record as `[checks.<sequence>.<generator>]` with the command
+  and a fingerprint of the files it covered, and counts only for that command while the files are
+  unchanged. A check never loses what was written to the record while it ran, keeps nothing when
+  a covered file changed meanwhile, and stops what it left running when it ends; the editor stops
+  its running checks when it quits and runs one check per root at a time. Asking for a checklist
+  writes nothing (`holes.json` is left as it is).
+- **Trust covers the check commands.** The editor runs a project's checks only while they are the
+  commands `spellbook trust` was given; a pull or a pack update that changes one asks again.
+  `spellbook doctor` says so.
+
 ## 0.10.0 — 2026-11-30
 
 - **Breaking: only `.sorcerer/state/` is fenced now.** Models may read the rest of `.sorcerer/`

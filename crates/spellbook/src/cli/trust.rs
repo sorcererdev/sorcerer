@@ -1,8 +1,8 @@
 //! `spellbook trust`: puts the project on the user's trust list, so the editor's server runs
-//! spellbook in it although its config sets something that runs code or moves the API key;
-//! `--revoke` takes it off. The command line itself never asks: typing `spellbook` in a project is the
-//! consent. The list is the one `scry trust` writes, so a person with only spellbook installed
-//! can trust a project.
+//! spellbook in it although its config sets something that runs code or moves the API key,
+//! and runs its sequences' checks as they are now; `--revoke` takes it off. The command line
+//! itself never asks: typing `spellbook` in a project is the consent. The list is the one
+//! `scry trust` writes, so a person with only spellbook installed can trust a project.
 
 use std::io::Write;
 use std::path::Path;
@@ -14,10 +14,12 @@ use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::trust::{TrustReason, needs_trust};
 use sorcerer_core::ports::env::Env;
 
-use crate::adapters::sequence_dir::sequence_trust_reasons;
+use crate::adapters::sequence_dir::{sequence_trust_reasons, trust_checks};
 
-/// Trusts the project's root (always, also when nothing needs trust today) and prints what in
-/// its config needed it (a sequence's checks among them: the editor runs them only once trusted); with `revoke`, takes the root off the list.
+/// Trusts the project's root (always, also when nothing needs trust today) with its check
+/// commands as they are now, and prints what in its config needed it (a sequence's checks among
+/// them: the editor runs them only while they are the ones trusted); with `revoke`, takes the
+/// root off the list.
 pub(super) fn trust(
     project: &Project,
     env: &dyn Env,
@@ -31,7 +33,7 @@ pub(super) fn trust(
         let was_there = list.revoke(root)?;
         write!(out, "{}", revoked_text(root, was_there))?;
     } else {
-        list.trust(root)?;
+        trust_checks(&list, root)?;
         let reasons: Vec<TrustReason> = needs_trust(project)
             .into_iter()
             .chain(sequence_trust_reasons(root))

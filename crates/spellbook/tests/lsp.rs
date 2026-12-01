@@ -507,7 +507,7 @@ fn an_untrusted_project_is_refused() {
     ] {
         assert_eq!(s.command(command, arguments), json!({ "stop": sentence }));
     }
-    s.trust.trust(&s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
     assert!(s.command("spellbook.generators", json!([])).is_array());
     s.stop();
 }
@@ -3044,10 +3044,26 @@ fn lsp_steps_reply() {
 }
 
 #[test]
+fn lsp_steps_without_a_root_answers_for_the_first() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.steps", json!(["stash"]));
+    assert_eq!(reply["root"], "Exercise", "{reply}");
+    assert_eq!(
+        reply["roots"],
+        json!([
+            {"name": "Exercise", "feature": "exercises"},
+            {"name": "Workout", "feature": "workouts"}
+        ])
+    );
+    assert_eq!(reply["steps"][0]["status"], "not started");
+}
+
+#[test]
 fn lsp_check_replies_when_done() {
     let dir = stash_checked_by(&passing_check(), 30);
     let s = served(dir.path());
-    s.trust.trust(&s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
     let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
     assert_eq!(reply["trusted"], true, "{reply}");
     assert_eq!(reply["steps"][1]["status"], "done", "{reply}");
@@ -3057,7 +3073,7 @@ fn lsp_check_replies_when_done() {
 
     let dir = stash_checked_by(&failing_check(), 30);
     let s = served(dir.path());
-    s.trust.trust(&s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
     let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
     assert_eq!(reply["steps"][1]["status"], "partial", "{reply}");
     assert_eq!(reply["steps"][1]["check"]["state"], "failed");

@@ -1,6 +1,7 @@
 //! A sequence in the editor: `spellbook.steps` answers a root's checklist, and `spellbook.check`
-//! runs one step's check on a thread of its own (only in a project on the user's trust list),
-//! then answers the checklist again.
+//! runs one step's check on a thread of its own (only in a project on the user's trust list,
+//! trusted with its check commands as they are now, and one check per root at a time), then
+//! answers the checklist again.
 
 use std::sync::Arc;
 
@@ -9,23 +10,30 @@ use serde_json::{Value, json};
 use sorcerer_lsp::Reply;
 
 use super::commands::{invalid, stop, text_argument};
-use super::{NOT_TRUSTED, Server};
+use super::{NOT_TRUSTED, Server, lock};
+use crate::adapters::process_check_runner::ProcessCheckRunner;
+use crate::adapters::sequence_dir::checks_trusted;
 use crate::adapters::wiring::Wired;
 use crate::domain::aggregate_record::CheckResult;
 use crate::domain::sequence::{Sequence, no_sequence_text};
 use crate::domain::step_status::{Checklist, Trusted};
 use crate::ports::sequences::Sequences;
 use crate::usecases::choices_for::InputSources;
-use crate::usecases::run_check::{CheckRan, CheckStop, check_stop_text, run_check};
+use crate::usecases::run_check::{CheckDeps, CheckRan, CheckStop, check_stop_text, run_check};
 use crate::usecases::sequence_status::sequence_status;
 
 impl Server {
-    /// `[sequence, root]`: the root's checklist, from the files as the editor has them.
+    /// `[sequence, root]` or `[sequence]`: the root's checklist (the first root's when none is
+    /// given, so the window can open before the person picks one), from the files as the editor
+    /// has them. Every reply lists the roots, for the window's root picker.
     pub(super) fn steps(&self, wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
         let id = text_argument(arguments, 0)?;
-        let root = text_argument(arguments, 1)?;
+        let root = match arguments.get(1) {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(text_argument(arguments, 1)?),
+        };
         Ok(match sequence_named(wired, &id) {
-            Ok(sequence) => match self.checklist(wired, &sequence, &root) {
+            Ok(sequence) => match self.checklist(wired, &sequence, root.as_deref()) {
                 Ok(checklist) => json!(checklist),
                 Err(sentence) => stop(&sentence),
             },
@@ -45,8 +53,15 @@ impl Server {
         if self.checks_trusted(wired) == Trusted::No {
             return reply.send(Ok(stop(NOT_TRUSTED)));
         }
+        if !lock(&self.checking).insert(asked.root.clone()) {
+            return reply.send(Ok(stop(&already_checking_text(&asked.root))));
+        }
         let server = Arc::clone(self);
-        std::thread::spawn(move || reply.send(Ok(server.checked(&asked))));
+        std::thread::spawn(move || {
+            let answer = server.checked(&asked);
+            lock(&server.checking).remove(&asked.root);
+            reply.send(Ok(answer));
+        });
     }
 
     /// The check run and the checklist after it, as the reply.
@@ -60,16 +75,18 @@ impl Server {
             Err(sentence) => return stop(&sentence),
         };
         let sources = wired.input_sources();
-        let ran = run_check(
-            &wired.check_deps(&sources),
-            &sequence,
-            &asked.root,
-            asked.step,
-        );
+        let runner = ProcessCheckRunner {
+            running: self.checks.clone(),
+        };
+        let deps = CheckDeps {
+            runner: &runner,
+            ..wired.check_deps(&sources)
+        };
+        let ran = run_check(&deps, &sequence, &asked.root, asked.step);
         if let Err(CheckStop::Root(sentence)) = &ran {
             return stop(sentence);
         }
-        match self.checklist(&wired, &sequence, &asked.root) {
+        match self.checklist(&wired, &sequence, Some(&asked.root)) {
             Ok(checklist) => json!(with_check(checklist, ran)),
             Err(sentence) => stop(&sentence),
         }
@@ -80,7 +97,7 @@ impl Server {
         &self,
         wired: &Wired,
         sequence: &Sequence,
-        root: &str,
+        root: Option<&str>,
     ) -> Result<Checklist, String> {
         let view = self.view_as_edited(wired);
         let records = self.records_as_edited(wired);
@@ -89,17 +106,10 @@ impl Server {
         sequence_status(&deps, sequence, root, self.checks_trusted(wired))
     }
 
-    /// Whether the editor may run checks here: the project is on the user's trust list.
+    /// Whether the editor may run checks here: the project is on the user's trust list, with
+    /// the check commands it holds now.
     fn checks_trusted(&self, wired: &Wired) -> Trusted {
-        let listed = self
-            .cfg
-            .trust
-            .as_ref()
-            .is_some_and(|list| list.is_trusted(&wired.project.root));
-        match listed {
-            true => Trusted::Yes,
-            false => Trusted::No,
-        }
+        checks_trusted(self.cfg.trust.as_ref(), &wired.project.root)
     }
 }
 
@@ -145,4 +155,11 @@ fn with_check(checklist: Checklist, ran: Result<CheckRan, CheckStop>) -> Checkli
             ..checklist
         },
     }
+}
+
+// The commands' text.
+
+/// `a check for Workout is running already: wait for it to end`.
+fn already_checking_text(root: &str) -> String {
+    format!("a check for {root} is running already: wait for it to end")
 }

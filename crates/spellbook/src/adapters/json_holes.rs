@@ -39,4 +39,9 @@ impl HolesStore for JsonHoles {
     fn replace(&self, holes: Vec<OpenHole>) -> Result<()> {
         self.store.update(|file| file.holes = holes)
     }
+
+    fn change(&self, change: &mut dyn FnMut(Vec<OpenHole>) -> Vec<OpenHole>) -> Result<()> {
+        self.store
+            .update(|file| file.holes = change(std::mem::take(&mut file.holes)))
+    }
 }

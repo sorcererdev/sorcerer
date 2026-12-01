@@ -573,8 +573,8 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given), so only an editor with no window (VS Code) reaches the server |
   | `spellbook.apply` | plan id | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
   | `spellbook.generators` (sequences) | none | after the generators, each sequence as `SequenceSummary { id, name, summary, kind: "sequence" }` (`list_sequences`); a generator's row has no `kind` |
-  | `spellbook.steps` | sequence id, root (`Workout`) | the `Checklist` (`domain/step_status.rs`) over the editor's buffers: `{ sequence, name, input, roots: [{value, label}], root, trusted, steps: [{ number, name, generator, status, mark, line, notes, check: null or { state, at?, command } }], output_tail: null, problem: null }`; `trusted` is whether the project is on the trust list (`Server::checks_trusted`); `{ stop }` for an unknown sequence or root |
-  | `spellbook.check` | sequence id, root, step number (from 1) | `{ stop: NOT_TRUSTED }` at once when the project is not on the trust list, and nothing runs; otherwise `Server::check` answers from a thread of its own (`std::thread::spawn`, the `Reply` moved in) once `run_check` is done: the checklist again, with `output_tail` the check's last lines (a list, at most 40) when it failed, or `problem` the `CheckStop` sentence (`check waits: …`, `the step Peek names no check`) when it did not run |
+  | `spellbook.steps` | sequence id, and the root (`Workout`, or `feature::Name` when two features share it) or nothing for the first root | the `Checklist` (`domain/step_status.rs`) over the editor's buffers: `{ sequence, name, input, roots: [{name, feature}], root, trusted, steps: [{ number, name, generator, status, mark, line, notes, check: null or { state, at?, command } }], output_tail: null, problem: null }`; `roots` in the order `model.toml` finds them, `root` the one answered for; `trusted` is whether the project is on the trust list with its check commands as they are now (`Server::checks_trusted`, `sequence_dir::checks_trusted`); `{ stop }` for an unknown sequence or root |
+  | `spellbook.check` | sequence id, root, step number (from 1) | `{ stop: NOT_TRUSTED }` at once when the project is not on the trust list (with these check commands), and nothing runs; `{ stop: "a check for Workout is running already: wait for it to end" }` while `Server::checking` holds the root; otherwise `Server::check` answers from a thread of its own (`std::thread::spawn`, the `Reply` moved in) once `run_check` is done, its runner listing the process in `Server::checks` so `shutdown` stops it: the checklist again, with `output_tail` the check's last lines (a list, at most 40) when it failed, or `problem` the `CheckStop` sentence (`check waits: …`, `the step Peek names no check`) when it did not run |
 
   `spellbook.form`'s reply is `{ inputs: [FormInput] }`, one per input in the generator's order,
   never stopping at a problem. Each `FormInput` has `name`; `label` (`Input::label_text`) and
@@ -1160,43 +1160,71 @@ generator, done: DoneTest { exists, holes: HolesRule, picks }, check: Option<Che
 (`SequenceDirs`), which lists `SEQUENCES_DIR` on disk and loads the project's generators once per
 call to check the steps against. `Wired::sequences` carries it.
 
-The status is worked out in `usecases/sequence_status.rs`, never kept. `sequence_status(deps,
-sequence, root, trusted)`: (1) `aggregates_of` reads the aggregates with the first step's
-generator's `model.toml` (`choices_for::aggregates_for`, the same cache a root input uses) and
-`root_in_sequence` finds the root, its `RootPairs` and its record (a record that does not read
-counts as none); (2) `open_holes` once; (3) `step_lines` folds over the steps: `step_found`
-gathers a `StepFound` (each `exists` path and whether the view has it, the holes open in
-`covered_files`, the step's `HolesRule`, its `CheckState`), and `StepStatus::of(before, found)`
+The status is worked out in `usecases/sequence_status.rs`, never kept, and nothing is written
+while it is: a checklist is a question. `sequence_status(deps, sequence, root: Option<&str>,
+trusted)`: (1) `aggregates_of` reads the aggregates with the first step's generator's
+`model.toml` (`choices_for::aggregates_for`, the same cache a root input uses) and
+`root_in_sequence` finds the root (`first_root` when none is given: the first of
+`FoundAggregates::aggregates`, path order), its `RootPairs`, its record (a record that does not
+read counts as none) and `generations_elsewhere` (the ids of the generations whose root input
+names another aggregate, from `StatusDeps::generations`); (2) `open_holes::holes_still_open`
+once, which looks each saved hole up again and writes nothing (`open_holes`, which forgets the
+filled ones under the store's lock through `HolesStore::change`, is for `spellbook holes`, the
+marks and apply); (3) `step_lines` folds over the steps: `step_found` gathers a `StepFound`
+(each `exists` path and whether the view has it, `holes_holding_back`: the holes in
+`covered_files` plus those the step's generator left anywhere unless `generations_elsewhere`
+holds their generation, so the status does not rest on the record; the step's `HolesRule`; its
+`CheckState`), and `StepStatus::of(before, found)`
 in `domain/step_status.rs` decides `Done`, `Partial(Vec<NotYet>)`, `NotStarted` or
 `Waits { on }`. `StepLine::shown(trusted)` turns each into the `StepShown` the reply carries
 (every note's text is built there: `not_yet_text`, `waits_text`), and `Checklist` is the whole
-reply; `steps_text` draws it for the command line.
+reply, with `roots: [RootOffered { name, feature }]` for the window's root picker and
+`root_label` (not serialised) for the drawing's head; `steps_text` draws it for the command
+line.
 
 A step's check state comes from `sequence_status::check_state`: the record's
-`[checks.<generator>]` (`CheckRun { result: CheckResult, at, covers, files }` in
-`domain/aggregate_record.rs`) counts only while `covered_fingerprint` of `covered_files` now is
-its `covers`, else `FilesChanged`; no entry is `NotRun`. `domain/fingerprint_files.rs`
-(`Fingerprint::of`) hashes the sorted `(path, text)` pairs, each with its length first.
+`[checks.<sequence>.<generator>]` (`AggregateRecord::check_of`; `CheckRun { result: CheckResult,
+at, command, covers, files }` in `domain/aggregate_record.rs`, `ChecksBySequence` the map) counts
+only when its `command` is the step's `check_args` now, and only while `covered_fingerprint` of
+`covered_files` now is its `covers`, else `FilesChanged`; no entry, or one for another command,
+is `NotRun`. `domain/fingerprint_files.rs` (`Fingerprint::of`) hashes the sorted
+`(path, FileRead)` pairs (`Text`, `Missing` or `Unreadable`, tagged, each text with its length
+first); `covered_reads` gives them.
 
-`usecases/run_check.rs` runs one: `run_check(deps, sequence, root, number)` (1) finds the root
-and reads its record strictly (`record_as_it_reads`: a broken record is `CheckStop::Record`, and
-nothing is written), (2) `ready_to_check` (every `exists` file there, no hole in the covered
-files, else `CheckStop::Waits`), (3) fingerprints, (4) calls `ports/check_runner.rs`'s
-`CheckRunner::run(args, dir, timeout) -> CheckRan { result, output_tail }`, and (5)
-`keep_in_record` writes the record whole through the `Workspace` port (`write_changed` over the
-text it read, or `write_new`), making it when missing. `adapters/process_check_runner.rs`
-(`ProcessCheckRunner`, `Wired::check_runner`) starts the command with
-`sorcerer_core::adapters::platform::process::start` (its own process group or job object),
-reads both pipes on threads into the last 40 lines (`LastLines`), polls `try_wait`, and at the
-timeout `Running::stop`s the whole group. `Wired::status_deps` and `Wired::check_deps` put the
-dependencies together over one request's `InputSources`.
+`usecases/run_check.rs` runs one: `run_check(deps, sequence, root, number)` (1) finds the root,
+checks that its record reads (`record_reads`: a broken record is `CheckStop::Record`, and
+nothing is written), the step and its `StepCheck` (`check_of`), (2) `ready_to_check` (every
+`exists` file there, nothing from `holes_holding_back`, else `CheckStop::Waits`), (3) reads the
+covered files (`covered_reads`), calls `ports/check_runner.rs`'s `CheckRunner::run(args, dir,
+timeout) -> CheckRan { result, output_tail }`, reads them again and stops with
+`CheckStop::FilesChanged` when they differ (`files_unchanged`), and (4) `keep_in_record` reads
+the record again at the end, puts the run in (`AggregateRecord::with_check`, or
+`AggregateRecord::new_for` when there is none) and writes it through the `Workspace` port
+(`write_changed` over the very text just read, or `write_new`), reading and writing again up to
+`RECORD_TRIES` times when another writer got in between (`write_record_once`, `KeepStop`).
+`adapters/process_check_runner.rs` (`ProcessCheckRunner { running: RunningChecks }`,
+`Wired::check_runner`) starts the command with `sorcerer_core::adapters::platform::process::start`
+(its own process group or job object), reads both pipes on threads into the last 40 lines
+(`LastLines`), lists the `Running` in its `RunningChecks`, polls `try_wait` (`wait_or_stop`,
+`Ended::{Exited, TimedOut, Lost}`), at the timeout `Running::stop`s the whole group, and always
+`Running::stop_group`s once it ended, so a program the check left behind does not keep running
+(on Unix a group id is not reused while one of its programs is left; on Windows the job is
+ended). `RunningChecks::stop_all` stops every check still running; the server calls it from
+`Product::shutdown`. `Wired::status_deps` and `Wired::check_deps` put the dependencies together
+over one request's `InputSources`; the holes are looked up in `sources.view`, the same view as
+everything else (in the editor, its buffers).
 
 `AggregateRecord` also gained `shared: Option<bool>` (written after `feature`) and `choices`
 (an empty `Choices` until spellbook 4b); `record_step::record_file` keeps `checks` and `choices`
 and sets `shared` from the model. Trust stays in sorcerer-core's `needs_trust` for the server as
 a whole; a sequence's checks are spellbook's own reasons, `adapters/sequence_dir.rs`'s
-`sequence_trust_reasons` (read loosely, so a broken sequence still lists its commands), which
-`cli/trust.rs` prints and `cli/doctor.rs`'s `trust_row` reads.
+`sequence_trust_reasons` (read loosely, so a broken sequence still lists its commands, via
+`checks_declared`), which `cli/trust.rs` prints and `cli/doctor.rs`'s `trust_row` reads.
+`spellbook trust` calls `trust_checks`, which keeps `checks_digest` (a SHA-256 over every check's
+key and arguments) beside the root through core's `TrustList::trust_commands`
+(`trusted-commands.toml`, a file of its own so `trusted.toml` stays readable by older versions);
+`checks_trusted` is `Yes` only while `TrustList::commands_trusted` finds the same digest, so a
+changed command asks for trust again.
 
 ## Why a grammars port
 

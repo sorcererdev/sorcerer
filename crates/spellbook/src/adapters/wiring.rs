@@ -100,7 +100,7 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
             view: Box::new(FilesView::new(project.clone(), cache.clone())),
             root: project.root.clone(),
         },
-        check_runner: ProcessCheckRunner,
+        check_runner: ProcessCheckRunner::default(),
         fences,
         clock,
         project,
@@ -147,12 +147,17 @@ impl Wired {
         }
     }
 
-    /// What working out a checklist reads, over these sources (one per request).
+    /// What working out a checklist reads, over these sources (one per request): the holes are
+    /// looked for in the same files as everything else, so in the editor both read its buffers.
     pub fn status_deps<'a>(&'a self, sources: &'a InputSources<'a>) -> StatusDeps<'a> {
         StatusDeps {
             sources,
             generators: &self.generators,
-            holes: self.holes_deps(),
+            holes: HolesDeps {
+                view: sources.view,
+                holes: &self.holes,
+            },
+            generations: &self.generations,
         }
     }
 

@@ -263,6 +263,7 @@ fn done_of(done: DoneFile) -> Result<DoneTest, String> {
     }
     for path in &done.exists {
         reads_only_root_pairs(path).map_err(|why| format!("done.exists: {why}"))?;
+        stays_in_the_project(path)?;
     }
     let holes = match done.holes.as_deref() {
         None => HolesRule::Allowed,
@@ -278,6 +279,17 @@ fn done_of(done: DoneFile) -> Result<DoneTest, String> {
         holes,
         picks: None,
     })
+}
+
+/// A path `done.exists` names is relative and never climbs out of the project: the checklist
+/// reads it, and a check's fingerprint hashes it.
+fn stays_in_the_project(path: &str) -> Result<(), String> {
+    let climbs = path.split(['/', '\\']).any(|part| part == "..");
+    let absolute = path.starts_with('/') || path.starts_with('\\') || path.get(1..2) == Some(":");
+    match climbs || absolute {
+        true => Err(outside_the_project_text(path)),
+        false => Ok(()),
+    }
 }
 
 /// The check as an array of arguments with its timeout, or no check (and then no timeout).
@@ -391,4 +403,8 @@ impl std::fmt::Display for SequenceProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{SEQUENCES_DIR}/{}.toml: {}", self.sequence, self.why)
     }
+}
+
+fn outside_the_project_text(path: &str) -> String {
+    format!("done.exists: `{path}` leads out of the project: write a path from the project's root")
 }

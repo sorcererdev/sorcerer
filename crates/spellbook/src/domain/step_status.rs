@@ -224,11 +224,12 @@ impl StepLine {
     }
 }
 
-/// A root a sequence can be walked over, as the menu at the top offers it.
+/// A root a sequence can be walked over, as the window's root picker offers it. The picker
+/// passes `name` back, or `feature::name` when two features share the name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RootOffered {
-    pub value: String,
-    pub label: String,
+    pub name: String,
+    pub feature: String,
 }
 
 /// The checklist of one root in one sequence: the reply of `spellbook.steps` and `spellbook
@@ -240,8 +241,14 @@ pub struct Checklist {
     pub name: String,
     /// The input each step's generator takes the root by.
     pub input: String,
+    /// Every root, in the order the project's `model.toml` finds them.
     pub roots: Vec<RootOffered>,
+    /// The root shown: as it was asked for, or the first of `roots` when none was.
     pub root: String,
+    /// The root as the drawing's head names it: `workouts · Workout`. Not in the reply: the
+    /// window builds its head from `roots`.
+    #[serde(skip)]
+    pub root_label: String,
     /// Whether the editor's server may run the checks here.
     #[serde(serialize_with = "trusted_as_flag")]
     pub trusted: Trusted,
@@ -259,11 +266,7 @@ fn trusted_as_flag<S: serde::Serializer>(trusted: &Trusted, out: S) -> Result<S:
 /// The checklist drawn: the sequence and the root, then a line per step and a line under it per
 /// note.
 pub fn steps_text(checklist: &Checklist) -> Vec<String> {
-    let label = checklist
-        .roots
-        .iter()
-        .find(|offered| offered.value == checklist.root)
-        .map_or(checklist.root.as_str(), |offered| offered.label.as_str());
+    let label = &checklist.root_label;
     let width = checklist
         .steps
         .iter()

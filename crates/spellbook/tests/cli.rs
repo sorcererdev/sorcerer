@@ -1516,9 +1516,22 @@ fn cli_steps_prints_the_checklist() {
     let (code, _, err) = run(dir.path(), &["steps", "stash", "--set", "root=Nope"]);
     assert_eq!(code, 2);
     assert!(err.contains("no aggregate is named \"Nope\""), "{err}");
-    let (code, _, err) = run(dir.path(), &["steps", "stash"]);
-    assert_eq!(code, 2);
-    assert!(err.contains("--set root=NAME"), "{err}");
+}
+
+#[test]
+fn cli_steps_without_a_root_shows_the_first_and_lists_the_roots() {
+    let dir = model_project_with_stash();
+    let (code, out, err) = run(dir.path(), &["steps", "stash"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "Stash   exercises · Exercise\n\n  ○ 1  Peek  not started\n  ○ 2  Stow  waits for step 1\n\n\
+         roots (pick one with --set root=NAME):\n  exercises · Exercise\n  workouts · Workout\n"
+    );
+    let (code, out, _) = run(dir.path(), &["steps", "stash", "--json"]);
+    assert_eq!(code, 0);
+    let reply: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(reply["root"], "Exercise");
 }
 
 #[test]
@@ -1568,7 +1581,7 @@ fn cli_steps_json_is_the_reply() {
     assert_eq!(reply["trusted"], true);
     assert_eq!(
         reply["roots"][1],
-        serde_json::json!({"value": "Workout", "label": "workouts · Workout"})
+        serde_json::json!({"name": "Workout", "feature": "workouts"})
     );
     let step = &reply["steps"][1];
     assert_eq!(step["number"], 2);
