@@ -331,7 +331,7 @@ impl Rules<'_> {
         Ok(Some(Column {
             field,
             target: Some(TableRef::Elsewhere {
-                name: self.root_table_of(&owner.refers_to)?,
+                name: self.root_table_of(&owner.refers_to, None)?,
             }),
             ..self.added_column(&place.address, "owner", name, kind, ColumnRole::Owner)
         }))
@@ -492,8 +492,8 @@ impl Rules<'_> {
             (TargetFound::In(_), Stored::NotYet) => {
                 stop_with(|address, target| LayoutStop::NotStored { address, target })
             }
-            (TargetFound::In(_), Stored::Yes) => Ok(TableRef::Elsewhere {
-                name: self.root_table_of(&target.name)?,
+            (TargetFound::In(feature), Stored::Yes) => Ok(TableRef::Elsewhere {
+                name: self.root_table_of(&target.name, Some(feature))?,
             }),
         }
     }
@@ -513,15 +513,16 @@ impl Rules<'_> {
         let kind = &self.conventions.kinds.owner;
         Ok(Column {
             target: Some(TableRef::Elsewhere {
-                name: self.root_table_of(&owner.refers_to)?,
+                name: self.root_table_of(&owner.refers_to, None)?,
             }),
             ..self.field_column(field, place, kind, ColumnRole::Reference)?
         })
     }
 
-    /// The table of another root: its record's, else the `table` convention's.
-    fn root_table_of(&self, root: &str) -> Result<String, LayoutStop> {
-        match self.other.root_table_of(root) {
+    /// The table of another root (in this feature, when the reference says): its record's,
+    /// else the `table` convention's.
+    fn root_table_of(&self, root: &str, feature: Option<&str>) -> Result<String, LayoutStop> {
+        match self.other.root_table_of(root, feature) {
             Some(table) => Ok(table.to_string()),
             None => self.named(&self.conventions.table, &[("name", root)]),
         }

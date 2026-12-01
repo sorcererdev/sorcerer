@@ -336,7 +336,8 @@ one. A list
    (`aggregate_of`, through the same per-request `aggregates_for` cache), the record
    (`record_of` over `InputSources::records`: a seed only when `RecordAge::Current`; stale or
    broken it is a `RecordSeen` the form shows, never a stop), `TableChanges::read` of the value
-   `over` the record's changes, `OtherTables` from every other record (`other_tables`), then
+   `over` the record's changes, `OtherTables` from every other record whose aggregate is in the
+   project now (`other_tables`: a record a moved feature left behind claims no names), then
    `Laying::proposed`, which calls `TableLayout::propose` and, when it stops on a change from
    the record that no row takes (`LayoutStop::change_with_no_row`, `ChangeOrigin::Record`),
    drops that change (`TableChanges::without`) and tries again, naming it in
@@ -1120,8 +1121,8 @@ Option<ApprovedTables>, steps }`, read strictly by serde (`deny_unknown_fields` 
 the model now (`changes_to`: `Set gained rpe`, `Set.reps is now i64`, `Entry lost notes`) into a
 `RecordAge`. `ApprovedTables::of(layout, changes)` is what a step approved; `changes()` gives
 them back to a proposal marked `ChangeOrigin::Record`, and `other_record` what another
-aggregate's proposal needs (`OtherRecord { path, root, tables }`; `OtherTables::root_table_of` takes the
-first table of a record that has any, so a record a step without tables wrote leaves a reference to
+aggregate's proposal needs (`OtherRecord { path, root, tables }`; `OtherTables::root_table_of(root, feature)` takes the
+first table of a record that has any, in the reference's feature, so a record a step without tables wrote leaves a reference to
 the `table` convention). `record_path` and `RECORDS_DIR` place the file.
 
 `ports/records.rs` (`Records`: `read(feature, root)`, `all()`) is read by

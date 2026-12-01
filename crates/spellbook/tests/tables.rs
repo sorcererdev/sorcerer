@@ -546,6 +546,7 @@ fn exercise_record(root_table: &str) -> OtherTables {
     OtherTables::of(vec![OtherRecord {
         path: ".sorcerer/spellbook/records/exercises.exercise.toml".into(),
         root: "Exercise".into(),
+        feature: "exercises".into(),
         tables: vec![root_table.into()],
     }])
 }
@@ -958,6 +959,26 @@ with      = { root = "{= root =}" }
     let steps: Vec<&String> = record.steps.keys().collect();
     assert_eq!(steps, ["outer", "peek"]);
     assert_eq!(record.steps["peek"].files, ["peek/workout.txt"]);
+}
+
+#[test]
+fn a_record_left_behind_by_a_moved_feature_holds_no_tables() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    rig.apply(planned(&rig, None));
+    std::fs::rename(
+        dir.path().join("src/features/workouts"),
+        dir.path().join("src/features/training"),
+    )
+    .unwrap();
+
+    let rig = PlanRig::new(dir.path());
+    let plan = planned(&rig, None);
+    assert!(
+        planned_file(&plan, "stow/training/workout.txt").starts_with("workouts:"),
+        "{:?}",
+        plan.files
+    );
 }
 
 #[test]

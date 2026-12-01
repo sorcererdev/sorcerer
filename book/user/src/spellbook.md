@@ -2330,7 +2330,9 @@ files = [
   tables as they were, so tables approved for an earlier model never pass for current; a record
   without tables takes the model's shape now.
 - `[tables]` holds the changes you approved and the tables in full; other aggregates read it to
-  point a reference at this root's table and to keep their table names apart.
+  point a reference at this root's table (the record of the root in the reference's feature)
+  and to keep their table names apart. A record whose aggregate is no longer in the project (its
+  feature folder was moved or renamed) is left out of both; delete it when you are sure.
 - `[steps.<generator>]` says when the step last ran and which files it created, over all its
   runs (a run that skips files already there keeps the list the first run made).
 

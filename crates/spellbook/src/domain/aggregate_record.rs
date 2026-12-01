@@ -247,6 +247,7 @@ impl AggregateRecord {
         OtherRecord {
             path: path.to_string(),
             root: self.root.clone(),
+            feature: self.feature.clone(),
             tables,
         }
     }

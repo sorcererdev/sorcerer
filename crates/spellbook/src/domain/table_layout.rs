@@ -250,6 +250,7 @@ pub struct OtherRecord {
     /// The record's path from the project's root.
     pub path: String,
     pub root: String,
+    pub feature: String,
     /// Every table the record approved, the root's first; none when no step approved tables.
     pub tables: Vec<String>,
 }
@@ -259,12 +260,14 @@ impl OtherTables {
         OtherTables { records }
     }
 
-    /// The table of another root, when its record approved tables; a record that holds no
-    /// tables (only another step's run) says nothing, so the `table` convention names it.
-    pub fn root_table_of(&self, root: &str) -> Option<&str> {
+    /// The table of another root, in this feature when one is given, when its record approved
+    /// tables; a record that holds no tables (only another step's run) says nothing, so the
+    /// `table` convention names it.
+    pub fn root_table_of(&self, root: &str, feature: Option<&str>) -> Option<&str> {
         self.records
             .iter()
             .filter(|record| record.root == root)
+            .filter(|record| feature.is_none_or(|feature| record.feature == feature))
             .find_map(|record| record.tables.first())
             .map(String::as_str)
     }

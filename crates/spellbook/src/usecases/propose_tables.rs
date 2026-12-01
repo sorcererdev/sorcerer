@@ -52,7 +52,11 @@ pub fn propose_tables(
         aggregate,
         conventions,
         kinds,
-        other: other_tables(sources.records, aggregate),
+        other: other_tables(
+            sources.records,
+            aggregate,
+            &aggregates_for(sources, generator)?.aggregates(),
+        ),
     };
     laying
         .proposed(given.over(&seed), Vec::new())
@@ -139,14 +143,28 @@ fn record_of(
     }
 }
 
-/// The tables every other aggregate's record holds; a record that cannot be read holds none.
-fn other_tables(records: &dyn Records, aggregate: &Aggregate) -> OtherTables {
+/// The tables every other aggregate's record holds. A record that cannot be read holds none,
+/// and nor does one whose aggregate is not in the project now (its feature was moved or its
+/// root deleted): it is left behind, not a claim on table names.
+///
+/// Example: with `workouts/` moved to `training/`, `workouts.workout.toml` holds no tables, so
+/// `training::Workout` may be laid out as `workouts` again.
+fn other_tables(
+    records: &dyn Records,
+    aggregate: &Aggregate,
+    in_the_project: &[&Aggregate],
+) -> OtherTables {
     let own = record_path(&aggregate.feature, &aggregate.name);
+    let is_in_the_project = |path: &str| {
+        in_the_project
+            .iter()
+            .any(|found| record_path(&found.feature, &found.name) == path)
+    };
     OtherTables::of(
         records
             .all()
             .into_iter()
-            .filter(|(path, _)| *path != own)
+            .filter(|(path, _)| *path != own && is_in_the_project(path))
             .filter_map(|(path, read)| Some(read.ok()?.other_record(&path)))
             .collect(),
     )
