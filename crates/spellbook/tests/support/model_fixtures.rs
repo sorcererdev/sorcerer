@@ -313,3 +313,28 @@ pub fn model_project_with_stash() -> TempDir {
     write_file(dir.path(), STASH_PATH, STASH_TOML);
     dir
 }
+
+/// Peek's file for Workout.
+pub const PEEK_FILE: &str = "peek/workout.txt";
+/// Stow's file for Workout.
+pub const STOW_FILE: &str = "stow/workouts/workout.txt";
+/// Workout's record.
+pub const WORKOUT_RECORD: &str = ".sorcerer/spellbook/records/workouts.workout.toml";
+
+/// The stash sequence with this check (and timeout) on its second step, both steps' files
+/// written for Workout.
+pub fn stash_checked_by(command: &[String], timeout_secs: u64) -> TempDir {
+    let dir = model_project_with_stash();
+    let check = toml::Value::Array(command.iter().cloned().map(toml::Value::String).collect());
+    write_file(
+        dir.path(),
+        STASH_PATH,
+        &STASH_TOML.replace(
+            "holes = \"none\" }",
+            &format!("holes = \"none\" }}\ncheck = {check}\ntimeout = {timeout_secs}"),
+        ),
+    );
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    write_file(dir.path(), STOW_FILE, "workouts: id\n");
+    dir
+}

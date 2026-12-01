@@ -1462,3 +1462,128 @@ fn cli_tables_json_is_the_datum() {
     assert_eq!(datum["tables"][2]["name"], "sets");
     assert_eq!(datum["tables"][2]["path"][1]["name"], "entries");
 }
+
+// ---- Sequences: `spellbook steps` ----
+
+fn passing_check() -> Vec<String> {
+    sorcerer_core::adapters::platform::process::shell_words("echo fine", "echo fine")
+}
+
+fn failing_check() -> Vec<String> {
+    sorcerer_core::adapters::platform::process::shell_words(
+        "echo boom; exit 1",
+        "echo boom; exit 1",
+    )
+}
+
+#[test]
+fn cli_steps_lists_sequences() {
+    let dir = model_project_with_stash();
+    let (code, out, err) = run(dir.path(), &["steps"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "stash   Stash   Peek at a root, then stow it\n");
+
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/sequences/broken.toml",
+        "name = 1\n",
+    );
+    let (code, out, _) = run(dir.path(), &["steps"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("broken   (does not load: .sorcerer/spellbook/sequences/broken.toml: "),
+        "{out}"
+    );
+}
+
+#[test]
+fn cli_steps_prints_the_checklist() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let (code, out, err) = run(dir.path(), &["steps", "stash", "--set", "root=Workout"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "Stash   workouts · Workout\n\n  ✔ 1  Peek  workout.txt\n  ○ 2  Stow  not started\n"
+    );
+
+    let (code, _, err) = run(dir.path(), &["steps", "stew", "--set", "root=Workout"]);
+    assert_eq!(code, 2);
+    assert!(
+        err.contains("no sequence `stew` (spellbook steps lists them)"),
+        "{err}"
+    );
+    let (code, _, err) = run(dir.path(), &["steps", "stash", "--set", "root=Nope"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("no aggregate is named \"Nope\""), "{err}");
+    let (code, _, err) = run(dir.path(), &["steps", "stash"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("--set root=NAME"), "{err}");
+}
+
+#[test]
+fn cli_steps_check_runs_and_records() {
+    let dir = stash_checked_by(&failing_check(), 30);
+    let (code, out, err) = run(
+        dir.path(),
+        &["steps", "stash", "--set", "root=Workout", "--check"],
+    );
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.contains("  ◐ 2  Stow  workout.txt\n         check failed "),
+        "{out}"
+    );
+    assert!(
+        out.contains("step 2 (Stow) failed; its last lines:"),
+        "{out}"
+    );
+    assert!(out.contains("\n  boom\n"), "{out}");
+    assert!(dir.path().join(WORKOUT_RECORD).exists());
+
+    let dir = stash_checked_by(&passing_check(), 30);
+    let (code, out, err) = run(
+        dir.path(),
+        &["steps", "stash", "--set", "root=Workout", "--check"],
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("  ✔ 2  Stow  workout.txt\n"), "{out}");
+    let (code, out, _) = run(dir.path(), &["steps", "stash", "--set", "root=Workout"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("  ✔ 2  Stow"), "{out}");
+}
+
+#[test]
+fn cli_steps_json_is_the_reply() {
+    let dir = stash_checked_by(&passing_check(), 30);
+    let (code, out, err) = run(
+        dir.path(),
+        &["steps", "stash", "--set", "root=Workout", "--json"],
+    );
+    assert_eq!(code, 0, "{err}");
+    let reply: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(reply["sequence"], "stash");
+    assert_eq!(reply["name"], "Stash");
+    assert_eq!(reply["input"], "root");
+    assert_eq!(reply["root"], "Workout");
+    assert_eq!(reply["trusted"], true);
+    assert_eq!(
+        reply["roots"][1],
+        serde_json::json!({"value": "Workout", "label": "workouts · Workout"})
+    );
+    let step = &reply["steps"][1];
+    assert_eq!(step["number"], 2);
+    assert_eq!(step["generator"], "stow");
+    assert_eq!(step["status"], "partial");
+    assert_eq!(step["mark"], "◐");
+    assert_eq!(step["line"], "workout.txt");
+    assert_eq!(step["notes"], serde_json::json!(["check not run"]));
+    assert_eq!(step["check"]["state"], "not run");
+    assert!(
+        step["check"]["command"]
+            .as_str()
+            .unwrap()
+            .contains("echo fine")
+    );
+    assert_eq!(reply["output_tail"], serde_json::Value::Null);
+    assert_eq!(reply["problem"], serde_json::Value::Null);
+}

@@ -557,7 +557,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 - `server_config.rs`: `ServerConfig { open, cache, trust, clock }` (`live(env)`; tests give the
   vendored grammars and a clock they move; there is no `wire`, spellbook has no writer).
   `server_state.rs`: `Server` (`publish`, `republish`, `closed`, `trusted`) and `NOT_TRUSTED`.
-- `commands.rs`: the seven commands, all through `workspace/executeCommand`, which the product
+- `commands.rs`: the nine commands (`spellbook.steps` and `spellbook.check` in `steps.rs`), all through `workspace/executeCommand`, which the product
   takes through `Product::request_later` so an apply can answer once the editor has landed its
   changes (`Server::execute(params, reply)`). Each opens the project
   afresh (config edits need no restart), refuses an untrusted one with a `{ "stop": … }` reply,
@@ -572,6 +572,9 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_sentence`, which names the file of a root that is not read) |
   | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given), so only an editor with no window (VS Code) reaches the server |
   | `spellbook.apply` | plan id | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
+  | `spellbook.generators` (sequences) | none | after the generators, each sequence as `SequenceSummary { id, name, summary, kind: "sequence" }` (`list_sequences`); a generator's row has no `kind` |
+  | `spellbook.steps` | sequence id, root (`Workout`) | the `Checklist` (`domain/step_status.rs`) over the editor's buffers: `{ sequence, name, input, roots: [{value, label}], root, trusted, steps: [{ number, name, generator, status, mark, line, notes, check: null or { state, at?, command } }], output_tail: null, problem: null }`; `trusted` is whether the project is on the trust list (`Server::checks_trusted`); `{ stop }` for an unknown sequence or root |
+  | `spellbook.check` | sequence id, root, step number (from 1) | `{ stop: NOT_TRUSTED }` at once when the project is not on the trust list, and nothing runs; otherwise `Server::check` answers from a thread of its own (`std::thread::spawn`, the `Reply` moved in) once `run_check` is done: the checklist again, with `output_tail` the check's last lines (a list, at most 40) when it failed, or `problem` the `CheckStop` sentence (`check waits: …`, `the step Peek names no check`) when it did not run |
 
   `spellbook.form`'s reply is `{ inputs: [FormInput] }`, one per input in the generator's order,
   never stopping at a problem. Each `FormInput` has `name`; `label` (`Input::label_text`) and

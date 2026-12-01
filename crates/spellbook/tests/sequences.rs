@@ -19,9 +19,6 @@ use spellbook::usecases::run_check::{CheckRan, CheckStop, run_check};
 use spellbook::usecases::sequence_status::{StatusDeps, sequence_status};
 use support::*;
 
-const PEEK_FILE: &str = "peek/workout.txt";
-const STOW_FILE: &str = "stow/workouts/workout.txt";
-
 /// The checklist of `root` in the `stash` sequence, over the project as it is on disk.
 fn checklist_of(dir: &Path, root: &str) -> Checklist {
     let wired = wired_at(dir);
@@ -368,25 +365,6 @@ fn root_pairs_include_file_and_shared() {
 }
 
 // Checks.
-
-const WORKOUT_RECORD: &str = ".sorcerer/spellbook/records/workouts.workout.toml";
-
-/// The stash sequence with this check on its second step, both steps' files written.
-fn stash_checked_by(command: &[String], timeout_secs: u64) -> tempfile::TempDir {
-    let dir = model_project_with_stash();
-    let check = toml::Value::Array(command.iter().cloned().map(toml::Value::String).collect());
-    write_file(
-        dir.path(),
-        STASH_PATH,
-        &STASH_TOML.replace(
-            "holes = \"none\" }",
-            &format!("holes = \"none\" }}\ncheck = {check}\ntimeout = {timeout_secs}"),
-        ),
-    );
-    write_file(dir.path(), PEEK_FILE, "workout\n");
-    write_file(dir.path(), STOW_FILE, "workouts: id\n");
-    dir
-}
 
 fn passing() -> Vec<String> {
     shell_words("echo all good", "echo all good")

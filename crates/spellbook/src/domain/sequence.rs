@@ -352,6 +352,11 @@ fn each_generator_once(steps: &[Step]) -> Result<(), String> {
 
 // The file's sentences.
 
+/// What a name no sequence has is told: `no sequence `stew` (spellbook steps lists them)`.
+pub fn no_sequence_text(id: &str) -> String {
+    format!("no sequence `{id}` (spellbook steps lists them)")
+}
+
 /// `[[steps]] 2 (Persistence)`.
 fn step_place(number: usize, name: &str) -> String {
     format!("[[steps]] {number} ({name})")

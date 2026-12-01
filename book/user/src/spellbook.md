@@ -1279,7 +1279,24 @@ test-{= root_feature =}`), and `spellbook doctor` says when the checks wait for 
 line always may: typing the command is the consent.
 
 The record (below) never says a step is done: delete it and the checklist shows the same files
-and holes, with every check `not run`. The checklist, as `spellbook steps` prints it:
+and holes, with every check `not run`.
+
+**On the command line**, `spellbook steps` lists the sequences (`aggregate   Aggregate   From a
+domain model to pages…`, and a broken one with why it does not load).
+`spellbook steps aggregate --set root=Workout` prints the checklist above; `--check` first runs
+the check of every step whose files are there with no hole open (a step that waits says why on
+the error stream), keeps each result in the record, prints the checklist, and under it the last
+lines of each check that failed (`step 2 (Persistence) failed; its last lines:`). `--json`
+prints what the editor's server replies (`spellbook.steps`). The exit code is 0 when printed, 1
+when a check ran and failed (or its result could not be kept), 2 for an unknown sequence or root
+or no `--set root=`.
+
+**In the editor**, the generator picker lists the sequences too. The server's
+`spellbook.steps` gives the checklist, every line of text built on the server; its `trusted`
+says whether the editor may run checks. `spellbook.check` runs one step's check on a thread,
+only in a project on your trust list (otherwise it answers `spellbook: this project is not
+trusted; run "spellbook trust" in it`), and answers the checklist again with the failed check's
+last lines. The checklist, as `spellbook steps` prints it:
 
 ```
 Aggregate   workouts · Workout
@@ -1484,6 +1501,8 @@ spellbook sync [--init NAME] [--check] [--plan] [--json]
                                    refresh the owned regions (see Owned regions below)
 spellbook doctor                   the config, the generators, the rules, the regions, the languages and their hole kinds,
                                    whether conjure is installed, trust, holes.json, report.json, generations.jsonl
+spellbook steps [SEQUENCE --set root=NAME [--check] [--json]]
+                                   the sequences, or where a root stands in one (see Sequences)
 spellbook trust [--revoke]         let the editor's server run here although the project's config runs code,
                                    and run a sequence's checks
 spellbook lsp                      the editor's language server (the editor starts it; see below)
