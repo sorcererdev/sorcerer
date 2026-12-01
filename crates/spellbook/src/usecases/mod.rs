@@ -23,4 +23,5 @@ pub mod run_check;
 pub mod sequence_status;
 pub mod sync_regions;
 pub mod tables_form;
+pub mod update_pack;
 // spellbook:end usecases-modules

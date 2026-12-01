@@ -8,7 +8,7 @@ use std::process::Command;
 use sorcerer_core::domain::paths::forward_slashes;
 
 use crate::domain::pack::{PackAddress, PackStop};
-use crate::ports::pack_source::{FetchedPack, PackFile, PackSource};
+use crate::ports::pack_source::{FetchedPack, PackFile, PackRevisions, PackSource};
 
 /// Fetches packs by running `git`.
 pub struct GitPackSource;
@@ -20,33 +20,103 @@ impl PackSource for GitPackSource {
     /// this returns.
     fn fetch(&self, address: &PackAddress) -> Result<FetchedPack, PackStop> {
         let checkout = tempfile::tempdir().map_err(|e| PackStop::Disk(e.to_string()))?;
+        let history = match address.rev {
+            Some(_) => History::Whole,
+            None => History::LatestOnly,
+        };
+        clone(address, checkout.path(), history)?;
+        read_at(checkout.path(), address.rev.as_deref())
+    }
+
+    /// One whole clone, read twice: at the address's revision (the default branch when none is
+    /// given), then at the recorded commit. A recorded commit the repository lacks (its history
+    /// rewritten, or another repository named) stops it with that said.
+    fn fetch_since(
+        &self,
+        address: &PackAddress,
+        recorded: &str,
+    ) -> Result<PackRevisions, PackStop> {
+        let checkout = tempfile::tempdir().map_err(|e| PackStop::Disk(e.to_string()))?;
         let dir = checkout.path();
-        clone(address, dir)?;
-        if let Some(rev) = &address.rev {
-            git(dir, &["checkout", "--quiet", "--detach", rev])?;
-        }
-        let rev = git(dir, &["rev-parse", "HEAD"])?.trim().to_string();
-        let sorcerer = dir.join(".sorcerer");
-        if !sorcerer.is_dir() {
-            return Err(PackStop::NotAPack);
-        }
-        Ok(FetchedPack {
-            rev,
-            manifest: std::fs::read_to_string(dir.join("pack.toml")).ok(),
-            files: files_under(&sorcerer)?,
-        })
+        clone(address, dir, History::Whole)?;
+        let now = read_at(dir, address.rev.as_deref())?;
+        let recorded = read_at(dir, Some(recorded)).map_err(|stop| match stop {
+            PackStop::Fetch(why) => PackStop::Fetch(recorded_missing_text(recorded, &why)),
+            other => other,
+        })?;
+        Ok(PackRevisions { recorded, now })
     }
 }
 
-fn clone(address: &PackAddress, into: &Path) -> Result<(), PackStop> {
+/// How much of the repository's history a clone takes.
+enum History {
+    /// The default branch's last commit (`--depth 1`).
+    LatestOnly,
+    Whole,
+}
+
+fn clone(address: &PackAddress, into: &Path, history: History) -> Result<(), PackStop> {
     // The pack's files arrive as committed: a Windows `core.autocrlf` would turn them CRLF.
     let mut args = vec!["clone", "--quiet", "--config", "core.autocrlf=false"];
-    if address.rev.is_none() {
+    if let History::LatestOnly = history {
         args.extend(["--depth", "1"]);
     }
     let into = into.to_string_lossy();
     args.extend(["--", address.repo.as_str(), into.as_ref()]);
     git(Path::new("."), &args).map(|_| ())
+}
+
+/// The pack in a clone at a revision (what is checked out when none is given): the commit, the
+/// root `pack.toml` and the `.sorcerer/` files.
+fn read_at(dir: &Path, rev: Option<&str>) -> Result<FetchedPack, PackStop> {
+    if let Some(rev) = rev {
+        let commit = commit_named(dir, rev)?;
+        git(dir, &["checkout", "--quiet", "--detach", &commit])?;
+    }
+    let rev = git(dir, &["rev-parse", "HEAD"])?.trim().to_string();
+    let sorcerer = dir.join(".sorcerer");
+    if !sorcerer.is_dir() {
+        return Err(PackStop::NotAPack);
+    }
+    Ok(FetchedPack {
+        rev,
+        manifest: std::fs::read_to_string(dir.join("pack.toml")).ok(),
+        files: files_under(&sorcerer)?,
+    })
+}
+
+/// The full commit a revision names in a clone: a tag, a commit, or a branch. A clone has only
+/// its default branch as a local one, so any other branch is looked for as `origin/<rev>`.
+/// Example: `feature` gives the commit `origin/feature` points at.
+fn commit_named(dir: &Path, rev: &str) -> Result<String, PackStop> {
+    let remote_branch = format!("origin/{rev}");
+    [rev, remote_branch.as_str()]
+        .iter()
+        .find_map(|name| {
+            let spec = format!("{name}^{{commit}}");
+            git(
+                dir,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    "--end-of-options",
+                    &spec,
+                ],
+            )
+            .ok()
+        })
+        .map(|commit| commit.trim().to_string())
+        .ok_or_else(|| PackStop::Fetch(format!("git checkout: no commit named `{rev}`")))
+}
+
+/// Example: `the commit .sorcerer/pack.toml records (1a2b3c4d5e6f) is not in the pack's
+/// repository: git checkout: …`.
+fn recorded_missing_text(recorded: &str, why: &str) -> String {
+    let short: String = recorded.chars().take(12).collect();
+    format!(
+        "the commit .sorcerer/pack.toml records ({short}) is not in the pack's repository: {why}"
+    )
 }
 
 /// Runs `git` in a folder and returns what it printed; a failure is its first line of complaint.

@@ -29,6 +29,7 @@ pub mod model_input_checks;
 pub mod model_schema;
 pub mod open_hole_places;
 pub mod pack;
+pub mod pack_merge;
 pub mod path_pattern;
 pub mod picks;
 pub mod plan;

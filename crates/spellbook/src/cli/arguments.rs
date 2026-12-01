@@ -18,12 +18,16 @@ pub(super) struct Cli {
 #[derive(Subcommand, Debug)]
 pub(super) enum Cmd {
     /// Copy a pack's .sorcerer/ (generators, rules, regions, config) into this project and
-    /// record where it came from in .sorcerer/pack.toml
+    /// record where it came from in .sorcerer/pack.toml; --update takes a newer revision of it
     Init {
         /// The pack: a git URL or a path to a local repository, with @REV for a tag, branch or
-        /// commit
-        #[arg(long, value_name = "REPO[@REV]")]
-        pack: String,
+        /// commit. With --update it is optional: the recorded repository's default branch
+        #[arg(long, value_name = "REPO[@REV]", required_unless_present = "update")]
+        pack: Option<String>,
+        /// Update the pack recorded in .sorcerer/pack.toml: untouched files take the new
+        /// revision, changed ones are kept and the pack's copy goes under .sorcerer/pack-new/
+        #[arg(long)]
+        update: bool,
     },
     /// The project's generators and the inputs each asks for
     List,

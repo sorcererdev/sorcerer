@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`spellbook init --update`** takes a newer revision of the pack `.sorcerer/pack.toml` records
+  (the recorded repository's default branch, or `--pack REPO[@REV]`). The merge is per file:
+  untouched files take the pack's change, new files are added, files gone from the pack are
+  removed; a file you changed that the pack changed too is kept, with the pack's version written
+  to `.sorcerer/pack-new/<path>` and listed. `state/` and the aggregates' records are never
+  touched, and the new commit is recorded last. A copy under `pack-new/` you have not merged is
+  kept and named by later updates (never dropped); line endings alone are not a change; a file
+  renamed by case alone is moved, not lost; a link in the project stops the update before anything
+  is written; removals come before writes; a setting that now runs code is listed.
 - **Sequences and checks.** A pack's `.sorcerer/spellbook/sequences/<id>.toml` takes a root
   through its generators in order. `spellbook steps <id> [--set root=NAME] [--check] [--json]` and
   the editor's `spellbook.steps` / `spellbook.check` show where the root stands, worked out from

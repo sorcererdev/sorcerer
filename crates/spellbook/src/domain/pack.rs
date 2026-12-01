@@ -2,7 +2,7 @@
 //! into a project once by `spellbook init --pack`, which records where it came from in
 //! `.sorcerer/pack.toml`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Where the record of the installed pack is kept, relative to `.sorcerer/`.
 pub const PACK_RECORD: &str = "pack.toml";
@@ -46,7 +46,7 @@ impl PackAddress {
 
 /// `.sorcerer/pack.toml`: which pack the project's `.sorcerer/` came from, so a later command can
 /// show what the pack has changed since.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackRecord {
     pub name: String,
     pub repo: String,
@@ -55,6 +55,13 @@ pub struct PackRecord {
 }
 
 impl PackRecord {
+    /// Reads `.sorcerer/pack.toml`; a record without its three keys is the reason, said plainly.
+    ///
+    /// Example: `name = "web"` alone is refused with "missing field `repo`".
+    pub fn read(text: &str) -> Result<PackRecord, PackStop> {
+        toml::from_str(text).map_err(|e| PackStop::BadRecord(e.message().to_string()))
+    }
+
     /// The record as `pack.toml` writes it.
     ///
     /// Example: `name = "rust-web"`, `repo = "https://github.com/org/pack-rust-web"`,
@@ -101,6 +108,19 @@ pub enum PackStop {
     Link(String),
     /// The disk refused a file.
     Disk(String),
+    /// An update was asked for, and the project has no `.sorcerer/pack.toml`.
+    NoRecord,
+    /// `.sorcerer/pack.toml` does not read: why.
+    BadRecord(String),
+    /// A path the update would write or remove is a link in the project, or goes through one:
+    /// the path under `.sorcerer/`.
+    ProjectLink(String),
+    /// A copy under `.sorcerer/pack-new/` holds the person's merging, and the pack changed that
+    /// file again: the file's path under `.sorcerer/`.
+    MergeUnderWay(String),
+    /// The disk refused a file part way through an update: why, and the paths already written
+    /// or removed.
+    PartlyUpdated { why: String, done: Vec<String> },
 }
 
 /// The stop as one sentence.
@@ -110,7 +130,7 @@ pub enum PackStop {
 pub fn pack_stop_text(stop: &PackStop) -> String {
     match stop {
         PackStop::HasSpellbook => format!(
-            "the project has .sorcerer/{SPELLBOOK_DIR}/ already; a pack is copied only into a project without one (nothing was written)"
+            "the project has .sorcerer/{SPELLBOOK_DIR}/ already; a pack is copied only into a project without one, and `spellbook init --update` updates the pack it took (nothing was written)"
         ),
         PackStop::Fetch(why) => format!("the pack could not be fetched: {why}"),
         PackStop::NotAPack => {
@@ -121,6 +141,25 @@ pub fn pack_stop_text(stop: &PackStop) -> String {
             "the pack's .sorcerer/{path} is a link; a pack holds plain files only (nothing was written)"
         ),
         PackStop::Disk(why) => why.clone(),
+        PackStop::NoRecord => format!(
+            "the project has no .sorcerer/{PACK_RECORD}, so there is no pack revision to update from; `spellbook init --pack REPO[@REV]` installs a pack into a project without a spellbook (nothing was written)"
+        ),
+        PackStop::BadRecord(why) => format!(
+            ".sorcerer/{PACK_RECORD} does not read as a pack record ({why}); it needs `name`, `repo` and `rev` (nothing was written)"
+        ),
+        PackStop::ProjectLink(path) => format!(
+            ".sorcerer/{path} is a link, or goes through one; an update writes no file through a link: put the file itself there (nothing was written)"
+        ),
+        PackStop::MergeUnderWay(path) => format!(
+            ".sorcerer/pack-new/{path} holds your merging, and the pack changed .sorcerer/{path} again: finish the merge into your file (or delete the copy), then update (nothing was written)"
+        ),
+        PackStop::PartlyUpdated { why, done } => format!(
+            "{why}; already done: {}; the old revision is still recorded, so run the update again once the disk is fixed",
+            match done.is_empty() {
+                true => "nothing".to_string(),
+                false => done.join(", "),
+            }
+        ),
     }
 }
 
