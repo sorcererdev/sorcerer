@@ -214,9 +214,16 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   project's copy, and returns a `MergedFile { path, merge }` for each file it writes, removes or
   leaves for the person; `merge_one` decides one file from its three versions (`FileMerge::Added`,
   `Updated`, `Removed`, `ChangedOnBothSides`, `RemovedHereChangedThere`, `ChangedHereGoneThere`;
-  `None` when the pack did not change it or the project has the pack's version). `pack.toml`,
-  `state/` and `spellbook/records/` are left out by `is_the_projects_own`. `PACK_NEW_DIR` is
-  `pack-new`.
+  `None` when the pack did not change it or the project has the pack's version), comparing with
+  line endings aside (`same_text`) and writing an `Updated` file back in the project's endings
+  (`in_the_line_endings_of`). A file renamed by case alone (`case_renames`) is merged as a rename
+  (`merge_rename`: `Removed` old and `Added` new, or the new merged against the old's recorded
+  copy), so a disk that does not tell case apart never loses it. `pack.toml`, `state/`,
+  `spellbook/records/` and `pack-new/` are left out by `is_the_projects_own`. `PACK_NEW_DIR` is
+  `pack-new`; `pending_copies` decides what becomes of each copy an earlier update left there
+  (`PendingCopy::Done` when the person took it or this update settles the file, `Replaced` by
+  the pack's newer copy when untouched, `StillToMerge` (shown as `FileMerge::StillToMerge`), or
+  `MergeUnderWay`, which stops the update).
 - `rule_settings.rs`: `with_project_settings(rules, settings) -> ProjectRules { run, off }`: the
   `[spellbook.rules]` severities laid over the rules, `off` ones left out of `run` and listed, a
   setting for no rule refused naming it. `config.rs`'s `SpellbookConfig.rules` holds the settings
@@ -237,7 +244,7 @@ finding), `anchors.rs` (`Anchors::resolve(file, text, anchor)`, and
 choose by the text; its default is `resolve`), `report_store.rs`, `pack_source.rs` (`PackSource::fetch`
 → `FetchedPack { rev, manifest, files: Vec<PackFile> }`, `PackSource::fetch_since(address,
 recorded)` → `PackRevisions { recorded, now }`, and `SorcererDir` (`holds`, `read`, `write`,
-`remove`):
+`remove`, `files_in`, `no_link_at`):
 the project's `.sorcerer/`; the `Workspace` port refuses a generator's writes there, but for an
 aggregate's record).
 
@@ -264,9 +271,14 @@ and asks `units_written`, records none for a fix or a file whose grammar cannot 
 project with `.sorcerer/spellbook/` before fetching, fetch, copy what the project lacks, keep what
 it has, write the record), `update_pack.rs` (`update_pack(deps, address)` → `PackUpdate::AlreadyAt`
 or `PackUpdate::Updated(UpdatedPack { from, record, merged })`: read the record, `fetch_since`,
-stop when the pack is at the recorded commit, `merge_pack`, empty `pack-new/`, `apply` each merge,
-write the record last so a stopped update runs again; the CLI's `init::update` and `update_text`
-print it).
+stop when the pack is at the recorded commit, `merge_pack`, `pending_fates` (stop on
+`PackStop::MergeUnderWay`), `changes_of` (`Changes { removals, writes }`), `no_link_in_the_way`
+(every path through `SorcererDir::no_link_at`, before anything is written: `PackStop::ProjectLink`),
+`make` (removals first, so a folder the pack turned into a file is gone before the file is
+written; a refusal part way is `PackStop::PartlyUpdated { why, done }`), write the record last
+so a stopped update runs again; the CLI's `init::update` and `update_text` print it, then
+`runs_code_now_text`: the settings core's `needs_trust` lists after the update and did not
+before).
 
 `adapters/`: `generator_dir.rs` (`GENERATORS_DIR`, `generators_in`, `generator_named`,
 `guides_are_there` (each `Guide` a hole names is a file under the generator's `guidance/`; then
@@ -282,13 +294,15 @@ is not UTF-8),
 loading, its `with` names its inputs, no cycle, at most four in a chain; `GeneratorDirs`), `cached_grammars.rs` (`CachedGrammars` over
 `Languages::for_path` and `Languages::load`), `disk_workspace.rs`, `git_pack_source.rs`
 (`GitPackSource`: `git clone` (`--depth 1` with no revision) into a `tempfile` folder, `checkout
---detach REV`, `rev-parse HEAD`, then the `.sorcerer/` files read with `state/` left out and a link
+--detach --end-of-options REV` (a revision from `pack.toml` is never read as an option), `rev-parse HEAD`, then the `.sorcerer/` files read with `state/` left out and a link
 refused; `GIT_TERMINAL_PROMPT=0` so it never waits; only `git` is run, the same on every platform;
 `fetch_since` clones whole (`History::Whole`) and calls `read_at` twice, the address's revision
 first, then the recorded commit, whose absence it says in `recorded_missing_text`),
 `disk_sorcerer_dir.rs` (`DiskSorcererDir`; `remove` takes a file or a folder, and
 `remove_emptied_folders` climbs up to `.sorcerer/` so a dropped generator leaves no empty folder
-that would load as a generator without its `generator.toml`), `jsonl_generation_store.rs`,
+that would load as a generator without its `generator.toml`; `files_in` lists a folder's plain
+files (`files_below`); `no_link_at` looks at `.sorcerer/` and each step to a path with
+`symlink_metadata`), `jsonl_generation_store.rs`,
 `json_holes.rs` (core's `Store` at `spellbook/holes.json`), `json_report.rs` (the same at
 `spellbook/report.json`), `regions_toml.rs` (`load_regions`), `baseline_toml.rs` (`BASELINE_FILE`, `load_baseline`,
 `write_baseline`), `rules_toml.rs` (`load_rules`, `RULES_FILE`; `check_fixes` checks every
@@ -1198,8 +1212,12 @@ out, the default branch named by its folder, a project with a spellbook refused,
 lacks); `init_update.rs` runs `init --update` against a local pack repository tagged `v1` and
 `v2` (untouched files replaced and the commit recorded, new generators and sequences added, edited
 files kept with the pack's copy under `pack-new/`, removals with and without an edit, records and
-`state/` left alone, no record, `--pack` at the recorded commit, `pack-new/` emptied by the next
-update, and no empty folder left by a dropped generator); `generators.rs` the `copy` and
+`state/` left alone, no record, `--pack` at the recorded commit, an unmerged `pack-new/` copy kept
+and named by the next update and a taken one cleared, a copy holding a merge under way stopping
+an update that changes its file again, CRLF copies counted as untouched and written back in CRLF,
+a link in the project refused before anything is written, a folder the pack turned into a file,
+a revision that reads as an option refused, a setting that runs code said after the update, and
+no empty folder left by a dropped generator); `generators.rs` the `copy` and
 `[notes]` sentences and `{{ name }}`.
 
 `adoption.rs` covers the baseline, `check --since` (in a fresh git repository) and `[spellbook.rules]`

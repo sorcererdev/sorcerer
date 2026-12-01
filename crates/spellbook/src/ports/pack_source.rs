@@ -45,4 +45,10 @@ pub trait SorcererDir {
     fn write(&self, path: &str, bytes: &[u8]) -> Result<(), PackStop>;
     /// Removes a file, or a folder with all it holds; nothing there is not a failure.
     fn remove(&self, path: &str) -> Result<(), PackStop>;
+    /// Every file under a folder, each path relative to that folder with `/`, sorted; none when
+    /// the folder is not there.
+    fn files_in(&self, folder: &str) -> Vec<String>;
+    /// Whether a file may be written or removed at this path: no link on the way to it, nor the
+    /// file itself ([`PackStop::ProjectLink`] names the first). Nothing is written.
+    fn no_link_at(&self, path: &str) -> Result<(), PackStop>;
 }

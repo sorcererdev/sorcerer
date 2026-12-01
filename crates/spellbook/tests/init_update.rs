@@ -357,7 +357,7 @@ fn update_with_a_pack_address_takes_that_revision() {
 }
 
 #[test]
-fn the_next_update_clears_the_pack_new_folder() {
+fn an_unmerged_copy_is_kept_and_named_by_the_next_update() {
     let pack = pack_repository();
     let project = project_at_v1(&pack);
     write_file(
@@ -382,7 +382,7 @@ fn the_next_update_clears_the_pack_new_folder() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("nothing to update"), "{out}");
     assert!(copy.exists());
-    // a newer revision starts the folder afresh
+    // a newer revision that leaves shared.toml alone keeps the copy, and says so
     write_file(
         pack.folder.path(),
         ".sorcerer/spellbook/rules.toml",
@@ -392,7 +392,126 @@ fn the_next_update_clears_the_pack_new_folder() {
     let (code, out, err) = run(project.path(), &["init", "--update"]);
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("~ .sorcerer/spellbook/rules.toml"), "{out}");
-    assert!(!project.path().join(".sorcerer/pack-new").exists());
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "# shared v2\n");
+    assert!(
+        out.contains(
+            "  ! .sorcerer/spellbook/shared.toml  (not merged since an earlier update: the pack's in .sorcerer/pack-new/spellbook/shared.toml)\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("1 file to merge by hand"), "{out}");
+}
+
+#[test]
+fn a_copy_the_person_took_is_cleared_by_the_next_update() {
+    let pack = pack_repository();
+    let project = project_at_v1(&pack);
+    write_file(
+        project.path(),
+        ".sorcerer/spellbook/shared.toml",
+        "# shared, mine\n",
+    );
+    run(
+        project.path(),
+        &["init", "--update", "--pack", &pack.at("v2")],
+    );
+    // the person takes the pack's copy as it is
+    write_file(
+        project.path(),
+        ".sorcerer/spellbook/shared.toml",
+        "# shared v2\n",
+    );
+    write_file(
+        pack.folder.path(),
+        ".sorcerer/spellbook/rules.toml",
+        "# rules v3\n",
+    );
+    git(pack.folder.path(), &["commit", "-q", "-a", "-m", "v3"]);
+    let (code, out, err) = run(project.path(), &["init", "--update"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!project.path().join(".sorcerer/pack-new").exists(), "{out}");
+    assert!(out.contains("next: spellbook list"), "{out}");
+}
+
+#[test]
+fn line_endings_alone_are_not_a_change_here() {
+    let pack = pack_repository();
+    let project = project_at_v1(&pack);
+    write_file(
+        project.path(),
+        ".sorcerer/spellbook/rules.toml",
+        "# rules v1\r\n",
+    );
+    write_file(project.path(), ".sorcerer/spellbook/old.toml", "# old\r\n");
+    let (code, out, err) = run(project.path(), &["init", "--update"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("~ .sorcerer/spellbook/rules.toml  (updated)"),
+        "{out}"
+    );
+    assert!(out.contains("- .sorcerer/spellbook/old.toml"), "{out}");
+    // written back in the project's line endings
+    assert_eq!(
+        read(project.path(), "spellbook/rules.toml"),
+        "# rules v2\r\n"
+    );
+}
+
+#[test]
+fn a_link_in_the_project_is_never_written_through() {
+    let pack = pack_repository();
+    let project = project_at_v1(&pack);
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("rules.toml");
+    std::fs::write(&target, "# rules v1\n").unwrap();
+    let rules = project.path().join(".sorcerer/spellbook/rules.toml");
+    std::fs::remove_file(&rules).unwrap();
+    sorcerer_core::adapters::platform::paths::link_to(&target, &rules).unwrap();
+    let (code, _, err) = run(project.path(), &["init", "--update"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains(".sorcerer/spellbook/rules.toml is a link"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "# rules v1\n");
+    assert_eq!(recorded_rev(project.path()), pack.v1);
+    assert!(project.path().join(".sorcerer/spellbook/old.toml").exists());
+}
+
+#[test]
+fn a_folder_the_pack_turns_into_a_file_is_replaced() {
+    let pack = pack_repository();
+    let project = project_at_v1(&pack);
+    let root = pack.folder.path();
+    git(
+        root,
+        &["rm", "-q", "-r", ".sorcerer/spellbook/generators/a"],
+    );
+    write_file(
+        root,
+        ".sorcerer/spellbook/generators/a",
+        "# a, a file now\n",
+    );
+    git(root, &["add", "-A", "-f"]);
+    git(root, &["commit", "-q", "-m", "v3"]);
+    let (code, out, err) = run(project.path(), &["init", "--update"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(
+        read(project.path(), "spellbook/generators/a"),
+        "# a, a file now\n"
+    );
+}
+
+#[test]
+fn a_revision_that_reads_as_an_option_is_refused() {
+    let pack = pack_repository();
+    let project = project_at_v1(&pack);
+    let (code, _, err) = run(
+        project.path(),
+        &["init", "--update", "--pack", &pack.at("-q")],
+    );
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(recorded_rev(project.path()), pack.v1);
 }
 
 #[test]
@@ -416,4 +535,63 @@ fn a_generator_gone_from_the_pack_leaves_no_empty_folder() {
     let generators = project.path().join(".sorcerer/spellbook/generators");
     assert!(!generators.join("a").exists());
     assert!(generators.join("b").exists());
+}
+
+#[test]
+fn an_update_that_brings_code_to_run_says_so() {
+    let pack = pack_repository();
+    let project = project_at_v1(&pack);
+    let root = pack.folder.path();
+    write_file(
+        root,
+        ".sorcerer/config.toml",
+        "[model.providers.mine]\nrunner = \"/x/run\"\n",
+    );
+    git(root, &["commit", "-q", "-a", "-m", "v3"]);
+    let (code, out, err) = run(project.path(), &["init", "--update"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("~ .sorcerer/config.toml"), "{out}");
+    assert!(
+        out.contains(
+            "the update changed what runs code in this project; read it before the editor runs it (spellbook trust --revoke stops that):\n  [model.providers.mine] runner = /x/run\n"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_copy_holding_a_merge_under_way_stops_an_update_that_changes_it_again() {
+    let pack = pack_repository();
+    let project = project_at_v1(&pack);
+    write_file(
+        project.path(),
+        ".sorcerer/spellbook/shared.toml",
+        "# shared, mine\n",
+    );
+    run(
+        project.path(),
+        &["init", "--update", "--pack", &pack.at("v2")],
+    );
+    write_file(
+        project.path(),
+        ".sorcerer/pack-new/spellbook/shared.toml",
+        "# shared v2, half merged\n",
+    );
+    write_file(
+        pack.folder.path(),
+        ".sorcerer/spellbook/shared.toml",
+        "# shared v3\n",
+    );
+    git(pack.folder.path(), &["commit", "-q", "-a", "-m", "v3"]);
+    let (code, _, err) = run(project.path(), &["init", "--update"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains(".sorcerer/pack-new/spellbook/shared.toml holds your merging"),
+        "{err}"
+    );
+    assert_eq!(
+        read(project.path(), "pack-new/spellbook/shared.toml"),
+        "# shared v2, half merged\n"
+    );
+    assert_eq!(recorded_rev(project.path()), pack.v2);
 }

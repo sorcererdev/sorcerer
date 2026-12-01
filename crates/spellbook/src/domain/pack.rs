@@ -112,6 +112,15 @@ pub enum PackStop {
     NoRecord,
     /// `.sorcerer/pack.toml` does not read: why.
     BadRecord(String),
+    /// A path the update would write or remove is a link in the project, or goes through one:
+    /// the path under `.sorcerer/`.
+    ProjectLink(String),
+    /// A copy under `.sorcerer/pack-new/` holds the person's merging, and the pack changed that
+    /// file again: the file's path under `.sorcerer/`.
+    MergeUnderWay(String),
+    /// The disk refused a file part way through an update: why, and the paths already written
+    /// or removed.
+    PartlyUpdated { why: String, done: Vec<String> },
 }
 
 /// The stop as one sentence.
@@ -137,6 +146,19 @@ pub fn pack_stop_text(stop: &PackStop) -> String {
         ),
         PackStop::BadRecord(why) => format!(
             ".sorcerer/{PACK_RECORD} does not read as a pack record ({why}); it needs `name`, `repo` and `rev` (nothing was written)"
+        ),
+        PackStop::ProjectLink(path) => format!(
+            ".sorcerer/{path} is a link, or goes through one; an update writes no file through a link: put the file itself there (nothing was written)"
+        ),
+        PackStop::MergeUnderWay(path) => format!(
+            ".sorcerer/pack-new/{path} holds your merging, and the pack changed .sorcerer/{path} again: finish the merge into your file (or delete the copy), then update (nothing was written)"
+        ),
+        PackStop::PartlyUpdated { why, done } => format!(
+            "{why}; already done: {}; the old revision is still recorded, so run the update again once the disk is fixed",
+            match done.is_empty() {
+                true => "nothing".to_string(),
+                false => done.join(", "),
+            }
         ),
     }
 }

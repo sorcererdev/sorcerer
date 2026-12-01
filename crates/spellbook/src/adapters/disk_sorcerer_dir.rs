@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use sorcerer_core::domain::paths::forward_slashes;
+
 use crate::domain::pack::PackStop;
 use crate::ports::pack_source::SorcererDir;
 
@@ -46,6 +48,52 @@ impl SorcererDir for DiskSorcererDir {
         self.remove_emptied_folders(&full);
         Ok(())
     }
+
+    fn files_in(&self, folder: &str) -> Vec<String> {
+        let top = self.full(folder);
+        let mut files = files_below(&top, &top);
+        files.sort();
+        files
+    }
+
+    /// `.sorcerer/` itself and each folder on the way, then the file, looked at without
+    /// following links.
+    fn no_link_at(&self, path: &str) -> Result<(), PackStop> {
+        let steps = std::iter::once(".sorcerer").chain(path.split('/'));
+        let linked = steps
+            .scan(self.root.clone(), |full, part| {
+                full.push(part);
+                Some(full.clone())
+            })
+            .any(|full| {
+                std::fs::symlink_metadata(&full).is_ok_and(|found| found.file_type().is_symlink())
+            });
+        match linked {
+            true => Err(PackStop::ProjectLink(path.to_string())),
+            false => Ok(()),
+        }
+    }
+}
+
+/// Every plain file below a folder, relative to `top` with `/`; a link is not followed.
+fn files_below(top: &std::path::Path, folder: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .flat_map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => files_below(top, &entry.path()),
+            Ok(kind) if kind.is_file() => entry
+                .path()
+                .strip_prefix(top)
+                .ok()
+                .map(forward_slashes)
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect()
 }
 
 impl DiskSorcererDir {

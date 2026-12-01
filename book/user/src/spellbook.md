@@ -1366,7 +1366,7 @@ pack rust-web updated from 1a2b3c4d5e6f to 9f8e7d6c5b4a:
   - .sorcerer/spellbook/old.toml  (gone from the pack, removed)
   ~ .sorcerer/spellbook/rules.toml  (updated)
   + .sorcerer/spellbook/sequences/aggregate.toml  (new in the pack)
-1 file to merge by hand: compare it with its copy under .sorcerer/pack-new/, then delete that folder
+1 file to merge by hand: compare it with its copy under .sorcerer/pack-new/; the next update clears a copy once your file reads the same, or delete it yourself
 ```
 
 | The pack since the recorded commit | Your copy | What the update does |
@@ -1378,18 +1378,34 @@ pack rust-web updated from 1a2b3c4d5e6f to 9f8e7d6c5b4a:
 | changed | removed | `!` left removed; the pack's written to `.sorcerer/pack-new/<path>` |
 | gone | changed | `!` yours kept |
 | unchanged | anything | nothing: your change stands, unsaid |
+| anything | a copy under `pack-new/` you have not merged | `!` the copy kept and named again (`not merged since an earlier update`) |
 
 - Without `--pack` it takes the recorded repository's default branch. `--pack REPO[@REV]` names
   another revision (a tag, say) or another address for the same repository; the recorded commit
   must be in it. The clone is whole, not shallow, since it reads two revisions.
 - The pack's copies go under `.sorcerer/pack-new/`, not beside your files, because generators read
   every file of their `templates/` and `files/`: a stray copy there would be read as a template.
-  Merge each by hand, then delete the folder. Each update that moves to a new revision empties it
-  first, so merge before updating again.
+  Merge each by hand. A copy stays until your file reads the same as it (the next update then
+  clears it) or you delete it; an update meanwhile names it again, and replaces it with the pack's
+  newer copy when the pack changed that file again. When you have edited the copy itself (a merge
+  under way) and the pack changed the file again, the update stops, writing nothing, until you
+  finish or delete it.
+- Line endings do not count: a checkout that turned `\n` into `\r\n` (`core.autocrlf` on
+  Windows) leaves your files untouched to the update, and an updated file keeps your endings. A
+  file the pack renamed by case alone (`Rules.toml` to `rules.toml`) is moved, not lost, on a disk
+  that does not tell case apart.
+- A path the update would write or remove that is a link, or goes through one, stops it before
+  anything is written (`.sorcerer/spellbook/rules.toml is a link, or goes through one`): the update
+  never writes outside the project through a link.
+- When the update brings a setting that runs code (a provider's `runner` or `url`, a grammar of
+  the project's own), it lists them after the files: an editor that already trusts the project
+  would run them, so read them first.
 - It never touches `.sorcerer/state/`, the aggregates' records in `.sorcerer/spellbook/records/`, or
   any file the pack never had.
 - `.sorcerer/pack.toml` is written last, with the new commit: an update stopped part way (a disk
-  that refused a file) leaves the old commit recorded, and running it again finishes it.
+  that refused a file) leaves the old commit recorded, says what it had already done, and running
+  it again finishes it. Removals come before writes, so a folder the pack turned into a file is
+  replaced.
 - When the pack is at the recorded commit still, it says `pack rust-web is at … already: nothing to
   update` and writes nothing.
 - A project with no `.sorcerer/pack.toml`, or one that does not read (it needs `name`, `repo` and

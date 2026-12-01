@@ -6,6 +6,8 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::Result;
+use sorcerer_core::domain::project::Project;
+use sorcerer_core::domain::trust::{TrustReason, needs_trust};
 
 use crate::adapters::disk_sorcerer_dir::DiskSorcererDir;
 use crate::adapters::git_pack_source::GitPackSource;
@@ -100,14 +102,57 @@ pub(super) fn update(
         source: &GitPackSource,
         project: &project,
     };
+    let ran_code_before = runs_code_here(root);
     match update_pack(&deps, address.as_ref()) {
         Ok(update) => {
             write!(out, "{}", update_text(&update))?;
+            let changed = newly_running_code(&ran_code_before, &runs_code_here(root));
+            write!(out, "{}", runs_code_now_text(&changed))?;
             Ok(0)
         }
         Err(stop) => {
             writeln!(err, "spellbook: {}", pack_stop_text(&stop))?;
             Ok(2)
+        }
+    }
+}
+
+/// What in the project's config runs code or moves the API key (core's `needs_trust`); none
+/// when the project does not open.
+fn runs_code_here(root: &Path) -> Vec<TrustReason> {
+    Project::open(root)
+        .map(|project| needs_trust(&project))
+        .unwrap_or_default()
+}
+
+/// The settings that run code after the update and did not before, or not with that value.
+fn newly_running_code(before: &[TrustReason], after: &[TrustReason]) -> Vec<TrustReason> {
+    after
+        .iter()
+        .filter(|reason| !before.contains(reason))
+        .cloned()
+        .collect()
+}
+
+/// Each setting the update brought in that runs code, so the person reads it before an editor
+/// already trusting the project runs it:
+///
+/// ```text
+/// the update changed what runs code in this project; read it before the editor runs it
+/// (spellbook trust --revoke stops that):
+///   [model.providers.mine] runner = /x/run
+/// ```
+fn runs_code_now_text(changed: &[TrustReason]) -> String {
+    match changed.is_empty() {
+        true => String::new(),
+        false => {
+            let rows: String = changed
+                .iter()
+                .map(|reason| format!("  {} = {}\n", reason.key, reason.value))
+                .collect();
+            format!(
+                "the update changed what runs code in this project; read it before the editor runs it (spellbook trust --revoke stops that):\n{rows}"
+            )
         }
     }
 }
@@ -167,6 +212,10 @@ fn merged_file_text(file: &MergedFile) -> String {
             '!',
             "changed here, gone from the pack: yours kept".to_string(),
         ),
+        FileMerge::StillToMerge => (
+            '!',
+            format!("not merged since an earlier update: the pack's in {pack_new}"),
+        ),
     };
     format!("  {mark} .sorcerer/{path}  ({what})\n")
 }
@@ -181,10 +230,10 @@ fn left_for_the_person_text(updated: &UpdatedPack) -> String {
     match left {
         0 => "next: spellbook list\n".to_string(),
         1 => format!(
-            "1 file to merge by hand: compare it with its copy under .sorcerer/{PACK_NEW_DIR}/, then delete that folder\n"
+            "1 file to merge by hand: compare it with its copy under .sorcerer/{PACK_NEW_DIR}/; the next update clears a copy once your file reads the same, or delete it yourself\n"
         ),
         _ => format!(
-            "{left} files to merge by hand: compare each with its copy under .sorcerer/{PACK_NEW_DIR}/, then delete that folder\n"
+            "{left} files to merge by hand: compare each with its copy under .sorcerer/{PACK_NEW_DIR}/; the next update clears a copy once your file reads the same, or delete it yourself\n"
         ),
     }
 }

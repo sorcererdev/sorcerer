@@ -70,7 +70,10 @@ fn clone(address: &PackAddress, into: &Path, history: History) -> Result<(), Pac
 /// root `pack.toml` and the `.sorcerer/` files.
 fn read_at(dir: &Path, rev: Option<&str>) -> Result<FetchedPack, PackStop> {
     if let Some(rev) = rev {
-        git(dir, &["checkout", "--quiet", "--detach", rev])?;
+        git(
+            dir,
+            &["checkout", "--quiet", "--detach", "--end-of-options", rev],
+        )?;
     }
     let rev = git(dir, &["rev-parse", "HEAD"])?.trim().to_string();
     let sorcerer = dir.join(".sorcerer");
