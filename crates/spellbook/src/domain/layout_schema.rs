@@ -31,7 +31,11 @@ pub const INLINED: Schema = Schema {
 /// One table on the way from the root down to a table's parent.
 pub const PATH_STEP: Schema = Schema {
     called: "a step of a path of",
-    parts: &[("name", Part::Value), ("parent_column", Part::Value)],
+    parts: &[
+        ("name", Part::Value),
+        ("parent_column", Part::Value),
+        ("position", Part::Value),
+    ],
 };
 
 /// One table.
@@ -47,6 +51,7 @@ pub const TABLE: Schema = Schema {
         ("parent", Part::Value),
         ("parent_column", Part::Value),
         ("path", Part::List(&PATH_STEP)),
+        ("position", Part::Value),
         ("type", Part::Value),
     ],
 };

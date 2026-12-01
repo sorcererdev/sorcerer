@@ -371,8 +371,33 @@ fn rename_keeps_addresses_and_follows_parents() {
     );
     assert_eq!(
         sets["path"][1],
-        json!({ "name": "workout_entries", "parent_column": "workout_id" })
+        json!({ "name": "workout_entries", "parent_column": "workout_id", "position": "position" })
     );
+}
+
+#[test]
+fn a_renamed_parent_column_is_what_the_datum_joins_on() {
+    let dir = stored_project();
+    let found = layout(
+        dir.path(),
+        "Workout",
+        "Workout.entries#parent=workout_ref,Workout.entries.sets#parent=entry_ref,Workout.entries#position=seq",
+    );
+    let datum = found.json();
+    let entries = table(&datum, "entries");
+    assert_eq!(entries["parent_column"], "workout_ref");
+    assert_eq!(entries["position"], "seq");
+    let sets = table(&datum, "sets");
+    assert_eq!(sets["parent_column"], "entry_ref");
+    assert_eq!(sets["position"], "position");
+    assert_eq!(
+        sets["path"],
+        json!([
+            { "name": "workouts", "parent_column": "", "position": "" },
+            { "name": "entries", "parent_column": "workout_ref", "position": "seq" },
+        ])
+    );
+    assert_eq!(table(&datum, "workouts")["position"], "");
 }
 
 #[test]
@@ -617,8 +642,8 @@ fn datum_lists_parents_first_with_paths() {
     assert_eq!(
         sets["path"],
         json!([
-            { "name": "workouts", "parent_column": "" },
-            { "name": "entries", "parent_column": "workout_id" }
+            { "name": "workouts", "parent_column": "", "position": "" },
+            { "name": "entries", "parent_column": "workout_id", "position": "position" }
         ])
     );
     assert_eq!(column_names(sets), ["id", "entry_id", "position", "reps"]);
@@ -1072,7 +1097,7 @@ fn template_path_outside_the_layout_schema_is_refused() {
     assert_eq!(
         stow_load_problem(dir.path()),
         "templates/stow.txt.dt: `t.colour` (line 2): a table of `tables` has address, columns, \
-         depth, inlined, many, name, parent, parent_column, path, type"
+         depth, inlined, many, name, parent, parent_column, path, position, type"
     );
 
     let template = "{= for t in tables.tables =}{= for c in t.columns =}{= kinds[c.name].sqlite =}{= end =}{= end =}\n";

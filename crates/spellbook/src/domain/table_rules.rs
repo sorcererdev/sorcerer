@@ -17,8 +17,8 @@ use crate::domain::model_conventions::{
 };
 use crate::domain::table_changes::TableChanges;
 use crate::domain::table_layout::{
-    Column, ColumnRole, Judgement, JudgementPoint, LaidTable, LayoutStop, OtherTables, ParentLink,
-    RowStatus, Sharing, TableLayout, TableRef, judged_table_address,
+    Column, ColumnRole, Judgement, JudgementPoint, LaidTable, LayoutStop, OtherTables, RowStatus,
+    Sharing, TableLayout, TableRef, judged_table_address,
 };
 use crate::domain::tables::Rows;
 
@@ -226,7 +226,7 @@ impl Rules<'_> {
             name: holder.name.clone(),
             address: holder.address,
             type_name: holder.type_name,
-            parent: self.parent_link(place)?,
+            parent: self.parent_link(place),
             held: place.held,
             depth: place.depth,
             columns: [added, fields.columns].concat(),
@@ -293,17 +293,11 @@ impl Rules<'_> {
         }))
     }
 
-    fn parent_link(&self, place: &TablePlace<'_>) -> Result<Option<ParentLink>, LayoutStop> {
-        let Some(parent) = &place.parent else {
-            return Ok(None);
-        };
-        Ok(Some(ParentLink {
-            table: TableRef::Here {
-                address: parent.address.clone(),
-                name: parent.name.clone(),
-            },
-            column: self.named(&self.conventions.parent, &[("parent", &parent.type_name)])?,
-        }))
+    fn parent_link(&self, place: &TablePlace<'_>) -> Option<TableRef> {
+        place.parent.as_ref().map(|parent| TableRef::Here {
+            address: parent.address.clone(),
+            name: parent.name.clone(),
+        })
     }
 
     /// The position of a row in its list, when the pack keeps lists in order.
@@ -617,7 +611,7 @@ impl Rules<'_> {
                 ..self.added_column(
                     &address,
                     "parent",
-                    parent_name.clone(),
+                    parent_name,
                     &self.conventions.kinds.id,
                     ColumnRole::Parent,
                 )
@@ -638,10 +632,7 @@ impl Rules<'_> {
             name,
             address,
             type_name: String::new(),
-            parent: Some(ParentLink {
-                table: parent,
-                column: parent_name,
-            }),
+            parent: Some(parent),
             held: Held::Many,
             depth: holder.depth + 1,
             columns,

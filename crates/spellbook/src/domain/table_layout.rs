@@ -57,9 +57,9 @@ pub struct LaidTable {
     pub address: String,
     /// The model type a row holds; empty for a list of plain values.
     pub type_name: String,
-    /// The table this one's rows belong to, and the column that says which; `None` for the
-    /// root's.
-    pub parent: Option<ParentLink>,
+    /// The table this one's rows belong to (its column with the role `parent` says which);
+    /// `None` for the root's.
+    pub parent: Option<TableRef>,
     /// `Many` when the rows are a list in order (the table has a position column).
     pub held: Held,
     /// 0 for the root's table, 1 for its children's, and so on.
@@ -68,11 +68,25 @@ pub struct LaidTable {
     pub status: RowStatus,
 }
 
-/// A child table's link to its parent: the parent table and this table's column naming it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParentLink {
-    pub table: TableRef,
-    pub column: String,
+impl LaidTable {
+    /// The name of the column that says which parent row a row belongs to; empty for the
+    /// root's table.
+    pub fn parent_column(&self) -> &str {
+        self.column_with(ColumnRole::Parent)
+    }
+
+    /// The name of the column that keeps a row's place in its list; empty when there is none
+    /// (the root's table, a table of one value, or lists the pack does not keep in order).
+    pub fn position_column(&self) -> &str {
+        self.column_with(ColumnRole::Position)
+    }
+
+    fn column_with(&self, role: ColumnRole) -> &str {
+        self.columns
+            .iter()
+            .find(|column| column.role == role)
+            .map_or("", |column| column.name.as_str())
+    }
 }
 
 /// A table a column points at: one of this layout's, by address (its name follows a rename),
@@ -457,10 +471,22 @@ impl TableLayout {
             .find(|column| column.address == address)
     }
 
-    /// The layout with every name a change gives, the links to a renamed table following it.
+    /// The layout with every name a change gives: (1) the names the rules proposed, kept for
+    /// the form; (2) each renamed table and column; (3) each link to a table (a parent, a
+    /// reference's target) following its table's new name.
     fn named(self, changes: &TableChanges) -> TableLayout {
-        let proposed: BTreeMap<String, String> = self
-            .tables
+        let proposed = self.proposed_names();
+        let tables = renamed(self.tables, changes);
+        TableLayout {
+            tables: with_links_followed(tables),
+            proposed,
+            ..self
+        }
+    }
+
+    /// Every table's and column's name as the rules give it, by address.
+    fn proposed_names(&self) -> BTreeMap<String, String> {
+        self.tables
             .iter()
             .flat_map(|table| {
                 let columns = table
@@ -469,65 +495,7 @@ impl TableLayout {
                     .map(|column| (column.address.clone(), column.name.clone()));
                 std::iter::once((table.address.clone(), table.name.clone())).chain(columns)
             })
-            .collect();
-        let renamed = |address: &str, name: &str| match changes.at(address) {
-            Some(change) if !change.is_a_choice() => change.value.clone(),
-            _ => name.to_string(),
-        };
-        let tables: Vec<LaidTable> = self
-            .tables
-            .into_iter()
-            .map(|table| LaidTable {
-                name: renamed(&table.address, &table.name),
-                columns: table
-                    .columns
-                    .into_iter()
-                    .map(|column| Column {
-                        name: renamed(&column.address, &column.name),
-                        ..column
-                    })
-                    .collect(),
-                ..table
-            })
-            .collect();
-        let names: Vec<(String, String)> = tables
-            .iter()
-            .map(|table| (table.address.clone(), table.name.clone()))
-            .collect();
-        let follow = |target: TableRef| match target {
-            TableRef::Here { address, .. } => {
-                let name = names
-                    .iter()
-                    .find(|(known, _)| *known == address)
-                    .map(|(_, name)| name.clone())
-                    .unwrap_or_default();
-                TableRef::Here { address, name }
-            }
-            elsewhere => elsewhere,
-        };
-        let tables = tables
-            .into_iter()
-            .map(|table| LaidTable {
-                parent: table.parent.map(|link| ParentLink {
-                    table: follow(link.table),
-                    ..link
-                }),
-                columns: table
-                    .columns
-                    .into_iter()
-                    .map(|column| Column {
-                        target: column.target.map(follow),
-                        ..column
-                    })
-                    .collect(),
-                ..table
-            })
-            .collect();
-        TableLayout {
-            tables,
-            proposed,
-            ..self
-        }
+            .collect()
     }
 
     /// Every name is snake_case; table names are used once, and by no other record; column
@@ -710,4 +678,58 @@ fn is_snake_case(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// The tables with the name each change gives a table or a column; a choice renames nothing.
+fn renamed(tables: Vec<LaidTable>, changes: &TableChanges) -> Vec<LaidTable> {
+    let name_at = |address: &str, name: String| match changes.at(address) {
+        Some(change) if !change.is_a_choice() => change.value.clone(),
+        _ => name,
+    };
+    tables
+        .into_iter()
+        .map(|table| LaidTable {
+            name: name_at(&table.address, table.name),
+            columns: table
+                .columns
+                .into_iter()
+                .map(|column| Column {
+                    name: name_at(&column.address, column.name),
+                    ..column
+                })
+                .collect(),
+            ..table
+        })
+        .collect()
+}
+
+/// The tables with every link to one of them (a parent, a column's target) carrying that
+/// table's name now. A parent's column is a column like any other, renamed with the rest.
+fn with_links_followed(tables: Vec<LaidTable>) -> Vec<LaidTable> {
+    let names: BTreeMap<String, String> = tables
+        .iter()
+        .map(|table| (table.address.clone(), table.name.clone()))
+        .collect();
+    let follow = |target: TableRef| match target {
+        TableRef::Here { address, .. } => TableRef::Here {
+            name: names.get(&address).cloned().unwrap_or_default(),
+            address,
+        },
+        elsewhere => elsewhere,
+    };
+    tables
+        .into_iter()
+        .map(|table| LaidTable {
+            parent: table.parent.map(follow),
+            columns: table
+                .columns
+                .into_iter()
+                .map(|column| Column {
+                    target: column.target.map(follow),
+                    ..column
+                })
+                .collect(),
+            ..table
+        })
+        .collect()
 }

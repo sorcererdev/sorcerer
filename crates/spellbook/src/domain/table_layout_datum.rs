@@ -10,8 +10,9 @@ use crate::domain::table_layout::{Column, Judgement, LaidTable, Sharing, TableLa
 
 impl TableLayout {
     /// The layout as a template reads it: `tables` (each `name`, `address`, `type`, `parent`,
-    /// `parent_column`, `many`, `depth`, `path`, `columns`, `inlined`), `root_table` and
-    /// `shared`.
+    /// `parent_column`, `position`, `many`, `depth`, `path`, `columns`, `inlined`),
+    /// `root_table` and `shared`. `parent_column` and `position` are the names of the table's
+    /// columns with those roles, so they follow a rename; each is empty when there is none.
     ///
     /// Example: `{= for t in tables.tables =}{= t.name =} {= end =}` over design §6.1's
     /// `Workout` writes `workouts entries sets `; `sets`'s `path` is `workouts` (parent column
@@ -39,16 +40,16 @@ impl TableLayout {
     }
 
     fn table_datum(&self, table: &LaidTable) -> Datum {
-        let (parent, parent_column) = match &table.parent {
-            Some(link) => (link.table.name(), link.column.as_str()),
-            None => ("", ""),
-        };
         record([
             ("name", text(&table.name)),
             ("address", text(&table.address)),
             ("type", text(&table.type_name)),
-            ("parent", text(parent)),
-            ("parent_column", text(parent_column)),
+            (
+                "parent",
+                text(table.parent.as_ref().map_or("", TableRef::name)),
+            ),
+            ("parent_column", text(table.parent_column())),
+            ("position", text(table.position_column())),
             ("many", Datum::Flag(table.held == Held::Many)),
             ("depth", text(&table.depth.to_string())),
             ("path", Datum::List(self.path_to(table))),
@@ -60,29 +61,20 @@ impl TableLayout {
         ])
     }
 
-    /// The tables from the root down to this one's parent, each with its own parent column.
+    /// The tables from the root down to this one's parent, each with its own parent column and
+    /// position column (empty when it has none), so a template can join and order up the path.
     fn path_to(&self, table: &LaidTable) -> Vec<Datum> {
         let above = match &table.parent {
-            Some(link) => match &link.table {
-                TableRef::Here { address, .. } => self.table_at(address),
-                TableRef::Elsewhere { .. } => None,
-            },
-            None => None,
+            Some(TableRef::Here { address, .. }) => self.table_at(address),
+            _ => None,
         };
         match above {
             None => Vec::new(),
             Some(parent) => {
                 let step = record([
                     ("name", text(&parent.name)),
-                    (
-                        "parent_column",
-                        text(
-                            parent
-                                .parent
-                                .as_ref()
-                                .map_or("", |link| link.column.as_str()),
-                        ),
-                    ),
+                    ("parent_column", text(parent.parent_column())),
+                    ("position", text(parent.position_column())),
                 ]);
                 [self.path_to(parent), vec![step]].concat()
             }

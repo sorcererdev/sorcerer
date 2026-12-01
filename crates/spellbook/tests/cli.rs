@@ -1314,7 +1314,9 @@ fn cli_tables_names_a_record_change_it_dropped() {
 /// The model's shape lines as a record writes them, read from a plan of `stow`.
 fn shape_lines_of_workout(root: &Path) -> String {
     let (_, out, err) = run(root, &["new", "stow", "--set", "root=Workout", "--plan"]);
-    let start = out.find("lines = [").unwrap_or_else(|| panic!("{out}{err}"));
+    let start = out
+        .find("lines = [")
+        .unwrap_or_else(|| panic!("{out}{err}"));
     let end = start + out[start..].find(']').unwrap();
     out[start + "lines = ".len()..=end].to_string()
 }

@@ -1006,9 +1006,11 @@ as `<input>_feature`: `create = "migrations/{= timestamp =}_create_{= root_featu
 | `shared` | a flag, set when the root has no owner |
 
 A table has `name`, `address`, `type` (the model type a row holds, empty for a list of plain
-values), `parent` and `parent_column` (empty for the root's), the flag `many` (it has a position
-column), `depth` (`"0"` for the root's), `path` (the tables from the root down to its parent, each
-`name` and `parent_column`, so a template can join a grandchild to the root without recursion),
+values), `parent` and `parent_column` (empty for the root's), `position` (the name of its position
+column, empty when it has none), the flag `many` (it holds a list), `depth` (`"0"` for the root's),
+`path` (the tables from the root down to its parent, each `name`, `parent_column` and `position`,
+so a template can join a grandchild to the root and order it by its parents' places without
+recursion). `parent_column` and `position` are the columns' names as they stand, renamed or not,
 `columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`). A
 column has `name`, `address`, `kind` (a key of the kinds table), the flag `nullable`, `role` (`id`,
 `surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant` or `tag`), `field` (its
@@ -1025,7 +1027,7 @@ A migration-like loop:
 ```
 
 A path the tables do not have is refused when the generator loads: ``t.colour` (line 2): a table
-of `tables` has address, columns, depth, inlined, many, name, parent, parent_column, path, type``,
+of `tables` has address, columns, depth, inlined, many, name, parent, parent_column, path, position, type``,
 and only `kind` is a key of the kinds table (``c.name` is not a kind``).
 
 **`spellbook tables`.** The same tables on the command line, as the first generator with a

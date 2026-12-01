@@ -1084,8 +1084,10 @@ template never sees tables that broke the rules. Its story:
    judgement point that inlined them; nothing is named twice.
 2. **Apply the judgements** — `every_change_has_its_row`: a choice names a `JudgementPoint`, a
    name a table or a column (`UnknownAddress`, `BadChoice`, `NotAJudgement`).
-3. **Apply the names** — `named`: renamed rows, then every `TableRef::Here` (parent links,
-   targets) follows its table by address.
+3. **Apply the names** — `named`: `proposed_names` (kept for the form), `renamed` rows, then
+   `with_links_followed`: every `TableRef::Here` (a table's `parent`, a column's `target`)
+   follows its table by address. A table's parent and position columns are columns like any
+   other, so `LaidTable::parent_column` and `position_column` read their names as renamed.
 4. **Check the names** — `names_are_usable`: snake_case, `first_twice` for tables and for each
    table's columns, and `OtherTables::holding` for names another record keeps.
 5. **Give each row its status** — `with_statuses`, from the changes and their `ChangeOrigin`.
