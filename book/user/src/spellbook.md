@@ -2350,6 +2350,12 @@ not read as an aggregate, the reason takes their place on the form's Problem lin
 "holds two roots, Plan and Routine: keep one aggregate per file"), and the plan waits until you
 pick another root.
 
+### A sequence's checklist
+
+A sequence, such as the pack's `aggregate`, appears in the generator list of `:Spellbook new` with the others. Enter on it opens its checklist instead of a form: one line per step with its mark (done, partly done, waiting), the step's name and what exists, and under it, dimmed, the notes that say why it is not done ("log_set new", "check not run", "waits for step 3"). The root the checklist is about is on its top line. The checklist opens on the aggregate the file you are in declares, else on the project's first aggregate; `o` lists the project's aggregates (by feature and name) to pick another. A step whose check is already running, or whose files changed while it ran, says so under the step.
+
+Keys: Enter on a step opens that step's generator window with the root already filled in (a step that waits says what it waits for and does not open); `r` runs the step's check, the line showing `checking…` until the answer, and a failed check shows the last lines of its output in a split; `R` asks again; `o` changes the root; Esc closes. Running a check runs your project's own command (such as `cargo test …`), so the editor does it only in a trusted project; in an untrusted one the line says how to trust it (`spellbook trust`). After you apply a step from the checklist, a trusted project checks that step by itself, unless the apply left holes to fill, and the checklist comes back with the new marks.
+
 ### Without the window
 
 On a screen under 110 columns, with `spellbook.window = false`, or with a spellbook older than 0.9

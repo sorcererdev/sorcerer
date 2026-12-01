@@ -1226,6 +1226,10 @@ key and arguments) beside the root through core's `TrustList::trust_commands`
 `checks_trusted` is `Yes` only while `TrustList::commands_trusted` finds the same digest, so a
 changed command asks for trust again.
 
+### The checklist in Neovim
+
+In sorcerer.nvim, `lua/sorcerer/spellbook_steps.lua` draws the `spellbook.steps` reply and sends `spellbook.check` (`open`, `after_apply`). `spellbook_window.lua`'s list Enter hands a `kind = "sequence"` row to it. The checklist's Enter goes through `spellbook.open_step` (the code action path) with a `checklist` in its ctx, which `apply` in `spellbook.lua` reports back to `after_apply`. Roots are sent by name, or `feature::Name` when two features share a name (`root_key`).
+
 ## Why a grammars port
 
 `scripts/layers` refuses `sorcerer_core::adapters` in `usecases/`, and loading a grammar
