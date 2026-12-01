@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.12.0 — unreleased
+## Unreleased
 
 - **Breaking: only `.sorcerer/state/` is fenced now.** Models may read the rest of `.sorcerer/`
   (`config.toml`, `scry.toml`, spellbook's generators, guides and records, your notes); `claude -p`
