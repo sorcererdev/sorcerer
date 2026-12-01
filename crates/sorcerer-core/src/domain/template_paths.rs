@@ -226,7 +226,7 @@ impl<'b> Lookup<'b> {
     ) -> Result<&'d Datum, String> {
         let name = match step {
             Step::Field(field) => (*field).to_string(),
-            Step::Key(key) => self.key_text(key, path, template)?,
+            Step::Key(key) => self.key_text(key, path, at, template)?,
         };
         let Datum::Record(entries) = datum else {
             return Err(format!(
@@ -241,8 +241,19 @@ impl<'b> Lookup<'b> {
             .ok_or_else(|| self.no_such_part_text(path, at, &name, entries))
     }
 
-    fn key_text(&self, key: &Path<'_>, path: &Path<'_>, template: &str) -> Result<String, String> {
+    /// The text a lookup's key gives. An empty key names no row, so it stops with a sentence
+    /// saying whose part is empty.
+    fn key_text(
+        &self,
+        key: &Path<'_>,
+        path: &Path<'_>,
+        at: usize,
+        template: &str,
+    ) -> Result<String, String> {
         match self.resolve(key, template)? {
+            Datum::Text(text) if text.is_empty() => {
+                Err(self.empty_key_text(key, path, at, template))
+            }
             Datum::Text(text) => Ok(text.clone()),
             other => Err(format!(
                 "`{path}` (line {}): the key `{key}` is {}, not text",
@@ -250,6 +261,34 @@ impl<'b> Lookup<'b> {
                 other.sort()
             )),
         }
+    }
+
+    /// "`kinds[f.kind]` (line 2): `Workout.entries` has no kind: test `f.kind` first". The
+    /// record the key's last part is read from is named by its `address` part when it has one
+    /// (a model field's `Workout.entries`), else as written (`f`).
+    fn empty_key_text(&self, key: &Path<'_>, path: &Path<'_>, at: usize, template: &str) -> String {
+        let last = key.steps.len().saturating_sub(1);
+        let holder = Path {
+            root: key.root,
+            steps: key.steps[..last].to_vec(),
+            line: key.line,
+        };
+        let address = match self.resolve(&holder, template) {
+            Ok(Datum::Record(entries)) => match entries.get("address") {
+                Some(Datum::Text(address)) => address.clone(),
+                _ => holder.to_string(),
+            },
+            _ => holder.to_string(),
+        };
+        let part = match key.steps.last() {
+            Some(Step::Field(part)) => (*part).to_string(),
+            _ => "key".to_string(),
+        };
+        format!(
+            "`{}` (line {}): `{address}` has no {part}: test `{key}` first",
+            path.written_upto(at + 1),
+            path.line
+        )
     }
 
     fn no_such_part_text(

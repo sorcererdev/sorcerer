@@ -71,16 +71,20 @@ impl ChangesLanded {
 }
 
 /// Applies a plan: (1) writes its changed files the editor did not land, each only if the disk
-/// still has the text the plan saw; all are checked before the first is written, so one
-/// refusal writes nothing at all; (2) writes its new files in order, stopping at the first refusal (the files already written stay: each is a whole new file
-/// the person can delete); (3) appends the generation's record, with the units it wrote whole in
-/// each file (see `units_written_in`); (4) keeps the `timestamp` spellbook issued the plan as the
-/// project's last, so the next plan's is later; (5) adds the placeholder places in the changed
-/// and written files to the open holes.
+/// still has the text the plan saw; all of them, and every aggregate record the plan writes,
+/// are checked before the first is written, so one refusal writes nothing at all; (2) writes its
+/// new files in order, stopping at the first refusal (the files already written stay: each is a
+/// whole new file the person can delete); (3) writes the aggregate records last, and only when
+/// nothing was refused, so a record never names files that were not written; (4) appends the
+/// generation's record, with the units it wrote whole in each file (see `units_written_in`);
+/// (5) keeps the `timestamp` spellbook issued the plan as the project's last, so the next
+/// plan's is later; (6) adds the placeholder places in the changed and written files to the
+/// open holes.
 ///
 /// Example: if `cancel_table.py` appeared between the plan and now, it is refused, the test
-/// file after it is not written, and the record names only what was; if `close_table.py` was
-/// edited after a fix was planned, nothing is written at all.
+/// file after it is not written, the aggregate's record is left as it was, and the generation
+/// names only what was; if `close_table.py` was edited after a fix was planned, nothing is
+/// written at all.
 pub fn apply_plan(
     deps: &ApplyDeps,
     plan: Plan,
@@ -102,7 +106,15 @@ pub fn apply_plan(
             });
         }
     };
-    let (written, refused) = write_new_files(deps.workspace, &plan);
+    let (new_written, refused) = write_new_files(deps.workspace, &plan);
+    let records = match refused {
+        None => write_records(deps.workspace, &plan, &landed),
+        Some(_) => RecordsWritten::default(),
+    };
+    let refused = refused.or(records.refused);
+    let written: Vec<String> = [new_written, records.new].concat();
+    let changed: Vec<String> = [changed, records.changed.clone()].concat();
+    let saved_to_disk: Vec<String> = [saved_to_disk, records.saved_to_disk].concat();
     let skipped: Vec<String> = plan
         .files
         .iter()
@@ -138,7 +150,8 @@ pub fn apply_plan(
 }
 
 /// The units the generation wrote whole in each kept file it wrote or changed, by path (see
-/// `units_written`, which also counts a unit an earlier generation wrote and this one grew). A
+/// `units_written`, which also counts a unit an earlier generation wrote and this one grew). An
+/// aggregate's record holds none: it is spellbook's own file, not code to review. A
 /// fix records none: its text can carry the code its finding was about. A file whose grammar
 /// cannot be had, or that does not parse, records none, and records that do not read name no
 /// earlier units. Recording too few only means scry reviews more.
@@ -150,6 +163,7 @@ fn units_written_in(deps: &ApplyDeps, plan: &Plan, kept: &[String]) -> UnitsWrit
     plan.files
         .iter()
         .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
+        .filter(|file| file.record_of.is_none())
         .filter(|file| kept.contains(&file.path))
         .map(|file| {
             (
@@ -222,15 +236,17 @@ fn land_changed_files(
         all: plan
             .changed_files()
             .iter()
+            .filter(|file| file.record_of.is_none() || landed.by_the_editor(&file.path))
             .map(|file| file.path.clone())
             .collect(),
         saved_to_disk: to_disk.iter().map(|file| file.path.clone()).collect(),
     })
 }
 
-/// The first of the plan's changed files this apply would write to disk that cannot be
-/// written now, with why: most often one edited on disk after the plan. `None` when every one
-/// can be written. Nothing is written.
+/// The first of the plan's changed files this apply would write to disk, and of the new
+/// aggregate records it writes, that cannot be written now, with why: most often a file edited on
+/// disk after the plan, or a record the fences refuse. `None` when every one can be written.
+/// Nothing is written.
 ///
 /// Example: a crud plan changes `app.rs` (the editor lands it) and six `mod.rs` files; a
 /// formatter rewrote the third `mod.rs` since the plan, so this returns that file and
@@ -240,31 +256,98 @@ pub fn first_changed_file_refused(
     plan: &Plan,
     landed: &ChangesLanded,
 ) -> Option<(String, WriteRefused)> {
-    changed_files_to_disk(plan, landed)
+    let changed = changed_files_to_disk(plan, landed).into_iter().chain(
+        records_to_disk(plan, landed)
+            .into_iter()
+            .filter(|file| file.status == FileStatus::Changed),
+    );
+    let new_records = records_to_disk(plan, landed)
         .into_iter()
-        .find_map(|file| {
-            workspace
-                .still_holds(Path::new(&file.path), &file.before)
-                .err()
-                .map(|refused| (file.path.clone(), refused))
+        .filter(|file| file.status == FileStatus::New);
+    changed
+        .map(|file| {
+            (
+                file,
+                workspace.still_holds(Path::new(&file.path), &file.before),
+            )
         })
+        .chain(new_records.map(|file| (file, workspace.could_write_new(Path::new(&file.path)))))
+        .find_map(|(file, can)| can.err().map(|refused| (file.path.clone(), refused)))
 }
 
-/// The plan's changed files the editor did not land, in the plan's order.
+/// The plan's changed files the editor did not land, but the aggregate records, in the plan's
+/// order.
 fn changed_files_to_disk<'p>(plan: &'p Plan, landed: &ChangesLanded) -> Vec<&'p PlannedFile> {
     plan.changed_files()
         .into_iter()
+        .filter(|file| file.record_of.is_none() && !landed.by_the_editor(&file.path))
+        .collect()
+}
+
+/// The aggregate records this apply writes itself, new or changed (the editor lands none it
+/// did not say), in the plan's order.
+fn records_to_disk<'p>(plan: &'p Plan, landed: &ChangesLanded) -> Vec<&'p PlannedFile> {
+    plan.files
+        .iter()
+        .filter(|file| file.record_of.is_some())
+        .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
         .filter(|file| !landed.by_the_editor(&file.path))
         .collect()
 }
 
-/// Writes the plan's new files in order until one is refused.
+/// The aggregate records written last: the new ones, the changed ones (all of them saved to
+/// disk here), and the one refused, if one was.
+#[derive(Default)]
+struct RecordsWritten {
+    new: Vec<String>,
+    changed: Vec<String>,
+    saved_to_disk: Vec<String>,
+    refused: Option<(String, WriteRefused)>,
+}
+
+/// Writes the plan's aggregate records, once every other file is in place, until one is
+/// refused.
+fn write_records(workspace: &dyn Workspace, plan: &Plan, landed: &ChangesLanded) -> RecordsWritten {
+    records_to_disk(plan, landed)
+        .into_iter()
+        .fold(RecordsWritten::default(), |done, file| {
+            if done.refused.is_some() {
+                return done;
+            }
+            let path = Path::new(&file.path);
+            let wrote = match file.status {
+                FileStatus::New => workspace.write_new(path, file.bytes()),
+                _ => workspace.write_changed(path, &file.before, &file.text),
+            };
+            match (wrote, file.status) {
+                (Err(refused), _) => RecordsWritten {
+                    refused: Some((file.path.clone(), refused)),
+                    ..done
+                },
+                (Ok(()), FileStatus::New) => RecordsWritten {
+                    new: [done.new, vec![file.path.clone()]].concat(),
+                    ..done
+                },
+                (Ok(()), _) => RecordsWritten {
+                    changed: [done.changed, vec![file.path.clone()]].concat(),
+                    saved_to_disk: [done.saved_to_disk, vec![file.path.clone()]].concat(),
+                    ..done
+                },
+            }
+        })
+}
+
+/// Writes the plan's new files but the aggregate records, in order, until one is refused.
 fn write_new_files(
     workspace: &dyn Workspace,
     plan: &Plan,
 ) -> (Vec<String>, Option<(String, WriteRefused)>) {
     let mut written = Vec::new();
-    for file in plan.new_files() {
+    for file in plan
+        .new_files()
+        .into_iter()
+        .filter(|file| file.record_of.is_none())
+    {
         if let Err(refused) = workspace.write_new(Path::new(&file.path), file.bytes()) {
             return (written, Some((file.path.clone(), refused)));
         }

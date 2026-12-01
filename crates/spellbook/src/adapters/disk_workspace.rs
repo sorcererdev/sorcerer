@@ -1,10 +1,15 @@
-//! The workspace on disk: new files only, inside the project, off the fences.
+//! The workspace on disk: new files only, inside the project, off the fences, and nothing in
+//! `.sorcerer/` but spellbook's own aggregate records, under `.sorcerer/spellbook/records/` (a
+//! folder the fences leave open; never through a link, never past the person's
+//! `not_evidence`).
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use sorcerer_core::domain::fences::Fences;
+
+use crate::domain::aggregate_record::is_a_record_path;
 
 use crate::ports::workspace::{Workspace, WriteRefused};
 
@@ -19,7 +24,7 @@ impl Workspace for DiskWorkspace {
     /// is never overwritten.
     fn write_new(&self, path: &Path, bytes: &[u8]) -> Result<(), WriteRefused> {
         let full = self.root.join(path);
-        if !self.fences.allows(&full) {
+        if !self.may_write(path) {
             return Err(WriteRefused::Fenced);
         }
         if let Some(folder) = full.parent() {
@@ -37,9 +42,19 @@ impl Workspace for DiskWorkspace {
             .map_err(|e| WriteRefused::Disk(e.to_string()))
     }
 
+    fn could_write_new(&self, path: &Path) -> Result<(), WriteRefused> {
+        if !self.may_write(path) {
+            return Err(WriteRefused::Fenced);
+        }
+        match std::fs::symlink_metadata(self.root.join(path)) {
+            Ok(_) => Err(WriteRefused::Exists),
+            Err(_) => Ok(()),
+        }
+    }
+
     fn still_holds(&self, path: &Path, before: &str) -> Result<(), WriteRefused> {
         let full = self.root.join(path);
-        if !self.fences.allows(&full) {
+        if !self.may_write(path) {
             return Err(WriteRefused::Fenced);
         }
         match std::fs::read_to_string(&full) {
@@ -51,5 +66,19 @@ impl Workspace for DiskWorkspace {
     fn write_changed(&self, path: &Path, before: &str, after: &str) -> Result<(), WriteRefused> {
         self.still_holds(path, before)?;
         std::fs::write(self.root.join(path), after).map_err(|e| WriteRefused::Disk(e.to_string()))
+    }
+}
+
+impl DiskWorkspace {
+    /// Whether a path relative to the root may be written: the fences allow writing there (they
+    /// follow links, hold `.env*` and the person's `not_evidence` everywhere, and keep
+    /// generated files out of `.sorcerer/`), or it is an aggregate's record, which the fences
+    /// allow and which no link on the way moves elsewhere.
+    fn may_write(&self, path: &Path) -> bool {
+        let full = self.root.join(path);
+        self.fences.allows_writing(&full)
+            || (is_a_record_path(path)
+                && self.fences.allows(&full)
+                && self.fences.relative(path).is_some_and(|rel| rel == path))
     }
 }

@@ -13,6 +13,7 @@ use sorcerer_core::domain::templates::fill;
 
 use crate::domain::generator::{Generator, Input, QueryValue};
 use crate::domain::list_items::ListItem;
+use crate::domain::proposed_tables::ProposedTables;
 use crate::domain::tables::Tables;
 use crate::domain::timestamp::Timestamp;
 
@@ -125,18 +126,31 @@ fn built_ins_of(generator: &Generator, given: &Given) -> Vec<(String, String)> {
     project.into_iter().chain(timestamp).collect()
 }
 
+/// The name under which a root input's feature reaches a one-line template: the input's name
+/// and `_feature`.
+///
+/// Example: for the root input `root`, `root_feature` (`workouts` for `Workout`).
+pub fn feature_name_of(root_input: &str) -> String {
+    format!("{root_input}_feature")
+}
+
 /// The inputs resolved, then the derived names, in order: what a template may use. An ident is
 /// kept as it was typed; a filter gives its other forms, so `CancelTable` and `cancel_table`
 /// fill `{= command|snake =}` the same. A list input is kept as typed among them (so a one-line
 /// template and `[[uses]] with` pass it on whole) and read into its items beside them. A root
 /// input is kept as it was given (what a generation's record and `[[uses]] with` see), and its
-/// model beside it: a template body sees the model, a one-line template the root's own name.
+/// model beside it: a template body sees the model, a one-line template the root's own name and
+/// its feature (`root_feature`). A tables input is kept as the changes given, and its tables
+/// beside it: a template body sees the tables, a one-line template the changes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Values {
     entries: Vec<(String, String)>,
     inputs: usize,
     lists: Vec<(String, Vec<ListItem>)>,
     models: Vec<(String, Datum)>,
+    /// Each root input's feature, by its `…_feature` name.
+    features: Vec<(String, String)>,
+    layouts: Vec<(String, ProposedTables)>,
     tables: Tables,
 }
 
@@ -164,10 +178,27 @@ impl Values {
         self
     }
 
-    /// These values and a root input's model (its name is among the inputs already).
+    /// These values and a root input's model and feature (its name is among the inputs
+    /// already).
     pub fn with_model(mut self, name: &str, model: Datum) -> Values {
+        let feature = text_part(&model, "feature").unwrap_or_default().to_string();
+        self.features.push((feature_name_of(name), feature));
         self.models.push((name.to_string(), model));
         self
+    }
+
+    /// These values and a tables input's tables (its changes are among the inputs already).
+    pub fn with_layout(mut self, name: &str, proposed: ProposedTables) -> Values {
+        self.layouts.push((name.to_string(), proposed));
+        self
+    }
+
+    /// The tables a tables input laid out, by the input's name.
+    pub fn layout(&self, name: &str) -> Option<&ProposedTables> {
+        self.layouts
+            .iter()
+            .find(|(input, _)| input == name)
+            .map(|(_, proposed)| proposed)
     }
 
     /// These values and the lookup tables a template body may read.
@@ -180,11 +211,12 @@ impl Values {
 
     /// Everything a template body reads: every name as text, each list input as its items
     /// (each a record of its parts and its flags, `optional` among them), each root input as
-    /// its model, and each lookup table as a record of rows.
+    /// its model, each tables input as its tables, and each lookup table as a record of rows.
     ///
     /// Example: with `model = dish` and `fields = "name:text?"`, `model` is the text `dish` and
     /// `fields` a list of one record `{ name: "name", kind: "text", optional: yes }`; with
-    /// `root = Workout`, `root` is the model whose `name` is `Workout`.
+    /// `root = Workout`, `root` is the model whose `name` is `Workout`; with a tables input
+    /// `tables` of it, `tables.root_table` is `workouts`.
     pub fn bindings(&self) -> Bindings {
         let tables = self.tables.datum();
         let lists = self.lists.iter().map(|(name, items)| {
@@ -192,11 +224,16 @@ impl Values {
             (name.clone(), Datum::List(items))
         });
         let models = self.models.iter().cloned();
+        let layouts = self
+            .layouts
+            .iter()
+            .map(|(name, proposed)| (name.clone(), proposed.layout.datum()));
         tables
             .into_iter()
             .chain(Bindings::from_pairs(&self.pairs()).0)
             .chain(lists)
             .chain(models)
+            .chain(layouts)
             .fold(Bindings::default(), |bindings, (name, datum)| {
                 bindings.with(&name, datum)
             })
@@ -204,17 +241,23 @@ impl Values {
 
     /// Every name and value, as [`fill`] takes them for a one-line template (a path, a
     /// default, a derived name). A root input gives its root's own name, never the feature it
-    /// was spelled with, so a path stays a path.
+    /// was spelled with, so a path stays a path; its feature is a name of its own
+    /// (`root_feature`).
     ///
     /// Example: with `root = catalog::Exercise`, `peek/{= root|snake =}.txt` fills to
-    /// `peek/exercise.txt`.
+    /// `peek/exercise.txt`, and `src/features/{= root_feature =}/` to `src/features/catalog/`.
     pub fn pairs(&self) -> Vec<(&str, &str)> {
+        let features = self
+            .features
+            .iter()
+            .map(|(name, feature)| (name.as_str(), feature.as_str()));
         self.entries
             .iter()
             .map(|(name, value)| {
                 let written = self.root_name_of(name).unwrap_or(value.as_str());
                 (name.as_str(), written)
             })
+            .chain(features)
             .collect()
     }
 
@@ -230,13 +273,7 @@ impl Values {
     /// The root's own name in a root input's model; `None` for any other input.
     fn root_name_of(&self, input: &str) -> Option<&str> {
         let (_, model) = self.models.iter().find(|(name, _)| name == input)?;
-        match model {
-            Datum::Record(entries) => match entries.get("name") {
-                Some(Datum::Text(name)) => Some(name.as_str()),
-                _ => None,
-            },
-            _ => None,
-        }
+        text_part(model, "name")
     }
 
     /// The inputs alone (not the derived names), by name: what a generation records.
@@ -304,6 +341,17 @@ impl Values {
     }
 }
 
+/// A record's text part, such as a model's `name`.
+fn text_part<'d>(record: &'d Datum, part: &str) -> Option<&'d str> {
+    match record {
+        Datum::Record(entries) => match entries.get(part) {
+            Some(Datum::Text(text)) => Some(text.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// What an enum's query looked for when it found nothing: its glob and the paths it leaves out,
 /// both filled with the inputs resolved before the enum, and those inputs. The hint under the
 /// stop names the generators that could make such a file, with these inputs already given.
@@ -351,8 +399,25 @@ pub enum InputStop {
         spellings: Vec<String>,
         why: String,
     },
+    /// A tables input's tables cannot be laid out: its changes do not read, or the rules or a
+    /// change stop (a reference to a root with no repository, a name used twice). `why` is the
+    /// sentence; `fix` says whether another value of the input can mend it.
+    Layout {
+        input: String,
+        why: String,
+        fix: LayoutFix,
+    },
     /// A template over the inputs did not fill (a query's glob, a derived name).
     Template(String),
+}
+
+/// Who can mend a stop on a tables input: another value of it (a change that names no row, a
+/// name used twice), or only the project (a reference to a root with no repository yet, a model
+/// the rules cannot lay out), where offering `--set tables=…` would help nobody.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutFix {
+    AnotherValue,
+    TheProject,
 }
 
 impl InputStop {
@@ -365,7 +430,8 @@ impl InputStop {
             | InputStop::NotAName { input, .. }
             | InputStop::BadItem { input, .. }
             | InputStop::RootNotRead { input, .. }
-            | InputStop::AmbiguousRoot { input, .. } => Some(input),
+            | InputStop::AmbiguousRoot { input, .. }
+            | InputStop::Layout { input, .. } => Some(input),
             InputStop::Template(_) => None,
         }
     }
@@ -403,6 +469,7 @@ pub fn input_stop_text(stop: &InputStop) -> String {
         InputStop::BadItem { why, .. } => why.clone(),
         InputStop::RootNotRead { input, why } => format!("{input}: {why}"),
         InputStop::AmbiguousRoot { why, .. } => why.clone(),
+        InputStop::Layout { why, .. } => why.clone(),
         InputStop::Template(why) => why.clone(),
     }
 }

@@ -5,8 +5,8 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::template_blocks::Datum;
 
 use crate::domain::aggregate::{
-    Aggregate, Held, ModelField, ModelForm, ModelMethod, ModelProblem, ModelType, Presence, Role,
-    Stored, TargetFound,
+    Aggregate, Held, HeldReference, ModelField, ModelForm, ModelMethod, ModelProblem, ModelType,
+    ModelVariant, Presence, Role, Stored, TargetFound,
 };
 use crate::domain::file_shape::{Receiver, VariantData};
 
@@ -14,7 +14,8 @@ impl Aggregate {
     /// The model as a template reads it: a record of the root's name, feature, file, id, owner,
     /// `shared`, its `types` (root first, each with `parent`, `fields`, `values`, `owns`,
     /// `references`), the root's own `fields`, `values`, `owns` and `references`,
-    /// `all_references` (each with `in`), `methods` and `problems`.
+    /// `all_references` (each with `in` and `variant`, an enum variant's fields included),
+    /// `methods` and `problems`.
     ///
     /// Example: `{= for t in root.types =}{= t.name =} {= end =}` over the design example writes
     /// `Workout Entry Set Weight Unit `.
@@ -24,11 +25,7 @@ impl Aggregate {
             Datum::Record(entries) => entries.get(part).cloned().unwrap_or(Datum::List(vec![])),
             _ => Datum::List(vec![]),
         };
-        let all_references = self
-            .all_references()
-            .into_iter()
-            .map(|(found, field)| with_entry(field_datum(field), "in", text(&found.name)))
-            .collect();
+        let all_references = self.all_references().iter().map(reference_datum).collect();
         record([
             ("name", text(&self.name)),
             ("feature", text(&self.feature)),
@@ -50,7 +47,12 @@ impl Aggregate {
             ("all_references", Datum::List(all_references)),
             (
                 "methods",
-                Datum::List(self.methods.iter().map(method_datum).collect()),
+                Datum::List(
+                    self.methods
+                        .iter()
+                        .map(|method| method_datum(&self.name, method))
+                        .collect(),
+                ),
             ),
             (
                 "problems",
@@ -67,13 +69,14 @@ impl Aggregate {
 }
 
 fn type_datum(found: &ModelType) -> Datum {
+    let field_of = |field: &ModelField| field_datum(&found.name, field);
     let fields_with = |role: Role| {
         Datum::List(
             found
                 .fields
                 .iter()
                 .filter(|field| field.role == role)
-                .map(field_datum)
+                .map(field_of)
                 .collect(),
         )
     };
@@ -96,7 +99,7 @@ fn type_datum(found: &ModelType) -> Datum {
         ("variants", Datum::List(variants)),
         (
             "fields",
-            Datum::List(found.fields.iter().map(field_datum).collect()),
+            Datum::List(found.fields.iter().map(field_of).collect()),
         ),
         ("values", fields_with(Role::Value)),
         ("owns", fields_with(Role::Owned)),
@@ -104,14 +107,30 @@ fn type_datum(found: &ModelType) -> Datum {
     ])
 }
 
-fn variant_datum((name, data): &(String, VariantData)) -> Datum {
+fn variant_datum(variant: &ModelVariant) -> Datum {
     record([
-        ("name", text(name)),
-        ("with_data", Datum::Flag(*data == VariantData::Fields)),
+        ("name", text(&variant.name)),
+        (
+            "with_data",
+            Datum::Flag(variant.data == VariantData::Fields),
+        ),
     ])
 }
 
-fn field_datum(field: &ModelField) -> Datum {
+/// A reference anywhere in the aggregate: its field, `in` (the type holding it), `variant` (the
+/// enum variant it is in, empty for a type's own field) and its address by type.
+fn reference_datum(held: &HeldReference) -> Datum {
+    let in_type = with_entry(
+        field_datum(&held.holder.name, held.field),
+        "in",
+        text(&held.holder.name),
+    );
+    let with_variant = with_entry(in_type, "variant", text(held.variant.unwrap_or_default()));
+    with_entry(with_variant, "address", text(&held.address()))
+}
+
+/// A field of the type named `holder`.
+fn field_datum(holder: &str, field: &ModelField) -> Datum {
     let target = field.target.as_ref();
     let target_feature = match target.map(|target| &target.found) {
         Some(TargetFound::In(feature)) => feature.as_str(),
@@ -121,6 +140,7 @@ fn field_datum(field: &ModelField) -> Datum {
     let stored = target.is_some_and(|target| target.stored == Stored::Yes);
     record([
         ("name", text(&field.name)),
+        ("address", text(&format!("{holder}.{}", field.name))),
         ("role", text(role_word(field.role))),
         ("kind", text(&field.kind)),
         ("type", text(&field.type_text.written)),
@@ -140,7 +160,8 @@ fn field_datum(field: &ModelField) -> Datum {
     ])
 }
 
-fn method_datum(method: &ModelMethod) -> Datum {
+/// A method of the root named `root`; each parameter's address is `Workout.log_set(reps)`.
+fn method_datum(root: &str, method: &ModelMethod) -> Datum {
     let receiver = match method.receiver {
         Receiver::Consumes => "consumes",
         _ => "changes",
@@ -151,6 +172,10 @@ fn method_datum(method: &ModelMethod) -> Datum {
         .map(|param| {
             record([
                 ("name", text(&param.name)),
+                (
+                    "address",
+                    text(&format!("{root}.{}({})", method.name, param.name)),
+                ),
                 ("role", text(role_word(param.role))),
                 ("kind", text(&param.kind)),
                 ("type", text(&param.type_text.written)),
@@ -210,7 +235,8 @@ fn with_entry(datum: Datum, name: &str, value: Datum) -> Datum {
     }
 }
 
-fn datum_json(datum: &Datum) -> serde_json::Value {
+/// A datum as JSON: text a string, a flag a boolean, a list an array, a record an object.
+pub fn datum_json(datum: &Datum) -> serde_json::Value {
     match datum {
         Datum::Text(text) => serde_json::Value::String(text.clone()),
         Datum::Flag(flag) => serde_json::Value::Bool(*flag),

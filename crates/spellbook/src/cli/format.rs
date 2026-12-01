@@ -1,6 +1,6 @@
 //! How the commands print rows.
 
-use crate::domain::inputs::InputStop;
+use crate::domain::inputs::{InputStop, LayoutFix};
 use crate::domain::plan::{FileStatus, Plan, PlannedFile};
 use crate::domain::writers_of::{Maker, generators_writing_to};
 use crate::ports::generators::Generators;
@@ -94,7 +94,8 @@ pub(super) fn notes_text(plan: &Plan) -> String {
 }
 
 /// What to do about a stop on an input, one indented line; none when the stop is not about an
-/// input. An input to give is `give it with --set port=VALUE`. An enum with nothing to choose
+/// input, or no value of it can mend the stop (a tables input whose aggregate refers to a root
+/// with no repository yet: the stop's own sentence says what to do). An input to give is `give it with --set port=VALUE`. An enum with nothing to choose
 /// from names the generators that could make what it looks for, each with the inputs already
 /// known that it takes.
 ///
@@ -102,6 +103,15 @@ pub(super) fn notes_text(plan: &Plan) -> String {
 /// writes there, `  no generator in this project writes there: create one first`.
 pub(super) fn input_hint_text(stop: &InputStop, generators: &dyn Generators) -> Option<String> {
     let input = stop.input()?;
+    if matches!(
+        stop,
+        InputStop::Layout {
+            fix: LayoutFix::TheProject,
+            ..
+        }
+    ) {
+        return None;
+    }
     let InputStop::NoChoices { query, .. } = stop else {
         return Some(give_it_text(input, stop.choices()));
     };

@@ -137,7 +137,7 @@ impl ScryToml {
         }
         if !fences.allows(path) {
             return Err(refuse(
-                "fenced (outside the root, under .sorcerer/ or .git/, a secret, or [model] not_evidence)",
+                "fenced (outside the root, under .sorcerer/state/ or .git/, a secret, or [model] not_evidence)",
             ));
         }
         let bytes = match std::fs::read(self.project.root.join(path)) {
@@ -230,8 +230,8 @@ mod tests {
         for (include, extra) in [
             (".env", &[(".env", b"SECRET=1".as_slice())][..]),
             (
-                ".sorcerer/notes.md",
-                &[(".sorcerer/notes.md", b"n".as_slice())][..],
+                ".sorcerer/state/notes.md",
+                &[(".sorcerer/state/notes.md", b"n".as_slice())][..],
             ),
             ("../x.md", &[][..]),
             ("/etc/hosts", &[][..]),

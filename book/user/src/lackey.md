@@ -297,7 +297,7 @@ reading and searching your files, running commands. What it may not do:
   starts in the project (`.claude/`, `.mcp.json`, `.envrc`, anywhere in the tree), since a
   change there could run code later without anyone asking. The list is
   `crates/lackey/library/never-written.toml`.
-- **Read what is fenced.** `.env` files, `.git/`, `.sorcerer/` (but the notes) and your
+- **Read what is fenced.** `.env` files, `.git/`, `.sorcerer/state/` and your
   `[model] not_evidence` globs are denied to it, as they are to every sorcerer tool, so it cannot read its own journal
   or the ledger. Claude Code's file tools (Read, Grep, Glob, and a file you `@`-mention) refuse
   them, and so do the commands Claude Code reads paths from, such as `cat .env`. Any command
@@ -417,7 +417,7 @@ local day a row.
 ## Notes
 
 Notes live in `.sorcerer/notes/`: a task's notes (`t3-why-is-it-slow.md`) and the long answers
-you open (`r12.md`). It is the one place in `.sorcerer/` that is not fenced, so a note is a file
+you open (`r12.md`). Only `.sorcerer/state/` is fenced, so a note is a file
 like any other. Write in one and lackey works on it as it does on your code: what you type
 is triaged (a heading and *Give me the step by step files to update here.* is offered as a task),
 a question is researched when you save (a heading typed with the paragraph under it is that
@@ -425,7 +425,7 @@ paragraph's section, not a region of its own, so a question under `# Questions` 
 add notes of your own there too. Git sees the directory, so your notes can be committed with
 the code.
 
-The rest of `.sorcerer/` stays fenced, and so does anything a note points at: a link in
+`.sorcerer/state/` stays fenced, and so does anything a note points at: a link in
 `.sorcerer/notes/` onto `.sorcerer/state/` or out of the project is denied, a `.env` file there is
 still a secret, and your `not_evidence` globs still hold inside it. Notes written by an older
 version under `.sorcerer/state/lackey/notes/` move here when lackey next starts (a note

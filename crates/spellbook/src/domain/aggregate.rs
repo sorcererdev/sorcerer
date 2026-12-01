@@ -21,8 +21,8 @@ use sorcerer_core::domain::name_forms::apply_filter;
 use sorcerer_core::domain::templates::fill;
 
 use crate::domain::file_shape::{
-    FileShape, GenericArgs, Generics, MethodShape, Receiver, ShapeWords, TypeForm, TypeShape,
-    TypeText, VariantData, Visibility, Wrapper,
+    FieldShape, FileShape, GenericArgs, Generics, MethodShape, Receiver, ShapeWords, TypeForm,
+    TypeShape, TypeText, Variant, VariantData, Visibility, Wrapper,
 };
 use crate::domain::model_conventions::ModelConventions;
 use crate::domain::tables::Rows;
@@ -90,7 +90,28 @@ pub enum Presence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModelForm {
     Struct,
-    Enum(Vec<(String, VariantData)>),
+    Enum(Vec<ModelVariant>),
+}
+
+/// One variant of an enum, with its fields read as a struct's are (a field by position is
+/// named `0`, `1`, …).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelVariant {
+    pub name: String,
+    pub data: VariantData,
+    pub fields: Vec<ModelField>,
+}
+
+impl ModelForm {
+    /// Whether this is an enum one of whose variants holds data.
+    pub fn is_enum_with_data(&self) -> bool {
+        match self {
+            ModelForm::Enum(variants) => variants
+                .iter()
+                .any(|variant| variant.data == VariantData::Fields),
+            ModelForm::Struct => false,
+        }
+    }
 }
 
 /// One field and what it was read as.
@@ -357,18 +378,53 @@ impl Aggregate {
         &self.types[0]
     }
 
-    /// Every reference at any depth, each with the type it is in.
-    pub fn all_references(&self) -> Vec<(&ModelType, &ModelField)> {
+    /// Every reference at any depth, each with the type it is in and, for a field of an enum's
+    /// variant, that variant: a type's own fields first, then its variants' in order.
+    ///
+    /// Example: with `enum Load { Bodyweight, Assisted { by: ExerciseId } }` owned by `Set`,
+    /// `Load`'s `by` is listed with the variant `Assisted`.
+    pub fn all_references(&self) -> Vec<HeldReference<'_>> {
         self.types
             .iter()
-            .flat_map(|found| {
-                found
-                    .fields
-                    .iter()
-                    .filter(|field| field.role == Role::Reference)
-                    .map(move |field| (found, field))
+            .flat_map(|holder| {
+                let own = holder.fields.iter().map(move |field| HeldReference {
+                    holder,
+                    variant: None,
+                    field,
+                });
+                let in_variants = match &holder.form {
+                    ModelForm::Enum(variants) => variants.as_slice(),
+                    ModelForm::Struct => &[],
+                };
+                let of_variants = in_variants.iter().flat_map(move |variant| {
+                    variant.fields.iter().map(move |field| HeldReference {
+                        holder,
+                        variant: Some(variant.name.as_str()),
+                        field,
+                    })
+                });
+                own.chain(of_variants)
             })
+            .filter(|held| held.field.role == Role::Reference)
             .collect()
+    }
+}
+
+/// A reference somewhere in an aggregate: the type that holds it, the variant it is in when the
+/// type is an enum, and the field.
+pub struct HeldReference<'a> {
+    pub holder: &'a ModelType,
+    pub variant: Option<&'a str>,
+    pub field: &'a ModelField,
+}
+
+impl HeldReference<'_> {
+    /// Where the reference is, by type: `Entry.exercise`, or `Load.Assisted.by` in a variant.
+    pub fn address(&self) -> String {
+        match self.variant {
+            Some(variant) => format!("{}.{variant}.{}", self.holder.name, self.field.name),
+            None => format!("{}.{}", self.holder.name, self.field.name),
+        }
     }
 }
 
@@ -494,28 +550,17 @@ impl<'r> Reader<'r> {
     fn model_type(&self, reached: &Reached<'_>) -> (ModelType, Vec<ModelProblem>) {
         let shape = reached.shape;
         let (form, fields, field_problems) = match &shape.form {
-            TypeForm::Enum(variants) => (
-                ModelForm::Enum(
-                    variants
-                        .iter()
-                        .map(|variant| (variant.name.clone(), variant.data))
-                        .collect(),
-                ),
-                Vec::new(),
-                Vec::new(),
-            ),
+            TypeForm::Enum(variants) => {
+                let read: Vec<(ModelVariant, Vec<ModelProblem>)> = variants
+                    .iter()
+                    .map(|variant| self.variant(shape, variant))
+                    .collect();
+                let problems = read.iter().flat_map(|(_, found)| found.clone()).collect();
+                let variants = read.into_iter().map(|(variant, _)| variant).collect();
+                (ModelForm::Enum(variants), Vec::new(), problems)
+            }
             TypeForm::Struct(fields) => {
-                let read: Vec<(ModelField, Option<String>)> = fields
-                    .iter()
-                    .map(|field| self.field(shape, &field.name, &field.type_text))
-                    .collect();
-                let problems = read
-                    .iter()
-                    .filter_map(|(field, why)| {
-                        Some(problem(&shape.name, &field.name, why.clone()?))
-                    })
-                    .collect();
-                let fields = read.into_iter().map(|(field, _)| field).collect();
+                let (fields, problems) = self.fields(shape, fields, "");
                 (ModelForm::Struct, fields, problems)
             }
         };
@@ -551,6 +596,40 @@ impl<'r> Reader<'r> {
             _ => None,
         };
         generic.into_iter().chain(cannot_rebuild).collect()
+    }
+
+    /// A struct's or a variant's fields, read, and a problem for each not understood, its
+    /// field named after `prefix` (`Kg.` for a variant's).
+    fn fields(
+        &self,
+        holder: &TypeShape,
+        fields: &[FieldShape],
+        prefix: &str,
+    ) -> (Vec<ModelField>, Vec<ModelProblem>) {
+        let read: Vec<(ModelField, Option<String>)> = fields
+            .iter()
+            .map(|field| self.field(holder, &field.name, &field.type_text))
+            .collect();
+        let problems = read
+            .iter()
+            .filter_map(|(field, why)| {
+                let named = format!("{prefix}{}", field.name);
+                Some(problem(&holder.name, &named, why.clone()?))
+            })
+            .collect();
+        let fields = read.into_iter().map(|(field, _)| field).collect();
+        (fields, problems)
+    }
+
+    fn variant(&self, holder: &TypeShape, variant: &Variant) -> (ModelVariant, Vec<ModelProblem>) {
+        let prefix = format!("{}.", variant.name);
+        let (fields, problems) = self.fields(holder, &variant.fields, &prefix);
+        let read = ModelVariant {
+            name: variant.name.clone(),
+            data: variant.data,
+            fields,
+        };
+        (read, problems)
     }
 
     fn field(

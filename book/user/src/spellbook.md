@@ -100,7 +100,7 @@ class {= Command =}:
 | `[query.X]` | `glob`, a template over the inputs before the one that uses it; `exclude`, an optional list of such templates, paths the query leaves out (`["src/{= app =}/ports/mod.rs"]`); and `value`: `"parent folder"`, `"stem"` or `"path"` of each match. In the glob `*` stays inside one folder and `**` crosses folders; a glob may name folders as well as files |
 | `[derive]` | names computed from the inputs, in order; each may use the ones before it |
 | `[[edits]]` | `create` (the path, a template), then one of `template` (a file under `templates/`), `text` (written as it is) or `copy` (a file under the generator's `files/`, copied byte for byte, below), and `on_exists`: `"error"` (the default: the plan stops, nothing is written) or `"skip"`. Or `insert`: lines put in a file that is there (below) |
-| `[holes.X]` | `source = "derived"` and `value`: a hole filled from the inputs |
+| `[holes.X]` | `source = "derived"` and `value`: a hole filled from the inputs. Or, with no `source`, `guide = "<name>"`: the hole is filled by a person or a model, and `guidance/<name>.md` beside `generator.toml` is sent with it (see [Holes and who fills them](#holes-and-who-fills-them)) |
 | `[[uses]]` | another generator planned into the same plan after this one's edits: `generator` (its id) and `with` (its inputs, templates over this generator's values). Its files, changes and holes join the plan, and it sees the files planned before it (`add-port` uses `port`, then `use-port`, which finds the port `port` just planned). `unless = { exists = "<path>" }` (a template) skips it when that path is on disk or planned already (a folder is there when a file under it is); `first = true` plans it before this generator's own edits, so they may insert into the files it creates (below). A used generator that is missing, a `with` input it does not take, a chain deeper than four or a cycle is refused when the generator loads |
 | `[notes]` | `after = ["…", …]`: lines printed once the plan lands (and in `--json` as the plan's `notes`), each a template like a path: what to run next, a file to fill in. A `[[uses]]` chain prints every generator's notes in order, each line once |
 | `context` | olifant's key (files a filler reads); kept for a later milestone |
@@ -810,14 +810,14 @@ body** it is the model that was read, a record; write its name as `{= root.name 
 | `owner`, `shared` | the owner field's name (`owner`), empty when there is none; `shared` is a flag, set when there is no owner |
 | `types` | the root and every owned type, root first, each a type (below) |
 | `fields`, `values`, `owns`, `references` | the root's own fields: all, its kinds' values, its owned types, its references |
-| `all_references` | every reference at any depth, each a field with `in`, the type that holds it |
-| `methods` | the changing methods: `name`, `receiver` (`changes` or `consumes`), `params` (each `name`, `role`, `kind`, `type`, `core`), `returns`, `error` |
+| `all_references` | every reference at any depth, each a field with `in`, the type that holds it, and `variant`, the enum variant it is in (empty for a type's own field): a reference in `enum Load { Assisted { by: ExerciseId } }` is listed with `in` `Load`, `variant` `Assisted` and `address` `Load.Assisted.by` |
+| `methods` | the changing methods: `name`, `receiver` (`changes` or `consumes`), `params` (each `name`, `address` such as `Workout.log_set(reps)`, `role`, `kind`, `type`, `core`), `returns`, `error` |
 | `problems` | what was not understood: `type`, `field`, `why` |
 
 A type has `name`, `parent` and `parent_field` (the type and field that hold it, empty for the
 root), `many` and `optional` (flags: how its holder holds it), `depth` (`0` for the root), `form`
 (`struct` or `enum`), `variants` (each `name` and the flag `with_data`), and its `fields`, `values`,
-`owns` and `references`. A field has `name`, `role` (`id`, `owner`, `value`, `owned`, `reference`
+`owns` and `references`. A field has `name`, `address` (its type and name, `Set.reps`), `role` (`id`, `owner`, `value`, `owned`, `reference`
 or `unknown`), `kind` (a row of the kinds table, for a value), `type` (as written), `core` (the
 type inside its wrappers), `target` and `target_feature` (for a reference), and the flags `many`,
 `optional`, `written` (the target is written) and `stored` (its repository exists).
@@ -839,8 +839,21 @@ optional, owns, parent, parent_field, references, values, variants``; so are a p
 a list or a flag written as text: ``{= root.types =}` (line 1): `root.types` is a list; walk it
 with `{= for … in root.types =}`` and ``{= t.many =}` (line 1): `t.many` is a flag; test it with
 `{= if t.many =}``. A condition may test either.
-A table lookup by a model's part (`kinds[f.kind]`) is checked only against a list input's
-`keys_of`, so it is refused today.
+
+A field's or a parameter's `kind` is a key of `model.toml`'s kinds table, so a template may look
+its row up, as it does with a list item's part that `keys_of` checks:
+
+```text
+{= for f in root.values =}{= f.name =}: {= kinds[f.kind].sqlite =}
+{= end =}
+```
+
+Over `Workout`, with a kinds table whose `sqlite` column says `TEXT` for `date` and `text`, that
+writes `performed_on: TEXT` and `notes: TEXT`. Only `kind` is a key: ``{= kinds[f.name].rust =}`
+(line 2): `f.name` is not a kind; look up the `kind` of a field or a column (`f.kind`, `c.kind`)`` is refused when the generator loads. An id,
+an owned type or a reference has no kind (its `kind` is empty), so looking one up stops the plan:
+``kinds[f.kind]` (line 2): `Workout.entries` has no kind: test `f.kind` first``. Loop over
+`t.values`, or test `{= if f.kind =}` (or `{= if f.role == "value" =}`) before the lookup.
 
 In the form, the root's menu labels each choice with its feature (`workouts · Workout`), takes
 the aggregate whose file the editor shows when nothing is given, and carries what was read in the
@@ -848,6 +861,342 @@ chosen aggregate (the screen above, and its problems), or why the name gives non
 the form, its menus and the plan all read the files as the editor has them, unsaved changes
 included: a field just typed shows in the root's lines, and an unsaved new aggregate is on the
 menu.
+
+### Tables from the model
+
+A pack that stores aggregates writes, in `model.toml`, how their tables are named and which
+choices its rules make. Spellbook lays the tables out from the model by rule; the pack's
+templates turn them into a migration and a repository. No SQL is in spellbook: a column's type is
+a kind, and the pack's kinds table says what a kind is in SQL.
+
+```toml
+kinds = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
+
+[tables]
+table    = "{= name|snake|plural =}"          # a type's table: Set → sets
+list     = "{= parent|snake =}_{= field =}"   # a list of plain values: Workout.tags → workout_tags
+id       = "id"                               # every table's key column
+parent   = "{= parent|snake =}_id"            # a child's link to its parent: entry_id
+position = "position"                         # a child's place in its list
+column   = "{= field =}{= suffix =}"          # exercise → exercise_id (the kind's suffix cell)
+inline   = "{= field =}_{= part =}"           # an inlined value's columns: weight_value
+tag      = "{= field|snake =}_kind"           # which variant an enum holds: load_kind
+variant  = "{= variant|snake =}_{= part =}"   # a variant's column: Added.kg → added_kg
+value    = "value"                            # the one column of a list of plain values
+names    = "snake"                            # the filter a name you give must already be in
+shown    = "sqlite"                           # the kinds column the screen shows (the kind's key without it)
+kinds    = { id = "ref", position = "int", variant = "text", owner = "user" }
+judgement     = "inline"      # what a judgement point takes until someone chooses: inline or table
+owner_on      = "root"        # which tables get the owner column: root or every
+child_key     = "surrogate"   # the key of a type with no id of its own (the only one so far)
+ordered_lists = true          # whether a list's table keeps each row's position
+```
+
+Every key is required but `shown`; spellbook holds no default of its own. Each name is a one-line
+template over a fixed list of names, checked when `model.toml` is read: `[tables] table = "{=
+colour =}": `colour` is not a name here; table may use name`. `tag` is given the holder's field for
+an enum kept in its holder's table (`load`) and the enum type's own name for an enum in its own
+table (`Load`), so filter it. `variant` names a variant's column of an enum with data from the
+variant (`Added`) and the column's name inside it (`kg`); an inlined enum's columns then go
+through `inline` too. `names` is a filter (`snake`, `kebab`, …) that a table or column name you
+give must already be in. `kinds` names the rows of the kinds table the added columns take;
+`suffix` in the top `kinds` names the kinds table's column a column name takes after its field
+(`_id` for a `ref`, nothing for an `int`), required when `column` uses `suffix`. A choice outside
+its words is refused with them: `[tables] owner_on = "all": write root or every`.
+
+**The rules.** The root's table comes first, then each child's, parent before child:
+
+- every table has its key, the type's own id when it has one (`Entry { id: EntryId }`), else a
+  surrogate the code makes on each save;
+- a child table has its parent column (pointing at the parent's table) and, when it holds a list
+  and `ordered_lists` is on, a position;
+- the root's table has the owner column when the root has an owner (every table, with
+  `owner_on = "every"`); a shared root has none;
+- a value is a column of its kind, nullable when the field is optional; a reference a column
+  pointing at its root's table (from that root's record, else by `table`); a simple enum a column
+  of the `variant` kind holding the variant's name;
+- an owned list of a type in the file is a child table; a list of plain values (`Vec<String>`) a
+  child table with one `value` column.
+
+**Judgement points.** An owned single value (`weight: Weight`, plain or optional) and an enum
+whose variants hold data are either inlined into the holder's table or given a table of their
+own. Until someone chooses, a point takes the pack's `judgement` and is marked `default · not
+reviewed`, with the other choice shown. Inlined, a value's fields are columns named by `inline`
+(`weight_value`, `weight_unit`), all nullable when the value is optional; an enum with data gets
+its `tag` column and every variant's fields, all nullable (`load_added_kg`). In its own table a
+value gets a key and a parent column, and no position.
+
+Over design §6.1's `Workout`, with no change, the tables screen shows:
+
+```text
+workouts   id ref, owner_id user → users, performed_on date, notes text optional
+entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
+sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
+           weight_value float, weight_unit text
+           weight: inline columns · default · not reviewed · alternative: own table
+```
+
+With `shown = "sqlite"` the kinds read `TEXT`, `INTEGER`, `REAL`: the words come from the kinds
+table, never from spellbook.
+
+**Addresses and changes.** Every row has an address from the model, so a change survives a
+rename: a table is the path of fields from the root (`Workout.entries.sets`), a column its field's
+path (`Workout.entries.sets.reps`, `Workout.entries.sets.weight.value`), a column the rules add its
+table's address and `#id`, `#parent`, `#position`, `#owner`, `#value` or `#tag`. A table a
+judgement gave is its field's path and `#table` (`Workout.entries.sets.weight#table`), so the
+choice and the table's name are two changes; its columns keep the field's path
+(`Workout.entries.sets.weight.value`), the same inline or in a table. The person's
+changes are one line, a comma list of `address=value`:
+
+| change | what it does |
+|---|---|
+| `Workout.entries=workout_entries` | renames a table; the columns pointing at it follow |
+| `Workout.entries.sets.reps=repetitions` | renames a column |
+| `Workout.entries.sets.weight=table` | chooses for a judgement point: `inline` or `table` |
+| `Workout.entries.sets.weight#table=set_weights` | renames the table that choice gives (only while it is `table`) |
+
+Kinds and nullability come from the model: change the code to change them. A name is in the
+pack's `names` form (`Workout.entries=WorkoutEntries: a name is snake (workout_entries)`), used once among the aggregate's tables (and by no other aggregate's record) and once
+among a table's columns. A change is refused with a sentence: `Workout.entries.sts: no row has
+this address; the rows are …`, `Workout.entries.sets.weight=sideways: weight is inline columns or
+its own table: write inline or table`, `Workout.entries=sets: Workout.entries.sets is already the
+table sets; a table name is used once`. A reference to a root with no repository yet stops the
+layout, naming the generator being planned: `Workout.entries.exercise refers to Exercise, which
+has no repository yet: run persistence for Exercise first`.
+
+Some shapes are not laid out yet, and stop the layout with a sentence naming the field
+(`Workout.entries.load: a list of Load, an enum with data, is not laid out yet: hold a struct
+holding it`):
+
+- a list of an enum with data;
+- an owned type reached only from an enum variant;
+- a value with its own id inlined into its holder (`weight: Weight` where `Weight` has an id):
+  give it its own table with `…=table`;
+- a reference to a type of the same aggregate that is not its root (a reference to the aggregate's
+  own root works);
+- a field that was not understood (the sentence is the model's problem for it), and a reference
+  that two features share (the sentence names them).
+
+A reference to a root that is not written yet stops with `Workout.entries.exercise refers to
+Exercise, which is not written yet: write Exercise first`. The same tables as a template reads
+them are in [A tables input](#a-tables-input), a walkthrough from one `model.toml` to the screen
+is [From a model to tables](#from-a-model-to-tables), and the window draws them as
+[the tables](#the-spellbook-window).
+
+Each row's status is worked out every time: `rule`; `default · not reviewed`; `chosen` (a
+judgement picked, even the default); `renamed`; `from the record` (a change the aggregate's record
+gave, not this form).
+
+### A tables input
+
+A generator that writes tables takes them as an input of type `tables`, over a root input
+before it:
+
+```toml
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+
+[inputs.tables]
+type  = "tables"
+of    = "root"          # the root input whose aggregate it lays out
+label = "Tables"
+help  = "The tables the aggregate is kept in"
+```
+
+Its value is the changes, the comma list above, and empty means "as the rules and the record lay
+them out": `spellbook new persistence --set root=Workout --set
+tables="Workout.entries.sets.weight=table"`. The tables are laid out again on every plan: the
+rules, then the changes the aggregate's record approved (while its shape is the model's), then
+the changes given, which win address by address. A stale record is left aside, never a stop. A
+record that does not read is left aside by the proposal (the form and `spellbook tables` show
+the tables and say why), but the plan stops on it, naming the file and the reason, and writes
+nothing: rewriting it would lose what it says of the other steps, so fix it or delete it. A change no row has, a bad name or a reference to a root with no
+repository stops the plan with its sentence, and nothing is written. A change from the record that
+no row takes any more (a column the pack's conventions no longer make, the name of a table whose
+choice was put back) is not a stop: it is dropped and the tables are proposed again, and the form
+and `spellbook tables` name what was dropped. The window shows the tables at [the
+tables](#the-spellbook-window), and the record is described under [The files it
+writes](#the-files-it-writes).
+
+A tables input is checked when the generator loads: `of` must name a root input before it
+(`[inputs.tables] of = "aggregate": no root input of that name comes before it (a tables input
+lays out the aggregate a root input names)`), it cannot be `optional`, and `model.toml` must
+have `[tables]` (`[inputs.tables] lays out tables, and model.toml has no [tables] (the conventions
+that name tables and columns)`).
+
+**In a one-line template** the input is its changes as text. A root input also gives its feature,
+as `<input>_feature`: `create = "migrations/{= timestamp =}_create_{= root_feature =}.sql"` writes
+`…_create_workouts.sql` for `Workout`. **In a template body** it is the tables, parent first:
+
+| part | what it is |
+|---|---|
+| `tables` | each table, the root's first (below) |
+| `root_table` | the root table's name (`workouts`) |
+| `shared` | a flag, set when the root has no owner |
+
+A table has `name`, `address`, `type` (the model type a row holds, empty for a list of plain
+values), `parent` and `parent_column` (empty for the root's), `position` (the name of its position
+column, empty when it has none), the flag `many` (it holds a list), `depth` (`"0"` for the root's),
+`path` (the tables from the root down to its parent, each `name`, `parent_column` and `position`,
+so a template can join a grandchild to the root and order it by its parents' places without
+recursion). `parent_column` and `position` are the columns' names as they stand, renamed or not,
+`columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`). A
+column has `name`, `address`, `kind` (a key of the kinds table), the flag `nullable`, `role` (`id`,
+`surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant` or `tag`), `field` (its
+path inside the table's type: `reps`, `weight.value`; empty for a column the rules add),
+`target` (the table a parent, reference or owner column points at), `target_column` (the key
+column of that table, as renamed: the parent table's key for a parent column, the key the other
+root's record approved for a reference, `Tag#id=tag_key` giving `tag_key`, else the `id`
+convention's name, which is also what an owner column gets when no record lays out the owner's
+table; empty for a column that points at no table), `core` (the type of the field
+it holds as the code writes it, `ExerciseId` or `u32`; empty for a column the rules add) and
+`refers_to` (the root a reference or owner column refers to, `Exercise`; empty for any other), so
+a template can type a reference wherever it sits, an enum variant's included.
+
+A migration-like loop:
+
+```text
+{= for t in tables.tables =}CREATE TABLE {= t.name =} (
+{= for c in t.columns =}  {= c.name =} {= kinds[c.kind].sqlite =}{= if c.nullable =}{= else =} NOT NULL{= end =}{= if c.target =} REFERENCES {= c.target =}({= c.target_column =}){= end =}{= if loop.last =}{= else =},{= end =}
+{= end =});
+{= end =}
+```
+
+A path the tables do not have is refused when the generator loads: ``t.colour` (line 2): a table
+of `tables` has address, columns, depth, inlined, many, name, parent, parent_column, path, position, type``,
+and only `kind` is a key of the kinds table (``c.name` is not a kind``).
+
+**`spellbook tables`.** The same tables on the command line, as the first generator with a
+tables input lays them out (the record's changes, then `--set`'s):
+
+```
+spellbook tables Workout                                            the screen and the record's line
+spellbook tables Workout --set tables=Workout.entries.sets.weight=table
+spellbook tables Workout --json                                     the tables as a template reads them
+```
+
+```text
+workouts   id ref, owner_id user → users, performed_on date, notes text optional
+entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
+sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
+           weight_value float, weight_unit text
+           weight: inline columns · default · not reviewed · alternative: own table
+
+record: .sorcerer/spellbook/records/workouts.workout.toml · none yet
+```
+
+The last line says `current` when the record seeded the tables, and for a stale or broken one
+why it was left aside (`stale · record from an earlier shape (Set gained rpe): the tables are
+proposed afresh`). A stop prints its sentence and exits 1; a project where no generator lays out
+tables (no tables input, or no `model.toml` or `[tables]`, which such a generator needs) exits 2.
+A pack's CI can run it over each aggregate to see every choice still `not reviewed`.
+
+**The plan writes the record.** A generator with a root input plans one more file, the
+aggregate's record (below, under "The files it writes"), listed like any other
+(`+ .sorcerer/spellbook/records/workouts.workout.toml`, or `~` when it is there). It is rewritten
+whole: this step's `[steps.<generator>]` (its time and the files it creates), the
+approved tables with the shape now when the generator has a tables input (else the tables it
+had, with the shape they were approved for), and the other
+steps as they were. A record that does not read stops the plan instead (`….workout.toml: unknown
+field `colour`, …: fix it or delete it (a step rewrites the record whole, and would lose what it
+says of the other steps)`). It is the one file a plan writes in `.sorcerer/`; the fences still
+hold for it, so a `[model] not_evidence` entry that covers it refuses it, and a records folder
+that is a link (out of the project, onto `.sorcerer/state/`, or anywhere else) is refused. A refused record is
+found before anything is written, so the step writes nothing. The record is written last, so
+when a new file is refused (it appeared after the plan), the record stays as it was. It holds no
+units for scry and is never a region.
+
+### From a model to tables
+
+This walks the `persistence` generator of the Rust web pack over its `TodoList` aggregate, to show
+where each word on the screen comes from. Spellbook holds no table convention of its own: every
+name and every rule choice is a line of the pack's `model.toml`.
+
+The aggregate is plain Rust: `TodoList` has `id: TodoListId`, `owner: UserId`, `title`,
+`due_on: Option<Date>`, `tag: TagId` and `items: Vec<Item>`; an `Item` has a `text`, a `done`, an
+`estimate: Option<Estimate>` (`amount`, `unit`, `category: TagId`) and `steps: Vec<Step>`. The
+pack's `model.toml` says how it is read (`roots`, `id`, `reference`, `owner`, as above) and, in its
+`[tables]` section, how it is stored:
+
+```toml
+[tables]
+table    = "{= name|snake|plural =}"
+parent   = "{= parent|snake =}_id"
+position = "position"
+column   = "{= field =}{= suffix =}"
+inline   = "{= field =}_{= part =}"
+shown    = "sqlite"
+judgement     = "inline"
+owner_on      = "root"
+child_key     = "surrogate"
+ordered_lists = true
+# … list, id, tag, variant, value, names and kinds as in "Tables from the model"
+```
+
+`spellbook tables TodoList` lays the model out by those lines:
+
+```text
+todo_lists   id TEXT, owner_id TEXT → users, title TEXT, due_on TEXT optional, tag_id TEXT → tags
+items        id TEXT, todo_list_id TEXT → todo_lists, position INTEGER, text TEXT, done INTEGER,
+             estimate_amount INTEGER optional, estimate_unit TEXT optional, estimate_category_id TEXT optional → tags
+             estimate: inline columns · default · not reviewed · alternative: own table
+steps        id TEXT (surrogate), item_id TEXT → items, position INTEGER, text TEXT
+
+record: .sorcerer/spellbook/records/todos.todo_list.toml · none yet
+```
+
+Read it back to the file:
+
+- `todo_lists`, `items` and `steps` are `table` over each type's name (`TodoList`, `Item`,
+  `Step`), snake and plural. `todo_list_id` and `item_id` are `parent` over the type that holds
+  the table. `tag_id` is `column`: the field `tag` and the suffix `_id` that the kinds table gives a
+  `ref`.
+- `estimate_amount` is `inline`: the field `estimate` and the part `amount`.
+- `TEXT` and `INTEGER` are the `sqlite` cell of each kind, because `shown = "sqlite"`; without
+  `shown` the screen would say `ref` and `int`.
+- `position` is there because `ordered_lists = true`, and only on the tables that hold a list.
+  `owner_id` is on the root only because `owner_on = "root"`. `steps` has a `(surrogate)` key
+  because `child_key = "surrogate"` and a `Step` has no id of its own.
+- `estimate` is a judgement point, and takes `inline` because `judgement = "inline"`.
+
+Change one line and the same model lays out differently. With `owner_on = "every"`,
+`judgement = "table"` and `ordered_lists = false` in the pack's `model.toml`, and nothing else
+changed:
+
+```text
+todo_lists   id TEXT, owner_id TEXT → users, title TEXT, due_on TEXT optional, tag_id TEXT → tags
+items        id TEXT, todo_list_id TEXT → todo_lists, owner_id TEXT → users, text TEXT, done INTEGER
+estimates    id TEXT (surrogate), item_id TEXT → items, owner_id TEXT → users, amount INTEGER, unit TEXT, category_id TEXT → tags
+             estimate: own table · default · not reviewed · alternative: inline columns
+steps        id TEXT (surrogate), item_id TEXT → items, owner_id TEXT → users, text TEXT
+```
+
+A word a pack's `model.toml` cannot give is refused when it loads, not guessed: `[tables]
+child_key = "composite": write surrogate` makes every generator that lays out tables fail to
+load, and `spellbook tables` exits 2 saying which.
+
+The person then reviews the proposal, in the window or on the command line, by address:
+
+```
+spellbook tables TodoList --set tables="TodoList.items.estimate=table,TodoList.items=entries"
+```
+
+```text
+todo_lists   id TEXT, owner_id TEXT → users, title TEXT, due_on TEXT optional, tag_id TEXT → tags
+entries      id TEXT, todo_list_id TEXT → todo_lists, position INTEGER, text TEXT, done INTEGER
+             table name: renamed
+estimates    id TEXT (surrogate), item_id TEXT → entries, amount INTEGER, unit TEXT, category_id TEXT → tags
+             estimate: own table · chosen
+steps        id TEXT (surrogate), item_id TEXT → entries, position INTEGER, text TEXT
+```
+
+The pick of `table` moved the estimate's columns out of `items` into `estimates`, and the renamed
+table's name followed into the columns that point at it. `spellbook new persistence --set
+root=TodoList --set tables="…"` then plans the migration, the repository and the aggregate's
+record. The pack's templates loop over the same tables (see [A tables input](#a-tables-input));
+the record keeps the two changes for the next run, while the model's shape stays the same.
 
 ## Holes and who fills them
 
@@ -871,6 +1220,30 @@ filled. `spellbook doctor` lists every language's kinds.
 A hole's kind is checked against the generator's `language` when the generator loads, and its
 placeholder comes from the language of the file it lands in: a Rust generator that writes a `.sql`
 migration uses `stmt` (Rust has the kind) and gets SQL's placeholder.
+
+**A guide.** Some holes need more than one line of instruction: how to map a type to rows, how
+to lay a page out. A hole may name a guide, a Markdown file beside the generator's templates:
+
+```toml
+# .sorcerer/spellbook/generators/persistence/generator.toml
+[holes.to_rows]
+guide = "mapping"          # guidance/mapping.md, beside this file
+```
+
+The guide must be there when the generator loads (`[holes.to_rows] guide = "mapping": no
+guidance/mapping.md beside generator.toml`), and a derived hole takes none. The placeholder ends
+its instruction with the guide's path from the project's root, so whoever fills the hole finds
+it from the hole's own line:
+
+```rust
+todo!("hole to_rows: the rows of one Workout, children in order (guide: .sorcerer/spellbook/generators/persistence/guidance/mapping.md)")
+```
+
+`spellbook holes` shows the guide under the hole, `--json` as its `guide`, and conjure sends the
+file whole with that hole (see [Conjure](conjure.md#what-conjure-reads)). Where the knowledge goes,
+in order of preference: a table (`tables.toml`) where the answer is fixed; a guide where judgement
+is needed; a test as the judge. A guide that keeps growing is a hint that a convention in the
+code would serve better.
 
 Who fills them: you, by hand; an agent such as Claude Code, which reads `spellbook new --json`
 or `spellbook holes --json` and finds every hole with its file, line and instruction; or conjure
@@ -905,6 +1278,10 @@ spellbook: The service it belongs to is missing
   give it with --set service=VALUE (booking, kitchen)
 ```
 
+A tables input that stops on something no value of it can mend (a reference to a root with no
+repository yet, a model the rules cannot lay out) prints only its sentence, which says what to do
+(`run persistence for Exercise first`), and no `give it with` line.
+
 An enum whose search finds no file at all stops with the glob it looked for, and says how to get
 one. When a generator in the project creates a file the search would find, it is named, with the
 inputs you already gave that it takes; when none does, you are told to create one first:
@@ -927,7 +1304,7 @@ generator in this project writes there: create one first`. `spellbook fix` stops
 
 Before anything is written, the whole generation is planned and checked: every path stays
 inside the project (no `..` out, no absolute path) and off the fences (`.env` files,
-`.sorcerer/`, `.git/`, `[model] not_evidence`); an existing file stops the plan unless its edit
+`.sorcerer/state/`, `.git/`, `[model] not_evidence`); an existing file stops the plan unless its edit
 says `skip`; and every new file a language covers is parsed, so a template mistake names the
 template and the line instead of landing broken code. Writing then refuses again any file that
 appeared since the plan, and any path a link leads out of the project.
@@ -986,6 +1363,13 @@ field   src/bistro/booking/commands/cancel_table__test.py:11  ident  its first i
 4 open holes
 ```
 
+A hole whose `[holes.X]` names a guide has it on the line under it:
+
+```
+to_rows  src/features/workouts/adapters/workout_rows.rs:41  block  the rows of one Workout, children in order
+         guide: .sorcerer/spellbook/generators/persistence/guidance/mapping.md
+```
+
 A hole stays open while its placeholder is in the file: a placeholder that says `hole <name>:`
 is found by that text anywhere in the file, a short one (`todo_field`) on its line or within 20
 lines of it. Fill it and it is gone. `spellbook holes FILE…` looks only at those files (`./path`, a path from where you stand or an absolute path inside the project all work; one outside it is refused);
@@ -1003,6 +1387,8 @@ spellbook check [FILE…] [--json]   run the rules over the project (or the name
 spellbook rules FILE [--json]       the rules that look at a file: id, severity, message, why (what conjure tells its writer)
 spellbook model [NAME|FILE] [--json]
                                    the aggregates read from the code, or what was read of one (see The domain model)
+spellbook tables ROOT [--set tables=CHANGES] [--json]
+                                   the tables a root is laid out as, and its record (see A tables input)
 spellbook sync [--init NAME] [--check] [--plan] [--json]
                                    refresh the owned regions (see Owned regions below)
 spellbook doctor                   the config, the generators, the rules, the regions, the languages and their hole kinds,
@@ -1693,6 +2079,16 @@ spellbook could not understand under `problems:`, one line each as `Type.field: 
 `<Esc>` closes it. The float is read-only: fix the code and ask again. The reason a file is not an
 aggregate is said on the message line instead of a float.
 
+In an aggregate's file the same menu then offers the next steps over it: one action a generator
+that takes a root, in the generator picker's order, such as `Spellbook: Persistence for Workout`.
+Picking one opens [the spellbook window](#the-spellbook-window) on that generator with the root
+given, as `:Spellbook new persistence root=Workout` does, so the tables are the first thing you
+see. On a screen under 110 columns, or with `spellbook.window = false`, it asks the generator's
+remaining prompts instead, the root filled in. A name two features share shows as the root input's
+problem in the form. In VS Code, which has no window of its own for it yet, picking it shows the
+command line instead (`run spellbook new persistence --set root=Workout`). A file that is not an
+aggregate offers no step.
+
 `:Spellbook model` does the same for the file you are in. `:Spellbook model Workout` reads an
 aggregate by name, from any file; write `workouts::Workout` when two features have a `Workout`.
 A project with no `model.toml` gets the server's sentence on the message line.
@@ -1769,6 +2165,36 @@ cell; the cell you type in grows in place.
 The table and the comma text are one value: the rows above are
 `title:text:unique,owner:ref,notes:text?`, the same value `--set fields="…"` gives. A row edit
 keeps, at the end of the text, any item the server did not read into a row.
+
+**The tables.** When a generator asks for tables (`persistence`), the form shows them under a
+Tables label: one line per table, its name first, then its columns as `name KIND` (the kind as the
+pack's kinds table shows it) with `NULL` for one that may be empty and `→ table` for one that
+points at another table. Lines wrap at the width of the form pane. A choice the rules could not
+make alone, such as an owned value type (a `weight` kept as inline columns or in its own table),
+has a line of its own with its current choice and a note beside it: `default · not reviewed ·
+alternative: own table` until you pick, then `chosen`. Every row has such a note (`rule`,
+`renamed`, `from the record`), shown in the help line when the cursor is on it. The last line says
+which record the tables were seeded from (`workouts.workout.toml · current`), and why it was left
+aside when it is stale or broken. Tab visits the names and the choices only. `i`, Enter or `c` on
+a table or column name types a new name in the pack's `names` form (no comma or equals sign; Enter finishes), and
+`u` puts back the name the rules propose: it drops the rename you gave, and on a row marked
+`from the record` it sends the proposed name as a pair, so the record's rename no longer applies
+and the row reads `rule` (typing the proposed name over a record's rename does the same). Enter on
+a choice opens a menu of the alternatives. Picking `own table` removes the value's inline columns
+from its holder and draws a table after it, named by the rule (`weights`); that table is renamed
+on its own, as `Workout.entries.sets.weight#table=set_weights`, while the `…weight=table` pair
+stays, and picking `inline columns` again drops that name. A pick is kept even when it is the
+default, because picking marks the row reviewed. A name or a
+choice the record gave is marked `from the record`; changing it here wins over the record. A
+record change that no row takes any more (the name of a value's own table once you put it back
+inline, a column the pack's conventions no longer make) is dropped rather than stopping the form,
+and the last line names it (`from the record, dropped:
+Workout.entries.sets.weight#table=set_weights`); the step's record leaves it out. A change you
+give that names no row still stops.
+Kinds and nullability cannot be changed here: change the code. Each change is sent with the form
+as one `address=value` pair, and the preview is made again. If the model cannot be laid out as
+tables (a reference to a root with no repository, say), the input's problem shows the reason and
+no tables are drawn.
 
 An input you have not edited follows its default: `plural` shows `follows model` and changes as
 you type the model. Once you type over it, your text stays, whatever the model becomes. The
@@ -1992,7 +2418,8 @@ names).
 
 Besides the files you ask for by name, `.sorcerer/spellbook/baseline.toml` when you run `spellbook
 check --baseline`, and a pack's `.sorcerer/` files and `.sorcerer/pack.toml` when you run `spellbook
-init --pack`, spellbook writes only its own state under `.sorcerer/state/spellbook/`:
+init --pack`, and the records of the aggregates it laid tables out for (below), spellbook writes
+only its own state under `.sorcerer/state/spellbook/`:
 
 | file | what it holds |
 |---|---|
@@ -2000,6 +2427,65 @@ init --pack`, spellbook writes only its own state under `.sorcerer/state/spellbo
 | `holes.json` | the open holes, `{"version": 1, "data": {"holes": [...]}}`, refreshed by `new` and `holes` |
 | `timestamp` | one line, the last `{= timestamp =}` spellbook gave a generation it applied (`20261128185719`), so the next one is later; delete it and the next is the clock's time again |
 | `report.json` | the findings of the last check (a baselined one with `"existing": true`), `{"version": 1, "data": {"checked": …, "findings": [...]}}`: rewritten whole by `spellbook check`, a file at a time by the editor's server |
+
+**Records.** A step that reads an aggregate (a generator with a root input, such as
+`persistence`) keeps a record of it, planned with the step's files (see "A tables input"),
+committed with the code, one file per aggregate:
+`.sorcerer/spellbook/records/<feature>.<root>.toml` (`workouts.workout.toml`). It remembers what
+the code cannot say:
+
+```toml
+# Written by spellbook when a step runs for Workout. Commit it.
+# It remembers what the code cannot say. The project, not this file, decides what is done.
+root    = "Workout"
+feature = "workouts"
+
+[shape]
+lines = [
+  "Entry.exercise: ExerciseId",
+  "Entry.sets: Vec<Set>",
+  "Set.reps: u32",
+  …
+]
+
+[tables]
+changes = ["Workout.entries.sets.weight=table"]
+[[tables.layout]]
+name    = "workouts"
+address = "Workout"
+columns = [
+  { name = "id", address = "Workout#id", kind = "ref", role = "id" },
+  { name = "notes", address = "Workout.notes", kind = "text", nullable = true, role = "value" },
+  …
+]
+
+[steps.persistence]
+at    = "2026-11-30T19:02:11-05:00"
+files = [
+  "migrations/20261130190211_create_workouts.sql",
+  …
+]
+```
+
+- `[shape]` is the model as one sorted line per field and per enum variant, readable in a diff:
+  the model the tables were approved for. A step without a tables input keeps the shape and the
+  tables as they were, so tables approved for an earlier model never pass for current; a record
+  without tables takes the model's shape now.
+- `[tables]` holds the changes you approved and the tables in full; other aggregates read it to
+  point a reference at this root's table (the record of the root in the reference's feature)
+  and to keep their table names apart. A record whose aggregate is no longer in the project (its
+  feature folder was moved or renamed) is left out of both; delete it when you are sure.
+- `[steps.<generator>]` says when the step last ran and which files it created, over all its
+  runs (a run that skips files already there keeps the list the first run made).
+
+The record never says what is done: the project does. It only seeds the next proposal, and
+only while its shape is the model's now. When the shape has changed the record is ignored and the
+form says what changed (`record from an earlier shape (Set gained rpe): the tables are proposed
+afresh`). Deleted, it is written again on the next step, and the window asks again for what it
+had remembered. Keys are strict: a key it does not know is refused, naming the file and the key.
+So is a change that is not `address=value` (or names a row twice), and a record whose `root` and
+`feature` are not the ones its file is named for (a copied record), so it never speaks for another
+aggregate. Such a record is `broken`: the form says why, and a step stops until you fix it.
 
 ## Settings
 

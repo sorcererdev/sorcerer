@@ -223,6 +223,11 @@ impl<'r, 't> ShapeReading<'r, 't> {
                     true => VariantData::Fields,
                     false => VariantData::None,
                 },
+                fields: self.named_by_place(
+                    top.fields
+                        .iter()
+                        .filter(|field| holds(variant.node, field.node)),
+                ),
             })
             .collect()
     }
@@ -237,17 +242,26 @@ impl<'r, 't> ShapeReading<'r, 't> {
                     .iter()
                     .any(|variant| holds(variant.node, field.node))
         });
-        own.scan(0usize, |by_position, field| {
-            let name = self.part_text(field, FIELD_NAME).unwrap_or_else(|| {
-                *by_position += 1;
-                (*by_position - 1).to_string()
-            });
-            Some(FieldShape {
-                name,
-                type_text: self.type_text(field, FIELD_TYPE),
+        self.named_by_place(own)
+    }
+
+    /// Fields with their names, one read by position named by its place among them.
+    fn named_by_place<'c>(&self, fields: impl Iterator<Item = &'c Captured<'t>>) -> Vec<FieldShape>
+    where
+        't: 'c,
+    {
+        fields
+            .scan(0usize, |by_position, field| {
+                let name = self.part_text(field, FIELD_NAME).unwrap_or_else(|| {
+                    *by_position += 1;
+                    (*by_position - 1).to_string()
+                });
+                Some(FieldShape {
+                    name,
+                    type_text: self.type_text(field, FIELD_TYPE),
+                })
             })
-        })
-        .collect()
+            .collect()
     }
 
     fn method_shape(&self, method: &Captured<'t>, top: &TopLevel<'t>) -> MethodShape {

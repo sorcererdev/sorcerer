@@ -154,6 +154,33 @@ fn a_stored_reference_is_marked_stored() {
     assert_eq!(model["all_references"][0]["stored"], true);
 }
 
+/// Workout with each set's load an enum, one of whose variants holds a reference.
+const ASSISTED_SET: (&str, &str) = (
+    "    weight: Weight,\n}",
+    "    weight: Weight,\n    load: Load,\n}\n\npub enum Load {\n    Bodyweight,\n    Assisted { by: ExerciseId },\n}",
+);
+
+#[test]
+fn a_reference_inside_an_enum_variant_is_listed_with_its_variant() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/workouts/domain/workout.rs",
+        &WORKOUT_RS.replacen(ASSISTED_SET.0, ASSISTED_SET.1, 1),
+    );
+    let model = found_in(dir.path()).named("Workout").unwrap().json();
+    let references = model["all_references"].as_array().unwrap();
+    assert_eq!(references.len(), 2, "{references:?}");
+    assert_eq!(references[0]["variant"], "");
+    let by = &references[1];
+    assert_eq!(by["name"], "by");
+    assert_eq!(by["in"], "Load");
+    assert_eq!(by["variant"], "Assisted");
+    assert_eq!(by["address"], "Load.Assisted.by");
+    assert_eq!(by["core"], "ExerciseId");
+    assert_eq!(by["target"], "Exercise");
+}
+
 #[test]
 fn shared_root_has_no_owner() {
     let dir = model_project();
@@ -680,7 +707,7 @@ fn root_input_offers_every_aggregate() {
     let dir = model_project_with_peek();
     write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
     let rig = PlanRig::new(dir.path());
-    let sources = InputSources::new(&rig.view, &rig.shapes);
+    let sources = InputSources::new(&rig.view, &rig.shapes, &rig.records);
     let choices = choices_for(&sources, &rig.generator("peek"), &Given::default(), "root");
     assert_eq!(choices.unwrap(), ["Exercise", "Workout"]);
 }
@@ -1107,5 +1134,58 @@ fn an_optional_root_input_is_refused_at_load() {
         load_problem(dir.path()),
         "generator.toml: [inputs.root] one_of = \"roots\" cannot be optional: a template reads \
          its model"
+    );
+}
+
+// ---- a lookup over a model part: `kinds[f.kind]` ----
+
+#[test]
+fn kinds_lookup_over_a_model_field() {
+    let dir = model_project();
+    let template = "{= for f in root.values =}{= f.name =}: {= kinds[f.kind].sqlite =}\n{= end =}";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].text, "performed_on: TEXT\nnotes: TEXT\n");
+
+    let template = "{= for m in root.methods =}{= for p in m.params =}{= if p.kind =}{= p.name =}: {= kinds[p.kind].rust =} {= end =}{= end =}{= end =}";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].text, "entry: i64 reps: i64 ");
+}
+
+#[test]
+fn kinds_lookup_over_a_model_name_is_refused_at_load() {
+    let dir = model_project();
+    let template = "{= for f in root.values =}\n{= kinds[f.name].rust =}\n{= end =}";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= kinds[f.name].rust =}` (line 2): `f.name` is not a kind; \
+         look up the `kind` of a field or a column (`f.kind`, `c.kind`)"
+    );
+
+    let template = "{= kinds[root.name].rust =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= kinds[root.name].rust =}` (line 1): `root.name` is not a \
+         kind; look up the `kind` of a field or a column (`f.kind`, `c.kind`)"
+    );
+}
+
+#[test]
+fn kinds_lookup_over_an_empty_kind_stops() {
+    let dir = model_project();
+    let template = "{= for f in root.owns =}\n{= kinds[f.kind].rust =}\n{= end =}";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let stop = plan_stop(&rig, "peek", &[("root", "Workout")]);
+    assert!(
+        stop.contains(
+            "`kinds[f.kind]` (line 2): `Workout.entries` has no kind: test `f.kind` first"
+        ),
+        "{stop}"
     );
 }

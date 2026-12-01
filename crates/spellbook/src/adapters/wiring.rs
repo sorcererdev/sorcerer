@@ -20,6 +20,7 @@ use crate::adapters::query_shapes::QueryShapes;
 use crate::adapters::regions_toml::load_regions;
 use crate::adapters::system_clock::SystemClock;
 use crate::adapters::timestamp_file::TimestampFile;
+use crate::adapters::toml_records::TomlRecords;
 use crate::domain::region::DeclaredRegions;
 use crate::ports::clock::Clock;
 use crate::usecases::apply_plan::ApplyDeps;
@@ -46,6 +47,8 @@ pub struct Wired {
     pub clock: Arc<dyn Clock>,
     /// `regions.toml`, read when the wiring is made (once per command or server request).
     pub regions: DeclaredRegions,
+    /// The aggregates' records, read from the disk.
+    pub records: TomlRecords<'static>,
 }
 
 /// Builds the wiring for a project; the tests pass their own (vendored grammars, a fixed clock).
@@ -73,7 +76,7 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
         }),
         grammars: CachedGrammars {
             languages: project.languages.clone(),
-            cache,
+            cache: cache.clone(),
         },
         workspace: DiskWorkspace {
             root: project.root.clone(),
@@ -84,6 +87,10 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
         holes: JsonHoles::for_project(&project)?,
         report: JsonReport::for_project(&project)?,
         regions: load_regions(&project),
+        records: TomlRecords {
+            view: Box::new(FilesView::new(project.clone(), cache.clone())),
+            root: project.root.clone(),
+        },
         fences,
         clock,
         project,
@@ -93,7 +100,7 @@ pub fn wired(project: Project, cache: GrammarCache, clock: Arc<dyn Clock>) -> Re
 impl Wired {
     /// Where a generator's inputs read the project: its files on disk and their shapes.
     pub fn input_sources(&self) -> InputSources<'_> {
-        InputSources::new(&self.view, &self.shapes)
+        InputSources::new(&self.view, &self.shapes, &self.records)
     }
 
     pub fn plan_deps(&self) -> PlanDeps<'_> {
@@ -103,6 +110,7 @@ impl Wired {
             grammars: &self.grammars,
             anchors: &self.anchors,
             shapes: &self.shapes,
+            records: &self.records,
             generators: &self.generators,
             fences: &self.fences,
             clock: self.clock.as_ref(),

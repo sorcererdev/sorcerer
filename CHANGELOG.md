@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking: only `.sorcerer/state/` is fenced now.** Models may read the rest of `.sorcerer/`
+  (`config.toml`, `scry.toml`, spellbook's generators, guides and records, your notes); `claude -p`
+  gets the deny rules `.sorcerer/state` and `.sorcerer/state/**` instead of one for each other
+  entry. A link onto `.sorcerer/state/` or out of the project stays fenced and named, and `.env*`
+  and `not_evidence` hold everywhere. The rule for tools that keep a memory: keep it under
+  `.sorcerer/state/`. Writing stays closed: nothing but an aggregate's record is written in
+  `.sorcerer/` by a model or a generator.
+- **Tables from the model.** A pack that stores aggregates writes `[tables]` in `model.toml`, and
+  spellbook lays the model out as tables by rule: names, keys, parent links, positions, the owner
+  column, inlined values and enums. The rule choices are the pack's too (`judgement`, `owner_on`,
+  `child_key`, `ordered_lists`); spellbook has no default for any. `spellbook tables <root>` shows
+  the screen; changes are `address=value` pairs (a rename, or a choice at a judgement point).
+- **A `tables` input** (`type = "tables"`, `of = "<root input>"`) gives a template the layout
+  (`tables.tables`, each with `columns`, `path`, `position`, …) and `<root input>_feature` for paths.
+  `kinds[f.kind].sqlite` looks a field's or column's kind up in the kinds table.
+- **Breaking for packs that lay out tables:** `[tables] variant` and `[tables] names` are required,
+  `tag` must filter its `field` (an enum in its own table gives its type's name), and
+  `kinds.owner` is required; a column template that uses `suffix` needs `kinds.suffix`. The layout
+  datum gains `position` and `parent_column` follows renames; each column gains `core` and
+  `refers_to`; the model datum's `all_references[]` also lists references inside enum variants,
+  with `variant` and `address`. The screen says `optional` where an earlier build said `NULL`.
+- **The record of an aggregate.** A step with a root input writes
+  `.sorcerer/spellbook/records/<feature>.<root>.toml` with the plan: the model's shape, the
+  approved tables and changes, and what each step created. It seeds the next proposal while the
+  shape is the model's now, and says what changed when it is not. A record that does not read
+  stops the plan, and one a step cannot write is refused before anything is written. Commit it.
+- **Guides on holes.** `[holes.X] guide = "mapping"` names `guidance/mapping.md` beside the
+  generator; the placeholder ends with `(guide: <path>)`, `spellbook holes` shows it, and conjure
+  sends it whole with that hole, from the hole's line or, with no hole there, a function's one
+  guided hole.
+- **The editor.** The spellbook window draws a tables control (rename, choose, `u` to put back the
+  rule's name, the record's line, a note on every row); `spellbook.form` describes it. In an
+  aggregate's file, `vim.lsp.buf.code_action()` offers `Spellbook: <generator> for <Root>` for
+  each generator with a root input; the new `spellbook.open` command is its server side.
+
 ## 0.9.0 — 2026-11-29
 
 - **Breaking for packs: every input needs a `label` or a `prompt`.** A pack with a prompt-less

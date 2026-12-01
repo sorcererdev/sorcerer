@@ -233,6 +233,16 @@ of changes; `conjure log` shows what the editor recorded.
 For the function at the line, in this order, each part cut as shown:
 
 - the whole file, and its test file, or where its tests would go (`[test]` in the language file);
+- on a spellbook hole whose placeholder names a guide (`… (guide: <path>)`, see
+  [Holes and who fills them](spellbook.md#holes-and-who-fills-them)), the guide, whole, under
+  `The guide for this hole (<path>):`. The hole on the cursor's line counts; on a line with no
+  hole (a function's signature, say), the one guided hole of the function under the cursor does,
+  and a function with several sends none, so a guide goes with the hole that names it and no
+  other. The guides spellbook names live in the generator's
+  folder (`.sorcerer/spellbook/generators/<generator>/guidance/<name>.md`), read like any file.
+  A guide outside the project, missing, fenced or over
+  32 KB is named in one line instead (`The guide for this hole, ../notes.md, is outside the
+  project: not read.`), and the step still runs;
 - the files it imports, at most 8, each whole (`[imports]` and `imports.scm`);
 - near each imported file, the files in its folder that use a name it defines, then the file one
   folder up that names its folder (at most 4 for one import, 6 in all, each whole): a port's

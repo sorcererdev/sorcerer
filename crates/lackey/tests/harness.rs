@@ -264,7 +264,6 @@ fn every_command_reaches_the_permission_tool_and_every_fence_is_a_deny_rule() {
         "Read(./.env*)",
         "Read(./.sorcerer/state/**)",
         "Read(./.sorcerer/state)",
-        "Read(./.sorcerer/config.toml)",
         "Read(./.git/**)",
         "Read(./.git)",
         "Read(./secrets)",
@@ -272,15 +271,13 @@ fn every_command_reaches_the_permission_tool_and_every_fence_is_a_deny_rule() {
     ] {
         assert!(deny.contains(&json!(rule)), "{rule}: {deny:?}");
     }
-    // the notes are the one place in `.sorcerer/` a task may read
-    for open in ["Read(./.sorcerer/**)", "Read(./.sorcerer)"] {
-        assert!(!deny.contains(&json!(open)), "{open}: {deny:?}");
-    }
+    // only the tools' memory is fenced in `.sorcerer/`: the notes, config and spellbook are read
     assert!(
         !deny
             .iter()
             .filter_map(Value::as_str)
-            .any(|rule| rule.contains(".sorcerer/notes")),
+            .any(|rule| rule.starts_with("Read(./.sorcerer")
+                && !rule.starts_with("Read(./.sorcerer/state")),
         "{deny:?}"
     );
     let mut once: Vec<&str> = deny.iter().filter_map(Value::as_str).collect();

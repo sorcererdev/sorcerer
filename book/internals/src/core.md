@@ -441,37 +441,36 @@ paid for.
 ## Fences
 
 `domain/fences.rs` matches; `adapters/fences.rs` resolves. `Fences::for_project(project)` lists what a researcher may never read or send
-to a model: `.env*` anywhere, `.sorcerer/` (other findings, the ledger) but its notes, `.git/`,
-anything outside the root, and the user's `[model] not_evidence` globs. `allows(path)` resolves the
+to a model: `.env*` anywhere, the tools' memory (`STATE_DIR`, `.sorcerer/state`, and
+`STATE_DIR_FENCE`, everything in it), `.git/`, anything outside the root, and the user's
+`[model] not_evidence` globs. `allows(path)` resolves the
 path first (symlinks and `..`, through the nearest existing ancestor for a file not yet
-written) and then matches with `allows_relative`, ignoring case. A path that cannot be resolved for certain (a
+written) and then matches with `allows_relative`, ignoring case; `allows_relative` refuses a
+path still holding a `..` (`has_a_dot_dot`). A path that cannot be resolved for certain (a
 `..` past a missing directory, a dangling symlink) is fenced.
 
-**The `.env` templates.** `ENV_FENCE` (`**/.env*`) is likewise a glob set of its own (`env_files`), and `allows_relative` lets a path through it when `is_env_template` holds: the file name is one of `ENV_TEMPLATE_NAMES` (`.env.example`, `.sample`, `.template`), ignoring case. The exception is only to that fence, so a `not_evidence` glob still fences a template. `deny_patterns` (for `claude`'s glob-only deny rules) still names `**/.env*`, since a glob cannot make the exception.
+**The rule for tools: memory goes under `.sorcerer/state/`.** The rest of `.sorcerer/` is the
+project's own committed config and working files (`config.toml`, `scry.toml`, spellbook's
+generators, templates, guides, `model.toml` and records, the notes) and is read like any file,
+so a spellbook hole's guide reaches conjure's writer with no exception of its own. A tool that
+keeps anything a model must not see (findings, costs, journals, caches) keeps it in the state
+directory. The state directory is judged on the resolved path, so a link anywhere onto it (or
+`.sorcerer/state` itself a link out) is fenced and `fenced_links` names it; `link_walk` skips
+only `.git` and the state directory (`is_the_state_dir`). The other fences (`.env*`,
+`not_evidence`) hold inside `.sorcerer/` as anywhere. Spellbook still writes nothing in
+`.sorcerer/` but its aggregate records (`DiskWorkspace::may_write`, `is_in_sorcerer_dir`, `Fences::allows_writing`).
+`is_in_notes` stays for the lackey, which writes its notes only in `.sorcerer/notes/`.
 
-**The notes carve-out.** `NOTES_DIR` (`.sorcerer/notes`) is the one place under `.sorcerer/`
-that is not fenced. `Fences` keeps `.sorcerer/**` (`SORCERER_DIR_FENCE`) in a glob set of its
-own, and `allows_relative` lets a path through it only when `is_in_notes` holds: the first two
-names are exactly `.sorcerer` and `notes` and there is no `.` or `..` in it. The fences ignore
-case to fence more; the exception is exact so it never unfences more (on macOS and Windows the
-resolved path carries the on-disk spelling, so a note opened as `.Sorcerer/Notes/x.md` still
-passes once resolved; on Linux `.sorcerer/Notes/` is another directory and stays fenced). It is judged
-on the resolved path, so a link in the notes onto `.sorcerer/state/` (or `.sorcerer/notes` itself
-a link) resolves to a fenced path and is fenced, and `fenced_links` names it, since `link_walk`
-walks the notes. The other fences (`.env*`, `not_evidence`) still hold inside the notes.
+**The `.env` templates.** `ENV_FENCE` (`**/.env*`) is a glob set of its own (`env_files`), and `allows_relative` lets a path through it when `is_env_template` holds: the file name is one of `ENV_TEMPLATE_NAMES` (`.env.example`, `.sample`, `.template`), ignoring case. The exception is only to that fence, so a `not_evidence` glob still fences a template. `claude`'s glob-only deny rules still name `**/.env*`, since a glob cannot make the exception.
 
 The researcher's tools check every path they read, and every citation is checked before
-it is shown. `patterns()` gives the list as configured (and tells one walk's fences from
-another's); `described()` is what a prompt says, `.sorcerer/** (except .sorcerer/notes/)`; and
-`deny_patterns()` is the list for `claude`'s deny rules, which take no exception, so
-`.sorcerer/**` becomes `.sorcerer/<entry>` and `.sorcerer/<entry>/**` for each entry of
-`.sorcerer/` but the one named exactly `notes`, read afresh for each `claude` started, plus
-the ones sorcerer always keeps there (`KEPT_IN_SORCERER_DIR`: `state`, `config.toml`,
-`spellbook`, `scry.toml`, `scry.md`, `languages`). The measurement below was made on one
-`claude` version and must be made again on an upgrade. Measured with `claude` 2.1.331 on haiku: under such
-rules a Grep of `.sorcerer` with a canary in `.sorcerer/state/` and `.sorcerer/config.toml`
-printed only the note's line, and Read and Grep of `.sorcerer/state` were refused. An entry made
-in `.sorcerer/` while a `claude` runs is not denied until the next start (no task writes there); a
+it is shown. `patterns()` gives the list as configured: `claude`'s deny rules (each as
+`Read(./…)`) and what tells one walk's fences from another's; `described()` is what a prompt
+says, the patterns joined (`**/.env*, .sorcerer/state, .sorcerer/state/**, .git/**`). The measurement below was made on one
+`claude` version and must be made again on an upgrade. Measured with `claude` 2.1.331 on haiku
+(under the earlier rules, which denied each entry of `.sorcerer/` by name): a Grep of
+`.sorcerer` with a canary in `.sorcerer/state/` did not print it, and Read and Grep of
+`.sorcerer/state` were refused; the state rules today are the same two patterns. A
 `not_evidence` entry with no glob characters (`docs/plans`) fences the directory and
 everything under it. `fenced_links()` lists the symbolic links in the project that lead out
 of the root or onto a fenced path, for a researcher that cannot check each path itself.

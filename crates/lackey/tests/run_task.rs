@@ -601,7 +601,7 @@ fn a_command_naming_a_fenced_path_is_refused_even_when_allowed_always() {
     std::fs::create_dir_all(&state).unwrap();
     std::fs::write(
         state.join("permissions.json"),
-        r#"{"version":2,"data":{"commands":["ls -la","ls .git","git status .sorcerer"]}}"#,
+        r#"{"version":2,"data":{"commands":["ls -la","ls .git","git status .sorcerer/state"]}}"#,
     )
     .unwrap();
     let run = run_with(
@@ -609,7 +609,7 @@ fn a_command_naming_a_fenced_path_is_refused_even_when_allowed_always() {
         vec![
             Step::Bash("ls -la"),
             Step::Bash("ls .git"),
-            Step::Bash("git status .sorcerer"),
+            Step::Bash("git status .sorcerer/state"),
             Step::Bash("git show HEAD:.env"),
             Step::Bash("cat ./src/../.sorcerer/state/lackey/tasks.jsonl"),
             Step::Bash("grep KEY src/cancel.txt"),

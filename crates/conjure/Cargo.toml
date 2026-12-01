@@ -39,6 +39,8 @@ harness = false
 
 [dev-dependencies]
 tempfile.workspace = true
+# Only to prove end to end that a guide spellbook names reaches conjure's writer.
+sorcerer-spellbook = { path = "../spellbook" }
 
 [lints]
 workspace = true

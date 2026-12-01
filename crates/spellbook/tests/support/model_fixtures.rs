@@ -11,37 +11,74 @@ exclude   = ["src/features/accounts/**", "**/mod.rs", "**/*_test.rs"]
 id        = "{= name =}Id"
 reference = "{= target =}Id"
 owner     = "UserId"
-kinds     = { table = "kinds", type = "rust", also = "accepts" }
+kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
 rebuild   = "from_parts"
 stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
+
+[tables]
+table    = "{= name|snake|plural =}"
+list     = "{= parent|snake =}_{= field =}"
+id       = "id"
+parent   = "{= parent|snake =}_id"
+position = "position"
+column   = "{= field =}{= suffix =}"
+inline   = "{= field =}_{= part =}"
+tag      = "{= field|snake =}_kind"
+variant  = "{= variant|snake =}_{= part =}"
+value    = "value"
+names    = "snake"
+kinds    = { id = "ref", position = "int", variant = "text", owner = "user" }
+judgement     = "inline"
+owner_on      = "root"
+child_key     = "surrogate"
+ordered_lists = true
 "#;
 
 pub const KINDS_TOML: &str = r#"[kinds.text]
+suffix  = ""
+sqlite  = "TEXT"
 rust    = "String"
 accepts = "&str"
 sample  = "String::new()"
 
 [kinds.int]
+suffix  = ""
+sqlite  = "INTEGER"
 rust    = "i64"
 accepts = "i32 u32 i16 u16 u8 u64 usize"
 sample  = "5"
 
 [kinds.float]
+suffix  = ""
+sqlite  = "REAL"
 rust    = "f64"
 accepts = "f32"
 sample  = "82.5"
 
 [kinds.bool]
+suffix  = ""
+sqlite  = "INTEGER"
 rust    = "bool"
 accepts = ""
 sample  = "true"
 
 [kinds.date]
+suffix  = ""
+sqlite  = "TEXT"
 rust    = "time::Date"
 accepts = ""
 sample  = "time::macros::date!(2026 - 11 - 27)"
 
+[kinds.user]
+suffix  = "_id"
+sqlite  = "INTEGER"
+rust    = ""
+accepts = ""
+sample  = ""
+
 [kinds.ref]
+suffix  = "_id"
+sqlite  = "TEXT"
 rust    = ""
 accepts = ""
 sample  = ""
@@ -208,3 +245,42 @@ pub const TWO_ROOTS_RS: &str =
 /// A second `Exercise` root, in the feature `catalog`.
 pub const CATALOG_EXERCISE_PATH: &str = "src/features/catalog/domain/exercise.rs";
 pub const CATALOG_EXERCISE_RS: &str = "pub struct Exercise { id: ExerciseId }\n\nimpl Exercise { pub fn from_parts() -> Self { todo!() } }\n";
+
+/// A generator that stores an aggregate: a root input, a tables input over it, and one template
+/// that walks the tables and their columns.
+pub const STOW_TOML: &str = r#"name     = "Stow"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+help   = "The aggregate to store"
+
+[inputs.tables]
+type  = "tables"
+of    = "root"
+label = "Tables"
+help  = "The tables the aggregate is kept in"
+
+[[edits]]
+create   = "stow/{= root_feature =}/{= root|snake =}.txt"
+template = "stow.txt.dt"
+"#;
+
+pub const STOW_TXT: &str = "{= for t in tables.tables =}{= t.name =}:{= for c in t.columns =} {= c.name =} {= kinds[c.kind].sqlite =}{= end =}\n{= end =}";
+
+/// Where Exercise's repository is, so a reference to Exercise can be laid out.
+pub const EXERCISE_REPO_PATH: &str = "src/features/exercises/ports/exercise_repo.rs";
+
+/// The sisyphus-like project with Exercise's repository written and the `stow` generator.
+pub fn model_project_with_stow() -> TempDir {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        EXERCISE_REPO_PATH,
+        "pub trait ExerciseRepo {}\n",
+    );
+    write_generator(dir.path(), "stow", STOW_TOML, &[("stow.txt.dt", STOW_TXT)]);
+    dir
+}

@@ -19,6 +19,8 @@ use crate::usecases::choices_for::{
     InputSources, aggregates_for, enum_choices, query_choice_holding_here, query_values,
     resolve_one, root_choices, root_named, targets_exist,
 };
+use crate::usecases::propose_tables::{TablesAsked, aggregate_of, propose_tables, record_seen};
+use crate::usecases::tables_form::{FormRecord, TablesShown, form_record, form_tables};
 
 /// A generator's form, as `spellbook.form` replies and `spellbook show --form` prints it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -72,7 +74,7 @@ pub struct ModelRead {
 }
 
 /// The control an input is drawn with, from its type: `text` for an ident or a text, `menu` for
-/// an enum, `rows` for a list.
+/// an enum, `rows` for a list, `tables` for a tables input.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "control", rename_all = "lowercase")]
 pub enum Control {
@@ -94,6 +96,9 @@ pub enum Control {
         format: String,
         items: Vec<FormItem>,
     },
+    /// The tables laid out for the input's root, as rows with their statuses, and the record
+    /// they were seeded from (see [`TablesShown`]).
+    Tables(TablesShown),
 }
 
 /// One part of a list's item, as a column of the row editor.
@@ -219,7 +224,8 @@ impl Described {
 impl FormContext<'_> {
     /// One input: (1) its choices now; (2) the value the plan would take, with `here` standing in
     /// for an enum's missing default; (3) for a list, its items read, each with its problem;
-    /// (4) its control from its type; (5) the first problem met on the way.
+    /// for a tables input, its tables laid out; (4) its control from its type; (5) the first
+    /// problem met on the way.
     fn described(
         &self,
         given: &Given,
@@ -242,11 +248,13 @@ impl FormContext<'_> {
             Err(_) => given.get(name).unwrap_or_default().to_string(),
         };
         let listed = self.list_read(name, input, &value);
+        let laid = self.tables_read(name, input, &value);
         let choices_now = choices.as_ref().map(Vec::as_slice).unwrap_or_default();
         let problem = first_problem([
             choices.as_ref().err(),
             resolved.as_ref().err(),
             listed.problem.as_ref(),
+            laid.problem.as_ref(),
         ]);
         let (read, not_read) = self.model_read(name, input, &value);
         Described {
@@ -254,7 +262,13 @@ impl FormContext<'_> {
                 name: name.to_string(),
                 label: input.label_text().to_string(),
                 help: input.help_text().to_string(),
-                control: self.control_of(input, choices_now, &value, listed.read.as_ref()),
+                control: self.control_of(
+                    input,
+                    choices_now,
+                    &value,
+                    listed.read.as_ref(),
+                    laid.shown,
+                ),
                 value,
                 default_uses: input.default_uses(),
                 optional: input.optional,
@@ -356,6 +370,47 @@ impl FormContext<'_> {
         }
     }
 
+    /// A tables input's tables laid out for the root its `of` names, with the record they were
+    /// seeded from; a stop is the input's problem, and the tables are left out. Nothing for
+    /// another input, or before the root has a value.
+    fn tables_read(&self, name: &str, input: &Input, value: &str) -> TablesRead {
+        let InputKind::Tables { of } = &input.kind else {
+            return TablesRead::default();
+        };
+        let root = self.before.get(of).unwrap_or_default();
+        if root.is_empty() {
+            return TablesRead::default();
+        }
+        let asked = TablesAsked {
+            input: name,
+            changes: value,
+            root_input: of,
+            root,
+        };
+        let record = aggregate_of(self.sources, self.generator, &asked)
+            .ok()
+            .map(|aggregate| form_record(&record_seen(self.sources, aggregate)));
+        match propose_tables(self.sources, self.generator, &asked) {
+            Ok(proposed) => TablesRead {
+                shown: TablesShown {
+                    record: record.map(|record| FormRecord {
+                        dropped: proposed.dropped.clone(),
+                        ..record
+                    }),
+                    tables: Some(form_tables(&proposed.layout)),
+                },
+                problem: None,
+            },
+            Err(stop) => TablesRead {
+                shown: TablesShown {
+                    record,
+                    tables: None,
+                },
+                problem: Some(stop),
+            },
+        }
+    }
+
     /// The control an input's type gives it.
     fn control_of(
         &self,
@@ -363,9 +418,11 @@ impl FormContext<'_> {
         choices: &[String],
         value: &str,
         read: Option<&ReadItems>,
+        tables: TablesShown,
     ) -> Control {
         match &input.kind {
             InputKind::Ident | InputKind::Text => Control::Text,
+            InputKind::Tables { .. } => Control::Tables(tables),
             InputKind::Enum { .. } if input.is_root() => Control::Menu {
                 choices: self.labelled_root_choices(),
                 allow_new: false,
@@ -479,6 +536,13 @@ impl FormContext<'_> {
     }
 }
 
+/// A tables input's control and the stop its tables met; nothing for another kind of input.
+#[derive(Default)]
+struct TablesRead {
+    shown: TablesShown,
+    problem: Option<InputStop>,
+}
+
 /// A list's items, each with its problem, and the input's first problem; nothing for another
 /// kind of input.
 #[derive(Default)]
@@ -519,7 +583,7 @@ fn plain_choices(choices: &[String]) -> Vec<Choice> {
 }
 
 /// The sentence of the first stop met describing an input: its choices, then its value, then
-/// its list items. `None` when none stopped.
-fn first_problem(stops: [Option<&InputStop>; 3]) -> Option<String> {
+/// its list items or its tables. `None` when none stopped.
+fn first_problem(stops: [Option<&InputStop>; 4]) -> Option<String> {
     stops.into_iter().flatten().next().map(input_stop_text)
 }

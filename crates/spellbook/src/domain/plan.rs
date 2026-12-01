@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use sorcerer_core::domain::fnv::fnv64_hex;
 
+use crate::domain::aggregate_record::{RecordProblem, record_problem_text};
 use crate::domain::change::{Hunk, TextChange, added_and_removed, changes_between, hunks};
 use crate::domain::holes::{Hole, HoleOrigin};
 use crate::domain::inputs::{InputStop, input_stop_text};
@@ -113,6 +114,11 @@ pub struct PlannedFile {
     /// image): its bytes, written instead of `text` (which is empty). JSON shows the byte count.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary: Option<BinaryBody>,
+    /// For an aggregate's record (`.sorcerer/spellbook/records/…`): the root it remembers.
+    /// Spellbook writes it itself, past the fence on `.sorcerer/`; it holds no units and is
+    /// never a region.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_of: Option<String>,
 }
 
 /// A binary file's bytes. It serializes as its length, so a plan's JSON says
@@ -146,6 +152,7 @@ impl PlannedFile {
             region: None,
             set_up: None,
             binary: None,
+            record_of: None,
         }
     }
 
@@ -193,6 +200,15 @@ impl PlannedFile {
             region: None,
             set_up: None,
             binary: None,
+            record_of: None,
+        }
+    }
+
+    /// This file as the record of a root's aggregate.
+    pub fn as_record_of(self, root: &str) -> PlannedFile {
+        PlannedFile {
+            record_of: Some(root.to_string()),
+            ..self
         }
     }
 
@@ -217,6 +233,7 @@ impl PlannedFile {
             region: None,
             set_up: None,
             binary: None,
+            record_of: None,
         }
     }
 }
@@ -245,6 +262,9 @@ pub enum Applied {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanStop {
     Input(InputStop),
+    /// The aggregate's record on disk does not read: the plan would rewrite it whole and lose
+    /// what it says of the other steps, so it stops and leaves the file for the person.
+    RecordUnreadable(RecordProblem),
     /// No generator by that name, or one that did not load.
     Generator(String),
     PathRefused {
@@ -312,12 +332,23 @@ pub enum PlanStop {
     },
 }
 
+/// "`.sorcerer/spellbook/records/workouts.workout.toml: unknown field `colour`, …: fix it or
+/// delete it (…)`".
+fn record_unreadable_text(problem: &RecordProblem) -> String {
+    format!(
+        "{}: fix it or delete it (a step rewrites the record whole, and would lose what it says \
+         of the other steps)",
+        record_problem_text(problem)
+    )
+}
+
 /// The stop as one sentence.
 ///
 /// Example: `src/x/cancel_table.py is there already (on_exists = "skip" would leave it)`.
 pub fn plan_stop_text(stop: &PlanStop) -> String {
     match stop {
         PlanStop::Input(stop) => input_stop_text(stop),
+        PlanStop::RecordUnreadable(problem) => record_unreadable_text(problem),
         PlanStop::Generator(why) | PlanStop::Template(why) => why.clone(),
         PlanStop::PathRefused { path, why } => format!("{path}: {why}; nothing was written"),
         PlanStop::Exists { path } => format!(

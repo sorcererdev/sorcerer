@@ -17,7 +17,7 @@ use crate::domain::generator::{
 };
 use crate::domain::generator_problems::function_style_text;
 use crate::domain::holes_table::{holes_table, missing_kind_text};
-use crate::domain::inputs::{PROJECT, TIMESTAMP};
+use crate::domain::inputs::{PROJECT, TIMESTAMP, feature_name_of};
 use crate::domain::list_items::{AppliesWhen, FlagSpelling, PartKeys};
 use crate::domain::tables::TABLES_FILE;
 use crate::domain::template_checks::{BodyNames, check_body};
@@ -41,6 +41,7 @@ pub fn check_generator(generator: &Generator, languages: &Languages) -> Result<(
     in_generator_file(language_is_known(generator, languages))?;
     in_generator_file(no_query_is_named_roots(generator))?;
     in_generator_file(enums_name_queries_over_earlier_inputs(generator))?;
+    in_generator_file(tables_inputs_lay_out_an_earlier_root(generator))?;
     in_generator_file(defaults_name_earlier_inputs(generator))?;
     in_generator_file(edit_templates_exist(generator))?;
     in_generator_file(names_and_values_are_plain(generator))?;
@@ -122,6 +123,57 @@ fn enums_name_queries_over_earlier_inputs(generator: &Generator) -> Result<(), S
     Ok(())
 }
 
+/// Every tables input names, in `of`, a root input before it; it is never optional (a
+/// template always reads its tables), and `model.toml` has the `[tables]` conventions it lays
+/// tables out by.
+///
+/// Example: `[inputs.tables] of = "aggregate"` with no input `aggregate` before it is refused
+/// with `[inputs.tables] of = "aggregate": no root input of that name comes before it`.
+fn tables_inputs_lay_out_an_earlier_root(generator: &Generator) -> Result<(), String> {
+    for (position, (name, input)) in generator.inputs.iter().enumerate() {
+        let InputKind::Tables { of } = &input.kind else {
+            continue;
+        };
+        let place = format!("[inputs.{name}]");
+        let root_before = generator.inputs[..position]
+            .iter()
+            .any(|(earlier, found)| earlier == of && found.is_root());
+        if !root_before {
+            return Err(no_root_before_text(&place, of));
+        }
+        if input.optional {
+            return Err(optional_tables_text(&place));
+        }
+        roots_have_a_model(generator, &place)?;
+        if generator
+            .model
+            .as_ref()
+            .is_some_and(|model| model.tables.is_none())
+        {
+            return Err(no_tables_section_text(&place));
+        }
+    }
+    Ok(())
+}
+
+fn no_root_before_text(place: &str, of: &str) -> String {
+    format!(
+        "{place} of = \"{of}\": no root input of that name comes before it (a tables input lays \
+         out the aggregate a root input names)"
+    )
+}
+
+fn optional_tables_text(place: &str) -> String {
+    format!("{place} cannot be optional: a template always reads its tables")
+}
+
+fn no_tables_section_text(place: &str) -> String {
+    format!(
+        "{place} lays out tables, and model.toml has no [tables] (the conventions that name \
+         tables and columns)"
+    )
+}
+
 /// What reads `roots` (at `place`) needs the project's `model.toml`, which says where
 /// aggregates live.
 fn roots_have_a_model(generator: &Generator, place: &str) -> Result<(), String> {
@@ -184,7 +236,8 @@ fn edit_templates_exist(generator: &Generator) -> Result<(), String> {
 /// Paths, derived names, derived holes and notes are templates of values only, over names the
 /// generator gives.
 fn names_and_values_are_plain(generator: &Generator) -> Result<(), String> {
-    let known = known_names(generator);
+    let names = known_names(generator);
+    let known: Vec<&str> = names.iter().map(String::as_str).collect();
     let paths = generator
         .edits
         .iter()
@@ -194,9 +247,13 @@ fn names_and_values_are_plain(generator: &Generator) -> Result<(), String> {
         .derive
         .iter()
         .map(|(name, template)| (format!("[derive] {name}"), template.clone()));
-    let holes = generator.holes.iter().map(|(name, source)| match source {
-        HoleSource::Derived { value } => (format!("[holes.{name}] value"), value.clone()),
-    });
+    let holes = generator
+        .holes
+        .iter()
+        .filter_map(|(name, source)| match source {
+            HoleSource::Derived { value } => Some((format!("[holes.{name}] value"), value.clone())),
+            HoleSource::Filled { .. } => None,
+        });
     let notes = generator
         .notes_after
         .iter()
@@ -236,7 +293,8 @@ fn insert_templates(number: usize, edit: &Edit) -> Vec<(String, String)> {
 /// Each insert's phrases read (those with no `{= =}` now, the rest once filled at plan time),
 /// its `unless` compiles once filled with stand-in values, and its text uses only known names.
 fn inserts_are_well_formed(generator: &Generator) -> Result<(), String> {
-    let known = known_names(generator);
+    let names = known_names(generator);
+    let known: Vec<&str> = names.iter().map(String::as_str).collect();
     let stand_ins: Vec<(&str, &str)> = known.iter().map(|name| (*name, "x")).collect();
     for (number, edit) in generator.edits.iter().enumerate() {
         let Edit::Insert {
@@ -361,7 +419,8 @@ fn tables_are_not_named_like_inputs(generator: &Generator) -> Result<(), CheckPr
 }
 
 fn templates_are_well_formed(generator: &Generator) -> Result<(), CheckProblem> {
-    let known = known_names(generator);
+    let names = known_names(generator);
+    let known: Vec<&str> = names.iter().map(String::as_str).collect();
     for (file, text) in &generator.templates {
         body_is_well_formed(generator, text, &known).map_err(|why| CheckProblem {
             file: format!("templates/{file}"),
@@ -485,15 +544,21 @@ fn two_ways_text(name: &str, first_file: &str) -> String {
     )
 }
 
-/// The names a template may use: the inputs, the built-ins `project` and `timestamp`, and the
-/// derived names.
-fn known_names(generator: &Generator) -> Vec<&str> {
+/// The names a template may use: the inputs, each root input's feature (`root_feature`), the
+/// built-ins `project` and `timestamp`, and the derived names.
+fn known_names(generator: &Generator) -> Vec<String> {
+    let features = generator
+        .inputs
+        .iter()
+        .filter(|(_, input)| input.is_root())
+        .map(|(name, _)| feature_name_of(name));
     generator
         .inputs
         .iter()
-        .map(|(name, _)| name.as_str())
-        .chain([PROJECT, TIMESTAMP])
-        .chain(generator.derive.iter().map(|(name, _)| name.as_str()))
+        .map(|(name, _)| name.clone())
+        .chain(features)
+        .chain([PROJECT.to_string(), TIMESTAMP.to_string()])
+        .chain(generator.derive.iter().map(|(name, _)| name.clone()))
         .collect()
 }
 

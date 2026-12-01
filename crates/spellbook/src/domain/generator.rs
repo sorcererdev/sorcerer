@@ -48,7 +48,8 @@ pub struct Generator {
     /// The derived names in the file's order: each may use the inputs and the ones before it.
     pub derive: Vec<(String, String)>,
     pub edits: Vec<Edit>,
-    /// The holes `[holes.X]` fills from the inputs.
+    /// The holes `[holes.X]` describes: filled from the inputs, or naming a guide for whoever
+    /// fills them.
     pub holes: BTreeMap<String, HoleSource>,
     /// Files a filler may read (olifant's key), kept for later milestones.
     pub context: Vec<String>,
@@ -88,7 +89,7 @@ impl Generator {
                 }),
                 _ => false,
             };
-            input.is_root() || parts_read_roots
+            input.is_root() || input.lays_out_tables() || parts_read_roots
         })
     }
 }
@@ -158,6 +159,12 @@ impl Input {
         matches!(&self.kind, InputKind::Enum { one_of, .. } if one_of == ROOTS)
     }
 
+    /// Whether the input is a tables input, whose value is the changes to the tables laid out
+    /// for the root input it names (`of`).
+    pub fn lays_out_tables(&self) -> bool {
+        matches!(self.kind, InputKind::Tables { .. })
+    }
+
     /// Whether a value is a new one rather than one of the choices: no choice has the same
     /// snake form, so `Workouts` and `workouts` are the same value. An empty value is not new.
     ///
@@ -222,6 +229,13 @@ pub enum InputKind {
         /// `[inputs.X.parts.Y]`: what the editors show for each part, by part name.
         parts: BTreeMap<String, ItemPartHints>,
     },
+    /// The tables of the aggregate the root input `of` names, laid out by the rules of
+    /// `model.toml`'s `[tables]`. The value is the person's changes to them, a comma list of
+    /// `address=value` pairs (`Workout.entries=workout_entries,Workout.entries.sets.weight=table`);
+    /// a template body sees the tables themselves.
+    ///
+    /// Example: `[inputs.tables] type = "tables"`, `of = "root"`.
+    Tables { of: String },
 }
 
 /// Whether an enum from a query takes a value the query does not find (`allow_new = true`).
@@ -277,6 +291,7 @@ impl InputKind {
             InputKind::Enum { .. } | InputKind::Fixed { .. } => "enum",
             InputKind::Text => "text",
             InputKind::List { .. } => "list",
+            InputKind::Tables { .. } => "tables",
         }
     }
 }
@@ -386,11 +401,63 @@ pub enum OnExists {
     Skip,
 }
 
-/// `[holes.X]`: how a hole is filled without anyone writing it.
+/// `[holes.X]`: how a hole is filled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HoleSource {
-    /// From a template over the inputs and derived names.
+    /// From a template over the inputs and derived names (`source = "derived"`): nobody writes
+    /// it.
     Derived { value: String },
+    /// By a person or a model, as any hole without `[holes.X]` is; the table only names the
+    /// guide sent with it (`guide = "mapping"`).
+    Filled { guide: Option<Guide> },
+}
+
+/// A Markdown file beside a generator that explains how to fill a hole, sent whole to the
+/// filler with the hole's one-line instruction.
+///
+/// Example: `[holes.to_rows] guide = "mapping"` in the generator `persistence` is the guide
+/// `mapping` at `.sorcerer/spellbook/generators/persistence/guidance/mapping.md`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guide {
+    pub name: String,
+    /// Where the file is, with `/`: from the generator's folder as read
+    /// (`guidance/mapping.md`), from the project's root once the generator is loaded.
+    pub path: String,
+}
+
+/// The folder beside `generator.toml` that holds a generator's guides.
+pub const GUIDANCE_DIR: &str = "guidance";
+
+impl Generator {
+    /// The generator with every guide's path taken from the project's root, for a generator
+    /// whose folder is `folder` there.
+    ///
+    /// Example: with `folder = ".sorcerer/spellbook/generators/persistence"`, the guide path
+    /// `guidance/mapping.md` becomes
+    /// `.sorcerer/spellbook/generators/persistence/guidance/mapping.md`.
+    pub fn with_guides_in(self, folder: &str) -> Generator {
+        let holes = self
+            .holes
+            .into_iter()
+            .map(|(name, source)| match source {
+                HoleSource::Filled { guide: Some(guide) } => {
+                    let path = format!("{folder}/{}", guide.path);
+                    let guide = Some(Guide { path, ..guide });
+                    (name, HoleSource::Filled { guide })
+                }
+                other => (name, other),
+            })
+            .collect();
+        Generator { holes, ..self }
+    }
+
+    /// The guides the generator's holes name, by hole.
+    pub fn guides(&self) -> impl Iterator<Item = (&str, &Guide)> {
+        self.holes.iter().filter_map(|(name, source)| match source {
+            HoleSource::Filled { guide: Some(guide) } => Some((name.as_str(), guide)),
+            _ => None,
+        })
+    }
 }
 
 const TOP_KEYS: &[&str] = &[
@@ -419,6 +486,7 @@ const INPUT_KEYS: &[&str] = &[
     "keys_of",
     "parts",
     "flags",
+    "of",
     "label",
     "help",
     "prompt",
@@ -451,7 +519,7 @@ const EDIT_KEYS: &[&str] = &[
 ];
 const CREATE_ONLY: &[&str] = &["on_exists", "copy"];
 const INSERT_ONLY: &[&str] = &["at", "unless", "when", "on_missing"];
-const HOLE_KEYS: &[&str] = &["source", "value"];
+const HOLE_KEYS: &[&str] = &["source", "value", "guide"];
 
 /// Reads a generator from its `generator.toml` text and its templates, key by key. The first
 /// problem is the error, as one sentence naming where it is (`[inputs.app] type: …`).
@@ -566,11 +634,12 @@ fn input(name: &str, table: &Table, flag_order: &[String]) -> Result<Input, Stri
         "text" => InputKind::Text,
         "enum" => enum_kind(&keys, table)?,
         "list" => list_kind(&keys, flag_order)?,
+        "tables" => tables_kind(&keys)?,
         other => {
             return Err(keys.at(&unknown_value_text(
                 "type",
                 other,
-                &["ident", "enum", "text", "list"],
+                &["ident", "enum", "text", "list", "tables"],
             )));
         }
     };
@@ -599,11 +668,21 @@ fn input(name: &str, table: &Table, flag_order: &[String]) -> Result<Input, Stri
     })
 }
 
-/// `one_of` and `choices` belong to an enum, `item` and `keys_of` to a list.
+/// A tables input's `of`, required: the root input whose aggregate it lays out.
+fn tables_kind(keys: &Keys) -> Result<InputKind, String> {
+    let of = keys.text("of")?.ok_or_else(|| {
+        keys.at("a tables input needs `of`, the root input whose tables it lays out (\"root\")")
+    })?;
+    Ok(InputKind::Tables { of })
+}
+
+/// `one_of` and `choices` belong to an enum, `item` and `keys_of` to a list, `of` to a tables
+/// input.
 fn refuse_keys_of_other_types(keys: &Keys, kind: &InputKind) -> Result<(), String> {
     let is_enum = matches!(kind, InputKind::Enum { .. } | InputKind::Fixed { .. });
     let is_list = matches!(kind, InputKind::List { .. });
     let is_query_enum = matches!(kind, InputKind::Enum { .. });
+    let is_tables = matches!(kind, InputKind::Tables { .. });
     let others = [
         ("one_of", "enum", is_enum),
         ("choices", "enum", is_enum),
@@ -612,6 +691,7 @@ fn refuse_keys_of_other_types(keys: &Keys, kind: &InputKind) -> Result<(), Strin
         ("keys_of", "list", is_list),
         ("parts", "list", is_list),
         ("flags", "list", is_list),
+        ("of", "tables", is_tables),
     ];
     match others
         .iter()
@@ -946,18 +1026,44 @@ fn copied_file(path: &str) -> Result<EditBody, String> {
     }
 }
 
+/// `[holes.X]`: `source = "derived"` with its `value`, or, with no `source`, a hole someone
+/// fills that may name its guide (`guide = "mapping"`, the file `guidance/mapping.md`).
 fn hole(name: &str, table: &Table) -> Result<HoleSource, String> {
     let keys = Keys::new(&format!("[holes.{name}]"), table);
     keys.refuse_unknown(HOLE_KEYS)?;
-    match keys.required_text("source")?.as_str() {
-        "derived" => Ok(HoleSource::Derived {
+    let guide = keys.text("guide")?.map(|guide| Guide {
+        path: format!("{GUIDANCE_DIR}/{guide}.md"),
+        name: guide,
+    });
+    if let Some(guide) = &guide
+        && !is_a_plain_name(&guide.name)
+    {
+        return Err(keys.at(&format!(
+            "guide = \"{}\": name a file in {GUIDANCE_DIR}/ without `.md` (guide = \"mapping\")",
+            guide.name
+        )));
+    }
+    match keys.text("source")?.as_deref() {
+        None => Ok(HoleSource::Filled { guide }),
+        Some("derived") if guide.is_some() => Err(keys.at(
+            "a derived hole is filled from its value, so nobody reads a guide: drop `guide`",
+        )),
+        Some("derived") => Ok(HoleSource::Derived {
             value: keys.required_text("value")?,
         }),
-        other => Err(keys.at(&format!(
+        Some(other) => Err(keys.at(&format!(
             "source = \"{other}\" is not one spellbook knows; M1 has source = \"derived\", and \
              a hole someone fills is written in the template as {{= ? {name}: kind | what belongs there =}}"
         ))),
     }
+}
+
+/// Letters, digits, `_` and `-`, at least one: a name that is a file's name and nothing more.
+fn is_a_plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// The names of `[inputs.X]` (or another section) in the order the file writes their headers.

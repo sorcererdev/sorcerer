@@ -1201,3 +1201,264 @@ fn model_by_the_name_of_a_root_in_a_file_not_read_says_why() {
          aggregate per file\n"
     );
 }
+
+#[test]
+fn holes_list_shows_the_guide() {
+    let dir = bistro_project();
+    command_with_guide(dir.path(), true);
+    run(
+        dir.path(),
+        &["new", "command", "--set", "command=cancel_table"],
+    );
+    let (code, out, _) = run(dir.path(), &["holes"]);
+    assert_eq!(code, 0);
+    let at = out.find("handle ").expect(&out);
+    let after: Vec<&str> = out[at..].lines().take(2).collect();
+    assert_eq!(
+        after[1].trim(),
+        "guide: .sorcerer/spellbook/generators/command/guidance/handling.md",
+        "{out}"
+    );
+    let (_, out, _) = run(dir.path(), &["holes", "--json"]);
+    assert!(
+        out.contains("\"guide\": \".sorcerer/spellbook/generators/command/guidance/handling.md\""),
+        "{out}"
+    );
+}
+
+#[test]
+fn cli_tables_prints_the_screen() {
+    let dir = model_project_with_stow();
+    let (code, out, err) = run(dir.path(), &["tables", "Workout"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "workouts   id ref, owner_id user → users, performed_on date, notes text optional
+entries    id ref (surrogate), workout_id ref → workouts, position int, exercise_id ref → exercises
+sets       id ref (surrogate), entry_id ref → entries, position int, reps int,
+           weight_value float, weight_unit text
+           weight: inline columns · default · not reviewed · alternative: own table
+
+record: .sorcerer/spellbook/records/workouts.workout.toml · none yet
+"
+    );
+    let (code, out, _) = run(
+        dir.path(),
+        &[
+            "tables",
+            "Workout",
+            "--set",
+            "tables=Workout.entries.sets.weight=table",
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(out.contains("\nweights    "), "{out}");
+    let (code, out, _) = run(
+        dir.path(),
+        &[
+            "tables",
+            "Workout",
+            "--set",
+            "tables=Workout.entries.sets.weight=table,Workout.entries.sets.weight#table=set_weights",
+        ],
+    );
+    assert_eq!(code, 0);
+    assert!(out.contains("\nset_weights   "), "{out}");
+    assert!(out.contains("table name: renamed"), "{out}");
+
+    std::fs::remove_file(dir.path().join(EXERCISE_REPO_PATH)).unwrap();
+    let (code, _, err) = run(dir.path(), &["tables", "Workout"]);
+    assert_eq!(code, 1);
+    assert_eq!(
+        err,
+        "Workout.entries.exercise refers to Exercise, which has no repository yet: run stow for \
+         Exercise first\n"
+    );
+
+    let bare = model_project();
+    let (code, _, err) = run(bare.path(), &["tables", "Workout"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("no generator lays out tables"), "{err}");
+
+    // a generator that does not load is named with its problem
+    write_generator(
+        bare.path(),
+        "stow",
+        "name = \"Stow\"\nlanguage = \"rust\"\ncolour = 1\n",
+        &[],
+    );
+    let (code, _, err) = run(bare.path(), &["tables", "Workout"]);
+    assert_eq!(code, 2);
+    assert!(
+        err.contains("\n  generator stow (generator.toml): "),
+        "{err}"
+    );
+}
+
+#[test]
+fn cli_tables_names_a_record_change_it_dropped() {
+    let dir = model_project_with_stow();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/records/workouts.workout.toml",
+        &format!(
+            "root = \"Workout\"\nfeature = \"workouts\"\n[shape]\nlines = {}\n[tables]\nchanges = [\"Workout.entries.sets.weight=table\", \"Workout.entries.sets.weight#table=set_weights\"]\n",
+            shape_lines_of_workout(dir.path())
+        ),
+    );
+    let (code, out, err) = run(
+        dir.path(),
+        &[
+            "tables",
+            "Workout",
+            "--set",
+            "tables=Workout.entries.sets.weight=inline",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.ends_with(
+            "record: .sorcerer/spellbook/records/workouts.workout.toml · current · from the \
+             record, dropped: Workout.entries.sets.weight#table=set_weights\n"
+        ),
+        "{out}"
+    );
+}
+
+/// The model's shape lines as a record writes them, read from a plan of `stow`.
+fn shape_lines_of_workout(root: &Path) -> String {
+    let (_, out, err) = run(root, &["new", "stow", "--set", "root=Workout", "--plan"]);
+    let start = out
+        .find("lines = [")
+        .unwrap_or_else(|| panic!("{out}{err}"));
+    let end = start + out[start..].find(']').unwrap();
+    out[start + "lines = ".len()..=end].to_string()
+}
+
+#[test]
+fn a_record_without_tables_leaves_the_reference_to_the_convention() {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    let (code, _, err) = run(dir.path(), &["new", "peek", "--set", "root=Exercise"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        dir.path()
+            .join(".sorcerer/spellbook/records/exercises.exercise.toml")
+            .exists()
+    );
+    let (code, out, err) = run(dir.path(), &["tables", "Workout", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let datum: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let entries = datum["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|table| table["name"] == "entries")
+        .unwrap();
+    let exercise = entries["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|column| column["name"] == "exercise_id")
+        .unwrap();
+    assert_eq!(exercise["target"], "exercises", "{exercise}");
+}
+
+#[test]
+fn a_column_pointing_at_a_table_names_the_key_it_points_at() {
+    let dir = model_project_with_stow();
+    let (code, _, err) = run(
+        dir.path(),
+        &[
+            "new",
+            "stow",
+            "--set",
+            "root=Exercise",
+            "--set",
+            "tables=Exercise#id=exercise_key",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let (code, out, err) = run(
+        dir.path(),
+        &[
+            "tables",
+            "Workout",
+            "--json",
+            "--set",
+            "tables=Workout.entries#id=entry_key",
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let datum: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let table = |name: &str| {
+        datum["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|table| table["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let column = |table: &serde_json::Value, name: &str| {
+        table["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|column| column["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let entries = table("entries");
+    assert_eq!(
+        column(&entries, "exercise_id")["target_column"],
+        "exercise_key"
+    );
+    assert_eq!(column(&entries, "workout_id")["target_column"], "id");
+    assert_eq!(
+        column(&table("sets"), "entry_id")["target_column"],
+        "entry_key"
+    );
+    assert_eq!(
+        column(&table("workouts"), "owner_id")["target_column"],
+        "id"
+    );
+    assert_eq!(column(&entries, "position")["target_column"], "");
+}
+
+#[test]
+fn a_stop_no_value_can_fix_offers_no_value() {
+    let dir = model_project_with_stow();
+    std::fs::remove_file(dir.path().join(EXERCISE_REPO_PATH)).unwrap();
+    let (code, _, err) = run(dir.path(), &["new", "stow", "--set", "root=Workout"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("run stow for Exercise first"), "{err}");
+    assert!(!err.contains("give it with"), "{err}");
+
+    // a change that names no row is the person's to fix
+    let dir = model_project_with_stow();
+    let (_, _, err) = run(
+        dir.path(),
+        &[
+            "new",
+            "stow",
+            "--set",
+            "root=Workout",
+            "--set",
+            "tables=Workout.nope=x",
+        ],
+    );
+    assert!(err.contains("give it with --set tables=VALUE"), "{err}");
+}
+
+#[test]
+fn cli_tables_json_is_the_datum() {
+    let dir = model_project_with_stow();
+    let (code, out, _) = run(dir.path(), &["tables", "Workout", "--json"]);
+    assert_eq!(code, 0);
+    let datum: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(datum["root_table"], "workouts");
+    assert_eq!(datum["shared"], false);
+    assert_eq!(datum["tables"][2]["name"], "sets");
+    assert_eq!(datum["tables"][2]["path"][1]["name"], "entries");
+}

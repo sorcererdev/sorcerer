@@ -96,6 +96,9 @@ pub struct OpenHole {
     pub name: String,
     pub kind: String,
     pub instruction: String,
+    /// The guide the hole names, from the project's root (see `Hole::guide`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guide: Option<String>,
     /// The code that stands in the hole until it is filled: how it is found again.
     pub placeholder: String,
     /// The signs beside the placeholder on its line (see `HolePlace::edges`).
@@ -369,6 +372,7 @@ pub fn open_holes_of(plan: &Plan, written: &[String]) -> Vec<OpenHole> {
                     name: hole.name.clone(),
                     kind: hole.kind.clone(),
                     instruction: hole.instruction.clone(),
+                    guide: hole.guide.clone(),
                     placeholder: place.text.clone(),
                     edges: place.edges.clone(),
                     frame: place.frame.clone(),

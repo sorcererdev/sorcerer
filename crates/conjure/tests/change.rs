@@ -56,6 +56,7 @@ fn fixed_situation() -> Situation {
         notes: vec![note("a note", false), note("an old note", true)],
         rules: "A booking app.\n\n- Money is cents.".into(),
         left_out: vec![],
+        guide: None,
     }
 }
 
@@ -736,6 +737,80 @@ fn a_hole_in_a_language_with_no_units_is_conjured_the_same_way() {
     let change = conjure_change(&ask("app.settings", 2), &rig.deps()).unwrap();
     assert_eq!(change.unit, "hole name");
     assert!(change.files.is_empty());
+}
+
+// ---- a hole's guide ----
+
+const GUIDED_PAGE: &str = "<h1>Home</h1>\n<!-- hole tagline: one line under the title (guide: guides/tagline.md) -->\n<!-- hole footer: the footer -->\n";
+
+/// The situation conjure shows for the line of GUIDED_PAGE, with the guide as given.
+fn guided_situation(guide_line: &str, line: u32) -> String {
+    let d = git_project();
+    write(
+        d.path(),
+        "src/home.html",
+        &GUIDED_PAGE.replace("guides/tagline.md", guide_line),
+    );
+    write(
+        d.path(),
+        "guides/tagline.md",
+        "# Taglines\n\nSay what the shop sells, in five words.\n\n```\nexample\n```\n",
+    );
+    write(
+        d.path(),
+        "guides/long.md",
+        &"a line of a long guide\n".repeat(2000),
+    );
+    commit(d.path(), "page");
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    conjure_change(&ask("src/home.html", line), &rig.deps()).unwrap();
+    rig.writer.situations()[0].clone()
+}
+
+#[test]
+fn conjure_sends_the_guide_whole_for_its_hole() {
+    let shown = guided_situation("guides/tagline.md", 2);
+    assert!(
+        shown.contains(
+            "The guide for this hole (guides/tagline.md):\n````\n# Taglines\n\nSay what the shop sells, in five words.\n\n```\nexample\n```\n\n````\n"
+        ),
+        "{shown}"
+    );
+    let test_at = shown
+        .find("No test file")
+        .or_else(|| shown.find("test file"))
+        .unwrap();
+    assert!(
+        shown.find("The guide for this hole").unwrap() > test_at,
+        "{shown}"
+    );
+}
+
+#[test]
+fn conjure_without_a_guide_sends_none() {
+    let shown = guided_situation("guides/tagline.md", 3);
+    assert!(!shown.contains("The guide for this hole"), "{shown}");
+    assert!(!shown.contains("five words"), "{shown}");
+}
+
+#[test]
+fn conjure_guide_outside_the_project_is_named_not_read() {
+    let shown = guided_situation("../secret.md", 2);
+    assert!(
+        shown.contains("The guide for this hole, ../secret.md, is outside the project: not read."),
+        "{shown}"
+    );
+    let shown = guided_situation("guides/long.md", 2);
+    assert!(
+        shown.contains("The guide for this hole, guides/long.md, is over 32 KB: not read."),
+        "{shown}"
+    );
+    assert!(!shown.contains("a line of a long guide"), "{shown}");
+    let shown = guided_situation("guides/missing.md", 2);
+    assert!(
+        shown.contains("The guide for this hole, guides/missing.md, is not there: not read."),
+        "{shown}"
+    );
 }
 
 const NOTED_CART: &str = "class Cart:\n    # conjure: total is the sum of the items\n    def total(self):\n        pass\n\n    def empty(self):\n        return True\n";

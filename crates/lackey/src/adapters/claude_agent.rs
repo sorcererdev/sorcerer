@@ -139,7 +139,7 @@ impl ClaudeAgent {
     }
 
     fn deny_rules(&self) -> Vec<String> {
-        let fenced_files = self.fences.deny_patterns().into_iter().flat_map(|pattern| {
+        let fenced_files = self.fences.patterns().into_iter().flat_map(|pattern| {
             let root_form = pattern
                 .strip_prefix("**/")
                 .map(|root_form| format!("Read(./{root_form})"));

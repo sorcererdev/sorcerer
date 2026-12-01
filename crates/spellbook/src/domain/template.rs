@@ -20,17 +20,20 @@ pub struct Rendered {
 }
 
 /// Renders a template body: its loops and branches expanded against the values (see
-/// [`expand`]), then each hole filled. A hole `derived` names is filled from its value template;
+/// [`expand`]), then each hole filled. A hole `holes` derives is filled from its value template;
 /// any other is replaced by `placeholder_of(kind, name, instruction)`, which sits where the hole
-/// sat, so a block placeholder keeps the indentation the template gave the hole.
+/// sat, so a block placeholder keeps the indentation the template gave the hole. A hole whose
+/// `[holes.X]` names a guide ends its instruction with ` (guide: <path>)`, so whoever fills it
+/// finds the guide from the placeholder's own line.
 ///
 /// Example: `    {= ? handle: block | its first case =}` with a placeholder of
 /// `fail("hole handle: its first case")` renders as `    fail("hole handle: its first case")`,
-/// and the hole is remembered at that line.
+/// and the hole is remembered at that line. With `guide = "handling"` it renders as
+/// `    fail("hole handle: its first case (guide: .sorcerer/…/guidance/handling.md)")`.
 pub fn render(
     template: &str,
     values: &Values,
-    derived: &BTreeMap<String, HoleSource>,
+    holes: &BTreeMap<String, HoleSource>,
     placeholder_of: &dyn Fn(&str, &str, &str) -> Result<String, String>,
 ) -> Result<Rendered, String> {
     let nodes = parse_body(template)?;
@@ -45,20 +48,54 @@ pub fn render(
                 kind,
                 instruction,
             } => {
-                let (filled, source) = match derived.get(name) {
+                let guide = guide_of(holes.get(name));
+                let (filled, source) = match holes.get(name) {
                     Some(HoleSource::Derived { value }) => {
                         (fill(value, &pairs)?, HoleOrigin::Derived)
                     }
-                    None => (
-                        placeholder_of(kind, name, instruction)?,
+                    Some(HoleSource::Filled { .. }) | None => (
+                        placeholder_of(kind, name, &with_guide(instruction, guide))?,
                         HoleOrigin::Placeholder,
                     ),
                 };
-                writing.place_hole(name, kind, instruction, source, &filled);
+                let hole = PlacedHole {
+                    name,
+                    kind,
+                    instruction,
+                    source,
+                    guide,
+                };
+                writing.place_hole(&hole, &filled);
             }
         }
     }
     Ok(writing.finished())
+}
+
+/// The path of the guide a hole's `[holes.X]` names, when it names one.
+fn guide_of(source: Option<&HoleSource>) -> Option<&str> {
+    match source {
+        Some(HoleSource::Filled { guide: Some(guide) }) => Some(guide.path.as_str()),
+        _ => None,
+    }
+}
+
+/// The instruction a placeholder carries: the template's, then the guide's path when there is
+/// one (`its first case (guide: guidance/handling.md)`).
+fn with_guide(instruction: &str, guide: Option<&str>) -> String {
+    match guide {
+        Some(path) => format!("{instruction} (guide: {path})"),
+        None => instruction.to_string(),
+    }
+}
+
+/// One hole as the template wrote it, and how it is filled.
+struct PlacedHole<'h> {
+    name: &'h str,
+    kind: &'h str,
+    instruction: &'h str,
+    source: HoleOrigin,
+    guide: Option<&'h str>,
 }
 
 /// The text written so far, the holes placed in it and where each sits.
@@ -71,21 +108,15 @@ struct Writing {
 
 impl Writing {
     /// Writes a hole's filling and remembers the hole: its line and what comes before it.
-    fn place_hole(
-        &mut self,
-        name: &str,
-        kind: &str,
-        instruction: &str,
-        source: HoleOrigin,
-        filled: &str,
-    ) {
+    fn place_hole(&mut self, hole: &PlacedHole<'_>, filled: &str) {
         let before = self.text.rsplit('\n').next().unwrap_or("");
         let edge_before = before.chars().rev().find(|c| !c.is_whitespace());
         self.holes.push(HoleAt {
-            name: name.into(),
-            kind: kind.into(),
-            instruction: instruction.into(),
-            source,
+            name: hole.name.into(),
+            kind: hole.kind.into(),
+            instruction: hole.instruction.into(),
+            source: hole.source,
+            guide: hole.guide.map(str::to_string),
             line: line_after(&self.text),
             text: filled.to_string(),
             edges: edge_before.map(String::from).unwrap_or_else(|| "\n".into()),

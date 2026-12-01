@@ -19,10 +19,11 @@ use sorcerer_lsp::uri_of;
 use spellbook::adapters::lsp::{ServerConfig, serve};
 use spellbook::ports::clock::Clock;
 use support::{
-    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, TWO_ROOTS_PATH, TWO_ROOTS_RS,
-    WORKOUT_RS, bistro_project, bistro_rs_project, bistro_rs_with_regions, bistro_with_listing,
-    bistro_with_the_fix, model_project, model_project_with_peek, test_cache, use_corpus_rules,
-    vendored_project, write_file,
+    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_TOML,
+    PEEK_TXT, PlanRig, TWO_ROOTS_PATH, TWO_ROOTS_RS, WORKOUT_RS, bistro_project, bistro_rs_project,
+    bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix, model_project,
+    model_project_with_peek, model_project_with_stow, test_cache, use_corpus_rules,
+    vendored_project, write_file, write_generator,
 };
 use tempfile::TempDir;
 
@@ -274,17 +275,18 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 6] = [
+const COMMANDS: [&str; 7] = [
     "spellbook.generators",
     "spellbook.choices",
     "spellbook.form",
     "spellbook.plan",
     "spellbook.apply",
     "spellbook.model",
+    "spellbook.open",
 ];
 
 #[test]
-fn the_handshake_announces_the_six_commands_code_actions_and_full_text_sync() {
+fn the_handshake_announces_the_seven_commands_code_actions_and_full_text_sync() {
     let dir = bistro_project();
     let s = served(dir.path());
     let caps = s.handshake.borrow()["capabilities"].clone();
@@ -2689,5 +2691,287 @@ fn model_command_shows_the_problems_under_the_screen() {
         message.ends_with(&format!("problems:\n  {problem}")),
         "{message}"
     );
+    s.stop();
+}
+
+// ---- a tables input in the form ----
+
+fn tables_form(s: &Served, given: Value) -> Value {
+    let reply = s.command("spellbook.form", json!(["stow", given, null]));
+    form_input(&reply, "tables").clone()
+}
+
+fn form_table<'v>(tables: &'v Value, address: &str) -> &'v Value {
+    tables["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|table| table["address"] == address)
+        .unwrap_or_else(|| panic!("no table {address} in {tables:#}"))
+}
+
+fn form_column<'v>(table: &'v Value, address: &str) -> &'v Value {
+    table["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|column| column["address"] == address)
+        .unwrap_or_else(|| panic!("no column {address} in {table:#}"))
+}
+
+#[test]
+fn form_describes_tables_with_statuses() {
+    let dir = model_project_with_stow();
+    let s = served(dir.path());
+    let tables = tables_form(
+        &s,
+        json!({ "root": "Workout", "tables": "Workout.entries=workout_entries" }),
+    );
+    assert_eq!(tables["control"], "tables");
+    assert_eq!(tables["value"], "Workout.entries=workout_entries");
+    assert_eq!(tables["problem"], Value::Null);
+    assert_eq!(
+        tables["record"],
+        json!({ "path": ".sorcerer/spellbook/records/workouts.workout.toml", "age": "none" })
+    );
+    let workouts = form_table(&tables, "Workout");
+    assert_eq!(
+        workouts,
+        &json!({
+            "address": "Workout", "name": "workouts", "proposed": "workouts",
+            "status": "rule", "note": "rule",
+            "columns": [
+                { "address": "Workout#id", "name": "id", "proposed": "id", "shown": "ref",
+                  "nullable": false, "role": "id", "target": "", "status": "rule", "note": "rule" },
+                { "address": "Workout#owner", "name": "owner_id", "proposed": "owner_id",
+                  "shown": "user", "nullable": false, "role": "owner", "target": "users",
+                  "status": "rule", "note": "rule" },
+                { "address": "Workout.performed_on", "name": "performed_on",
+                  "proposed": "performed_on", "shown": "date", "nullable": false,
+                  "role": "value", "target": "", "status": "rule", "note": "rule" },
+                { "address": "Workout.notes", "name": "notes", "proposed": "notes",
+                  "shown": "text", "nullable": true, "role": "value", "target": "",
+                  "status": "rule", "note": "rule" }
+            ],
+            "judgements": []
+        })
+    );
+    let entries = form_table(&tables, "Workout.entries");
+    assert_eq!(entries["name"], "workout_entries");
+    assert_eq!(entries["proposed"], "entries");
+    assert_eq!(entries["status"], "renamed");
+    assert_eq!(entries["note"], "renamed");
+    let sets = form_table(&tables, "Workout.entries.sets");
+    assert_eq!(
+        form_column(sets, "Workout.entries.sets#parent")["target"],
+        "workout_entries"
+    );
+    s.stop();
+}
+
+#[test]
+fn form_marks_a_judgement_not_reviewed_with_its_alternative() {
+    let dir = model_project_with_stow();
+    let s = served(dir.path());
+    let tables = tables_form(&s, json!({ "root": "Workout" }));
+    let sets = form_table(&tables, "Workout.entries.sets");
+    assert_eq!(
+        sets["judgements"],
+        json!([{
+            "address": "Workout.entries.sets.weight", "field": "weight", "type": "Weight",
+            "choice": "inline",
+            "choices": [
+                { "value": "inline", "label": "inline columns" },
+                { "value": "table", "label": "own table" }
+            ],
+            "status": "not reviewed",
+            "note": "default · not reviewed · alternative: own table"
+        }])
+    );
+    assert_eq!(
+        form_column(sets, "Workout.entries.sets.weight.value")["name"],
+        "weight_value"
+    );
+
+    let picked = tables_form(
+        &s,
+        json!({ "root": "Workout", "tables": "Workout.entries.sets.weight=table" }),
+    );
+    let sets = form_table(&picked, "Workout.entries.sets");
+    assert_eq!(sets["judgements"][0]["choice"], "table");
+    assert_eq!(sets["judgements"][0]["status"], "chosen");
+    assert_eq!(sets["judgements"][0]["note"], "chosen");
+    let columns = sets["columns"].to_string();
+    assert!(!columns.contains("weight_value"), "{columns}");
+    let weights = form_table(&picked, "Workout.entries.sets.weight#table");
+    assert_eq!(weights["name"], "weights");
+    assert_eq!(weights["proposed"], "weights");
+
+    let renamed = tables_form(
+        &s,
+        json!({ "root": "Workout",
+                "tables": "Workout.entries.sets.weight=table,Workout.entries.sets.weight#table=set_weights" }),
+    );
+    assert_eq!(renamed["problem"], Value::Null);
+    let weights = form_table(&renamed, "Workout.entries.sets.weight#table");
+    assert_eq!(weights["name"], "set_weights");
+    assert_eq!(weights["status"], "renamed");
+    let sets = form_table(&renamed, "Workout.entries.sets");
+    assert_eq!(sets["judgements"][0]["choice"], "table");
+    s.stop();
+}
+
+#[test]
+fn form_reads_the_unsaved_buffer() {
+    let dir = model_project_with_stow();
+    let s = served(dir.path());
+    s.open(WORKOUT);
+    let edited = WORKOUT_RS.replace(
+        "    weight: Weight,\n}",
+        "    weight: Weight,\n    rpe: Option<u32>,\n}",
+    );
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(WORKOUT), "version": 2 },
+                "contentChanges": [{ "text": edited }] }),
+    );
+    let tables = tables_form(&s, json!({ "root": "Workout" }));
+    let rpe = form_column(
+        form_table(&tables, "Workout.entries.sets"),
+        "Workout.entries.sets.rpe",
+    );
+    assert_eq!(rpe["name"], "rpe");
+    assert_eq!(rpe["nullable"], true);
+    s.stop();
+}
+
+#[test]
+fn form_names_a_stale_record() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "stow",
+            &[
+                ("root", "Workout"),
+                ("tables", "Workout.entries.sets.weight=table"),
+            ],
+        )
+        .unwrap();
+    rig.apply(plan);
+    let s = served(dir.path());
+    let current = tables_form(&s, json!({ "root": "Workout" }));
+    assert_eq!(current["record"]["age"], "current");
+    assert_eq!(current["value"], "");
+    let sets = form_table(&current, "Workout.entries.sets");
+    assert_eq!(sets["judgements"][0]["choice"], "table");
+    assert_eq!(sets["judgements"][0]["status"], "from the record");
+    assert_eq!(sets["judgements"][0]["note"], "from the record");
+
+    write_file(
+        dir.path(),
+        WORKOUT,
+        &WORKOUT_RS.replace(
+            "    weight: Weight,\n}",
+            "    weight: Weight,\n    rpe: u32,\n}",
+        ),
+    );
+    let stale = tables_form(&s, json!({ "root": "Workout" }));
+    assert_eq!(
+        stale["record"],
+        json!({
+            "path": ".sorcerer/spellbook/records/workouts.workout.toml",
+            "age": "stale",
+            "why": "record from an earlier shape (Set gained rpe): the tables are proposed afresh"
+        })
+    );
+    let sets = form_table(&stale, "Workout.entries.sets");
+    assert_eq!(sets["judgements"][0]["choice"], "inline");
+    s.stop();
+}
+
+#[test]
+fn form_stop_for_a_reference_without_repository() {
+    let dir = model_project_with_stow();
+    std::fs::remove_file(dir.path().join(EXERCISE_REPO_PATH)).unwrap();
+    let s = served(dir.path());
+    let tables = tables_form(&s, json!({ "root": "Workout" }));
+    assert_eq!(
+        tables["problem"],
+        "Workout.entries.exercise refers to Exercise, which has no repository yet: run stow for \
+         Exercise first"
+    );
+    assert_eq!(tables.get("tables"), None);
+    assert_eq!(tables["record"]["age"], "none");
+    s.stop();
+}
+
+// ---- the next step over a root ----
+
+#[test]
+fn code_action_offers_each_root_generator_for_the_root() {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+    let s = served(dir.path());
+    let actions = code_actions(&s, WORKOUT, 12);
+    let titles: Vec<&str> = actions
+        .iter()
+        .map(|action| action["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Spellbook: what I read in Workout",
+            "Spellbook: Peek for Workout",
+            "Spellbook: Stow for Workout",
+        ]
+    );
+    assert_eq!(actions[2]["kind"], "");
+    assert_eq!(actions[2]["command"]["command"], "spellbook.open");
+    assert_eq!(
+        actions[2]["command"]["arguments"],
+        json!(["stow", { "root": "Workout" }, true])
+    );
+
+    // VS Code has no command of its own: the server says what to run
+    let reply = s.command(
+        "spellbook.open",
+        json!(["stow", { "root": "Workout" }, true]),
+    );
+    assert_eq!(
+        reply["message"],
+        "run spellbook new stow --set root=Workout"
+    );
+    let shown = s
+        .wait_for(
+            WAIT,
+            |m| matches!(m, Message::Notification(n) if n.method == "window/showMessage"),
+        )
+        .expect("the step shown");
+    let Message::Notification(note) = shown else {
+        unreachable!()
+    };
+    assert_eq!(
+        note.params["message"],
+        "run spellbook new stow --set root=Workout"
+    );
+    s.stop();
+}
+
+#[test]
+fn code_action_outside_an_aggregate_offers_no_step() {
+    let dir = model_project_with_stow();
+    write_file(
+        dir.path(),
+        WORKOUT,
+        &format!("{WORKOUT_RS}\npub struct Plan {{ id: PlanId }}\n"),
+    );
+    write_file(dir.path(), "src/main.rs", "fn main() {}\n");
+    let s = served(dir.path());
+    assert_eq!(
+        action_titles(&s, WORKOUT),
+        ["Spellbook: why workout.rs is not read as an aggregate"]
+    );
+    assert!(action_titles(&s, "src/main.rs").is_empty());
     s.stop();
 }

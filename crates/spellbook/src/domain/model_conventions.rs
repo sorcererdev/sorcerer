@@ -7,11 +7,18 @@
 //! id        = "{= name =}Id"        # a root has a field of its own id type
 //! reference = "{= target =}Id"      # an id of a type defined in another file
 //! owner     = "UserId"              # a root with a field of this type is one person's
-//! kinds     = { table = "kinds", type = "rust", also = "accepts" }
+//! kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
 //! rebuild   = "from_parts"          # the function generated code rebuilds a type with
 //! stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
+//!
+//! [tables]                          # how an aggregate's tables are named (see table_layout)
+//! table    = "{= name|snake|plural =}"
+//! …
 //! ```
 
+use sorcerer_core::domain::templates::{Piece, fill, pieces};
+
+use crate::domain::table_layout::Judgement;
 use toml::{Table, Value};
 
 use crate::domain::generator_problems::unknown_key_text;
@@ -31,10 +38,37 @@ const MODEL_KEYS: &[&str] = &[
     "kinds",
     "rebuild",
     "stored",
+    "tables",
 ];
 
 /// The keys of `kinds = { … }`.
-const KINDS_KEYS: &[&str] = &["table", "type", "also"];
+const KINDS_KEYS: &[&str] = &["table", "type", "also", "suffix"];
+
+/// The keys of `[tables]`: each naming template with the names it may use, then the others.
+const TABLE_TEMPLATES: &[(&str, &[&str])] = &[
+    ("table", &["name"]),
+    ("list", &["parent", "field"]),
+    ("id", &[]),
+    ("parent", &["parent"]),
+    ("position", &[]),
+    ("column", &["field", "suffix"]),
+    ("inline", &["field", "part"]),
+    ("tag", &["field"]),
+    ("variant", &["variant", "part"]),
+    ("value", &[]),
+];
+const TABLE_OTHER_KEYS: &[&str] = &[
+    "shown",
+    "names",
+    "kinds",
+    "judgement",
+    "owner_on",
+    "child_key",
+    "ordered_lists",
+];
+
+/// The keys of `[tables] kinds = { … }`: the kinds of the columns the rules add.
+const ADDED_KINDS_KEYS: &[&str] = &["id", "position", "variant", "owner"];
 
 /// The slot `roots` names the feature folder with.
 pub const FEATURE_SLOT: &str = "feature";
@@ -58,6 +92,116 @@ pub struct ModelConventions {
     /// Where a root's repository is, as a template over `feature` and `name`; `None` when no
     /// reference is ever stored.
     pub stored: Option<String>,
+    /// How an aggregate's tables are named (`[tables]`); `None` when the pack lays out none.
+    pub tables: Option<TableConventions>,
+}
+
+/// `[tables]`: the names the rules give an aggregate's tables and columns, each a one-line
+/// template over a fixed list of names, and the kinds of the columns the rules add.
+///
+/// Example: with `table = "{= name|snake|plural =}"` the type `Set` is the table `sets`; with
+/// `column = "{= field =}{= suffix =}"` the reference `exercise` is the column `exercise_id`
+/// when its kind's `suffix` cell is `_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableConventions {
+    /// A type's table, from `name` (the type's name).
+    pub table: NameTemplate,
+    /// A list of plain values' table, from `parent` (the holder's type) and `field`.
+    pub list: NameTemplate,
+    /// Every table's key column.
+    pub id: NameTemplate,
+    /// A child's column pointing at its parent, from `parent` (the parent table's type).
+    pub parent: NameTemplate,
+    /// A child's place in its list.
+    pub position: NameTemplate,
+    /// A field's column, from `field` and `suffix` (the kinds table's suffix cell of its kind).
+    pub column: NameTemplate,
+    /// An inlined value's column, from `field` (the holder's field) and `part` (the value's
+    /// own column name).
+    pub inline: NameTemplate,
+    /// The column saying which variant an enum with data holds, from `field`: the holder's
+    /// field for an enum inlined into it, the enum type's own name for an enum in its own
+    /// table (`Load`; the template filters it).
+    pub tag: NameTemplate,
+    /// A variant's column of an enum with data, from `variant` (the variant's name, `Assisted`)
+    /// and `part` (the column's name inside it).
+    pub variant: NameTemplate,
+    /// The one column of a list of plain values.
+    pub value: NameTemplate,
+    /// The kinds table's column the tables screen shows beside a column; its key when `None`.
+    pub shown: Option<String>,
+    /// The filter a name the person gives must already be in (`names = "snake"`): a rename is
+    /// refused unless the filter leaves it as it is.
+    pub names: String,
+    pub kinds: AddedKinds,
+    /// The kinds table's column holding each kind's suffix (`model.toml`'s `kinds.suffix`).
+    pub suffix_column: Option<String>,
+    /// What an unreviewed judgement point takes (`judgement = "inline"` or `"table"`).
+    pub judgement: Judgement,
+    /// Which tables get the owner column (`owner_on = "root"` or `"every"`).
+    pub owner_on: OwnerOn,
+    /// The key of a table whose type has no id of its own (`child_key = "surrogate"`).
+    pub child_key: ChildKey,
+    /// Whether a list's child table keeps each row's place (`ordered_lists = true`).
+    pub ordered_lists: ListOrder,
+}
+
+/// Which tables carry the owner column of a root that has an owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerOn {
+    /// Only the root's table: children are covered through it.
+    Root,
+    /// Every table of the aggregate.
+    Every,
+}
+
+/// The key a table gets when its type has no id of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChildKey {
+    /// A column made for the purpose (`id`, role `surrogate`). The only one built so far;
+    /// a key of the parent's and the position (`composite`) may come later.
+    Surrogate,
+}
+
+/// Whether a list's child table has a position column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListOrder {
+    ByPosition,
+    Unordered,
+}
+
+/// The kinds of the columns the rules add, keys of the kinds table.
+///
+/// Example: `{ id = "ref", position = "int", variant = "text", owner = "user" }`: a key or a
+/// reference column is a `ref`, a position an `int`, a simple enum's column a `text`, and the
+/// owner column a `user` (a `ref` when `owner` is not given).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedKinds {
+    pub id: String,
+    pub position: String,
+    pub variant: String,
+    pub owner: String,
+}
+
+/// One naming template of `[tables]`, with the key it was given under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameTemplate {
+    key: &'static str,
+    text: String,
+}
+
+impl NameTemplate {
+    /// The name the template writes for these values.
+    ///
+    /// Example: `{= parent|snake =}_id` with `parent = "Entry"` writes `entry_id`.
+    pub fn written(&self, values: &[(&str, &str)]) -> Result<String, String> {
+        fill(&self.text, values).map_err(|why| format!("[tables] {}: {why}", self.key))
+    }
+
+    /// The template as written.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 /// Which table holds the kinds, and the columns a type is matched against.
@@ -148,20 +292,222 @@ pub fn read_model_conventions(text: &str) -> Result<ModelConventions, String> {
         kinds: kind_columns(&table)?,
         rebuild: optional_text(&table, "rebuild")?,
         stored: optional_text(&table, "stored")?,
+        tables: table_conventions(&table)?,
     })
 }
 
 impl ModelConventions {
-    /// Checks the conventions against the lookup tables: the kinds table must be there.
+    /// Checks the conventions against the lookup tables: the kinds table must be there, and
+    /// `[tables]` must name its rows and its columns.
     pub fn check_against(&self, tables: &Tables) -> Result<(), String> {
-        match tables.rows(&self.kinds.table) {
-            Some(_) => Ok(()),
-            None => Err(format!(
+        let Some(rows) = tables.rows(&self.kinds.table) else {
+            return Err(format!(
                 "kinds names the table `{}`, which {TABLES_FILE} does not have",
                 self.kinds.table
-            )),
+            ));
+        };
+        match &self.tables {
+            Some(conventions) => conventions.check_against(rows),
+            None => Ok(()),
         }
     }
+}
+
+impl TableConventions {
+    /// Each added kind is a row of the kinds table, and `shown` a column every row has.
+    fn check_against(&self, rows: &crate::domain::tables::Rows) -> Result<(), String> {
+        let added = [
+            ("id", &self.kinds.id),
+            ("position", &self.kinds.position),
+            ("variant", &self.kinds.variant),
+            ("owner", &self.kinds.owner),
+        ];
+        if let Some((key, kind)) = added.iter().find(|(_, kind)| !rows.contains_key(*kind)) {
+            return Err(format!(
+                "[tables] kinds: {key} = \"{kind}\" is not a row of the kinds table"
+            ));
+        }
+        let Some(shown) = &self.shown else {
+            return Ok(());
+        };
+        match rows.iter().find(|(_, cells)| !cells.contains_key(shown)) {
+            Some((row, _)) => Err(format!(
+                "[tables] shown = \"{shown}\": row `{row}` of the kinds table has no `{shown}`"
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+/// `[tables]`, when the file has one: every key known, every template using only its names
+/// and filters that exist.
+fn table_conventions(top: &Table) -> Result<Option<TableConventions>, String> {
+    let Some(value) = top.get("tables") else {
+        return Ok(None);
+    };
+    let Value::Table(table) = value else {
+        return Err("tables: write a [tables] section".into());
+    };
+    let known: Vec<&str> = TABLE_TEMPLATES
+        .iter()
+        .map(|(key, _)| *key)
+        .chain(TABLE_OTHER_KEYS.iter().copied())
+        .collect();
+    refuse_unknown(table, &known, "[tables] ")?;
+    let template = |key: &'static str| name_template(table, key);
+    Ok(Some(TableConventions {
+        table: template("table")?,
+        list: template("list")?,
+        id: template("id")?,
+        parent: template("parent")?,
+        position: template("position")?,
+        column: template("column")?,
+        inline: template("inline")?,
+        tag: template("tag")?,
+        variant: template("variant")?,
+        value: template("value")?,
+        shown: optional_text(table, "shown").map_err(|why| format!("[tables] {why}"))?,
+        names: names_form(table)?,
+        kinds: added_kinds(table)?,
+        suffix_column: suffix_column(top, &template("column")?)?,
+        judgement: one_of(
+            table,
+            "judgement",
+            &[("inline", Judgement::Inline), ("table", Judgement::Table)],
+        )?,
+        owner_on: one_of(
+            table,
+            "owner_on",
+            &[("root", OwnerOn::Root), ("every", OwnerOn::Every)],
+        )?,
+        child_key: one_of(table, "child_key", &[("surrogate", ChildKey::Surrogate)])?,
+        ordered_lists: match table.get("ordered_lists") {
+            Some(Value::Boolean(true)) => ListOrder::ByPosition,
+            Some(Value::Boolean(false)) => ListOrder::Unordered,
+            Some(_) => return Err("[tables] ordered_lists: write true or false".into()),
+            None => return Err("[tables] ordered_lists is missing: write true or false".into()),
+        },
+    }))
+}
+
+/// The filter a name the person gives must be in: required, and a filter that exists.
+///
+/// Example: `names = "shouty"` is refused with "[tables] names = \"shouty\": no filter of that
+/// name".
+fn names_form(table: &Table) -> Result<String, String> {
+    let form = optional_text(table, "names")
+        .map_err(|why| format!("[tables] {why}"))?
+        .ok_or_else(|| {
+            "[tables] names is missing: write the filter a name must already be in (snake, …)"
+                .to_string()
+        })?;
+    match sorcerer_core::domain::name_forms::apply_filter(&form, "sample") {
+        Ok(_) => Ok(form),
+        Err(_) => Err(format!(
+            "[tables] names = \"{form}\": no filter of that name"
+        )),
+    }
+}
+
+/// The kinds table's suffix column (`kinds = { …, suffix = "suffix" }`), which a `column`
+/// template that uses `suffix` needs: without it every suffix would be empty.
+fn suffix_column(top: &Table, column: &NameTemplate) -> Result<Option<String>, String> {
+    let named = match top.get("kinds") {
+        Some(Value::Table(kinds)) => optional_text(kinds, "suffix")?,
+        _ => None,
+    };
+    let uses_suffix = pieces(column.text())
+        .unwrap_or_default()
+        .iter()
+        .any(|piece| matches!(piece, Piece::Value { name, .. } if *name == "suffix"));
+    match (uses_suffix, named) {
+        (true, None) => Err(format!(
+            "[tables] column = \"{}\" uses suffix: name the kinds table's suffix column with \
+             kinds = {{ …, suffix = \"<column>\" }}",
+            column.text()
+        )),
+        (_, named) => Ok(named),
+    }
+}
+
+/// A `[tables]` key that is one of a few words, refused when missing or another word, with the
+/// words it takes.
+///
+/// Example: `owner_on = "all"` is refused with "[tables] owner_on = \"all\": write root or
+/// every".
+fn one_of<T: Copy>(table: &Table, key: &str, words: &[(&str, T)]) -> Result<T, String> {
+    let choices: Vec<&str> = words.iter().map(|(word, _)| *word).collect();
+    let written = optional_text(table, key)
+        .map_err(|why| format!("[tables] {why}"))?
+        .ok_or_else(|| format!("[tables] {key} is missing: write {}", choices.join(" or ")))?;
+    words
+        .iter()
+        .find(|(word, _)| *word == written)
+        .map(|(_, value)| *value)
+        .ok_or_else(|| {
+            format!(
+                "[tables] {key} = \"{written}\": write {}",
+                choices.join(" or ")
+            )
+        })
+}
+
+/// One naming template, refused when it names something its key does not offer or uses a
+/// filter that does not exist (tried on sample names).
+///
+/// Example: `table = "{= colour =}"` is refused with "[tables] table = \"{= colour =}\":
+/// `colour` is not a name here; table may use name".
+fn name_template(table: &Table, key: &'static str) -> Result<NameTemplate, String> {
+    let text = required_text(table, key).map_err(|why| format!("[tables] {why}"))?;
+    let allowed = TABLE_TEMPLATES
+        .iter()
+        .find(|(known, _)| *known == key)
+        .map_or(&[][..], |(_, names)| *names);
+    let place = format!("[tables] {key} = \"{text}\"");
+    let used = pieces(&text).map_err(|why| format!("{place}: {why}"))?;
+    for piece in &used {
+        match piece {
+            Piece::Value { name, .. } if !allowed.contains(name) => {
+                return Err(format!(
+                    "{place}: `{name}` is not a name here; {key} may use {}",
+                    allowed_names_text(allowed)
+                ));
+            }
+            Piece::Hole { name, .. } => {
+                return Err(format!("{place}: the hole {name} has no place here"));
+            }
+            _ => {}
+        }
+    }
+    let samples: Vec<(&str, &str)> = allowed.iter().map(|name| (*name, "Sample")).collect();
+    fill(&text, &samples).map_err(|why| format!("{place}: {why}"))?;
+    Ok(NameTemplate { key, text })
+}
+
+/// "name", "parent, field", or "no name".
+fn allowed_names_text(allowed: &[&str]) -> String {
+    match allowed.is_empty() {
+        true => "no name".into(),
+        false => allowed.join(", "),
+    }
+}
+
+fn added_kinds(table: &Table) -> Result<AddedKinds, String> {
+    let Some(Value::Table(kinds)) = table.get("kinds") else {
+        return Err(
+            "[tables] kinds is missing: write kinds = { id = \"…\", position = \"…\", variant = \"…\" }"
+                .into(),
+        );
+    };
+    refuse_unknown(kinds, ADDED_KINDS_KEYS, "[tables] kinds: ")?;
+    let kind =
+        |key: &str| required_text(kinds, key).map_err(|why| format!("[tables] kinds: {why}"));
+    Ok(AddedKinds {
+        id: kind("id")?,
+        position: kind("position")?,
+        variant: kind("variant")?,
+        owner: kind("owner")?,
+    })
 }
 
 fn kind_columns(table: &Table) -> Result<KindColumns, String> {

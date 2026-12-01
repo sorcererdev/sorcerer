@@ -931,3 +931,49 @@ fn applies_when_names_a_part_and_its_rows() {
         "{typo}"
     );
 }
+
+// ---- guides on holes ----
+
+#[test]
+fn hole_guide_must_exist_at_load() {
+    let dir = bistro_project();
+    command_with_guide(dir.path(), false);
+    let project = vendored_project(dir.path());
+    let generator_dir = dir.path().join(".sorcerer/spellbook/generators/command");
+    let why = load_generator(&generator_dir, &project.languages)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        why.contains(
+            "[holes.handle] guide = \"handling\": no guidance/handling.md beside generator.toml"
+        ),
+        "{why}"
+    );
+}
+
+#[test]
+fn hole_without_source_is_allowed() {
+    use spellbook::domain::generator::Guide;
+
+    let dir = bistro_project();
+    command_with_guide(dir.path(), true);
+    let project = vendored_project(dir.path());
+    let generator = generator_named(&project, "command").unwrap().unwrap();
+    assert_eq!(
+        generator.holes["handle"],
+        HoleSource::Filled {
+            guide: Some(Guide {
+                name: "handling".into(),
+                path: HANDLING_GUIDE.into(),
+            })
+        }
+    );
+    let why = toml_problem(
+        "[holes.value]\nsource = \"derived\"\nvalue  = \"None\"",
+        "[holes.value]\nsource = \"derived\"\nvalue  = \"None\"\nguide  = \"x\"",
+    );
+    assert!(
+        why.contains("[holes.value]: a derived hole is filled from its value"),
+        "{why}"
+    );
+}

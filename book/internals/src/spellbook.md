@@ -31,7 +31,10 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `edit_body` takes exactly one of `template`, `text` or `copy` (`copied_file`: a path under
   `FILES_DIR`, kept as its path there; `copy` is create-only). `Generator.files` (the bytes of
   `files/`, which `read_generator` leaves empty and `generator_dir.rs` fills) and
-  `Generator.notes_after` (`[notes] after`, read by `notes_after`) carry pack-shaped data, as does
+  `Generator.notes_after` (`[notes] after`, read by `notes_after`) carry pack-shaped data;
+  `Generator.holes` maps each `[holes.X]` to a `HoleSource`: `Derived { value }` or
+  `Filled { guide: Option<Guide> }` (`hole` reads `guide = "mapping"` as the `Guide` at
+  `guidance/mapping.md`); as does
   `Generator.tables` (the project's `tables.toml`, also left empty here and filled by the adapter)
   and `Generator.model` (its `model.toml`, read the same way, `None` without one). The
   workspace's `toml` sorts a table's keys, so the order of `[inputs.X]` headers and `[derive]`
@@ -92,11 +95,13 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   out and the query's `known` inputs it takes filled in, could be a file the query finds (a path
   with nothing left to fill is matched with the glob and the excludes; one with placeholders is
   compared a folder at a time, `could_be_the_same_name`), with those known inputs to suggest.
-- `template.rs`: `render(template, values, derived, placeholder_of)` → `Rendered { text, holes }`:
+- `template.rs`: `render(template, values, holes, placeholder_of)` → `Rendered { text, holes }`:
   the body read by core's `parse_body`, expanded by core's `expand` against `Values::bindings()`
   (every name as text, each list input as its items, each lookup table as a record), then each
   `Expanded::Hole` filled (`Writing::place_hole`); each hole's line is counted where its text
-  lands, so a block placeholder keeps the indentation the template gave the hole.
+  lands, so a block placeholder keeps the indentation the template gave the hole. A hole whose
+  `HoleSource::Filled` names a `Guide` gets the placeholder of `with_guide` (the instruction and
+  ` (guide: <path>)`), and its `HoleAt.guide` carries the path into the plan and the record.
   `Values` keeps a list input's text among the flat pairs (`with_input`) and its items beside them
   (`with_list`), so one-line templates and `[[uses]] with` pass the list on as typed.
 - `list_items.rs`: `ItemPattern { parts, flags }`. `ItemPattern::parse`
@@ -128,7 +133,9 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `loop.first/last/index` (`loop_path`), a plain name (`plain_name_path`), or
   `table[item.part].column` where `keys_of` maps that part to the table and every row has the
   column (`table_path`, `key_is_checked_against`).
-- `holes.rs`: `Hole { name, kind, instruction, source: HoleOrigin, places }`,
+- `holes.rs`: `Hole { name, kind, instruction, source: HoleOrigin, guide, places }` (`guide`, the
+  path of the guide `[holes.X]` names, also on `OpenHole` in `record.rs`, so `spellbook holes`
+  prints it under the row),
   `HolePlace { file, line, text }`, and `HoleBook`, which gathers one generation's holes file by
   file (one hole per name, every place).
 - `plan.rs`: `Plan { id, generator, inputs, files, holes, fix, notes, issued_timestamp }`
@@ -220,7 +227,8 @@ finding), `anchors.rs` (`Anchors::resolve(file, text, anchor)`, and
 `resolve_inserting(file, text, anchor, inserting)`, which an insert's `at` uses so a target may
 choose by the text; its default is `resolve`), `report_store.rs`, `pack_source.rs` (`PackSource::fetch`
 → `FetchedPack { rev, manifest, files: Vec<PackFile> }`, and `SorcererDir` (`holds`, `write`):
-the project's `.sorcerer/`, which the `Workspace` port fences off).
+the project's `.sorcerer/`; the `Workspace` port refuses a generator's writes there, but for an
+aggregate's record).
 
 `usecases/`: `list_generators.rs` (`GeneratorSummary`, also the editor's picker reply),
 `describe_form.rs` (`describe_form`, `FormDescription`: the form `spellbook.form` replies with),
@@ -246,6 +254,8 @@ project with `.sorcerer/spellbook/` before fetching, fetch, copy what the projec
 it has, write the record).
 
 `adapters/`: `generator_dir.rs` (`GENERATORS_DIR`, `generators_in`, `generator_named`,
+`guides_are_there` (each `Guide` a hole names is a file under the generator's `guidance/`; then
+`Generator::with_guides_in` makes its path the project's),
 `tables_beside` (`tables.toml` in the folder above `generators/`, none when absent), `model_beside`
 (`model.toml` beside it, checked against the tables; a problem there is a `GeneratorProblem` with
 `file: "model.toml"` only for a generator whose `Generator::reads_roots()` holds (a root input, a
@@ -320,7 +330,27 @@ one. A list
    and matching `when` must be among `query_values` (the same query reading as an enum's,
    `found_by_query`, read only when some item needs it), else that item gets the problem
    `"people" does not exist yet: make it first with crud.` (`does_not_exist_text`). The first
-   item's problem stops the plan as `InputStop::BadItem { input, why }`. Then
+   item's problem stops the plan as `InputStop::BadItem { input, why }`. A tables input
+   (`InputKind::Tables { of }`, `Input::lays_out_tables`) takes its value as given, empty when
+   none (`resolve_one` checks nothing: the tables say what is wrong), and `with_tables_laid_out`
+   then calls `propose_tables` (`usecases/propose_tables.rs`): the aggregate the `of` input names
+   (`aggregate_of`, through the same per-request `aggregates_for` cache), the record
+   (`record_of` over `InputSources::records`: a seed only when `RecordAge::Current`; stale or
+   broken it is a `RecordSeen` the form shows, never a stop), `TableChanges::read` of the value
+   `over` the record's changes, `OtherTables` from every other record whose aggregate is in the
+   project now (`other_tables`: a record a moved feature left behind claims no names), then
+   `Laying::proposed`, which calls `TableLayout::propose` and, when it stops on a change from
+   the record that no row takes (`LayoutStop::change_with_no_row`, `ChangeOrigin::Record`),
+   drops that change (`TableChanges::without`) and tries again, naming it in
+   `ProposedTables::dropped` (the form's `record.dropped`, the CLI's record line). A stop is `InputStop::Layout { input, why, fix }` (`fix`, a `LayoutFix` from `LayoutStop::fix`: `TheProject` makes the CLI's `input_hint_text` offer no `--set` line), the sentence from
+   `changes_stop_text` or `layout_stop_text(stop, generator id)`. `Values::with_layout` keeps the
+   `ProposedTables { layout, changes, dropped }` (`domain/proposed_tables.rs`): `bindings` binds the input's
+   name to `layout.datum()`, `pairs` keeps the changes text. `Values::with_model` also keeps each
+   root's feature, which `pairs` gives as `<input>_feature` (`feature_name_of`; the load checks
+   know the name through `known_names`). Load checks: `tables_inputs_lay_out_an_earlier_root`
+   (in `generator_checks.rs`) and, for a body, `BodyNames::record_schema_of`, which checks a
+   tables input's paths against `layout_schema::LAYOUT` as a root input's against
+   `model_schema::ROOT`. Then
    `Values::with_built_ins` adds the timestamp, `with_tables` the lookup tables, and
    `Values::with_derived` adds `[derive]` in order.
 3. `plan_edits` (`own_edits`), for each edit: fill the path and keep it (`relative_path`, then
@@ -339,13 +369,32 @@ one. A list
    generator this one's timestamp, merges its files (`PlanSoFar::with_files_of`: a file planned new
    and changed again stays new with the later text, and the holes planned already in it move with
    the lines the later plan put above them, `holes_moved_by`) and appends its notes once each
-   (`PlanSoFar::with_notes`; the generator's own notes come first); then the id is made. Nothing is written. In an empty project this is the same: every shipped
+   (`PlanSoFar::with_notes`; the generator's own notes come first). Then, for a generator with a
+   root input, `record_edits` (`usecases/record_step.rs`) plans each root's record from
+   `ThisStep { generator, at, created }`: the record read now (one that does not read stops the plan with
+   `PlanStop::RecordUnreadable`, so its other steps are never lost silently), the tables a
+   tables input of that root approved with the shape now (`tables_approved_for`), else the
+   record's tables with the shape they were approved for (`shape_and_tables`, so an earlier
+   approval never seeds a changed model), this step's run beside the others, as a new file or a whole-file change marked
+   `PlannedFile::record_of`, built on the record planned before it when there is one
+   (`PlannedSoFar::record_at`: a `[[uses]]` over the same root, or an earlier root input of this
+   generator on the same root, so each step keeps its entry and the plan has one file per record);
+   a step's `files` are those it created over its runs (`files_created`), and `PlanSoFar::created`
+   leaves the records out; `PlanSoFar::with_records` puts it in place of a record a `[[uses]]`
+   planned. Then the id is made. Nothing is written. In an empty project this is the same: every shipped
    language is in `Project.languages`, so `check_generator`'s language check passes with no file
    of the language there.
 4. `apply_plan` writes each new file's `PlannedFile::bytes()` through `Workspace::write_new` (`DiskWorkspace`
    refuses with `Fences::allows`, which follows links, and opens with `create_new`, so a file
-   that appeared since the plan is never overwritten), stops at the first refusal, appends the
-   record for what was written (with the units each file got whole, `units_written_in`), keeps the
+   that appeared since the plan is never overwritten; `DiskWorkspace::may_write` also
+   refuses anything in `.sorcerer/` but an aggregate's record, `is_in_sorcerer_dir` and
+   `is_a_record_path`; `kept_path` refuses a generator's output there at plan time), stops at the first refusal,
+   then writes the aggregate records last and only when nothing was refused (`records_to_disk`,
+   `write_records`; `first_changed_file_refused` checks them first, a new one with
+   `Workspace::could_write_new`, so a refused record writes nothing and a record never names
+   files that were not written), appends the
+   record for what was written (with the units each file got whole, `units_written_in`, which
+   skips the aggregate records), keeps the
    plan's `issued_timestamp` through `IssuedTimestamps::keep`, and adds the placeholder places to `holes.json`. Rows kept for
    a file it has just written whole are dropped first (`remembered_outside`): that file replaces
    whatever was remembered at its path, so a file deleted by hand and generated again lists each
@@ -508,7 +557,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 - `server_config.rs`: `ServerConfig { open, cache, trust, clock }` (`live(env)`; tests give the
   vendored grammars and a clock they move; there is no `wire`, spellbook has no writer).
   `server_state.rs`: `Server` (`publish`, `republish`, `closed`, `trusted`) and `NOT_TRUSTED`.
-- `commands.rs`: the six commands, all through `workspace/executeCommand`, which the product
+- `commands.rs`: the seven commands, all through `workspace/executeCommand`, which the product
   takes through `Product::request_later` so an apply can answer once the editor has landed its
   changes (`Server::execute(params, reply)`). Each opens the project
   afresh (config edits need no restart), refuses an untrusted one with a `{ "stop": … }` reply,
@@ -521,6 +570,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.form` | generator, inputs given or edited, `here` (the current file relative to the root, or null) | `FormDescription` (`usecases/describe_form.rs`), below; `{ stop }` only for a generator that does not load |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
   | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_sentence`, which names the file of a root that is not read) |
+  | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given), so only an editor with no window (VS Code) reaches the server |
   | `spellbook.apply` | plan id | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
 
   `spellbook.form`'s reply is `{ inputs: [FormInput] }`, one per input in the generator's order,
@@ -568,6 +618,42 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   prints the same line after a stop on a list input, so the command line still teaches the comma
   syntax the form never shows.
 
+  **A tables input** has `control: "tables"` (`Control::Tables(TablesShown)`, built by
+  `FormContext::tables_read` and `usecases/tables_form.rs`). `value` is the changes as given
+  (never the record's: those come back as rows marked `from the record`); `record` is
+  `FormRecord { path, age, why? }` from `record_seen` (`RecordSeen::age_word`: `none`,
+  `current`, `stale`, `broken`; `why` is `record_not_used_text`), null before the root has a
+  value; `tables` (left out on a stop, whose sentence is the input's `problem`) holds a
+  `FormTable { address, name, proposed, status, note, columns, judgements }` per table, parent
+  first. A column is `FormColumn { address, name, proposed, shown, nullable, role, target,
+  status, note }` (`shown` from `TableLayout::shown_kind`, `target` empty when it points at
+  none); a judgement, listed under its holder's table, is `FormJudgement { address, field, type,
+  choice, choices: [{value, label}], status, note }` (`Judgement::word`, `choice_text`).
+  `proposed` is the name the rules gave before any rename (`TableLayout::proposed_name`, kept by
+  `named`), what an editor puts back. `status` is `status_word` (`rule`, `not reviewed`,
+  `chosen`, `renamed`, `from the record`), `note` is `status_text` (`default · not reviewed ·
+  alternative: own table`), on every row. A rename back to the proposed name has status `rule`
+  (`with_statuses` compares with `proposed`), so a pair that undoes a record's rename reads as
+  the rule's. Example (one table, one column):
+
+  ```json
+  { "name": "tables", "label": "Tables", "help": "…", "control": "tables", "value": "",
+    "record": { "path": ".sorcerer/spellbook/records/workouts.workout.toml", "age": "none" },
+    "tables": [{ "address": "Workout.entries.sets", "name": "sets", "proposed": "sets",
+      "status": "rule", "note": "rule",
+      "columns": [{ "address": "Workout.entries.sets.weight.value", "name": "weight_value",
+        "proposed": "weight_value", "shown": "float", "nullable": false, "role": "value",
+        "target": "", "status": "rule", "note": "rule" }],
+      "judgements": [{ "address": "Workout.entries.sets.weight", "field": "weight",
+        "type": "Weight", "choice": "inline", "choices": [{ "value": "inline", "label":
+        "inline columns" }, { "value": "table", "label": "own table" }], "status":
+        "not reviewed", "note": "default · not reviewed · alternative: own table" }] }],
+    "default_uses": [], "optional": false, "problem": null }
+  ```
+
+  The form, the plan and `spellbook tables` read the records through the edited view too
+  (`Server::records_as_edited`).
+
   `saved_to_disk` is the part of `changed` the server wrote to disk itself
   (`AppliedGeneration::saved_to_disk`); the rest of `changed` the editor landed, and those are its
   buffers to save. A sync's reply carries the files it wrote the same way.
@@ -579,7 +665,10 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   generation's open files), dropped after ten minutes by the clock; `take`
   removes the plan, so a plan is applied once.
 - `code_actions.rs`: `Server::code_actions`, a finding's fixes as quick fixes (below), then the
-  model action (`model_action_of`). Editors ask on every cursor move, so it first looks without
+  model actions (`model_actions_of`): "what I read", then, when the file is an aggregate, one
+  step a generator with a root input (`step_actions`, in `Generators::all`'s order, the picker's:
+  `Spellbook: <generator name> for Workout`, kind `""`, command `spellbook.open [id, { <root
+  input>: "Workout" }, true]`). The generators are read only when the file is under `roots`. Editors ask on every cursor move, so it first looks without
   the wiring: the findings published on the lines (`findings_to_fix`) and, from the opened
   project and its `model.toml`, whether the file is under `roots` (`model_file_to_read`,
   `is_under_roots`); with neither it answers `[]`, else it builds the wiring once
@@ -940,7 +1029,8 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 - `domain/aggregate_datum.rs`: `Aggregate::datum()` is the model as templates read it (a `Datum` record: `name`, `feature`,
   `file`, `id`, `owner`, `shared`, `types[]` root first with `parent`, `parent_field`, `many`,
   `optional`, `depth`, `form`, `variants[]`, `fields[]`, `values[]`, `owns[]`, `references[]`; the
-  root's own `fields`, `values`, `owns`, `references`; `all_references[]` with `in`; `methods[]`
+  root's own `fields`, `values`, `owns`, `references`; `all_references[]` with `in` and `variant` (`Aggregate::all_references` gives `HeldReference
+  { holder, variant, field }`, a type's own fields then its variants', `address()` by type); `methods[]`
   with `params[]`, `returns`, `error`; `problems[]`). Templates cannot recurse, so the nested
   model is a flat `types` list whose items name their parent. `Aggregate::json()` is the same
   record as JSON (`datum_json`), for `--json` and the editor.
@@ -963,20 +1053,92 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 ### The model in templates
 
 - `domain/model_schema.rs`: the datum's parts as constant tables, `Schema { called, parts }` with
-  `Part::{Value, Flag, List(&Schema)}`: `ROOT`, `TYPE`, `FIELD`, `REFERENCE`, `VARIANT`, `METHOD`,
-  `PARAM`, `PROBLEM`. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
+  `Part::{Value, Flag, List(&Schema), KindKey}`: `ROOT`, `TYPE`, `FIELD`, `REFERENCE`, `VARIANT`,
+  `METHOD`, `PARAM`, `PROBLEM`. `KindKey` marks text that is a key of `model.toml`'s kinds table
+  (`FIELD.kind`, `PARAM.kind`), so a template may look it up. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
   against it, so the two cannot drift.
 - `domain/template_checks.rs`: `model_record` names the record a path's root is (a root input, or
   a loop item whose list, read with the loops outside it, ends on a model list), `model_end`
   walks the steps through the schema, `model_path` refuses a bare record (`bare_record_text`),
   a list or a flag in a value node (`PathUse::Written`, from `written_paths`:
-  `list_written_text`, `flag_written_text`), and `no_such_part_text` a part the record lacks. `loops_walk_lists` finds each loop's list
+  `list_written_text`, `flag_written_text`), and `no_such_part_text` a part the record lacks.
+  `key_is_checked_against` accepts a lookup's key when it is a list item's part `keys_of` checks
+  against the table, or (`model_key_is_a_kind`) a model path ending on a `KindKey` part looked up
+  in the table `model.toml`'s `kinds.table` names; any other model key is `not_a_kind_text`.
+  At generation an empty key (an id's `kind`) stops in `sorcerer-core`'s
+  `Lookup::empty_key_text`, which names the record by its `address` part (`Workout.entries`):
+  `aggregate_datum.rs` gives every field and parameter one. `loops_walk_lists` finds each loop's list
   where `walk_paths` meets it (by address, so the loops around it are known) and accepts a list
   input or a path ending on a model list.
 - `domain/generator_checks.rs`: `no_query_is_named_roots`, `roots_have_a_model` (from
   `enums_name_queries_over_earlier_inputs`, which also refuses an `optional` root input; `has_query` lets `query:roots` and
   `must_exist.query = "roots"` through when `model.toml` is there), and
   `except_names_keys_of_the_menu`.
+
+### From an aggregate to tables
+
+`TableLayout::propose` (`domain/table_layout.rs`) is the only way to a `TableLayout`, so a
+template never sees tables that broke the rules. Its story:
+
+1. **The tables by rule** — `tables_by_rule` (`domain/table_rules.rs`): `Rules::type_table` lays a
+   type's table (`key_column`, `parent_column`, `position_column`, `owner_column`, then
+   `own_fields`) and recurses through `fields`/`field`: `value_column`, `reference_column`
+   (`reference_target`: stops `NotStored`, `NotWritten`), `owned` (a simple enum's column or
+   `plain_list`, a child `type_table`, or a `judgement`). `judgement` takes the change's choice,
+   else `TableConventions::judgement`; `inlined` wraps the value's columns with the `inline`
+   template, `enum_columns` adds the tag and each variant's fields. A judged table's
+   `TablePlace::table_address` is `judged_table_address(path)` (`<path>#table`, `JUDGED_TABLE`),
+   while its columns and the tables below it are addressed from the path (`FieldsPlace::of_table`
+   takes it apart), so a choice and the table's name never share an address;
+   `TableLayout::judgement_giving` finds the point that gave a table. A `FieldsPlace` carries the
+   holder table, the address and field path so far, whether the fields may be empty, and the
+   judgement point that inlined them; nothing is named twice.
+2. **Apply the judgements** — `every_change_has_its_row`: a choice names a `JudgementPoint`, a
+   name a table or a column (`UnknownAddress`, `BadChoice`, `NotAJudgement`).
+3. **Apply the names** — `named`: `proposed_names` (kept for the form), `renamed` rows, then
+   `with_links_followed`: every `TableRef::Here` (a table's `parent`, a column's `target`)
+   follows its table by address. A table's parent and position columns are columns like any
+   other, so `LaidTable::parent_column` and `position_column` read their names as renamed.
+4. **Check the names** — `names_are_usable`: the pack's `names` form, `first_twice` for tables and for each
+   table's columns, and `OtherTables::holding` for names another record keeps.
+5. **Give each row its status** — `with_statuses`, from the changes and their `ChangeOrigin`.
+
+`model_conventions.rs` reads `[tables]` into `TableConventions` (each name a `NameTemplate` checked
+by `name_template` against `TABLE_TEMPLATES`, `variant` among them; `names_form`, the filter a
+given name must be in, which `TableLayout::names_are_in_the_form` applies (`is_in_form`);
+`suffix_column`, required when `column` uses `suffix`; every added kind, `owner` too, required; the rule choices `Judgement`, `OwnerOn`, `ChildKey`,
+`ListOrder` by `one_of`; `AddedKinds`; `check_against` the kinds table). `table_changes.rs` holds
+`TableChanges` (`read`, `of_pairs`, `from_the_record`, `over`, `written`). The variants' fields an
+enum with data needs come from `query_shapes.rs` (`Variant::fields`) through `aggregate.rs`
+(`ModelVariant`). `table_layout_datum.rs` gives `datum()` and `json()` (each table's `path` up to
+the root, `inlined`; each column's `core` and `refers_to`, set by `field_column`,
+`reference_column` and `owner_column`, and `target_column`, from `TableLayout::target_column_of`:
+the key (`LaidTable::key_column`) of the table of this layout it points at, as renamed, or the
+other root's `Column::target_key`, which `root_key_of` takes from that root's record
+(`OtherRecord::root_key`, `OtherTables::root_key_of`) else the `id` convention), checked against `layout_schema.rs` (`LAYOUT`, `TABLE`, `COLUMN`, whose `kind`
+is a `KindKey`) by `the_layout_schema_has_every_part_of_the_datum`. `table_layout_text.rs` draws
+the screen (`tables_text`) and the stops (`layout_stop_text`).
+
+### The record of an aggregate
+
+`domain/aggregate_record.rs`: `AggregateRecord { root, feature, shape: ShapeLines, tables:
+Option<ApprovedTables>, steps }`, read strictly by serde (`deny_unknown_fields` at every depth) in
+`read`, and from a file by `read_file`, which also refuses changes that do not read
+(`TableChanges::of_pairs`) and a `root`/`feature` its path is not named for (`misnamed_record_text`), and written by hand in a stable order by `written` (`head_text`, `shape_text`,
+`tables_text`, `steps_text`). `ShapeLines::of` makes the sorted lines; `age` compares them with
+the model now (`changes_to`: `Set gained rpe`, `Set.reps is now i64`, `Entry lost notes`) into a
+`RecordAge`. `ApprovedTables::of(layout, changes)` is what a step approved; `changes()` gives
+them back to a proposal marked `ChangeOrigin::Record`, and `other_record` what another
+aggregate's proposal needs (`OtherRecord { path, root, tables }`; `OtherTables::root_table_of(root, feature)` takes the
+first table of a record that has any, in the reference's feature, so a record a step without tables wrote leaves a reference to
+the `table` convention). `record_path` and `RECORDS_DIR` place the file.
+
+`ports/records.rs` (`Records`: `read(feature, root)`, `all()`) is read by
+`adapters/toml_records.rs`: `TomlRecords { view, root }` reads each file through the view it
+owns (a boxed `CodebaseView`, so the editor's unsaved text counts when the server gives it the
+edited view) and lists the folder on disk (the view's listing leaves hidden folders out).
+`Wired::records` reads the disk; the server's `records_as_edited` reads the buffers.
+`InputSources::records` and `PlanDeps::records` carry it to the proposal and the plan.
 
 ## Why a grammars port
 

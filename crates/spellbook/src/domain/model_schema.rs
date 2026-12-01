@@ -26,6 +26,9 @@ pub enum Part {
     Flag,
     /// A list of records of this kind, walked by a loop.
     List(&'static Schema),
+    /// Text that is a key of `model.toml`'s kinds table, or empty: a template may look a row
+    /// up with it (`{= kinds[f.kind].rust =}`). Written or tested like any text.
+    KindKey,
 }
 
 impl Schema {
@@ -63,12 +66,14 @@ impl Schema {
     }
 }
 
-/// A field of a type: a value, an owned type, a reference, the id or the owner.
+/// A field of a type: a value, an owned type, a reference, the id or the owner. Its `address`
+/// is the type and the field (`Set.reps`), what a sentence about it names.
 pub const FIELD: Schema = Schema {
     called: "a field of",
     parts: &[
+        ("address", Part::Value),
         ("core", Part::Value),
-        ("kind", Part::Value),
+        ("kind", Part::KindKey),
         ("many", Part::Flag),
         ("name", Part::Value),
         ("optional", Part::Flag),
@@ -81,10 +86,12 @@ pub const FIELD: Schema = Schema {
     ],
 };
 
-/// A reference anywhere in the aggregate: a field, and `in`, the type that holds it.
+/// A reference anywhere in the aggregate: a field, `in`, the type that holds it, and `variant`,
+/// the enum variant it is in (empty for a type's own field).
 pub const REFERENCE: Schema = Schema {
     called: "a reference of",
     parts: &[
+        ("address", Part::Value),
         ("core", Part::Value),
         ("in", Part::Value),
         ("kind", Part::Value),
@@ -96,6 +103,7 @@ pub const REFERENCE: Schema = Schema {
         ("target", Part::Value),
         ("target_feature", Part::Value),
         ("type", Part::Value),
+        ("variant", Part::Value),
         ("written", Part::Flag),
     ],
 };
@@ -129,8 +137,9 @@ pub const TYPE: Schema = Schema {
 pub const PARAM: Schema = Schema {
     called: "a parameter of",
     parts: &[
+        ("address", Part::Value),
         ("core", Part::Value),
-        ("kind", Part::Value),
+        ("kind", Part::KindKey),
         ("name", Part::Value),
         ("role", Part::Value),
         ("type", Part::Value),
