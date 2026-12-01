@@ -9,7 +9,7 @@ use sorcerer_core::domain::template_blocks::{Expanded, expand, parse_body};
 use sorcerer_core::domain::templates::fill;
 
 use crate::domain::generator::HoleSource;
-use crate::domain::hole_values::holes_filled;
+use crate::domain::hole_values::{NOT_IN_AN_INSTRUCTION, holes_filled, is_plain_instruction};
 use crate::domain::holes::{HoleAt, HoleOrigin};
 use crate::domain::inputs::Values;
 
@@ -79,15 +79,15 @@ pub fn render(
     Ok(writing.finished())
 }
 
-/// A filled instruction goes inside the placeholder's string, so its values must not bring a
-/// quote, a backslash, a brace or a new line.
+/// A filled instruction goes inside the placeholder's string, so its values must keep it plain
+/// (see [`is_plain_instruction`]).
 fn refuse_an_instruction_that_is_not_plain(name: &str, instruction: &str) -> Result<(), String> {
-    match instruction.contains(['"', '\\', '\n', '\r', '{', '}']) {
-        true => Err(format!(
-            "the hole {name}'s instruction, once filled, holds a quote, backslash, brace or new \
-             line: {instruction}"
+    match is_plain_instruction(instruction) {
+        true => Ok(()),
+        false => Err(format!(
+            "the hole {name}'s instruction, once filled, is not plain ({NOT_IN_AN_INSTRUCTION}): \
+             {instruction}"
         )),
-        false => Ok(()),
     }
 }
 

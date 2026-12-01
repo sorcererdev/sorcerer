@@ -26,7 +26,14 @@
   Parameters gain `many` and `optional`, read as a field's are.
 - **A rule may skip the files written for a shared aggregate.** `except_written_for = "shared"`
   leaves alone every file a record with `shared = true` lists; records now say `shared`. A
-  broken record skips nothing and is reported as a `record-unreadable` warning.
+  broken record skips nothing and is reported as a `record-unreadable` warning. A record is
+  trusted only when the model read now agrees the root is shared; otherwise it skips nothing and
+  says so (`record-stale`).
+- An owner field in any wrapper (`owner: Option<UserId>`) makes a root one person's, with a note
+  on the screen. A reference is a part of its aggregate only when it names, bare, a type its file
+  defines. Two `each` items writing one path stop the plan; an `each` file's holes are its own.
+  A hole's filled name must be a name, and an instruction may not hold `$`, a backtick, `*/` or
+  `-->`. A value given for an input that is not asked stops the plan.
 
 ## 0.10.0 — 2026-11-30
 

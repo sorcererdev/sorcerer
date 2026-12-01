@@ -44,8 +44,11 @@ pub struct Aggregate {
     pub file: PathBuf,
     /// The root's own id type.
     pub id: String,
-    /// The root's owner field; `None` when the root is shared.
+    /// The root's owner field; `None` when the root has none.
     pub owner: Option<Owner>,
+    /// Whether the root is shared: the one answer the datum, the index and the record give
+    /// (see [`root_sharing`]).
+    pub sharing: SharedTarget,
     /// The root first, then each owned type in the order the fields reach it.
     pub types: Vec<ModelType>,
     /// The root's public changing methods, in file order.
@@ -66,6 +69,9 @@ pub struct Aggregate {
 pub struct Owner {
     pub field: String,
     pub refers_to: String,
+    /// `Optional` for `owner: Option<UserId>`: still one person's, but a row without an owner
+    /// is no one's to see.
+    pub presence: Presence,
 }
 
 /// The root or one owned type.
@@ -376,8 +382,9 @@ impl RootIndex {
     }
 }
 
-/// Whether a root's type is shared: `No` when one of its fields is plainly of `model.toml`'s
-/// `owner` type, `Yes` otherwise (every root is shared when there is no `owner`).
+/// Whether a root's type is shared: `No` when any of its fields (an enum's variants' too), in
+/// any wrapper, is of `model.toml`'s `owner` type; `Yes` otherwise (every root is shared when
+/// there is no `owner`). It fails toward one person's: `owner: Option<UserId>` is `No`.
 ///
 /// Example: `Workout { owner: UserId, … }` with `owner = "UserId"` is `No`.
 pub fn root_sharing(
@@ -389,12 +396,13 @@ pub fn root_sharing(
         return SharedTarget::Yes;
     };
     let owner_core = TypeText::read(owner, words).core;
-    let has_owner = match &root.form {
-        TypeForm::Struct(fields) => fields
-            .iter()
-            .any(|field| field.type_text.wrappers.is_empty() && field.type_text.core == owner_core),
-        TypeForm::Enum(_) => false,
+    let fields: Vec<&FieldShape> = match &root.form {
+        TypeForm::Struct(fields) => fields.iter().collect(),
+        TypeForm::Enum(variants) => variants.iter().flat_map(|v| &v.fields).collect(),
     };
+    let has_owner = fields
+        .iter()
+        .any(|field| field.type_text.core == owner_core);
     match has_owner {
         true => SharedTarget::No,
         false => SharedTarget::Yes,
@@ -514,6 +522,7 @@ impl Aggregate {
             file: file.to_path_buf(),
             id: rules.conventions.id.written(&root.name),
             owner: reader.owner_of(&walk.types[0]),
+            sharing,
             types: walk.types,
             edit: edit_of(&methods, rules.conventions),
             methods,
@@ -575,6 +584,13 @@ impl HeldReference<'_> {
             None => format!("{}.{}", self.holder.name, self.field.name),
         }
     }
+}
+
+/// Whether a reference names a type this file defines, or resolves elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Here {
+    Defined,
+    Elsewhere,
 }
 
 /// The owned types found so far while walking from the root, and the problems met.
@@ -835,7 +851,9 @@ impl<'r> Reader<'r> {
         if plain && core == conventions.id.written(&holder.name) {
             return reading(Role::Id, "");
         }
-        if plain && self.is_owner(core) {
+        // An optional owner is still the owner: reading it as a reference would make the
+        // root look shared and turn the ownership checks off.
+        if held == Held::One && self.is_owner(core) {
             return reading(Role::Owner, "");
         }
         if let Some(kind) = self.kinds.kind_of(core) {
@@ -896,9 +914,10 @@ impl<'r> Reader<'r> {
             TargetFound::In(feature) if self.is_stored(feature, target) => Stored::Yes,
             _ => Stored::NotYet,
         };
-        let shared = self.sharing_of_target(&found, target);
-        let is = match self.type_named(target) {
-            Some(_) if target != self.root_name => TargetIs::PartOfThisAggregate,
+        let here = self.defined_here(type_text, target);
+        let shared = self.sharing_of_target(&found, target, here);
+        let is = match here {
+            Here::Defined if target != self.root_name => TargetIs::PartOfThisAggregate,
             _ => TargetIs::Root,
         };
         TypeReading {
@@ -917,16 +936,31 @@ impl<'r> Reader<'r> {
         }
     }
 
-    /// Where the root a reference names is. A type in this file (the root, or a child with its
-    /// own id) is in this feature. A name that is a root in several features is settled when
-    /// exactly one of them is a segment of the type's path: as written, or, for a bare name, as
-    /// the file imports it.
+    /// Whether a reference names a type this file defines: the type is here, and the reference
+    /// names it bare, neither path-qualified nor imported. An import or a path wins over a
+    /// local type of the same name, so the reference resolves through the roots (and is
+    /// checked as another root's).
+    ///
+    /// Example: `exercise: ExerciseId` with `use crate::features::exercises::…::ExerciseId;`
+    /// names the root in `exercises` even when this file also defines a struct `Exercise`.
+    fn defined_here(&self, type_text: &TypeText, target: &str) -> Here {
+        let bare = self.segments(&self.path_of(type_text)).len() == 1;
+        match (self.type_named(target), bare) {
+            (Some(_), true) => Here::Defined,
+            _ => Here::Elsewhere,
+        }
+    }
+
+    /// Where the root a reference names is. A type this file defines (see
+    /// [`Reader::defined_here`]: the root, or a child with its own id) is in this feature. A
+    /// name that is a root in several features is settled when exactly one of them is a
+    /// segment of the type's path: as written, or, for a bare name, as the file imports it.
     ///
     /// Example: with `Exercise` a root in `catalog` and `exercises`, the field
     /// `exercise: ExerciseId` under `use crate::features::exercises::domain::exercise::ExerciseId;`
     /// refers to `exercises`.
     fn target_found(&self, type_text: &TypeText, target: &str) -> TargetFound {
-        if self.type_named(target).is_some() {
+        if self.defined_here(type_text, target) == Here::Defined {
             return TargetFound::In(self.feature.to_string());
         }
         let features = self.rules.roots.features_of(target);
@@ -946,9 +980,9 @@ impl<'r> Reader<'r> {
 
     /// Whether the root a reference names is shared: a type of this file is as shared as its
     /// root; another file's root as the index read it.
-    fn sharing_of_target(&self, found: &TargetFound, target: &str) -> SharedTarget {
+    fn sharing_of_target(&self, found: &TargetFound, target: &str, here: Here) -> SharedTarget {
         match found {
-            TargetFound::In(_) if self.type_named(target).is_some() => self.own_sharing,
+            TargetFound::In(_) if here == Here::Defined => self.own_sharing,
             TargetFound::In(feature) => self.rules.roots.sharing_of(feature, target),
             TargetFound::InSeveral(_) | TargetFound::NotWritten => SharedTarget::Unknown,
         }
@@ -1003,6 +1037,7 @@ impl<'r> Reader<'r> {
         let field = root.fields.iter().find(|field| field.role == Role::Owner)?;
         let core = &field.type_text.core;
         Some(Owner {
+            presence: field.presence,
             field: field.name.clone(),
             refers_to: self
                 .rules

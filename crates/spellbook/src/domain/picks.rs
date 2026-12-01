@@ -105,6 +105,13 @@ impl PickOffer {
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .collect();
+        if let Some(made) = names.iter().find(|name| {
+            self.items
+                .iter()
+                .any(|item| item.state == PickState::Made && same_name(&item.name, name))
+        }) {
+            return Err(InputStop::Template(made_already_text(&self.input, made)));
+        }
         if let Some(unknown) = names
             .iter()
             .find(|name| !offered.iter().any(|item| same_name(&item.name, name)))
@@ -123,6 +130,11 @@ impl PickOffer {
             left_out: unticked.iter().map(|item| item.name.clone()).collect(),
         })
     }
+}
+
+/// `methods: "log_set" is made already`.
+fn made_already_text(input: &str, name: &str) -> String {
+    format!("{input}: \"{name}\" is made already")
 }
 
 /// An item's `name` part; empty when it has none (the load checks refuse such a list).

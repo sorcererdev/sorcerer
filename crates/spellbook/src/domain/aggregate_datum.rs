@@ -38,7 +38,7 @@ impl Aggregate {
                 "owner",
                 text(self.owner.as_ref().map_or("", |owner| owner.field.as_str())),
             ),
-            ("shared", Datum::Flag(self.owner.is_none())),
+            ("shared", Datum::Flag(self.sharing == SharedTarget::Yes)),
             (
                 "types",
                 Datum::List(self.types.iter().map(type_datum).collect()),

@@ -710,10 +710,16 @@ function is never read, so test helpers in `mod tests` never become part of the 
 - **Errors.** When a method or the constructor returns a `Result` whose error is an enum in the
   same file (`enum WorkoutError { NoSuchEntry, BadReps(u32) }`), its variants are read, each with
   whether it holds data. An error defined in another file has no variants read.
-- **Shared or one person's.** Each reference knows whether the root it names has an owner field:
-  `Exercise` with no `UserId` is shared, `Workout` with `owner: UserId` is one person's, and a
-  child of this file (`EntryId`) is as its root is. A root not written yet, or in two features,
-  is neither: generated code then treats it as one person's.
+- **Shared or one person's.** A root with any field of the `owner` type, in any wrapper (or in
+  an enum variant), is one person's; any other is shared. `Exercise` with no `UserId` is
+  shared, `Workout` with `owner: UserId` is one person's, and so is a `Workout` with `owner:
+  Option<UserId>`: its owner line then says `(owner is optional: rows without one are not shown
+  to anyone)`. The datum's `shared`, every reference to the root and its record give the same
+  answer. A reference names a part of this aggregate only when it names a type this file
+  defines, bare: an imported or path-qualified id (`use …::exercises::…::ExerciseId`) names
+  that other root even when this file has a type of the same name. A child of this file
+  (`EntryId`) is as its root is. A root not written yet, or in two features, is neither shared
+  nor a part: generated code then checks it as one person's.
 
 A field that passes no test is **not understood**: it is listed among the problems, the file is
 still an aggregate, and a step that needs the field stops there. The cases with their own
@@ -871,8 +877,8 @@ or `unknown`), `kind` (a row of the kinds table, for a value), `type` (as writte
 type inside its wrappers), `target` and `target_feature` (for a reference), and the flags `many`,
 `optional`, `written` (the target is written), `stored` (its repository exists) and
 `target_shared` (the target root has no owner; no when it is one person's, or not known) and
-`target_part` (the reference names a part of this same aggregate, such as `entry: EntryId` in
-`Workout`, not a root; no when not known). A template checking that a reference is the
+`target_part` (the reference names, bare, a type this file defines other than its root, such as
+`entry: EntryId` in `Workout`; no for an imported or path-qualified id, and when not known). A template checking that a reference is the
 person's own skips it only for a part or a shared root, so anything unknown is checked.
 
 For Workout, `{= for p in root.constructor.params =}{= if p.kind =}{= p.name =}: {=
@@ -985,17 +991,25 @@ each     = "methods"                    # one file per ticked method
   in item.params =}`, `{= for v in item.error_variants =}`). `each` on an `insert` is refused when
   the generator loads, and so is `item` anywhere else.
 - **`when_input = { … }`** on any edit makes it only when each named value is one of those
-  listed: an input with choices (`""` is an input not asked), or a root's fact (`root_shared`,
+  listed: an input with fixed `choices` (`""` is an input not asked; an enum over a query is
+  refused), or a root's fact (`root_shared`,
   `root_has_constructor`, `root_has_edit`, each `"true"` or `"false"`). A value that is not one
   of the input's choices is refused when the generator loads.
 - **`asked_when = { root_shared = "true" }`** asks an input only when each named fact of a root
   input before it has that value. Otherwise the form leaves the input out and its value is `""`
-  (what `when_input` tests as not asked).
+  (what `when_input` tests as not asked). A value given for it anyway stops the plan: `writes is
+  not asked here (it is asked when root_shared is true)`.
 - **`remember = true`** keeps an input in the record of its root (a picks input's `of`, else the
   last root input before it): a plain input's value as `[choices.<input>] value`, which the next
   run takes as its default (the form says `from the record`); a picks input's unticked offered
   items as `[choices.<input>] left_out`. An input not asked is not remembered. Two generators
-  with an input of the same name share it, so a later step opens with an earlier step's answer.
+  with an input of the same name share it, so a later step opens with an earlier step's answer;
+  the memory is keyed by the input's name alone, so give two picks inputs over different lists
+  different names, or one overwrites the other's `left_out`.
+- A picks input's `made` must be the path the `each` edit that walks it creates (refused at
+  load otherwise: a different path would offer made items again). Ticking a made item stops:
+  `methods: "log_set" is made already`. Two items that write one path (`log_set` and `logSet`
+  both `…/log_set.txt`) stop the plan naming both, so neither passes as made.
 
 **A hole named after its item.** In a template an `each` edit writes, a hole's name may hold
 values, and so may any hole's instruction (filters, `if` and `for` too). They are filled before
@@ -1010,9 +1024,12 @@ and the input for which log_set refuses with NoSuchEntry BadReps`. `[holes.X]` n
 written, quoted: `[holes."refuse_{= item|snake =}"] guide = "refusals"`. Values in a hole's name
 in any other template are refused when the generator loads (`the hole `refuse_{= root|snake =}`
 has values in its name: only a template an `each` edit writes may name a hole after its item`),
-and so is a name or part the generator does not give; the filled instruction must stay plain (no
-quote, backslash, brace or new line). In the files an `each` writes, holes of the same name stay
-separate holes, one per file. A hole inside `{= for =}` is still refused.
+and so is a name or part the generator does not give. Once filled, a hole's name must be
+letters, digits, `_` and `-` (`the hole name refuse_Result<(), WorkoutError> is not a name`), and
+its instruction must stay plain: no quote, backslash, brace, new line, `$`, backtick, `*/` or
+`-->` (a placeholder sits in a string or a comment). The holes of a file an `each` writes are
+scoped to that file, however its path is written: the same name in another item's file, or in
+any other file of the plan, is another hole. A hole inside `{= for =}` is still refused.
 
 Over Workout (one person's, with `new`, `edit` and the methods `add_entry` and `log_set`), the
 example asks only the root and the methods. Nothing given ticks `add_entry` and `log_set` and
@@ -1589,7 +1606,7 @@ This rule names no severity, so it is an error.
 | `message` | the sentence a finding says. Required |
 | `severity` | `hint`, `warn` or `error` (the default: a rule that names no severity is an error) |
 | `since`, `why` | free text for people: when the convention began and why it holds |
-| `except_written_for` | `"shared"`: the rule leaves alone every file an aggregate's record lists (`[steps.*] files`) when that record says `shared = true`. A pack's `user-scoped-sql` uses it: a shared aggregate's SQL has no owner to scope by, so its adapters need no allow comment. A record that cannot be read skips nothing (its files are checked) and is reported as a `record-unreadable` warning on the record, naming the rules that now check every file. Any other value is refused when the rules load |
+| `except_written_for` | `"shared"`: the rule leaves alone every file an aggregate's record lists (`[steps.*] files`) when that record says `shared = true` **and** the model read now reads that root, in that feature, as shared. When they disagree (an owner was added since, the root is gone) or the model cannot be read, the record skips nothing and a `record-stale` warning on it says why. A pack's `user-scoped-sql` uses it: a shared aggregate's SQL has no owner to scope by, so its adapters need no allow comment. A record that cannot be read skips nothing (its files are checked) and is reported as a `record-unreadable` warning on the record, naming the rules that now check every file. Any other value is refused when the rules load |
 
 | `fix`, `[[rules.ID.fixes]]` | the generators that repair a finding: see [Fixes](#fixes) |
 

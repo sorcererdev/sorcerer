@@ -169,6 +169,10 @@ fn values_of(model_type: &ModelType) -> Vec<String> {
 
 fn owner_text(aggregate: &Aggregate) -> String {
     match &aggregate.owner {
+        Some(owner) if owner.presence == Presence::Optional => format!(
+            "{} → {} (owner is optional: rows without one are not shown to anyone)",
+            owner.field, owner.refers_to
+        ),
         Some(owner) => format!("{} → {}", owner.field, owner.refers_to),
         None => "none (shared)".into(),
     }

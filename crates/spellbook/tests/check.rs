@@ -225,72 +225,76 @@ fn a_panic_in_a_rust_command_is_a_finding() {
 
 // ---- a rule may skip the files written for a shared aggregate ----
 
-const TABLE_RECORD: &str = ".sorcerer/spellbook/records/booking.table.toml";
+const EXERCISE_RECORD: &str = ".sorcerer/spellbook/records/exercises.exercise.toml";
+const EXERCISE_ADAPTER: &str = "src/features/exercises/adapters/sqlx_exercise_repo.rs";
+const ADAPTER_RS: &str = "use sqlx::SqlitePool;\n\npub struct SqlxExerciseRepo;\n";
 
-/// Bistro whose `commands-use-ports` skips the files written for a shared aggregate, with the
-/// command holding `import sqlite3`.
-fn bistro_skipping_shared() -> tempfile::TempDir {
-    let dir = bistro_with(SQLITE_COMMAND);
-    let rules = dir.path().join(".sorcerer/spellbook/rules.toml");
-    let text = std::fs::read_to_string(&rules).unwrap().replacen(
-        "[rules.commands-use-ports]\n",
-        "[rules.commands-use-ports]\nexcept_written_for = \"shared\"\n",
-        1,
-    );
-    assert!(text.contains("except_written_for"), "{text}");
-    std::fs::write(rules, text).unwrap();
+const SCOPED_RULES: &str = r#"[rules.user-scoped-sql]
+files              = "src/**/*.rs"
+match              = { kind = "use_declaration", regex = "sqlx" }
+message            = "Scope every query to its owner."
+except_written_for = "shared"
+"#;
+
+/// The sisyphus-like project with a rule that skips the files written for a shared aggregate,
+/// Exercise's adapter (which the rule finds), and Exercise's record listing it.
+fn model_project_skipping_shared(record_shared: bool) -> tempfile::TempDir {
+    let dir = model_project();
+    write_file(dir.path(), ".sorcerer/spellbook/rules.toml", SCOPED_RULES);
+    write_file(dir.path(), EXERCISE_ADAPTER, ADAPTER_RS);
+    write_file(dir.path(), EXERCISE_RECORD, &exercise_record(record_shared));
     dir
 }
 
-fn table_record(shared: bool) -> String {
+fn exercise_record(shared: bool) -> String {
     format!(
-        "root    = \"Table\"\nfeature = \"booking\"\nshared  = {shared}\n\n[shape]\nlines = []\n\n\
-         [steps.persistence]\nat    = \"2026-11-30T19:02:11-05:00\"\nfiles = [\"{COMMAND}\"]\n"
+        "root    = \"Exercise\"\nfeature = \"exercises\"\nshared  = {shared}\n\n[shape]\nlines = []\n\n\
+         [steps.persistence]\nat    = \"2026-11-30T19:02:11-05:00\"\nfiles = [\"{EXERCISE_ADAPTER}\"]\n"
     )
 }
 
 #[test]
 fn shared_record_files_are_skipped_by_the_rule() {
-    let dir = bistro_skipping_shared();
-    write_file(dir.path(), TABLE_RECORD, &table_record(true));
-    assert_eq!(check(dir.path(), &[COMMAND]).unwrap(), []);
+    let dir = model_project_skipping_shared(true);
+    assert_eq!(check(dir.path(), &[EXERCISE_ADAPTER]).unwrap(), []);
 }
 
 #[test]
 fn owned_record_files_are_still_checked() {
-    let dir = bistro_skipping_shared();
-    write_file(dir.path(), TABLE_RECORD, &table_record(false));
-    let found = check(dir.path(), &[COMMAND]).unwrap();
-    assert_eq!(lines(&found), [("commands-use-ports", 4)]);
+    let dir = model_project_skipping_shared(false);
+    let found = check(dir.path(), &[EXERCISE_ADAPTER]).unwrap();
+    assert_eq!(lines(&found), [("user-scoped-sql", 1)]);
 }
 
 #[test]
 fn a_file_not_in_any_record_is_checked() {
-    let dir = bistro_skipping_shared();
-    let found = check(dir.path(), &[COMMAND]).unwrap();
-    assert_eq!(lines(&found), [("commands-use-ports", 4)]);
+    let dir = model_project_skipping_shared(true);
+    let other = "src/features/workouts/adapters/sqlx_workout_repo.rs";
+    write_file(dir.path(), other, ADAPTER_RS);
+    let found = check(dir.path(), &[other]).unwrap();
+    assert_eq!(lines(&found), [("user-scoped-sql", 1)]);
 }
 
 #[test]
 fn broken_record_skips_nothing_and_is_reported() {
-    let dir = bistro_skipping_shared();
+    let dir = model_project_skipping_shared(true);
     write_file(
         dir.path(),
-        TABLE_RECORD,
-        &table_record(true).replace("shared  = true", "shared  = true\ncolour = 1"),
+        EXERCISE_RECORD,
+        &exercise_record(true).replace("shared  = true", "shared  = true\ncolour = 1"),
     );
-    let found = check(dir.path(), &[COMMAND]).unwrap();
+    let found = check(dir.path(), &[EXERCISE_ADAPTER]).unwrap();
     assert_eq!(
         lines(&found),
-        [("record-unreadable", 1), ("commands-use-ports", 4)],
+        [("record-unreadable", 1), ("user-scoped-sql", 1)],
         "by file: the record's path sorts first"
     );
     let broken = &found[0];
-    assert_eq!(broken.file, TABLE_RECORD);
+    assert_eq!(broken.file, EXERCISE_RECORD);
     assert_eq!(broken.severity, Severity::Warn);
     assert!(
         broken.message.starts_with(
-            "commands-use-ports checks every file: the record cannot be read (unknown field `colour`"
+            "user-scoped-sql checks every file: the record cannot be read (unknown field `colour`"
         ),
         "{}",
         broken.message
@@ -298,18 +302,45 @@ fn broken_record_skips_nothing_and_is_reported() {
 }
 
 #[test]
-fn except_written_for_takes_only_shared() {
-    let dir = bistro_with(SQLITE_COMMAND);
-    let rules = dir.path().join(".sorcerer/spellbook/rules.toml");
-    let text = std::fs::read_to_string(&rules).unwrap().replacen(
-        "[rules.commands-use-ports]\n",
-        "[rules.commands-use-ports]\nexcept_written_for = \"owned\"\n",
-        1,
+fn a_record_whose_root_is_no_longer_shared_skips_nothing() {
+    let dir = model_project_skipping_shared(true);
+    write_file(
+        dir.path(),
+        "src/features/exercises/domain/exercise.rs",
+        &EXERCISE_RS
+            .replace("    name: String,\n    muscle", "    owner: UserId,\n    name: String,\n    muscle")
+            .replace("crate::id_newtype!(ExerciseId);", "use crate::features::accounts::domain::user::UserId;\n\ncrate::id_newtype!(ExerciseId);"),
     );
-    std::fs::write(rules, text).unwrap();
+    let found = check(dir.path(), &[EXERCISE_ADAPTER]).unwrap();
+    assert_eq!(lines(&found), [("record-stale", 1), ("user-scoped-sql", 1)]);
+    assert!(
+        found[0]
+            .message
+            .starts_with("user-scoped-sql checks these files: the record says Exercise is shared"),
+        "{}",
+        found[0].message
+    );
+}
+
+#[test]
+fn without_a_model_a_shared_record_skips_nothing() {
+    let dir = model_project_skipping_shared(true);
+    std::fs::remove_file(dir.path().join(".sorcerer/spellbook/model.toml")).unwrap();
+    let found = check(dir.path(), &[EXERCISE_ADAPTER]).unwrap();
+    assert_eq!(lines(&found), [("record-stale", 1), ("user-scoped-sql", 1)]);
+}
+
+#[test]
+fn except_written_for_takes_only_shared() {
+    let dir = model_project_skipping_shared(true);
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/rules.toml",
+        &SCOPED_RULES.replace("= \"shared\"", "= \"owned\""),
+    );
     assert_eq!(
-        check(dir.path(), &[COMMAND]).unwrap_err(),
-        ".sorcerer/spellbook/rules.toml: rule commands-use-ports: except_written_for = \"owned\": \
+        check(dir.path(), &[EXERCISE_ADAPTER]).unwrap_err(),
+        ".sorcerer/spellbook/rules.toml: rule user-scoped-sql: except_written_for = \"owned\": \
          write \"shared\" (the files the records list for a shared aggregate)"
     );
 }

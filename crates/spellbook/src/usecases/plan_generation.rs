@@ -19,7 +19,7 @@ use crate::domain::generator::{Edit, EditBody, Generator, OnExists, OnMissing, U
 use crate::domain::hole_values::holes_stood_in;
 use crate::domain::holes::{Hole, HoleAt, HoleBook, HolePlace};
 use crate::domain::holes_table::placeholder;
-use crate::domain::inputs::{Given, TIMESTAMP, Values};
+use crate::domain::inputs::{Given, ITEM, TIMESTAMP, Values};
 use crate::domain::plan::{
     Applied, FileStatus, Plan, PlanStop, PlannedFile, line_count, plan_id, relative_path,
 };
@@ -333,6 +333,7 @@ fn own_edits(
     let (drafts, each_files) = edits_to_make(generator, values).into_iter().try_fold(
         (Vec::new(), Vec::new()),
         |(drafts, each_files), made| {
+            let each_files = with_each_file(deps, each_files, &made)?;
             let drafts = draft_edit(
                 deps,
                 generator,
@@ -341,7 +342,7 @@ fn own_edits(
                 made.number,
                 made.edit,
             )?;
-            Ok::<_, PlanStop>((drafts, with_each_file(each_files, &made)))
+            Ok::<_, PlanStop>((drafts, each_files))
         },
     )?;
     let drafts: Vec<Draft> = drafts.into_iter().map(Draft::finished).collect();
@@ -350,7 +351,10 @@ fn own_edits(
         .try_fold(HoleBook::default(), |book, draft| {
             // A file an `each` writes keeps its holes to itself: the same name in two items'
             // files is two holes, each filled for its own item.
-            match each_files.contains(&draft.file.path) {
+            match each_files
+                .iter()
+                .any(|written| written.path == draft.file.path)
+            {
                 true => book.with_file_alone(&draft.file.path, &draft.holes),
                 false => book.with_file(&draft.file.path, &draft.holes),
             }
@@ -378,14 +382,54 @@ struct EditToMake<'g> {
     values: Cow<'g, Values>,
 }
 
-/// The paths `each` edits wrote so far, with the one this edit wrote when it is one.
-fn with_each_file(mut each_files: Vec<String>, made: &EditToMake<'_>) -> Vec<String> {
-    if made.edit.each().is_some()
-        && let Ok(path) = fill(made.edit.path(), &made.values.pairs())
+/// One file an `each` edit writes: its path as the plan keeps it, the edit and the item.
+struct EachFile {
+    path: String,
+    number: usize,
+    item: String,
+}
+
+/// The files `each` edits write so far, with this edit's when it is one. Two items of one edit
+/// writing one path stop the plan, naming both: one of them would get no file and pass as made.
+///
+/// Example: `methods: log_set and logSet both write verbs/workouts/log_set.txt`.
+fn with_each_file(
+    deps: &PlanDeps,
+    mut each_files: Vec<EachFile>,
+    made: &EditToMake<'_>,
+) -> Result<Vec<EachFile>, PlanStop> {
+    let Some(input) = made.edit.each() else {
+        return Ok(each_files);
+    };
+    let path = kept_path(deps.fences, made.edit.path(), &made.values)?;
+    let item = made
+        .values
+        .pairs()
+        .into_iter()
+        .find(|(name, _)| *name == ITEM)
+        .map(|(_, name)| name.to_string())
+        .unwrap_or_default();
+    if let Some(first) = each_files
+        .iter()
+        .find(|written| written.number == made.number && written.path == path)
     {
-        each_files.push(path);
+        return Err(PlanStop::Template(same_path_text(
+            input,
+            &first.item,
+            &item,
+            &path,
+        )));
     }
-    each_files
+    each_files.push(EachFile {
+        path,
+        number: made.number,
+        item,
+    });
+    Ok(each_files)
+}
+
+fn same_path_text(input: &str, first: &str, second: &str, path: &str) -> String {
+    format!("{input}: {first} and {second} both write {path}")
 }
 
 /// The generator's edits in the file's order: an edit whose `when_input` does not hold is left

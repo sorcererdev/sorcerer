@@ -2,15 +2,18 @@
 //! and the runner over the project's grammars.
 
 use crate::adapters::baseline_toml::load_baseline;
+use crate::adapters::generator_dir::{project_model_conventions, project_tables};
 use crate::adapters::query_rules::QueryRules;
 use crate::adapters::rules_toml::load_rules;
 use crate::adapters::wiring::Wired;
 use crate::domain::baseline::Baseline;
 use crate::domain::config::spellbook_config;
+use crate::domain::model_conventions::ModelConventions;
 use crate::domain::region::Region;
 use crate::domain::rule::Rule;
 use crate::domain::rule_settings::with_project_settings;
-use crate::usecases::check_files::CheckDeps;
+use crate::domain::tables::Tables;
+use crate::usecases::check_files::{CheckDeps, ModelSources};
 use crate::usecases::plan_fix::FixDeps;
 
 pub struct Checking<'w> {
@@ -24,6 +27,9 @@ pub struct Checking<'w> {
     /// `baseline.toml`: the findings that are known debt.
     pub baseline: Baseline,
     runner: QueryRules<'w>,
+    /// `model.toml` and its tables, read now; `None` when the project has none or they do not
+    /// read (a rule that skips shared aggregates' files then skips nothing).
+    model: Option<(ModelConventions, Tables)>,
 }
 
 impl Wired {
@@ -47,8 +53,16 @@ impl Wired {
             baseline,
             exclude: config.exclude,
             runner: QueryRules::new(&self.grammars),
+            model: model_now(&self.project.root),
         })
     }
+}
+
+/// The project's `model.toml` and tables, when both read.
+fn model_now(root: &std::path::Path) -> Option<(ModelConventions, Tables)> {
+    let conventions = project_model_conventions(root).ok()??;
+    let tables = project_tables(root).ok()?;
+    Some((conventions, tables))
 }
 
 impl Checking<'_> {
@@ -80,6 +94,13 @@ impl Checking<'_> {
             regions: &self.regions,
             baseline: &self.baseline,
             records: &self.wired.records,
+            model: ModelSources {
+                shapes: &self.wired.shapes,
+                read: self
+                    .model
+                    .as_ref()
+                    .map(|(conventions, tables)| (conventions, tables)),
+            },
         }
     }
 }

@@ -2,10 +2,10 @@
 //! tables approved when the generator lays tables out, and this step's time and files, beside
 //! what the other steps left there.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::domain::aggregate::Aggregate;
-use std::collections::BTreeMap;
+use crate::domain::aggregate::{Aggregate, SharedTarget};
 
 use crate::domain::aggregate_record::{
     AggregateRecord, ApprovedTables, Choice, ShapeLines, StepRun, record_path,
@@ -174,7 +174,7 @@ fn record_file(
     let record = AggregateRecord {
         root: aggregate.name.clone(),
         feature: aggregate.feature.clone(),
-        shared: aggregate.owner.is_none(),
+        shared: aggregate.sharing == SharedTarget::Yes,
         shape,
         tables,
         steps,

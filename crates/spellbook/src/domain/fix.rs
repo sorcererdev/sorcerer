@@ -96,15 +96,20 @@ pub fn fix_label(
 }
 
 /// The found node's text as it may sit in a hole's instruction, which a placeholder puts inside
-/// a string: on one line, without quotes, backslashes or braces (the string may be a format
-/// string, as Rust's `todo!("…")` is), at most 60 characters, the rule a generator's own
-/// instructions follow.
+/// a string or a comment: on one line, without quotes, backslashes, braces, `$` or backticks,
+/// with `*/` and `-->` broken apart (the string may be a format string, as Rust's `todo!("…")`
+/// is), at most 60 characters, the rule a generator's own instructions follow.
 ///
 /// Example: `conn = sqlite3.connect(\n    "bistro.db")` becomes `conn = sqlite3.connect( bistro.db)`.
 pub fn finding_for_instruction(text: &str) -> String {
-    one_line(text)
+    let kept: String = one_line(text)
         .chars()
-        .filter(|c| !matches!(c, '"' | '\'' | '\\' | '{' | '}'))
+        .filter(|c| !matches!(c, '"' | '\'' | '\\' | '{' | '}' | '$' | '`'))
+        .collect();
+    // the ends of a C or an HTML comment, which a placeholder may sit in
+    kept.replace("*/", "* /")
+        .replace("-->", "- ->")
+        .chars()
         .take(60)
         .collect()
 }

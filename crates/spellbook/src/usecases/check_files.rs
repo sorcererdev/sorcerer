@@ -7,21 +7,27 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_core::{Error, Result};
 
+use crate::domain::aggregate::SharedTarget;
 use crate::domain::aggregate_record::{AggregateRecord, RecordProblem, record_problem_text};
 use crate::domain::allow::{AllowComment, allow_comments, silencing};
 use crate::domain::baseline::Baseline;
 use crate::domain::finding::{
-    ALLOW_WITHOUT_REASON, Finding, RECORD_UNREADABLE, RawFinding, UNKNOWN_RULE, fingerprint,
+    ALLOW_WITHOUT_REASON, Finding, RECORD_STALE, RECORD_UNREADABLE, RawFinding, UNKNOWN_RULE,
+    fingerprint,
 };
+use crate::domain::model_conventions::ModelConventions;
 use crate::domain::plan::plan_stop_text;
 use crate::domain::region::{REGIONS_FILE, Region};
 use crate::domain::report::sort_findings;
 use crate::domain::rule::{Rule, Severity, WrittenFor};
+use crate::domain::tables::Tables;
 use crate::ports::clock::Clock;
 use crate::ports::grammars::Grammars;
 use crate::ports::records::Records;
 use crate::ports::report_store::ReportStore;
 use crate::ports::rule_runner::RuleRunner;
+use crate::ports::shapes::Shapes;
+use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates};
 use crate::usecases::sync_regions::region_findings;
 
 /// What checking reads and writes.
@@ -42,6 +48,16 @@ pub struct CheckDeps<'a> {
     pub baseline: &'a Baseline,
     /// The aggregates' records, which say the files written for a shared aggregate.
     pub records: &'a dyn Records,
+    /// What reading the aggregates now needs, to confirm a record's `shared`.
+    pub model: ModelSources<'a>,
+}
+
+/// What reading the aggregates now needs: the shape reader, and `model.toml` with its tables
+/// (`None` when the project has none, or they do not read).
+#[derive(Clone, Copy)]
+pub struct ModelSources<'a> {
+    pub shapes: &'a dyn Shapes,
+    pub read: Option<(&'a ModelConventions, &'a Tables)>,
 }
 
 /// Checks the given files (relative to the root) and keeps the report's findings for just
@@ -80,19 +96,25 @@ pub(super) fn rule_findings_of_files(deps: &CheckDeps, files: &[PathBuf]) -> Res
     Ok(found)
 }
 
-/// The files the records list for a shared aggregate, and the records that could not be read,
-/// when a rule skips such files; nothing is read when none does.
+/// The files the records list for a shared aggregate, the records that could not be read and
+/// those the model now disagrees with, when a rule skips such files; nothing is read when none
+/// does.
 #[derive(Default)]
 struct WrittenForShared {
     files: Vec<String>,
-    /// Each broken record's path and problem, with the rules that skip such files.
+    /// Each broken record's path and problem.
     broken: Vec<(String, RecordProblem)>,
+    /// Each record saying shared that the model read now does not confirm: its path and why.
+    stale: Vec<(String, String)>,
+    /// The rules that skip such files.
     skipping: Vec<String>,
 }
 
 impl WrittenForShared {
-    /// Every `[steps.*].files` of every record saying `shared = true`; a broken record skips
-    /// nothing (so its files are checked) and is kept to be reported.
+    /// Every `[steps.*].files` of every record saying `shared = true` whose root the model read
+    /// now also reads as shared (in that feature). A broken record, or a shared one the model
+    /// does not confirm (the root changed, is gone, or the model cannot be read), skips nothing
+    /// (so its files are checked) and is kept to be reported.
     fn read(deps: &CheckDeps) -> WrittenForShared {
         let skipping: Vec<String> = deps
             .rules
@@ -108,12 +130,24 @@ impl WrittenForShared {
             .all()
             .into_iter()
             .partition(|(_, record)| record.is_ok());
+        let model = aggregates_now(deps);
+        let (confirmed, stale): (Vec<_>, Vec<_>) = read
+            .into_iter()
+            .filter_map(|(path, record)| Some((path, record.ok()?)))
+            .filter(|(_, record)| record.shared)
+            .map(|(path, record)| {
+                let why = model_disagrees(model.as_ref(), &record);
+                (path, record, why)
+            })
+            .partition(|(_, _, why)| why.is_none());
         WrittenForShared {
-            files: read
+            files: confirmed
                 .into_iter()
-                .filter_map(|(_, record)| record.ok())
-                .filter(|record| record.shared)
-                .flat_map(files_written)
+                .flat_map(|(_, record, _)| files_written(record))
+                .collect(),
+            stale: stale
+                .into_iter()
+                .filter_map(|(path, _, why)| Some((path, why?)))
                 .collect(),
             broken: broken
                 .into_iter()
@@ -129,23 +163,83 @@ impl WrittenForShared {
             && self.files.iter().any(|written| written == file)
     }
 
-    /// A warning on each broken record: the rules that skip shared files check every file.
+    /// A warning on each broken record (the rules that skip shared files check every file) and
+    /// on each stale one (they check its files).
     fn broken_record_warnings(&self) -> Vec<Finding> {
-        self.broken
-            .iter()
-            .map(|(path, problem)| Finding {
-                fingerprint: fingerprint(RECORD_UNREADABLE, path),
-                region: None,
-                rule: RECORD_UNREADABLE.to_string(),
-                file: path.clone(),
-                line: 1,
-                severity: Severity::Warn,
-                message: record_unreadable_text(&self.skipping, problem),
-                node_text: String::new(),
-                existing: false,
-            })
-            .collect()
+        let broken = self.broken.iter().map(|(path, problem)| {
+            let message = record_unreadable_text(&self.skipping, problem);
+            record_warning(RECORD_UNREADABLE, path, message)
+        });
+        let stale = self.stale.iter().map(|(path, why)| {
+            let message = record_stale_text(&self.skipping, why);
+            record_warning(RECORD_STALE, path, message)
+        });
+        broken.chain(stale).collect()
     }
+}
+
+/// A warning on a record's first line.
+fn record_warning(rule: &str, path: &str, message: String) -> Finding {
+    Finding {
+        fingerprint: fingerprint(rule, path),
+        region: None,
+        rule: rule.to_string(),
+        file: path.to_string(),
+        line: 1,
+        severity: Severity::Warn,
+        message,
+        node_text: String::new(),
+        existing: false,
+    }
+}
+
+/// The aggregates read now; `None` when the project has no `model.toml` or they cannot be read.
+fn aggregates_now(deps: &CheckDeps) -> Option<FoundAggregates> {
+    let (conventions, tables) = deps.model.read?;
+    find_aggregates(deps.view, deps.model.shapes, conventions, tables).ok()
+}
+
+/// Why the model read now does not confirm that a record's root is shared; `None` when it does.
+fn model_disagrees(model: Option<&FoundAggregates>, record: &AggregateRecord) -> Option<String> {
+    let Some(model) = model else {
+        return Some(model_unreadable_text(record));
+    };
+    let now = model
+        .aggregates()
+        .into_iter()
+        .find(|found| found.name == record.root && found.feature == record.feature);
+    match now {
+        Some(found) if found.sharing == SharedTarget::Yes => None,
+        Some(_) => Some(no_longer_shared_text(record)),
+        None => Some(gone_text(record)),
+    }
+}
+
+/// "the record says Exercise is shared, and the model reads it as one person's".
+fn no_longer_shared_text(record: &AggregateRecord) -> String {
+    format!(
+        "the record says {} is shared, and the model reads it as one person's",
+        record.root
+    )
+}
+
+fn gone_text(record: &AggregateRecord) -> String {
+    format!(
+        "the record says {} is shared, and the model has no {} in {}",
+        record.root, record.root, record.feature
+    )
+}
+
+fn model_unreadable_text(record: &AggregateRecord) -> String {
+    format!(
+        "the record says {} is shared, and the model cannot be read to confirm it",
+        record.root
+    )
+}
+
+/// "user-scoped-sql checks these files: the record says Exercise is shared, and …".
+fn record_stale_text(rules: &[String], why: &str) -> String {
+    format!("{} checks these files: {why}", rules.join(", "))
 }
 
 /// Every file a record's steps created.

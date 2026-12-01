@@ -1129,3 +1129,35 @@ fn values_in_a_hole_are_checked_at_load() {
          only a template an `each` edit writes may name a hole after its item"
     );
 }
+
+#[test]
+fn made_must_be_the_path_the_each_edit_writes() {
+    assert_eq!(
+        verbs_problem(
+            "made     = \"verbs/{= root_feature =}/{= item|snake =}.txt\"",
+            "made     = \"verbs/{= item|snake =}.txt\"",
+            VERB_TXT,
+        ),
+        "generator.toml: [inputs.methods] made = \"verbs/{= item|snake =}.txt\": write the path \
+         the each edit that walks it creates (\"verbs/{= root_feature =}/{= item|snake =}.txt\")"
+    );
+}
+
+#[test]
+fn an_instruction_with_a_dollar_or_a_comment_end_is_refused() {
+    for written in [
+        "| costs $5, from",
+        "| ends */ here, from",
+        "| ends --> here, from",
+        "| runs `x`, from",
+    ] {
+        let why = template_problem("| its first case, from", written);
+        assert!(
+            why.contains(
+                "the hole handle's instruction must be plain text: no quote, backslash, brace, \
+                 new line, $, backtick, */ or -->"
+            ),
+            "{written}: {why}"
+        );
+    }
+}

@@ -50,6 +50,7 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
 - `model_input_checks.rs`: `check_model_inputs`, called from `check_generator`:
   `picks_tick_a_list_of_an_earlier_root` (`of` a root input before it, `from` a list of
   `model_schema::ROOT` whose items have a `name`, `unless` a flag of those items),
+  `made_is_the_path_each_writes`,
   `remembered_inputs_have_a_root`, `asked_when_tests_earlier_root_facts` (only `<root>_<fact>`
   of `ROOT_FACTS`, each `true` or `false`), `each_walks_picks_or_a_list` and
   `when_input_names_choices_or_facts` (a `Fixed` input's choices or `""`, or a root's fact).
@@ -57,7 +58,7 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `PickState::{New, LeftOut, Made}` (`word()`: `new`, `left out`, `made`); `default_value` (every
   new item) and `picked(value)` → `Picked { ticked, left_out }` (the ticked items' records in the
   model's order, the offered names left unticked), a name not offered being
-  `InputStop::NotAChoice` with the offered names; `name_of` and the label
+  `InputStop::NotAChoice` with the offered names, a made one `made_already_text`; `name_of` and the label
   (`log_set(entry, reps, weight)`, from a `params` list when the item has one).
 - `hole_values.rs`: values inside a hole tag. `holes_filled(template, bindings)` (called first
   by `template.rs::render`) expands each hole tag's inside as a body (`item_named` makes a bare
@@ -67,8 +68,12 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   (`names_with_values`). Tags are found by `{=`/`=}` depth (`next_hole_tag`, `tag_end`).
   `generator_checks.rs::body_is_well_formed` refuses values in a hole name outside an `each`
   template and checks each inside with `check_body`; `holes_agree`, `cli/show.rs::hole_rows` and
-  `plan_generation.rs::first_placeholder_hole` read the stood-in text. `render` refuses a filled
-  instruction that is not plain (`refuse_an_instruction_that_is_not_plain`).
+  `plan_generation.rs::first_placeholder_hole` read the stood-in text. `holes_filled` refuses a
+  filled name that is not letters, digits, `_` and `-` (`is_a_hole_name`); `render` refuses a
+  filled instruction that is not plain, and the load check (`instruction_is_plain`) a written
+  one, both by `is_plain_instruction` (`NOT_IN_AN_INSTRUCTION`: quotes, backslashes, braces, new
+  lines, `$`, backticks, `*/`, `-->`); `fix.rs::finding_for_instruction` squashes a finding to
+  match.
 - `generator_problems.rs`: `GeneratorProblem { generator, file, why }` and the sentences:
   `unknown_key_text` (`content` → `text`, olifant's later keys → "arrives in milestone 2", else
   the nearest key by edit distance), `unknown_value_text`, `function_style_text`
@@ -356,7 +361,7 @@ row `(region NAME: +a −r)` or `(region NAME: set up, N items)`, `hunks_text`, 
    `resolve_one`) shows it, and the command line must take what the form shows. A remembered
    input's value in its root's record (`remembered_value`) stands in for its default.
    `resolve_up_to` first asks `Input::asked_when` over the values so far (`Asked::No` gives
-   `Values::with_unasked`), takes a picks input through `resolve_picks` (the value given, else
+   `Values::with_unasked`; a value given for it stops with `not_asked_text`), takes a picks input through `resolve_picks` (the value given, else
    `PickOffer::default_value`; `PickOffer::picked` keeps its items), and any other through
    `resolved_input`. A root input (`Input::is_root`: an enum whose
    `one_of` is `ROOTS`, spellbook's own query) takes its choices from `find_aggregates`
@@ -433,9 +438,11 @@ one. A list
    generator on the same root, so each step keeps its entry and the plan has one file per record);
    `choices_remembered` gives the `[choices]` this step keeps for that root (each asked input with
    `remember` whose `root_input_of` is it: a picks input's `Picked::left_out`, another's value),
-   and `choices_after` lays them over the record's earlier ones; the holes of a file an `each`
-   wrote (`with_each_file`) are gathered by `HoleBook::with_file_alone`, so a name repeated in
-   another item's file is another hole;
+   and `choices_after` lays them over the record's earlier ones; `with_each_file` keeps each `each`
+   file's path as `kept_path` gives it (`EachFile`), stopping the plan when two items of one edit
+   write one path (`same_path_text`), and its holes are gathered by `HoleBook::with_file_alone`:
+   scoped to that file (`HoleScope::OwnFile`), so no other file's hole of the same name joins
+   them;
    a step's `files` are those it created over its runs (`files_created`), and `PlanSoFar::created`
    leaves the records out; `PlanSoFar::with_records` puts it in place of a record a `[[uses]]`
    planned. Then the id is made. Nothing is written. In an empty project this is the same: every shipped
@@ -993,8 +1000,11 @@ contract grows by `files[].region`, `files[].set_up`, `notes`, the two finding c
    `files` pattern matches and no `exclude` does (`Rule::applies_to`), less those whose
    `except_written_for` (`WrittenFor::SharedAggregate`) skips it: `WrittenForShared::read` lists
    every `[steps.*] files` of each record (`CheckDeps.records`, the `Records` port) saying
-   `shared = true`, read only when a rule needs it; a broken record skips nothing and becomes a
-   `record-unreadable` warning on the record (`broken_record_warnings`); ask the `RuleRunner` for raw
+   `shared = true` whose root the model read now (`aggregates_now` over `CheckDeps.model`, a
+   `ModelSources { shapes, read }` that `adapters/checking.rs::model_now` fills) also reads as
+   shared in that feature (`model_disagrees`); read only when a rule needs it. A broken record,
+   or one the model does not confirm, skips nothing and becomes a `record-unreadable` or
+   `record-stale` warning on the record (`broken_record_warnings`, `record_warning`); ask the `RuleRunner` for raw
    findings; keep one a line for each rule; read the file's allow comments (`allow_comments` over `RuleRunner::comments_in`, the parser's comment nodes, so text in a string is never one; with the
    language's `CommentMarks`: the start right before `spellbook:allow`, and a closing `-->` taken off the reason) and drop each finding one names (`silencing`: its line or the one
    above); add an `allow-without-reason` or `unknown-rule` warning on each comment that needs it; add
@@ -1084,7 +1094,13 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   an `is_file` check for `stored`. The `Reader` knows its own root's sharing (`own_sharing`), so
   `sharing_of_target` gives a reference to a type of this file its root's, and another file's
   root the index's; every `Target` carries `shared`, and `is: TargetIs::{PartOfThisAggregate,
-  Root}` (a type of this file other than its root, `root_name`, is a part). Inside,
+  Root}`. `defined_here` (`Here::{Defined, Elsewhere}`) decides both and `target_found`: a type
+  this file defines, named bare (neither path-qualified nor imported, by `path_of`); an import
+  or a path wins, so such a reference resolves through the index. A part is a type defined here
+  other than the root (`root_name`). `root_sharing` counts an owner field in any wrapper or enum
+  variant (fail toward one person's); `Aggregate.sharing` keeps that one answer, which the
+  datum's `shared` and the record's `shared` (`record_step.rs`) both give. An optional owner is
+  read as `Role::Owner` (`Owner.presence`), and `aggregate_text.rs::owner_text` adds its note. Inside,
   `Reader::type_reading` classifies one type: `wrapping` first (the generic-argument, optional
   list and two-wrapper sentences), then own id, owner, kind (`KindIndex`, the kinds table read
   backwards by the `type` cell's core and the `also` words, first key wins), owned (unless

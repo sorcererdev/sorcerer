@@ -123,6 +123,9 @@ fn resolve_up_to(
         .iter()
         .try_fold(Values::default(), |values, (name, input)| {
             if input.asked_when.asked(&values.pairs()) == Asked::No {
+                if given.get(name).is_some_and(|value| !value.is_empty()) {
+                    return Err(InputStop::Template(not_asked_text(name, input)));
+                }
                 return Ok(values.with_unasked(name));
             }
             if input.is_picks() {
@@ -159,6 +162,21 @@ fn resolved_input(
         }),
         None => Ok(values.with_list(name, read.items())),
     }
+}
+
+/// "writes is not asked here (it is asked when root_shared is true)": a value given for an input
+/// `asked_when` leaves out would be dropped without a word.
+fn not_asked_text(name: &str, input: &Input) -> String {
+    let when: Vec<String> = input
+        .asked_when
+        .0
+        .iter()
+        .map(|(fact, value)| format!("{fact} is {value}"))
+        .collect();
+    format!(
+        "{name} is not asked here (it is asked when {})",
+        when.join(" and ")
+    )
 }
 
 /// A picks input's value and what it ticks: the value given, else every new item of the offer

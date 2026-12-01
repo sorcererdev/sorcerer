@@ -14,11 +14,36 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use regex::Regex;
 use sorcerer_core::domain::template_blocks::{Bindings, Expanded, expand, parse_body};
 
 use crate::domain::inputs::ITEM;
+
+/// What a hole's instruction may not hold, as a sentence says it: a placeholder puts the
+/// instruction inside a string or a comment (a Rust format string, a shell's `"…"`, a C
+/// comment, an HTML comment).
+pub const NOT_IN_AN_INSTRUCTION: &str =
+    "no quote, backslash, brace, new line, $, backtick, */ or -->";
+
+/// Whether an instruction is plain: none of what [`NOT_IN_AN_INSTRUCTION`] names, and no
+/// template tag.
+pub fn is_plain_instruction(instruction: &str) -> bool {
+    let refused = ['"', '\\', '\n', '\r', '{', '}', '$', '`'];
+    !instruction.contains(refused)
+        && !["*/", "-->", "{="]
+            .iter()
+            .any(|marker| instruction.contains(marker))
+}
+
+/// What a hole's name may hold once filled: letters, digits, `_` and `-`.
+fn is_a_hole_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
 
 /// What stands in for each value in a hole tag while the template is checked at load.
 const STAND_IN: &str = "x";
@@ -44,7 +69,7 @@ impl HolesFilled {
 /// Example: `{= ? refuse_{= item|snake =}: block | … =}` with `item` the method `log_set` is
 /// `{= ? refuse_log_set: block | … =}`, its written name `refuse_{= item|snake =}`.
 pub fn holes_filled(template: &str, bindings: &Bindings) -> Result<HolesFilled, String> {
-    tags_rewritten(template, &|inside| {
+    let filled = tags_rewritten(template, &|inside| {
         let inside = item_named(inside);
         let nodes = parse_body(&inside)?;
         expand(&nodes, bindings, &inside)?
@@ -54,7 +79,18 @@ pub fn holes_filled(template: &str, bindings: &Bindings) -> Result<HolesFilled, 
                 Expanded::Hole { name, .. } => Err(hole_in_a_hole_text(name)),
             })
             .collect()
-    })
+    })?;
+    match filled.written.keys().find(|name| !is_a_hole_name(name)) {
+        Some(name) => Err(not_a_hole_name_text(name)),
+        None => Ok(filled),
+    }
+}
+
+/// "the hole name refuse_Result<(), WorkoutError> is not a name: …".
+fn not_a_hole_name_text(name: &str) -> String {
+    format!(
+        "the hole name {name} is not a name: once filled, a hole's name is letters, digits, _ and -"
+    )
 }
 
 /// The template as the load checks read it: every value in a hole tag replaced by `x`, the
@@ -111,10 +147,14 @@ pub fn holes_stood_in(template: &str) -> Result<HolesStoodIn, String> {
 /// A hole tag's inside with each bare `item` value (`{= item =}`, `{= item|snake =}`) reading
 /// the item's `name`.
 fn item_named(inside: &str) -> String {
-    let bare = Regex::new(&format!(r"\{{=\s*{ITEM}\s*(\||=\}})")).expect("regex");
-    bare.replace_all(inside, format!("{{= {ITEM}.name $1"))
+    BARE_ITEM
+        .replace_all(inside, format!("{{= {ITEM}.name $1"))
         .into_owned()
 }
+
+/// A value that is `item` alone, before its filters or its tag's end.
+static BARE_ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"\{{=\s*{ITEM}\s*(\||=\}})")).expect("regex"));
 
 /// The template with each hole tag that holds values rewritten by `rewrite` (given the tag's
 /// inside after its `?`), each new name kept with its written one.

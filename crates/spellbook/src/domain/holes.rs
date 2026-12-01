@@ -70,12 +70,23 @@ pub struct HoleAt {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HoleBook {
     holes: Vec<Hole>,
+    /// Beside each hole: whether it is scoped to its own file (an `each` edit's), so no later
+    /// file's hole of the same name joins it.
+    scoped: Vec<HoleScope>,
+}
+
+/// Whether a later file's hole of the same name joins a hole, or the hole is its file's alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HoleScope {
+    ByName,
+    OwnFile,
 }
 
 impl HoleBook {
     /// A book holding these holes already, to add more files' holes to.
     pub fn of(holes: Vec<Hole>) -> HoleBook {
-        HoleBook { holes }
+        let scoped = vec![HoleScope::ByName; holes.len()];
+        HoleBook { holes, scoped }
     }
 
     /// This book with one file's holes added: a name seen before gains a place, a new name is a
@@ -89,7 +100,13 @@ impl HoleBook {
                 edges: hole.edges.clone(),
                 frame: hole.frame.clone(),
             };
-            match self.holes.iter_mut().find(|known| known.name == hole.name) {
+            let joinable = self
+                .holes
+                .iter_mut()
+                .zip(&self.scoped)
+                .filter(|(_, scope)| **scope == HoleScope::ByName)
+                .map(|(known, _)| known);
+            match joinable.into_iter().find(|known| known.name == hole.name) {
                 Some(known)
                     if (&known.kind, &known.instruction) != (&hole.kind, &hole.instruction) =>
                 {
@@ -99,25 +116,30 @@ impl HoleBook {
                     ));
                 }
                 Some(known) => known.places.push(place),
-                None => self.holes.push(Hole {
-                    name: hole.name.clone(),
-                    kind: hole.kind.clone(),
-                    instruction: hole.instruction.clone(),
-                    source: hole.source,
-                    guide: hole.guide.clone(),
-                    places: vec![place],
-                }),
+                None => {
+                    self.holes.push(Hole {
+                        name: hole.name.clone(),
+                        kind: hole.kind.clone(),
+                        instruction: hole.instruction.clone(),
+                        source: hole.source,
+                        guide: hole.guide.clone(),
+                        places: vec![place],
+                    });
+                    self.scoped.push(HoleScope::ByName);
+                }
             }
         }
         Ok(self)
     }
 
-    /// The book with one more file's holes, kept apart from every hole gathered so far: a hole
-    /// of the same name in an earlier file stays its own hole (an `each` edit's files).
+    /// The book with one more file's holes, scoped to that file (an `each` edit's): a hole of
+    /// the same name in an earlier file or a later one stays its own hole.
     pub fn with_file_alone(self, file: &str, found: &[HoleAt]) -> Result<HoleBook, String> {
         let alone = HoleBook::default().with_file(file, found)?;
+        let own = vec![HoleScope::OwnFile; alone.holes.len()];
         Ok(HoleBook {
             holes: [self.holes, alone.holes].concat(),
+            scoped: [self.scoped, own].concat(),
         })
     }
 

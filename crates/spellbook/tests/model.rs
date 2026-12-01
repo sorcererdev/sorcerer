@@ -1470,3 +1470,82 @@ fn params_say_optional_and_many_as_fields_do() {
     assert_eq!(notes["optional"], true);
     assert_eq!(model["constructor"]["params"][1]["optional"], false);
 }
+
+// ---- review fixes: what a reference names, an optional owner ----
+
+#[test]
+fn an_imported_id_names_the_other_root_even_beside_a_local_type_of_that_name() {
+    let text = WORKOUT_RS.replace(
+        "pub enum WorkoutError {",
+        "pub struct Exercise {\n    label: String,\n}\n\npub enum WorkoutError {",
+    );
+    let model = read_with(WORKOUT_PATH, &text, "Workout");
+    for reference in [
+        field_of(&model, "Entry", "exercise"),
+        &model["methods"][0]["params"][0],
+    ] {
+        assert_eq!(reference["target"], "Exercise");
+        assert_eq!(reference["target_feature"], "exercises");
+        assert_eq!(reference["target_part"], false);
+        assert_eq!(reference["target_shared"], true);
+    }
+
+    let qualified = text
+        .replace(
+            "use crate::features::exercises::domain::exercise::ExerciseId;\n",
+            "",
+        )
+        .replace(
+            "exercise: ExerciseId",
+            "exercise: crate::features::exercises::domain::exercise::ExerciseId",
+        );
+    let model = read_with(WORKOUT_PATH, &qualified, "Workout");
+    let exercise = field_of(&model, "Entry", "exercise");
+    assert_eq!(
+        exercise["target_feature"], "exercises",
+        "a path wins over the local type"
+    );
+    assert_eq!(exercise["target_part"], false);
+}
+
+#[test]
+fn an_optional_owner_is_one_persons_with_a_note() {
+    let text = WORKOUT_RS.replace(
+        "    owner: UserId,\n    performed_on",
+        "    owner: Option<UserId>,\n    performed_on",
+    );
+    let dir = model_project();
+    write_file(dir.path(), WORKOUT_PATH, &text);
+    write_file(dir.path(), "src/features/plans/domain/plan.rs", PLAN_RS);
+    let found = found_in(dir.path());
+    let workout = found.named("Workout").unwrap();
+    let model = workout.json();
+    assert_eq!(model["shared"], false);
+    assert_eq!(model["owner"], "owner");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+    let screen = read_back_text(workout);
+    assert!(
+        screen.contains(&"  owner     owner → User (owner is optional: rows without one are not shown to anyone)".to_string()),
+        "{screen:#?}"
+    );
+    let plan = found.named("Plan").unwrap().json();
+    assert_eq!(field_of(&plan, "Plan", "workout")["target_shared"], false);
+}
+
+#[test]
+fn a_root_whose_id_is_the_owner_type_reads_the_same_everywhere() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/people/domain/user.rs",
+        "pub struct User {\n    id: UserId,\n}\n\nimpl User {\n    pub(crate) fn from_parts() -> Self { todo!() }\n}\n",
+    );
+    write_file(
+        dir.path(),
+        "src/features/notes/domain/note.rs",
+        "use crate::features::people::domain::user::UserId;\n\npub struct Note {\n    id: NoteId,\n    by: UserId,\n}\n\nimpl Note {\n    pub(crate) fn from_parts() -> Self { todo!() }\n}\n",
+    );
+    let found = found_in(dir.path());
+    let user = found.named("User").unwrap().json();
+    assert_eq!(user["shared"], false, "the datum agrees with the index");
+}
