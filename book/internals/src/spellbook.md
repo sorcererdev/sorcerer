@@ -1255,7 +1255,8 @@ A sequence is read in `domain/sequence.rs`: `Sequence::read(id, text, generators
 `check_of`) and `each_generator_once`; every template goes through `reads_only_root_pairs`
 (`pieces` for the names, then `fill` over sample values for the filters). Its types say what it
 guarantees: `Sequence { id, name, summary, over: Over::Roots, input, steps }`, `Step { name,
-generator, done: DoneTest { exists, holes: HolesRule, picks }, check: Option<Check> }`.
+generator, done: DoneTest { exists, holes: HolesRule, picks }, check: Option<Check> }`
+(`picks_is_an_input_of` checks `done.picks` names a picks input of the step's generator).
 `RootPairs::of(model)` fills a step's templates (`Step::exists_paths`, `Step::check_args`) from
 `inputs::root_pairs`, the same pairs a generator's one-line templates see
 (`Values::with_model` keeps `root_pairs_of`; `generator_checks::known_names` allows
@@ -1278,8 +1279,9 @@ filled ones under the store's lock through `HolesStore::change`, is for `spellbo
 marks and apply); (3) `step_lines` folds over the steps: `step_found` gathers a `StepFound`
 (each `exists` path and whether the view has it, `holes_holding_back`: the holes in
 `covered_files` plus those the step's generator left anywhere unless `generations_elsewhere`
-holds their generation, so the status does not rest on the record; the step's `HolesRule`; its
-`CheckState`), and `StepStatus::of(before, found)`
+holds their generation, so the status does not rest on the record; the step's `HolesRule`;
+`picks_new`, the new items of its `done.picks` input from `pick_offer` over a `Values` holding
+the root's model, as the form asks it, each a `NotYet::PickNew`; its `CheckState`), and `StepStatus::of(before, found)`
 in `domain/step_status.rs` decides `Done`, `Partial(Vec<NotYet>)`, `NotStarted` or
 `Waits { on }`. `StepLine::shown(trusted)` turns each into the `StepShown` the reply carries
 (every note's text is built there: `not_yet_text`, `waits_text`), and `Checklist` is the whole

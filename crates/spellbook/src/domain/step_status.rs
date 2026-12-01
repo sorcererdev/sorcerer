@@ -41,7 +41,7 @@ pub enum NotYet {
     HolesOpen { path: String, count: usize },
     /// The check did not pass for the files as they are now.
     Check(CheckState),
-    /// An item of the step's picks input with no file yet (spellbook 4b).
+    /// An item of the step's picks input that is neither made nor left out.
     PickNew(String),
 }
 
@@ -76,6 +76,8 @@ pub struct StepFound {
     /// Each covered file with holes open, and how many.
     pub holes_open: Vec<(String, usize)>,
     pub holes: HolesRule,
+    /// The new items of the step's `done.picks` input (none when the step names none).
+    pub picks_new: Vec<String>,
     pub check: CheckState,
 }
 
@@ -107,11 +109,12 @@ impl StepStatus {
                 path: path.clone(),
                 count: *count,
             });
+        let picks = found.picks_new.iter().cloned().map(NotYet::PickNew);
         let check = found
             .check
             .holds_back()
             .then(|| NotYet::Check(found.check.clone()));
-        let reasons: Vec<NotYet> = missing.chain(holes).chain(check).collect();
+        let reasons: Vec<NotYet> = missing.chain(holes).chain(picks).chain(check).collect();
         match reasons.is_empty() {
             true => StepStatus::Done,
             false => StepStatus::Partial(reasons),

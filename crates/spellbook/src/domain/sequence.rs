@@ -69,8 +69,8 @@ pub struct DoneTest {
     /// Templates over the root's pairs, each a path from the project's root.
     pub exists: Vec<String>,
     pub holes: HolesRule,
-    /// A `picks` input of the step's generator whose new items keep the step from done
-    /// (spellbook 4b); always `None` until then.
+    /// A `picks` input of the step's generator whose new items (offered, neither made nor left
+    /// out) keep the step from done; `None` when picks do not count.
     pub picks: Option<String>,
 }
 
@@ -224,6 +224,7 @@ fn step_of(
     generators: &[Result<Generator, GeneratorProblem>],
 ) -> Result<Step, String> {
     generator_takes(generators, &step.generator, input)?;
+    picks_is_an_input_of(generators, &step.generator, step.done.picks.as_deref())?;
     let done = done_of(step.done)?;
     let check = check_of(step.check, step.timeout)?;
     Ok(Step {
@@ -254,10 +255,32 @@ fn generator_takes(
     }
 }
 
-fn done_of(done: DoneFile) -> Result<DoneTest, String> {
-    if done.picks.is_some() {
-        return Err("done.picks needs a picks input (spellbook 4b)".into());
+/// `done.picks`, when given, names a picks input of the step's generator.
+fn picks_is_an_input_of(
+    generators: &[Result<Generator, GeneratorProblem>],
+    id: &str,
+    picks: Option<&str>,
+) -> Result<(), String> {
+    let Some(picks) = picks else {
+        return Ok(());
+    };
+    let is_picks = generators
+        .iter()
+        .filter_map(|loaded| loaded.as_ref().ok())
+        .find(|generator| generator.id == id)
+        .and_then(|generator| generator.inputs.iter().find(|(name, _)| name == picks))
+        .is_some_and(|(_, input)| input.is_picks());
+    match is_picks {
+        true => Ok(()),
+        false => Err(no_picks_input_text(picks, id)),
     }
+}
+
+fn no_picks_input_text(picks: &str, id: &str) -> String {
+    format!("done.picks = \"{picks}\": generator `{id}` has no picks input of that name")
+}
+
+fn done_of(done: DoneFile) -> Result<DoneTest, String> {
     if done.exists.is_empty() {
         return Err("done.exists names at least one file".into());
     }
@@ -277,7 +300,7 @@ fn done_of(done: DoneFile) -> Result<DoneTest, String> {
     Ok(DoneTest {
         exists: done.exists,
         holes,
-        picks: None,
+        picks: done.picks,
     })
 }
 

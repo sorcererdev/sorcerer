@@ -18,6 +18,9 @@
 - **Trust covers the check commands.** The editor runs a project's checks only while they are the
   commands `spellbook trust` was given; a pull or a pack update that changes one asks again.
   `spellbook doctor` says so.
+- **A step is done when every pick is made or left out.** A sequence step's `done.picks` names a
+  picks input of its generator; each item that is neither made nor left out shows as
+  `<item> new` and keeps the step partial.
 - **What use cases need from the model.** `model.toml` takes `constructor` (the function that
   makes a new root) and `edit` (the changing method that edits its values). The model datum gains
   `root.constructor` (`name`, `params`, `returns`, `error`, `error_variants`; empty without one),

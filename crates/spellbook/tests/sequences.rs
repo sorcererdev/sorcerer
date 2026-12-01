@@ -167,7 +167,7 @@ fn sequence_template_with_an_unknown_pair_is_refused() {
         "holes = \"none\", picks = \"methods\" }",
     ));
     assert!(
-        said.contains("done.picks needs a picks input (spellbook 4b)"),
+        said.contains("done.picks = \"methods\": generator `stow` has no picks input of that name"),
         "{said}"
     );
 }
@@ -853,4 +853,71 @@ fn a_changed_check_command_needs_trust_again() {
         &stash.replace("\"test\"", "\"install\""),
     );
     assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::No);
+}
+
+// ---- a step is done when every pick is made or left out ----
+
+const USES_PATH: &str = ".sorcerer/spellbook/sequences/uses.toml";
+const USES_TOML: &str = r#"name    = "Uses"
+summary = "The use cases of a root"
+over    = "roots"
+input   = "root"
+
+[[steps]]
+name      = "Verbs"
+generator = "verbs"
+done      = { exists = ["verbs/{= root_feature =}/find.txt"], picks = "methods" }
+"#;
+
+fn uses_project() -> tempfile::TempDir {
+    let dir = model_project_with_verbs();
+    write_file(dir.path(), USES_PATH, USES_TOML);
+    write_file(dir.path(), "verbs/workouts/find.txt", "find\n");
+    dir
+}
+
+#[test]
+fn step_partial_names_new_methods() {
+    let dir = uses_project();
+    let wired = wired_at(dir.path());
+    let checklist = checklist_in(&wired, "uses", "Workout");
+    assert_eq!(
+        statuses(&checklist)[0],
+        (
+            "partial",
+            vec!["add_entry new".to_string(), "log_set new".to_string()]
+        )
+    );
+}
+
+#[test]
+fn left_out_method_does_not_make_the_step_partial() {
+    let dir = uses_project();
+    write_file(
+        dir.path(),
+        WORKOUT_RECORD_PATH,
+        &workout_record_with("[choices.methods]\nleft_out = [\"add_entry\"]\n"),
+    );
+    write_file(dir.path(), "verbs/workouts/log_set.txt", "made\n");
+    let wired = wired_at(dir.path());
+    let checklist = checklist_in(&wired, "uses", "Workout");
+    assert_eq!(statuses(&checklist)[0], ("done", Vec::<String>::new()));
+}
+
+#[test]
+fn done_picks_names_a_picks_input_of_the_steps_generator() {
+    let dir = uses_project();
+    write_file(
+        dir.path(),
+        USES_PATH,
+        &USES_TOML.replace("picks = \"methods\"", "picks = \"writes\""),
+    );
+    let wired = wired_at(dir.path());
+    let problem = wired.sequences.named("uses").unwrap().unwrap_err();
+    assert!(
+        problem.to_string().ends_with(
+            "done.picks = \"writes\": generator `verbs` has no picks input of that name"
+        ),
+        "{problem}"
+    );
 }

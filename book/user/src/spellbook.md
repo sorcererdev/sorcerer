@@ -1410,11 +1410,12 @@ done      = { exists = ["src/features/{= root_feature =}/ports/{= root|snake =}_
 | `[[steps]] generator` | the generator that takes the step; one generator is one step only |
 | `[[steps]] done.exists` | the files the step makes, at least one; templates over the root's pairs |
 | `[[steps]] done.holes` | `"none"`: a hole open in the step's files keeps it from done (the only value) |
+| `[[steps]] done.picks` | a picks input of the step's generator (see [Inputs over a root's lists](#inputs-over-a-roots-lists)): each of its items that is new (offered, neither made nor left out) keeps the step from done |
 | `[[steps]] check` | the command that checks the step, an array with one argument each (no shell): `["make", "test-{= root_feature =}"]`. On Windows a program is found only as an `.exe`: write `npm.cmd`, not `npm`, or call a script |
 | `[[steps]] timeout` | seconds the check may run, required with `check` (there is no default) |
 
-Every template sees only the root's pairs: `root` (its name), `root_feature`, `root_file` and
-`root_shared` (`true` or `false`), with the usual filters (`{= root|snake =}`). The file is read
+Every template sees only the root's pairs: `root` (its name), `root_feature`, `root_file`,
+`root_shared`, `root_has_constructor` and `root_has_edit` (each `true` or `false`), with the usual filters (`{= root|snake =}`). The file is read
 strictly when it is used, and each mistake is named with the file and the key:
 
 | written | refused with |
@@ -1424,9 +1425,10 @@ strictly when it is used, and each mistake is named with the file and the key:
 | a generator the project lacks | `[[steps]] 2 (Persistence): the project has no generator `persistance`` |
 | a generator without the input | `[[steps]] 1 (Domain model): generator `aggregate` has no input `root` (the sequence's input)` |
 | the same generator twice | `[[steps]] 3 (…): generator `aggregate` is already step 1 (a generator is one step: it keys the record's [checks])` |
-| another name in a template | `[[steps]] 1 (…): done.exists: `dir` in `{= dir =}/x.rs` is not a name a sequence's template may use (they are: root, root_feature, root_file, root_shared)` |
+| another name in a template | `[[steps]] 1 (…): done.exists: `dir` in `{= dir =}/x.rs` is not a name a sequence's template may use (they are: root, root_feature, root_file, root_shared, root_has_constructor, root_has_edit)` |
 | `exists = ["../x.rs"]` or an absolute path | `done.exists: `../x.rs` leads out of the project: write a path from the project's root` |
 | `holes = "some"` | `done.holes = "some": the only value is "none"` |
+| `picks = "writes"` (not a picks input) | `done.picks = "writes": generator `usecases` has no picks input of that name` |
 | `check = "make test"` | `check is the command as an array, one argument each, no shell: check = ["make", "test"]` |
 | `check` without `timeout` | `a check needs timeout, in seconds: spellbook has no default for it` |
 
@@ -1439,7 +1441,8 @@ strictly when it is used, and each mistake is named with the file and the key:
   files the record says its generator wrote, and the aggregate's own file) and for each file
   where its generator left a hole for this root (`holes.json` says which generation left each
   hole, and the generations say for which root; a hole whose generation is not known counts);
-  and, for a step with a check, `check not run`, `check failed <at>` or `files changed since the
+  with `done.picks`, `<item> new` for each item of that input that is neither made nor left out
+  (`log_set new`), worked out as the form works out its tick boxes; and, for a step with a check, `check not run`, `check failed <at>` or `files changed since the
   check`;
 - otherwise it is **done**. A step with no `check` is done without one.
 
