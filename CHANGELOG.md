@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 — 2026-12-01
 
 - **`spellbook init --update`** takes a newer revision of the pack `.sorcerer/pack.toml` records
   (the recorded repository's default branch, or `--pack REPO[@REV]`). The merge is per file:
