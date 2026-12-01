@@ -78,11 +78,13 @@ pub(super) fn situation_for(
     Ok(format!("{situation}{kept}"))
 }
 
-/// The guide the hole on the cursor's line names, read whole when it is inside the project, there,
-/// at most 32 KB and not fenced; otherwise named with why not. Only the cursor's own line counts,
-/// so a guide reaches only the hole that names it.
+/// The guide of the hole being filled, read whole when it is inside the project, there, at most
+/// 32 KB and not fenced; otherwise named with why not. The hole is the one on the cursor's line;
+/// with none there, the one guided hole of the unit under the cursor, so asking from a
+/// function's signature sends its hole's guide. A unit with several guided holes sends none, so
+/// a guide reaches only the hole that names it.
 fn guide_of_the_hole_at(site: &Site, line: u32, deps: &ChangeDeps) -> Option<GuideText> {
-    let path = hole_here_at(&site.text, line)?.guide?;
+    let path = guide_named_for(site, line)?;
     let not_read = |why| {
         Some(GuideText::NotRead {
             path: path.clone(),
@@ -99,6 +101,22 @@ fn guide_of_the_hole_at(site: &Site, line: u32, deps: &ChangeDeps) -> Option<Gui
         None => not_read(GuideNotRead::Missing),
         Some(text) if text.len() > GUIDE_BYTES => not_read(GuideNotRead::TooLong),
         Some(text) => Some(GuideText::Read { path, text }),
+    }
+}
+
+/// The guide path the hole on this line names; with no hole on the line, the guide of the only
+/// guided hole in the cursor's unit.
+fn guide_named_for(site: &Site, line: u32) -> Option<PathBuf> {
+    if let Some(hole) = hole_here_at(&site.text, line) {
+        return hole.guide;
+    }
+    let span = site.unit.span;
+    let guides: Vec<PathBuf> = (span.start..=span.end)
+        .filter_map(|at| hole_here_at(&site.text, at)?.guide)
+        .collect();
+    match guides.as_slice() {
+        [only] => Some(only.clone()),
+        _ => None,
     }
 }
 

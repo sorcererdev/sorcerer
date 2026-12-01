@@ -53,6 +53,27 @@ fn a_guide_spellbook_names_reaches_the_writer() {
 }
 
 #[test]
+fn a_function_with_one_guided_hole_sends_its_guide_from_any_of_its_lines() {
+    let dir = bistro_with_a_guided_command();
+    new_command(dir.path(), "cancel_table");
+    commit(dir.path(), "a new command");
+    let text = std::fs::read_to_string(dir.path().join(MAIN)).unwrap();
+    let signature = 1 + text
+        .lines()
+        .position(|line| line.contains("def handle"))
+        .unwrap() as u32;
+
+    let rig = Rig::new(dir.path(), "<goal>nothing</goal>");
+    conjure_change(&ask(MAIN, signature), &rig.deps()).unwrap();
+    let shown = rig.writer.situations()[0].clone();
+
+    assert!(
+        shown.contains(&format!("The guide for this hole ({GUIDE}):")),
+        "{shown}"
+    );
+}
+
+#[test]
 fn a_guide_through_a_link_or_under_a_fence_is_not_read() {
     let dir = bistro_with_a_guided_command();
     new_command(dir.path(), "cancel_table");

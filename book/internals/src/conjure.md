@@ -45,7 +45,8 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   related files (`related_with_room`: `closest_first` over the unit's text, then `chosen_within`
   the budget), the session (`session_of`: `changed_since("HEAD")`, each diff, new files), scry's
   notes and the finding asked for, the rules, and the guide of the hole on the cursor's line
-  (`guide_of_the_hole_at`: `hole_here_at`'s path, read through the view only when
+  (`guide_of_the_hole_at`: `guide_named_for` takes `hole_here_at`'s path on that line, else the
+  one guided hole in the unit's span, none when there are several; read through the view only when
   `is_inside_the_project`, unfenced (a spellbook guide under `.sorcerer/spellbook/` is read like
   any file, since only `.sorcerer/state/` is fenced), there and at most `GUIDE_BYTES`; otherwise a
   `GuideText::NotRead`), then `situation_text`.
