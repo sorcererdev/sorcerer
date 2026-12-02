@@ -115,6 +115,14 @@ const STATEMENT: &str = "statement.outer";
 /// One match of one query: each capture's name and node, in the match's order.
 pub type CapturedMatch<'t> = Vec<(String, Node<'t>)>;
 
+/// An item an annotation marks, as a language's `annotations.scm` pairs them.
+pub struct AnnotatedItem<'t> {
+    /// The function, module, class or whole file the annotation marks.
+    pub item: Node<'t>,
+    /// The annotation's text exactly as written: `#[cfg(test)]`, `@pytest.fixture`.
+    pub annotation: String,
+}
+
 /// Every match of every query file of a language over one file's tree.
 pub struct Captures<'t> {
     matches: Vec<CapturedMatch<'t>>,
@@ -189,25 +197,27 @@ impl<'t> Captures<'t> {
         found
     }
 
-    /// Each item an annotation marks, with the annotation's text: the `@annotated` and
-    /// `@annotation` of one match, in file order. An item under several annotations is listed
-    /// once for each.
+    /// Each item an annotation marks: the `@annotated` and `@annotation` of one match, in file
+    /// order. An item under several annotations is listed once for each.
     ///
     /// Example: over Rust's `annotations.scm`, `#[cfg(test)]\n#[allow(dead_code)]\nfn f() {}`
-    /// gives `(fn f() {}, "#[cfg(test)]")` and `(fn f() {}, "#[allow(dead_code)]")`. That
-    /// query also pairs `#[cfg(test)]` with the attribute and comments between it and the
+    /// gives `fn f() {}` marked by `#[cfg(test)]` and again marked by `#[allow(dead_code)]`.
+    /// That query also pairs `#[cfg(test)]` with the attribute and comments between it and the
     /// function, which are part of what it marks.
-    pub fn annotated(&self, text: &str) -> Vec<(Node<'t>, String)> {
-        let mut found: Vec<(Node<'t>, String)> = self
+    pub fn annotated(&self, text: &str) -> Vec<AnnotatedItem<'t>> {
+        let mut found: Vec<AnnotatedItem<'t>> = self
             .matches
             .iter()
             .filter_map(|captures| {
                 let item = captures.iter().find(|(name, _)| name == ANNOTATED)?.1;
                 let annotation = captures.iter().find(|(name, _)| name == ANNOTATION)?.1;
-                Some((item, text[annotation.byte_range()].to_string()))
+                Some(AnnotatedItem {
+                    item,
+                    annotation: text[annotation.byte_range()].to_string(),
+                })
             })
             .collect();
-        found.sort_by_key(|(node, _)| (node.start_byte(), node.id()));
+        found.sort_by_key(|marked| (marked.item.start_byte(), marked.item.id()));
         found
     }
 

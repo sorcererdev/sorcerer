@@ -7,3 +7,7 @@
   [(attribute_item) (line_comment) (block_comment)]*
   .
   (_) @annotated)
+
+; An inner attribute (`#![cfg(test)]`) and what holds it: the whole file, or the module, impl or
+; block it is written in.
+(_ (inner_attribute_item) @annotation) @annotated

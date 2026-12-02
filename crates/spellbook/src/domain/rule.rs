@@ -69,10 +69,14 @@ pub struct Rule {
     /// Files the rule leaves alone because a step wrote them for an aggregate of this sort
     /// (`except_written_for = "shared"`); `None` checks every file it applies to.
     pub except_written_for: Option<WrittenFor>,
-    /// Items the rule leaves alone because an annotation whose text matches this marks them
-    /// (`except_annotated = '^#\[cfg\(test\)\]$'` skips Rust's test-only functions and
-    /// modules); `None` checks every item. The language's `annotations.scm` says what an
-    /// annotation is and which item it marks.
+    /// Items the rule leaves alone because an annotation whose text, exactly as written,
+    /// matches this marks them; `None` checks every item. The language's `annotations.scm`
+    /// says what an annotation is and which item it marks.
+    ///
+    /// Example: `except_annotated = '^#!?\[cfg\(test\)\]$'` skips Rust's `#[cfg(test)]`
+    /// functions and modules and what a `#![cfg(test)]` covers, but not `#[cfg( test )]`
+    /// (other spacing). A `#[cfg(test)] mod tests;` whose tests are in another file marks only
+    /// that line: leave the file out with the rule's `exclude` (`["**/tests.rs"]`).
     pub except_annotated: Option<Regex>,
 }
 
@@ -389,6 +393,7 @@ fn checked_regex(text: Option<String>) -> Result<Option<String>, String> {
     Ok(text)
 }
 
+/// The expression compiled, or the sentence saying why it does not compile.
 fn compiled_regex(text: &str) -> Result<Regex, String> {
     Regex::new(text).map_err(|e| format!("the regex `{text}` does not compile ({e})"))
 }

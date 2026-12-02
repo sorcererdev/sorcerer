@@ -201,7 +201,9 @@ ships
 ```
 
 which pairs each attribute with the next sibling that is not an attribute or a comment (it
-also pairs it with the ones in between, which do no harm). Python ships one pattern over
+also pairs it with the ones in between, which do no harm), and
+`(_ (inner_attribute_item) @annotation) @annotated`, which pairs an inner attribute
+(`#![cfg(test)]`) with the file, module or block it is written in. Python ships one pattern over
 `decorated_definition`: each `(decorator) @annotation` with its `definition: (_) @annotated`.
 A language without `annotations.scm` has no annotations: a rule's `except_annotated` skips
 nothing in its files.

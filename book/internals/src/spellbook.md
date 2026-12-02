@@ -1070,8 +1070,9 @@ contract grows by `files[].region`, `files[].set_up`, `notes`, the two finding c
    save), refuses one with no `@finding` capture, and reports each capture's start line and text
    (`findings_of`). When a rule has `except_annotated` (`Rule::except_annotated`, a `Regex`
    compiled when the rules load), `annotated_items` reads the file's annotated items once, through
-   core's `Captures::annotated` (`domain/captures.rs`, the `@annotation`/`@annotated` pairs of the
-   language's `annotations.scm`), and `findings_outside_annotated` drops each of that rule's
+   core's `Captures::annotated` (`domain/captures.rs`: an `AnnotatedItem`, the item and the
+   annotation's text, for each `@annotation`/`@annotated` pair of the language's
+   `annotations.scm`), and `findings_outside_annotated` drops each of that rule's
    findings whose span lies inside an item an annotation matching the regex marks. A file whose
    rules have no such key skips that read: it runs every query file of the language.
 

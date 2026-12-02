@@ -307,3 +307,38 @@ fn except_annotated_must_be_a_regex_that_compiles() {
         "{problem}"
     );
 }
+
+/// The same rule, written to skip inner attributes too: their text starts `#!`.
+const NO_EXPECT_OUTSIDE_TESTS_INNER_TOO: &str = r#"
+[rules.no-expect]
+files            = "**/*.rs"
+match            = { kind = "call_expression", regex = "expect" }
+message          = "no expect"
+except_annotated = '^#!?\[cfg\(test\)\]$'
+"#;
+
+#[test]
+fn an_inner_cfg_test_attribute_skips_its_whole_file() {
+    let text = "#![cfg(test)]\n\nfn sample() { x.expect(\"\") }\n";
+    assert!(lines_found(NO_EXPECT_OUTSIDE_TESTS_INNER_TOO, "src/a.rs", text).is_empty());
+}
+
+#[test]
+fn an_inner_cfg_test_attribute_skips_only_its_module() {
+    let text = "mod tests {\n    #![cfg(test)]\n    fn sample() { x.expect(\"\") }\n}\n\nfn real() { y.expect(\"\") }\n";
+    assert_eq!(
+        lines_found(NO_EXPECT_OUTSIDE_TESTS_INNER_TOO, "src/a.rs", text),
+        [6]
+    );
+}
+
+#[test]
+fn the_regex_reads_the_attribute_as_written() {
+    let spaced = "#[cfg( test )]\nfn sample() { x.expect(\"\") }\n";
+    assert_eq!(
+        lines_found(NO_EXPECT_OUTSIDE_TESTS, "src/a.rs", spaced),
+        [2]
+    );
+    let inner = "#![cfg(test)]\nfn sample() { x.expect(\"\") }\n";
+    assert_eq!(lines_found(NO_EXPECT_OUTSIDE_TESTS, "src/a.rs", inner), [2]);
+}

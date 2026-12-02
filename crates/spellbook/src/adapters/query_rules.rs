@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use sorcerer_core::domain::captures::{COMMENT, Captures};
+use sorcerer_core::domain::captures::{AnnotatedItem, COMMENT, Captures};
 use sorcerer_core::domain::language::Loaded;
 use sorcerer_core::domain::query::compile;
 use sorcerer_core::domain::unit::{unit_at, units_of};
@@ -147,33 +147,19 @@ fn findings_of(query: &Query, rule: &Rule, tree: &Tree, text: &str) -> Vec<RawFi
     found
 }
 
-/// An item an annotation marks, as the language's `annotations.scm` pairs them.
-struct AnnotatedItem {
-    /// The annotation's text, as written: `#[cfg(test)]`, `@pytest.fixture`.
-    annotation: String,
-    item: Span,
-}
-
 /// The items the file's annotations mark. Read only when one of the rules skips annotated
 /// items (`except_annotated`), because it runs every query file of the language; a language
 /// without an `annotations.scm` has none.
-fn annotated_items(
+fn annotated_items<'t>(
     loaded: &Loaded,
-    tree: &Tree,
+    tree: &'t Tree,
     text: &str,
     rules: &[&Rule],
-) -> Vec<AnnotatedItem> {
+) -> Vec<AnnotatedItem<'t>> {
     if rules.iter().all(|rule| rule.except_annotated.is_none()) {
         return Vec::new();
     }
-    Captures::of(loaded, tree, text)
-        .annotated(text)
-        .into_iter()
-        .map(|(item, annotation)| AnnotatedItem {
-            annotation,
-            item: span_of(item),
-        })
-        .collect()
+    Captures::of(loaded, tree, text).annotated(text)
 }
 
 /// The rule's findings, less those inside an item that an annotation the rule's
@@ -192,7 +178,7 @@ fn findings_outside_annotated(
     let skipped_items: Vec<Span> = annotated
         .iter()
         .filter(|marked| skipped_annotation.is_match(&marked.annotation))
-        .map(|marked| marked.item)
+        .map(|marked| span_of(marked.item))
         .collect();
     found
         .into_iter()
