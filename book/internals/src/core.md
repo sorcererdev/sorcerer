@@ -339,12 +339,18 @@ one-line template with it (paths, `at`, `unless`, `with`, derives, notes, region
 A template *body* (a file a generator creates, an insert's `text`) has a second form that loops
 and branches, in `domain/template_blocks.rs`. `parse_body(template)` reads it into a tree of
 `Node`s: `Text`, `Value { path, filters }`, `Hole { name, kind, instruction, line }`,
-`For { item, list, line, body }` and `If { branches, otherwise, line }`. A `For`'s `list` is a
-`Path`, so a loop walks `fields`, a record's part (`root.types`) or an outer item's part
-(`t.fields`); `loop_items` resolves it through the same `Lookup` as a value. Paths
+`For { item, list, distinct, line, body }` and `If { branches, otherwise, line }`. A `For`'s
+`list` is a `Path`, so a loop walks `fields`, a record's part (`root.types`) or an outer item's
+part (`t.fields`); `loop_items` resolves it through the same `Lookup` as a value. `distinct` is
+the part named by `{= for f in fields distinct kind =}` (`for_tag` reads the five words):
+`first_of_each_value` keeps the first item for each value of that part, in order, before the
+body repeats, so `loop.last` and `loop.index` count the kept items. Paths
 (`domain/template_paths.rs`: `Path { root, steps, line }`, `Step::Field` for `.name`,
 `Step::Key` for `[path]`) read into records, so `kinds[f.kind].rust` looks a row up by an item's
-part. Conditions (`domain/template_conditions.rs`: `Condition`, `Operand`, `parse_condition`)
+part. A `Step::Key` after a list picks the item whose `name` part is the key
+(`Lookup::step_into`, `item_named`): `tables.tables[t.parent].type`. A name no item has is an
+error naming the list and the names it has (`no_item_named_text`): `` `tables.tables[sets]`
+(line 3): no item named sets (the items are workouts, entries) ``. Conditions (`domain/template_conditions.rs`: `Condition`, `Operand`, `parse_condition`)
 are `==`, `!=`, `not`, `and`, `or` by precedence, without parentheses. While reading, a line
 holding only one control tag is cut out whole (`control_only_lines`, `trimmed_texts`), newline
 included, so a loop over three items writes three lines. Structure mistakes (a `for` with no
@@ -355,8 +361,9 @@ included, so a loop over three items writes three lines. Structure mistakes (a `
 (`first`, `last`, `index` from 1) in scope (`Lookup::inside_loop`), an `if` keeps its first
 branch whose condition holds (a flag is itself; text and lists hold when not empty), values are
 filtered as `fill` does. The result is `Expanded::Text` and `Expanded::Hole` in order, which
-spellbook's `render` turns into text and placed holes. `walk_paths`, `loops_in` and
-`holes_in_loops` let spellbook check a body when it loads, before anything renders. `walk_paths`
+spellbook's `render` turns into text and placed holes. `walk_paths`, `loops_in` (each a `Loop`:
+its item, its list's path and its `distinct` part) and `holes_in_loops` let spellbook check a
+body when it loads, before anything renders. `walk_paths`
 visits a loop's list path with the loops outside it, then the body with a `Scope` whose `loops`
 pair each item with its list's `Path`.
 

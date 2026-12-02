@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use sorcerer_core::domain::template_blocks::{
-    Node, Path, Scope, Step, holes_in_loops, loops_in, walk_paths,
+    Loop, Node, Path, Scope, Step, holes_in_loops, loops_in, walk_paths,
 };
 
 use crate::domain::generator::{Generator, InputKind};
@@ -25,9 +25,11 @@ pub struct BodyNames<'g> {
 }
 
 /// Checks a body's tree: each loop walks a list input, or a list in a root input's model, under
-/// a name of its own; no hole sits inside a loop; and every path names something the generator
-/// gives: an item's part, `loop`'s `first`, `last` or `index`, a name, a table's column looked up
-/// by a part `keys_of` checks, or a part of a root input's model (see `model_schema`).
+/// a name of its own, and keeps `distinct` only a text part of its items; no hole sits inside a
+/// loop; and every path names something the generator gives: an item's part, `loop`'s `first`,
+/// `last` or `index`, a name, a table's column looked up by a part `keys_of` checks, or a part of
+/// a root input's model (see `model_schema`), an item of a model list picked by its name
+/// (`tables.tables[t.parent]`) among them.
 ///
 /// Example: in a loop `{= for f in fields =}` over items `{name}:{kind}`, `{= f.colour =}` on
 /// line 2 is refused with "`f.colour` (line 2): an item of `fields` has the parts name, kind,
@@ -43,7 +45,7 @@ pub fn check_body(nodes: &[Node<'_>], names: &BodyNames) -> Result<(), String> {
 fn loop_items_have_names_of_their_own(nodes: &[Node<'_>], names: &BodyNames) -> Result<(), String> {
     match loops_in(nodes)
         .into_iter()
-        .find_map(|(item, list)| Some((item, list, names.taken_name(item)?)))
+        .find_map(|found| Some((found.item, found.list, names.taken_name(found.item)?)))
     {
         Some((item, list, what)) => Err(format!(
             "{}: `{item}` is {what}; name the item something else",
@@ -54,14 +56,16 @@ fn loop_items_have_names_of_their_own(nodes: &[Node<'_>], names: &BodyNames) -> 
 }
 
 /// Each loop's list, met where the loop sits (so the loops around it are known), is a list
-/// input or ends on a list of a root input's model.
+/// input or ends on a list of a root input's model; a `distinct` part is a text part of its
+/// items.
 fn loops_walk_lists(nodes: &[Node<'_>], names: &BodyNames) -> Result<(), String> {
     let loops = loops_in(nodes);
     let mut first_problem = None;
     walk_paths(nodes, &mut |path, scope| {
-        let walked_by = loops.iter().find(|(_, list)| std::ptr::eq(*list, path));
-        if let (None, Some((item, _))) = (&first_problem, walked_by) {
-            first_problem = loop_list_problem(item, path, &scope, names);
+        let walked_by = loops.iter().find(|found| std::ptr::eq(found.list, path));
+        if let (None, Some(found)) = (&first_problem, walked_by) {
+            first_problem = loop_list_problem(found.item, path, &scope, names)
+                .or_else(|| distinct_part_problem(found, &scope, names));
         }
     });
     first_problem.map_or(Ok(()), Err)
@@ -89,6 +93,78 @@ fn loop_list_problem(
         Some(_) => None,
         None => Some(format!("{tag}: `{list}` is not a list input")),
     }
+}
+
+/// Why a loop's `distinct` part is not a text part of its list's items, or nothing when it is
+/// (or the loop has none).
+///
+/// Example: `{= for t in root.types distinct fields =}` is refused with "`fields` is a list,
+/// not text: a type of `root` has the text parts depth, form, name, parent, parent_field".
+fn distinct_part_problem(
+    found: &Loop<'_, '_>,
+    scope: &Scope<'_, '_>,
+    names: &BodyNames,
+) -> Option<String> {
+    let part = found.distinct?;
+    let (owner, text_parts) = item_text_parts(found.list, scope, names)?;
+    match text_parts.iter().any(|known| known == part) {
+        true => None,
+        false => Some(distinct_part_text(found, part, &owner, &text_parts)),
+    }
+}
+
+/// What a sentence calls an item of the loop's list, and the parts of it that are text.
+fn item_text_parts(
+    list: &Path<'_>,
+    scope: &Scope<'_, '_>,
+    names: &BodyNames,
+) -> Option<(String, Vec<String>)> {
+    let record = names.picks_list(list).or_else(|| {
+        let model = model_record(list.root, scope, names)?;
+        match model_end(list, &model) {
+            Ok(ModelEnd::List(schema)) => Some(ModelRecord {
+                input: model.input,
+                schema,
+            }),
+            _ => None,
+        }
+    });
+    if let Some(record) = record {
+        return Some((
+            record.schema.called_in(&record.input),
+            record
+                .schema
+                .text_part_names()
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        ));
+    }
+    let pattern = names.list_pattern(&list.to_string())?;
+    let text_parts = pattern
+        .text_parts()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    Some((format!("an item of `{list}`"), text_parts))
+}
+
+/// "`{= for t in root.types distinct fields =}` (line 1): `distinct fields`: a type of `root`
+/// has the text parts depth, form, name, parent, parent_field".
+fn distinct_part_text(
+    found: &Loop<'_, '_>,
+    part: &str,
+    owner: &str,
+    text_parts: &[String],
+) -> String {
+    format!(
+        "`{{= for {} in {} distinct {part} =}}` (line {}): `distinct` keeps one item for each \
+         value of a text part, and {owner} has the text parts {}",
+        found.item,
+        found.list,
+        found.list.line,
+        text_parts.join(", ")
+    )
 }
 
 /// `{= for f in fields =}` (line 3).
@@ -316,6 +392,10 @@ fn model_end(path: &Path<'_>, model: &ModelRecord) -> Result<ModelEnd, String> {
                 path.line,
                 path.written_upto(at)
             )),
+            (ModelEnd::List(items), Step::Key(_)) => match items.part(NAME) {
+                Some(Part::Value) => Ok(ModelEnd::Record(items)),
+                _ => Err(items_without_names_text(path, at, model, items)),
+            },
             (ModelEnd::List(_), _) => Err(format!(
                 "`{path}` (line {}): `{}` is a list; walk it with `{{= for … in {} =}}`",
                 path.line,
@@ -323,6 +403,27 @@ fn model_end(path: &Path<'_>, model: &ModelRecord) -> Result<ModelEnd, String> {
                 path.written_upto(at)
             )),
         },
+    )
+}
+
+/// The part a list's item is picked by (`tables.tables[t.parent]`).
+const NAME: &str = "name";
+
+/// "`t.inlined[x]` (line 1): an inlined value of `tables` has no name to pick it by; walk
+/// `t.inlined` with `{= for … in t.inlined =}`".
+fn items_without_names_text(
+    path: &Path<'_>,
+    at: usize,
+    model: &ModelRecord,
+    items: &Schema,
+) -> String {
+    let list = path.written_upto(at);
+    format!(
+        "`{}` (line {}): {} has no {NAME} to pick it by; walk `{list}` with \
+         `{{= for … in {list} =}}`",
+        path.written_upto(at + 1),
+        path.line,
+        items.called_in(&model.input)
     )
 }
 

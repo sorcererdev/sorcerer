@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 
 use crate::domain::aggregate::{Aggregate, Held, Presence};
 use crate::domain::inputs::LayoutFix;
-use crate::domain::model_conventions::TableConventions;
+use crate::domain::model_conventions::{KindOrder, TableConventions};
 use crate::domain::table_changes::{ChangeOrigin, TableChanges};
 use crate::domain::table_rules::tables_by_rule;
 use crate::domain::tables::Rows;
@@ -42,6 +42,8 @@ pub struct TableLayout {
     /// The name the rules gave each table and column, by address, before any rename: what an
     /// editor puts back when a rename is undone.
     pub proposed: BTreeMap<String, String>,
+    /// The order the kinds table gives its kinds in: the aggregate's (see [`KindOrder`]).
+    pub kind_order: KindOrder,
 }
 
 /// Whether the root is one person's (it has an owner column) or shared by everyone.
@@ -92,10 +94,15 @@ impl TableLayout {
 impl LaidTable {
     /// The name of the table's key column: the type's own id or a surrogate.
     pub fn key_column(&self) -> &str {
+        self.key().map_or("", |column| column.name.as_str())
+    }
+
+    /// The column a row is found by: the type's own id, or the key the rules add to a child
+    /// with none; `None` when the table has neither.
+    pub fn key(&self) -> Option<&Column> {
         self.columns
             .iter()
             .find(|column| matches!(column.role, ColumnRole::Id | ColumnRole::Surrogate))
-            .map_or("", |column| column.name.as_str())
     }
 
     /// The name of the column that says which parent row a row belongs to; empty for the

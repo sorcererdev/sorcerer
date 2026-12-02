@@ -35,7 +35,7 @@ use crate::domain::file_shape::{
     FieldShape, FileShape, GenericArgs, Generics, MethodShape, ParamShape, Receiver, ShapeWords,
     TypeForm, TypeShape, TypeText, Variant, VariantData, Visibility, Wrapper,
 };
-use crate::domain::model_conventions::{FieldsRule, ModelConventions};
+use crate::domain::model_conventions::{FieldsRule, KindOrder, ModelConventions};
 use crate::domain::tables::Rows;
 
 /// One aggregate, read from its file.
@@ -63,6 +63,9 @@ pub struct Aggregate {
     /// `None` when the root has no changing method of that name.
     pub edit: Option<String>,
     pub problems: Vec<ModelProblem>,
+    /// The order the kinds table gives its kinds in, for the kinds this aggregate uses (see
+    /// [`KindOrder`]).
+    pub kind_order: KindOrder,
 }
 
 /// The field that makes a root one person's, and what its type refers to.
@@ -539,6 +542,7 @@ impl Aggregate {
                 private_fields,
             ]
             .concat(),
+            kind_order: KindOrder::of(&rules.conventions.kinds, rules.kinds),
         })
     }
 
