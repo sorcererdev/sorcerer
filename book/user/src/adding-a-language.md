@@ -179,6 +179,35 @@ list_separator = ","
 The shipped `lists.scm`, `docstrings.scm`, `placeholders.scm` and Rust's `calls.scm` are
 sorcerer's own and short; start from them for a new language.
 
+### What rules read
+
+A rule's `except_annotated` (see the spellbook chapter, "Rules and check") reads the language's
+`annotations.scm`. Each match pairs an annotation with the item it marks:
+
+| capture | what it marks |
+|---|---|
+| `@annotation` | an attribute, decorator or annotation (`#[cfg(test)]`, `@pytest.fixture`); its text is what the rule's regex is matched against |
+| `@annotated` | the item that annotation marks: the function, module, class or field |
+
+Write one match for each annotation of an item, so that stacked annotations all count. Rust
+ships
+
+```scheme
+((attribute_item) @annotation
+  .
+  [(attribute_item) (line_comment) (block_comment)]*
+  .
+  (_) @annotated)
+```
+
+which pairs each attribute with the next sibling that is not an attribute or a comment (it
+also pairs it with the ones in between, which do no harm), and
+`(_ (inner_attribute_item) @annotation) @annotated`, which pairs an inner attribute
+(`#![cfg(test)]`) with the file, module or block it is written in. Python ships one pattern over
+`decorated_definition`: each `(decorator) @annotation` with its `definition: (_) @annotated`.
+A language without `annotations.scm` has no annotations: a rule's `except_annotated` skips
+nothing in its files.
+
 ### What the domain model reads
 
 Spellbook reads a hand-written aggregate (see [the domain model](spellbook.md#the-domain-model))

@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use sorcerer_core::domain::captures::{COMMENT, Captures};
+use sorcerer_core::domain::captures::{AnnotatedItem, COMMENT, Captures};
 use sorcerer_core::domain::language::Loaded;
 use sorcerer_core::domain::query::compile;
 use sorcerer_core::domain::unit::{unit_at, units_of};
 use sorcerer_core::{Error, Result};
-use tree_sitter::{Query, QueryCursor, StreamingIterator};
+use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::domain::allow::Comment;
 use crate::domain::finding::{RawFinding, Span};
@@ -74,30 +74,12 @@ impl RuleRunner for QueryRules<'_> {
         let Some(tree) = loaded.parse(text)? else {
             return Ok(Vec::new());
         };
+        let annotated = annotated_items(&loaded, &tree, text, rules);
         let mut found = Vec::new();
         for rule in rules {
             let query = self.query_for(&loaded, rule, file)?;
-            let capture = query
-                .capture_index_for_name(FINDING_CAPTURE)
-                .unwrap_or_default();
-            let mut cursor = QueryCursor::new();
-            let mut matches = cursor.matches(&query, tree.root_node(), text.as_bytes());
-            while let Some(found_match) = matches.next() {
-                for hit in found_match.captures.iter().filter(|c| c.index == capture) {
-                    found.push(RawFinding {
-                        rule: rule.id.clone(),
-                        line: u32::try_from(hit.node.start_position().row + 1).unwrap_or(u32::MAX),
-                        node_text: hit
-                            .node
-                            .utf8_text(text.as_bytes())
-                            .unwrap_or_default()
-                            .to_string(),
-                        kind: hit.node.kind().to_string(),
-                        span: span_of(hit.node),
-                        unit: None,
-                    });
-                }
-            }
+            let of_rule = findings_of(&query, rule, &tree, text);
+            found.extend(findings_outside_annotated(&annotated, rule, of_rule));
         }
         Ok(in_their_units(&loaded, text, found))
     }
@@ -138,7 +120,77 @@ impl RuleRunner for QueryRules<'_> {
     }
 }
 
-/// Where the node is.
+/// Each `@finding` the rule's query captures in the file, at the line its node starts on.
+fn findings_of(query: &Query, rule: &Rule, tree: &Tree, text: &str) -> Vec<RawFinding> {
+    let capture = query
+        .capture_index_for_name(FINDING_CAPTURE)
+        .unwrap_or_default();
+    let mut found = Vec::new();
+    let mut cursor = QueryCursor::new();
+    let mut matches = cursor.matches(query, tree.root_node(), text.as_bytes());
+    while let Some(found_match) = matches.next() {
+        for hit in found_match.captures.iter().filter(|c| c.index == capture) {
+            found.push(RawFinding {
+                rule: rule.id.clone(),
+                line: u32::try_from(hit.node.start_position().row + 1).unwrap_or(u32::MAX),
+                node_text: hit
+                    .node
+                    .utf8_text(text.as_bytes())
+                    .unwrap_or_default()
+                    .to_string(),
+                kind: hit.node.kind().to_string(),
+                span: span_of(hit.node),
+                unit: None,
+            });
+        }
+    }
+    found
+}
+
+/// The items the file's annotations mark. Read only when one of the rules skips annotated
+/// items (`except_annotated`), because it runs every query file of the language; a language
+/// without an `annotations.scm` has none.
+fn annotated_items<'t>(
+    loaded: &Loaded,
+    tree: &'t Tree,
+    text: &str,
+    rules: &[&Rule],
+) -> Vec<AnnotatedItem<'t>> {
+    if rules.iter().all(|rule| rule.except_annotated.is_none()) {
+        return Vec::new();
+    }
+    Captures::of(loaded, tree, text).annotated(text)
+}
+
+/// The rule's findings, less those inside an item that an annotation the rule's
+/// `except_annotated` matches marks.
+///
+/// Example: with `except_annotated = '^#\[cfg\(test\)\]$'`, an `.expect("")` inside
+/// `#[cfg(test)] mod tests { … }` is dropped; one under `#[cfg(not(test))]` is kept.
+fn findings_outside_annotated(
+    annotated: &[AnnotatedItem],
+    rule: &Rule,
+    found: Vec<RawFinding>,
+) -> Vec<RawFinding> {
+    let Some(skipped_annotation) = &rule.except_annotated else {
+        return found;
+    };
+    let skipped_items: Vec<Span> = annotated
+        .iter()
+        .filter(|marked| skipped_annotation.is_match(&marked.annotation))
+        .map(|marked| span_of(marked.item))
+        .collect();
+    found
+        .into_iter()
+        .filter(|finding| !skipped_items.iter().any(|item| holds(*item, finding.span)))
+        .collect()
+}
+
+/// Whether the span `outer` holds the whole of `inner`.
+fn holds(outer: Span, inner: Span) -> bool {
+    outer.start_byte <= inner.start_byte && inner.end_byte <= outer.end_byte
+}
+
 /// The findings with the definition each one is in named: the language's units, the innermost
 /// holding the finding's line. A file whose units cannot be read leaves every finding at the top
 /// level.
@@ -156,6 +208,7 @@ fn in_their_units(loaded: &Loaded, text: &str, found: Vec<RawFinding>) -> Vec<Ra
         .collect()
 }
 
+/// Where the node is.
 fn span_of(node: tree_sitter::Node) -> Span {
     Span {
         start_row: node.start_position().row,

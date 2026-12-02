@@ -1837,7 +1837,31 @@ This rule names no severity, so it is an error.
 | `severity` | `hint`, `warn` or `error` (the default: a rule that names no severity is an error) |
 | `since`, `why` | free text for people: when the convention began and why it holds |
 | `except_written_for` | `"shared"`: the rule leaves alone every file an aggregate's record lists (`[steps.*] files`) when that record says `shared = true` **and** the model read now reads that root, in that feature, as shared. When they disagree (an owner was added since, the root is gone) or the model cannot be read, the record skips nothing and a `record-stale` warning on it says why. A pack's `user-scoped-sql` uses it: a shared aggregate's SQL has no owner to scope by, so its adapters need no allow comment. A record that cannot be read skips nothing (its files are checked) and is reported as a `record-unreadable` warning on the record, naming the rules that now check every file. Any other value is refused when the rules load |
+| `except_annotated` | a regular expression over an annotation's text, exactly as written (spaces included): a finding inside an item that an annotation it matches marks is dropped. The language's `annotations.scm` says what an annotation is and which item it marks (Rust: an attribute and the item after it, other attributes and comments between them allowed, and an inner attribute such as `#![cfg(test)]` and the file, module or block it is written in; Python: a decorator and its function or class). Every annotation of a stacked item counts. A language without `annotations.scm` has no annotations, so the key skips nothing there. A regex that does not compile is refused when the rules load |
 | `fix`, `[[rules.ID.fixes]]` | the generators that repair a finding: see [Fixes](#fixes) |
+
+A rule that leaves test-only Rust code alone:
+
+```toml
+[rules.no-panic]
+files            = "src/**/*.rs"
+match            = { kind = "call_expression", regex = "\\.(unwrap|expect)\\(" }
+message          = "Return an error instead of panicking"
+except_annotated = '^#!?\[cfg\(test\)\]$'
+```
+
+An `.expect(…)` inside `#[cfg(test)] mod tests { … }` or a `#[cfg(test)] fn sample()` is not a
+finding, also with `#[allow(dead_code)]` or a comment between the attribute and the item, and
+neither is one in a file or module that starts `#![cfg(test)]` (the `!?` lets the regex match
+that inner attribute too). One under `#[cfg(not(test))]` still is, since that text does not
+match. The regex reads the attribute exactly as written: `#[cfg( test )]` (other spacing) does
+not match `cfg\(test\)`, and `#[cfg(all(test, feature = "x"))]` needs its own alternative in the
+regex. Write the regex in single quotes (a TOML literal string), so its backslashes stay as
+written.
+
+`#[cfg(test)] mod tests;`, with the tests in another file (`tests.rs`), marks only that line: the
+key does not reach the other file. Leave that file out with the rule's `exclude`
+(`exclude = ["**/tests.rs"]`), unless it starts with `#![cfg(test)]` itself.
 
 `missing` (a rule that says what to add) arrives in milestone 2b: a rules file that has it says so
 and stops.

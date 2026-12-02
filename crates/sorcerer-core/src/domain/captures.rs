@@ -23,6 +23,7 @@
 //! | `@method`, `@method.of`, `@method.name`, `@method.public`, `@method.receiver`, `@method.generics`, `@method.returns` | `shapes.scm` | a function in an impl of no trait, the type it is for, its name, visibility, receiver, generic parameters and return type |
 //! | `@param`, `@param.name`, `@param.type` | `shapes.scm` | a function's parameter, its name, its type |
 //! | `@shape.nested` | `shapes.scm` | a part of the file that is not its top level (a module's body, a function's body) |
+//! | `@annotation`, `@annotated` | `annotations.scm` | an attribute, decorator or annotation, and the item it marks |
 //!
 //! A language without one of these files simply has no such capture: the feature that reads it
 //! finds nothing (no comments, no placeholders), it does not guess.
@@ -95,6 +96,12 @@ pub const PARAM: &str = "param";
 pub const PARAM_NAME: &str = "param.name";
 /// A parameter's type, as written.
 pub const PARAM_TYPE: &str = "param.type";
+/// An attribute, decorator or annotation (`#[cfg(test)]`, `@pytest.fixture`), as
+/// `annotations.scm` captures it.
+pub const ANNOTATION: &str = "annotation";
+/// The item an annotation marks (the function, module or class after it), captured in the same
+/// match as its `@annotation`.
+pub const ANNOTATED: &str = "annotated";
 /// The path a file imports (`use crate::features::exercises::domain::exercise::ExerciseId`).
 pub const IMPORT_PATH: &str = "import.path";
 
@@ -107,6 +114,14 @@ const STATEMENT: &str = "statement.outer";
 
 /// One match of one query: each capture's name and node, in the match's order.
 pub type CapturedMatch<'t> = Vec<(String, Node<'t>)>;
+
+/// An item an annotation marks, as a language's `annotations.scm` pairs them.
+pub struct AnnotatedItem<'t> {
+    /// The function, module, class or whole file the annotation marks.
+    pub item: Node<'t>,
+    /// The annotation's text exactly as written: `#[cfg(test)]`, `@pytest.fixture`.
+    pub annotation: String,
+}
 
 /// Every match of every query file of a language over one file's tree.
 pub struct Captures<'t> {
@@ -179,6 +194,30 @@ impl<'t> Captures<'t> {
             .collect();
         found.sort_by_key(|(node, _)| (node.start_byte(), node.id()));
         found.dedup_by_key(|(node, _)| node.id());
+        found
+    }
+
+    /// Each item an annotation marks: the `@annotated` and `@annotation` of one match, in file
+    /// order. An item under several annotations is listed once for each.
+    ///
+    /// Example: over Rust's `annotations.scm`, `#[cfg(test)]\n#[allow(dead_code)]\nfn f() {}`
+    /// gives `fn f() {}` marked by `#[cfg(test)]` and again marked by `#[allow(dead_code)]`.
+    /// That query also pairs `#[cfg(test)]` with the attribute and comments between it and the
+    /// function, which are part of what it marks.
+    pub fn annotated(&self, text: &str) -> Vec<AnnotatedItem<'t>> {
+        let mut found: Vec<AnnotatedItem<'t>> = self
+            .matches
+            .iter()
+            .filter_map(|captures| {
+                let item = captures.iter().find(|(name, _)| name == ANNOTATED)?.1;
+                let annotation = captures.iter().find(|(name, _)| name == ANNOTATION)?.1;
+                Some(AnnotatedItem {
+                    item,
+                    annotation: text[annotation.byte_range()].to_string(),
+                })
+            })
+            .collect();
+        found.sort_by_key(|marked| (marked.item.start_byte(), marked.item.id()));
         found
     }
 
