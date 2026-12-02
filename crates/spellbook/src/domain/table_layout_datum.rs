@@ -6,17 +6,33 @@ use sorcerer_core::domain::template_blocks::Datum;
 
 use crate::domain::aggregate::{Held, Presence};
 use crate::domain::aggregate_datum::{datum_json, used_kinds_datum};
-use crate::domain::table_layout::{Column, Judgement, LaidTable, Sharing, TableLayout, TableRef};
+use crate::domain::table_layout::{
+    Column, FieldSpot, Judgement, LaidTable, Sharing, TableLayout, TableRef,
+};
 
 impl TableLayout {
     /// The layout as a template reads it: `tables` (each `name`, `address`, `type`, `parent`,
-    /// `parent_column`, `position`, `many`, `depth`, `path`, `columns`, `inlined`, `key`),
+    /// `parent_column`, `position`, `many`, `depth`, `path`, `columns`, `inlined`, `key`, and
+    /// the field of the parent's type it holds: `field`, `within`, `variant`, `part`,
+    /// `optional`),
     /// `root_table`, `shared`, `has_parts` (more than the root's table), `has_lists` (a table
     /// holds a list) and `used_kinds` (each column's kind once, in the kinds table's import
     /// order, as `{ kind }`). `parent_column` and `position` are the names of the table's
     /// columns with those roles, so they follow a rename; each is empty when there is none.
     /// `key` is the table's key column as a record like each of its columns, every part empty
     /// when it has none.
+    ///
+    /// A column and a table say where their model field sits, so a mapping between a value and
+    /// its rows matches them to fields without taking a path apart: `within` is the `field` of
+    /// the innermost inlined value holding it (as `t.inlined` writes it), `variant` the enum
+    /// variant it is in, `part` the field's own name, and `optional` whether the field itself is
+    /// written optional (a column's `nullable` also counts what holds it). Each inlined value
+    /// says the same of itself (`within`, `variant`, `part`) and whether all its columns may
+    /// be empty (`nullable`).
+    ///
+    /// Example: in `sets`, `load_assisted_note` (`note: Option<String>` in `Assisted` of the
+    /// inlined enum `load`) has `within` `load`, `variant` `Assisted`, `part` `note` and
+    /// `optional` yes; `load_added_kg` (`kg: f64`) is nullable too but not optional.
     ///
     /// Example: `{= for t in tables.tables =}{= t.name =} {= end =}` over design §6.1's
     /// `Workout` writes `workouts entries sets `; `sets`'s `path` is `workouts` (parent column
@@ -60,40 +76,92 @@ impl TableLayout {
     }
 
     fn table_datum(&self, table: &LaidTable) -> Datum {
-        record([
-            ("name", text(&table.name)),
-            ("address", text(&table.address)),
-            ("type", text(&table.type_name)),
-            (
-                "parent",
-                text(table.parent.as_ref().map_or("", TableRef::name)),
-            ),
-            ("parent_column", text(table.parent_column())),
-            ("position", text(table.position_column())),
-            ("many", Datum::Flag(table.held == Held::Many)),
-            ("depth", text(&table.depth.to_string())),
-            ("path", Datum::List(self.path_to(table))),
-            (
-                "columns",
-                Datum::List(
-                    table
-                        .columns
-                        .iter()
-                        .map(|column| column_datum(column, &self.target_column_of(column)))
-                        .collect(),
+        record(
+            [
+                ("name", text(&table.name)),
+                ("address", text(&table.address)),
+                ("type", text(&table.type_name)),
+                (
+                    "parent",
+                    text(table.parent.as_ref().map_or("", TableRef::name)),
                 ),
-            ),
-            ("inlined", Datum::List(self.inlined_into(table))),
-            ("key", self.key_datum(table)),
-        ])
+                ("parent_column", text(table.parent_column())),
+                ("position", text(table.position_column())),
+                ("many", Datum::Flag(table.held == Held::Many)),
+                ("depth", text(&table.depth.to_string())),
+                ("path", Datum::List(self.path_to(table))),
+                (
+                    "columns",
+                    Datum::List(
+                        table
+                            .columns
+                            .iter()
+                            .map(|column| self.column_datum(column))
+                            .collect(),
+                    ),
+                ),
+                ("inlined", Datum::List(self.inlined_into(table))),
+                ("key", self.key_datum(table)),
+                ("field", text(&table.field)),
+            ]
+            .into_iter()
+            .chain(self.spot_parts(&table.spot)),
+        )
     }
 
     /// The table's key column, as a column reads; every part empty when it has none.
     fn key_datum(&self, table: &LaidTable) -> Datum {
         match table.key() {
-            Some(column) => column_datum(column, &self.target_column_of(column)),
+            Some(column) => self.column_datum(column),
             None => no_column_datum(),
         }
+    }
+
+    /// A column, with `target_column`: the key column of the table it points at, empty when it
+    /// points at none.
+    fn column_datum(&self, column: &Column) -> Datum {
+        record(
+            [
+                ("name", text(&column.name)),
+                ("address", text(&column.address)),
+                ("kind", text(&column.kind)),
+                (
+                    "nullable",
+                    Datum::Flag(column.presence == Presence::Optional),
+                ),
+                ("role", text(column.role.word())),
+                ("field", text(&column.field)),
+                (
+                    "target",
+                    text(column.target.as_ref().map_or("", TableRef::name)),
+                ),
+                ("target_column", text(&self.target_column_of(column))),
+                ("core", text(&column.core)),
+                ("refers_to", text(&column.refers_to)),
+            ]
+            .into_iter()
+            .chain(self.spot_parts(&column.spot)),
+        )
+    }
+
+    /// Where a field sits, as a column or a table reads it: `within`, `variant`, `part`,
+    /// `optional`.
+    fn spot_parts(&self, spot: &FieldSpot) -> [(&'static str, Datum); 4] {
+        [
+            ("within", text(self.inlined_field(spot))),
+            ("variant", text(&spot.variant)),
+            ("part", text(&spot.part)),
+            ("optional", Datum::Flag(spot.presence == Presence::Optional)),
+        ]
+    }
+
+    /// The `field` of the inlined value around a spot, as `t.inlined` writes it; empty when
+    /// there is none.
+    fn inlined_field(&self, spot: &FieldSpot) -> &str {
+        spot.inlined_by
+            .as_ref()
+            .and_then(|point| self.judgements.iter().find(|found| &found.address == point))
+            .map_or("", |point| point.field.as_str())
     }
 
     /// The tables from the root down to this one's parent, each with its own parent column and
@@ -127,35 +195,19 @@ impl TableLayout {
                     ("type", text(&point.type_name)),
                     (
                         "optional",
-                        Datum::Flag(point.presence == Presence::Optional),
+                        Datum::Flag(point.spot.presence == Presence::Optional),
+                    ),
+                    ("part", text(&point.spot.part)),
+                    ("within", text(self.inlined_field(&point.spot))),
+                    ("variant", text(&point.spot.variant)),
+                    (
+                        "nullable",
+                        Datum::Flag(point.columns_presence == Presence::Optional),
                     ),
                 ])
             })
             .collect()
     }
-}
-
-/// A column, with `target_column`: the key column of the table it points at, empty when it
-/// points at none.
-fn column_datum(column: &Column, target_column: &str) -> Datum {
-    record([
-        ("name", text(&column.name)),
-        ("address", text(&column.address)),
-        ("kind", text(&column.kind)),
-        (
-            "nullable",
-            Datum::Flag(column.presence == Presence::Optional),
-        ),
-        ("role", text(column.role.word())),
-        ("field", text(&column.field)),
-        (
-            "target",
-            text(column.target.as_ref().map_or("", TableRef::name)),
-        ),
-        ("target_column", text(target_column)),
-        ("core", text(&column.core)),
-        ("refers_to", text(&column.refers_to)),
-    ])
 }
 
 /// A column record with every part empty and every flag no.
@@ -171,6 +223,10 @@ fn no_column_datum() -> Datum {
         ("target_column", text("")),
         ("core", text("")),
         ("refers_to", text("")),
+        ("within", text("")),
+        ("variant", text("")),
+        ("part", text("")),
+        ("optional", Datum::Flag(false)),
     ])
 }
 
@@ -178,7 +234,7 @@ fn text(value: &str) -> Datum {
     Datum::Text(value.to_string())
 }
 
-fn record<const N: usize>(entries: [(&str, Datum); N]) -> Datum {
+fn record<'n>(entries: impl IntoIterator<Item = (&'n str, Datum)>) -> Datum {
     Datum::Record(
         entries
             .into_iter()

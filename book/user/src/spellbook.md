@@ -1282,9 +1282,12 @@ column, empty when it has none), the flag `many` (it holds a list), `depth` (`"0
 `path` (the tables from the root down to its parent, each `name`, `parent_column` and `position`,
 so a template can join a grandchild to the root and order it by its parents' places without
 recursion). `parent_column` and `position` are the columns' names as they stand, renamed or not,
-`columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`), and
+`columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`, and
+`within`, `variant`, `part` and `nullable`, below), and
 `key`: its key column, a column like those in `columns` (`{= t.key.name =}` is `id`), every part
-empty when the table has none. A
+empty when the table has none. A table also says which field of its parent's type it holds:
+`field` (that field's path, `entries`, `weight`, `tags`; empty for the root's), with `within`,
+`variant`, `part` and `optional` as a column has them. A
 column has `name`, `address`, `kind` (a key of the kinds table), the flag `nullable`, `role` (`id`,
 `surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant` or `tag`), `field` (its
 path inside the table's type: `reps`, `weight.value`; empty for a column the rules add),
@@ -1295,7 +1298,35 @@ convention's name, which is also what an owner column gets when no record lays o
 table; empty for a column that points at no table), `core` (the type of the field
 it holds as the code writes it, `ExerciseId` or `u32`; empty for a column the rules add) and
 `refers_to` (the root a reference or owner column refers to, `Exercise`; empty for any other), so
-a template can type a reference wherever it sits, an enum variant's included.
+a template can type a reference wherever it sits, an enum variant's included. The `value` column
+of a list of plain values has the list's item type as its `core` (`String`, `Unit`, `u32`).
+
+A column also says where its field sits, so a mapping between a root and its rows can match
+columns to fields without taking `field` apart:
+
+| part | what it is |
+|---|---|
+| `within` | the `field` of the innermost inlined value holding it, written as `t.inlined` writes it (`weight`, `load`, `extra.inner`); a tag column has its value's. Empty for the table's own columns |
+| `variant` | the enum variant its field is in (`Added`), for an inlined enum and for an enum in its own table; empty otherwise |
+| `part` | the field's own name in its struct or variant (`reps`, `value`, `kg`); empty for a tag, a list's `value` and a column the rules add (a type's own id and the root's owner keep theirs) |
+| `optional` | a flag: the field itself is written optional. Unlike `nullable`, it does not count what holds the field |
+
+An inlined value says the same of itself: `within` (the value around it: `extra` for
+`extra.inner`; empty at the top), `variant`, `part` (its own name, `inner`) and the flag
+`nullable` (all its columns may be empty, because it, a value around it, or the variant holding
+it may be absent).
+
+With a set holding `load: Load`, where `Load` is `Added { kg: f64 }` or
+`Assisted { by: f64, note: Option<String> }`, the column `load_assisted_note` has `within` `load`,
+`variant` `Assisted`, `part` `note`, and is `nullable` and `optional`; `load_added_kg` is
+`nullable` (it is empty when the load is not `Added`) but not `optional`. A template walks the
+columns of an inlined value by matching `within` to its `field`:
+
+```text
+{= for p in t.inlined =}{= p.field =}:{= for c in t.columns =}{= if c.within == p.field =} {= c.part =}{= end =}{= end =}{= end =}
+```
+
+writes `weight: value unit` for Workout's sets.
 
 A migration-like loop:
 
@@ -1307,7 +1338,7 @@ A migration-like loop:
 ```
 
 A path the tables do not have is refused when the generator loads: ``t.colour` (line 2): a table
-of `tables` has address, columns, depth, inlined, key, many, name, parent, parent_column, path, position, type``,
+of `tables` has address, columns, depth, field, inlined, key, many, name, optional, parent, parent_column, part, path, position, type, variant, within``,
 and only `kind` is a key of the kinds table (``c.name` is not a kind``).
 
 **`spellbook tables`.** The same tables on the command line, as the first generator with a

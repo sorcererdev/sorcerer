@@ -155,13 +155,15 @@ fn owned_value_inline_is_not_reviewed() {
         &json!({
             "name": "weight_value", "address": "Workout.entries.sets.weight.value",
             "kind": "float", "nullable": false, "role": "value", "field": "weight.value",
-            "target": "", "target_column": "", "core": "f64", "refers_to": ""
+            "target": "", "target_column": "", "core": "f64", "refers_to": "",
+            "within": "weight", "variant": "", "part": "value", "optional": false
         })
     );
     assert_eq!(column(sets, "weight_unit")["role"], "variant");
     assert_eq!(
         sets["inlined"],
-        json!([{ "field": "weight", "type": "Weight", "optional": false }])
+        json!([{ "field": "weight", "type": "Weight", "optional": false, "part": "weight",
+                  "within": "", "variant": "", "nullable": false }])
     );
 }
 
@@ -675,7 +677,8 @@ fn datum_lists_parents_first_with_paths() {
         &json!({
             "name": "entry_id", "address": "Workout.entries.sets#parent", "kind": "ref",
             "nullable": false, "role": "parent", "field": "", "target": "entries",
-            "target_column": "id", "core": "", "refers_to": ""
+            "target_column": "id", "core": "", "refers_to": "", "within": "", "variant": "",
+            "part": "", "optional": false
         })
     );
     let root = &tables[0];
@@ -1283,7 +1286,8 @@ fn template_path_outside_the_layout_schema_is_refused() {
     assert_eq!(
         stow_load_problem(dir.path()),
         "templates/stow.txt.dt: `t.colour` (line 2): a table of `tables` has address, columns, \
-         depth, inlined, key, many, name, parent, parent_column, path, position, type"
+         depth, field, inlined, key, many, name, optional, parent, parent_column, part, path, \
+         position, type, variant, within"
     );
 
     let template = "{= for t in tables.tables =}{= for c in t.columns =}{= kinds[c.name].sqlite =}{= end =}{= end =}\n";
@@ -1453,5 +1457,234 @@ fn a_missing_name_stops_the_plan() {
              entries, sets)"
         ),
         "{stop}"
+    );
+}
+
+// ---- the facts a full mapping between a root and its rows reads ----
+
+/// Workout's `Set` holding every shape a mapping meets: a value inlined, an optional one, an
+/// enum with data (one variant's field optional), lists of plain values (a simple enum's
+/// variants and numbers), and an optional value holding another value.
+fn every_shape_project() -> tempfile::TempDir {
+    with_workout_changed(
+        "    weight: Weight,\n}\n",
+        "    weight: Weight,
+    spare: Option<Weight>,
+    load: Load,
+    units: Vec<Unit>,
+    counts: Vec<u32>,
+    extra: Option<Extra>,
+}
+
+pub enum Load {
+    Bodyweight,
+    Added { kg: f64 },
+    Assisted { by: f64, note: Option<String> },
+}
+
+pub struct Extra {
+    note: String,
+    inner: Weight,
+}
+",
+    )
+}
+
+fn column_at<'v>(table: &'v Value, address: &str) -> &'v Value {
+    table["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|column| column["address"] == address)
+        .unwrap_or_else(|| panic!("no column at {address} in {table:#}"))
+}
+
+fn inlined_at<'v>(table: &'v Value, field: &str) -> &'v Value {
+    table["inlined"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|inlined| inlined["field"] == field)
+        .unwrap_or_else(|| panic!("no inlined value {field} in {table:#}"))
+}
+
+/// A column's `within`, `variant`, `part` and `optional`, in that order.
+fn place_of(column: &Value) -> [Value; 4] {
+    [
+        column["within"].clone(),
+        column["variant"].clone(),
+        column["part"].clone(),
+        column["optional"].clone(),
+    ]
+}
+
+const SETS: &str = "Workout.entries.sets";
+
+#[test]
+fn a_column_says_the_field_it_holds_by_its_own_name() {
+    let dir = every_shape_project();
+    let datum = layout(dir.path(), "Workout", "").json();
+    let sets = table(&datum, "sets");
+    let reps = column_at(sets, &format!("{SETS}.reps"));
+    assert_eq!(
+        place_of(reps),
+        [json!(""), json!(""), json!("reps"), json!(false)]
+    );
+    let id = column_at(sets, &format!("{SETS}#id"));
+    assert_eq!(
+        place_of(id),
+        [json!(""), json!(""), json!(""), json!(false)]
+    );
+    let notes = column_at(table(&datum, "workouts"), "Workout.notes");
+    assert_eq!(notes["part"], "notes");
+    assert_eq!(notes["optional"], true);
+    assert_eq!(table(&datum, "workouts")["key"]["part"], "id");
+}
+
+#[test]
+fn a_column_of_an_inlined_value_says_which_value_holds_it() {
+    let dir = every_shape_project();
+    let datum = layout(dir.path(), "Workout", "").json();
+    let sets = table(&datum, "sets");
+    let value = column_at(sets, &format!("{SETS}.weight.value"));
+    assert_eq!(
+        place_of(value),
+        [json!("weight"), json!(""), json!("value"), json!(false)]
+    );
+    let spare = column_at(sets, &format!("{SETS}.spare.unit"));
+    // the column may be empty because `spare` may be, but the field `unit` itself is not optional
+    assert_eq!(spare["nullable"], true);
+    assert_eq!(
+        place_of(spare),
+        [json!("spare"), json!(""), json!("unit"), json!(false)]
+    );
+    assert_eq!(
+        inlined_at(sets, "spare"),
+        &json!({ "field": "spare", "type": "Weight", "optional": true, "part": "spare",
+                 "within": "", "variant": "", "nullable": true })
+    );
+    assert_eq!(inlined_at(sets, "weight")["nullable"], false);
+}
+
+#[test]
+fn a_column_of_an_enum_with_data_says_its_variant() {
+    let dir = every_shape_project();
+    let datum = layout(dir.path(), "Workout", "").json();
+    let sets = table(&datum, "sets");
+    let tag = column_at(sets, &format!("{SETS}.load#tag"));
+    assert_eq!(
+        place_of(tag),
+        [json!("load"), json!(""), json!(""), json!(false)]
+    );
+    let kg = column_at(sets, &format!("{SETS}.load.Added.kg"));
+    assert_eq!(kg["nullable"], true);
+    assert_eq!(
+        place_of(kg),
+        [json!("load"), json!("Added"), json!("kg"), json!(false)]
+    );
+    let note = column_at(sets, &format!("{SETS}.load.Assisted.note"));
+    assert_eq!(
+        place_of(note),
+        [json!("load"), json!("Assisted"), json!("note"), json!(true)]
+    );
+    assert_eq!(inlined_at(sets, "load")["nullable"], false);
+
+    let own = layout(dir.path(), "Workout", "Workout.entries.sets.load=table").json();
+    let loads = table(&own, "loads");
+    let kg = column_at(loads, &format!("{SETS}.load.Added.kg"));
+    assert_eq!(
+        place_of(kg),
+        [json!(""), json!("Added"), json!("kg"), json!(false)]
+    );
+}
+
+#[test]
+fn a_nested_inlined_value_says_the_value_around_it() {
+    let dir = every_shape_project();
+    let datum = layout(dir.path(), "Workout", "").json();
+    let sets = table(&datum, "sets");
+    assert_eq!(
+        inlined_at(sets, "extra.inner"),
+        &json!({ "field": "extra.inner", "type": "Weight", "optional": false, "part": "inner",
+                 "within": "extra", "variant": "", "nullable": true })
+    );
+    assert_eq!(inlined_at(sets, "extra")["within"], "");
+    let inner = column_at(sets, &format!("{SETS}.extra.inner.value"));
+    assert_eq!(
+        place_of(inner),
+        [
+            json!("extra.inner"),
+            json!(""),
+            json!("value"),
+            json!(false)
+        ]
+    );
+    let note = column_at(sets, &format!("{SETS}.extra.note"));
+    assert_eq!(
+        place_of(note),
+        [json!("extra"), json!(""), json!("note"), json!(false)]
+    );
+}
+
+#[test]
+fn a_list_of_plain_values_says_its_field_and_item_type() {
+    let dir = every_shape_project();
+    let datum = layout(dir.path(), "Workout", "").json();
+    let units = table(&datum, "set_units");
+    assert_eq!(units["field"], "units");
+    assert_eq!(units["part"], "units");
+    assert_eq!(units["optional"], false);
+    assert_eq!(column(units, "value")["core"], "Unit");
+    assert_eq!(column(units, "value")["role"], "variant");
+    let counts = table(&datum, "set_counts");
+    assert_eq!(counts["field"], "counts");
+    assert_eq!(column(counts, "value")["core"], "u32");
+    assert_eq!(column(counts, "value")["role"], "value");
+}
+
+#[test]
+fn a_table_says_the_field_of_its_parent_it_holds() {
+    let dir = every_shape_project();
+    let datum = layout(dir.path(), "Workout", "Workout.entries.sets.spare=table").json();
+    let workouts = table(&datum, "workouts");
+    assert_eq!(
+        [&workouts["field"], &workouts["part"], &workouts["optional"]],
+        [&json!(""), &json!(""), &json!(false)]
+    );
+    let sets = table(&datum, "sets");
+    assert_eq!(
+        [&sets["field"], &sets["optional"]],
+        [&json!("sets"), &json!(false)]
+    );
+    let spare = datum["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|table| table["address"] == "Workout.entries.sets.spare#table")
+        .unwrap();
+    assert_eq!(
+        [
+            &spare["field"],
+            &spare["within"],
+            &spare["variant"],
+            &spare["part"],
+            &spare["optional"]
+        ],
+        [
+            &json!("spare"),
+            &json!(""),
+            &json!(""),
+            &json!("spare"),
+            &json!(true)
+        ]
+    );
+}
+
+#[test]
+fn a_template_matches_columns_to_their_inlined_value() {
+    let template = "{= for t in tables.tables =}{= for p in t.inlined =}{= p.field =}:{= for c in t.columns =}{= if c.within == p.field =} {= c.part =}{= end =}{= end =}{= end =}{= end =}\n";
+    assert_eq!(
+        stowed_with(template),
+        Ok("weight: value unit\n".to_string())
     );
 }

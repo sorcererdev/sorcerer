@@ -67,6 +67,11 @@ pub struct LaidTable {
     pub held: Held,
     /// 0 for the root's table, 1 for its children's, and so on.
     pub depth: usize,
+    /// The path of the field of the parent table's type that this table holds (`entries`,
+    /// `weight`, `extra.tags`); empty for the root's table.
+    pub field: String,
+    /// Where that field sits in the parent table's type; empty for the root's table.
+    pub spot: FieldSpot,
     pub columns: Vec<Column>,
     pub status: RowStatus,
 }
@@ -165,9 +170,45 @@ pub struct Column {
     /// record's, else the `id` convention's); empty otherwise. A column pointing at a table of
     /// this layout reads that table's key as renamed ([`TableLayout::target_column_of`]).
     pub target_key: String,
-    /// The judgement point that inlined this column, by address; `None` for the table's own.
-    pub inlined_by: Option<String>,
+    /// Where the column's field sits in the table's type: the inlined value and the variant
+    /// around it, and its own name.
+    pub spot: FieldSpot,
     pub status: RowStatus,
+}
+
+/// Where a model field sits in the type of the table that holds it, beyond its path: the
+/// innermost inlined value around it, the enum variant it is in, its own name, and whether it
+/// is itself written optional. A mapping between a value and its rows matches columns to
+/// fields by these, with no path to take apart.
+///
+/// Example: in `sets`, the column of `load.Assisted.note` (`note: Option<String>` in the
+/// variant `Assisted` of the inlined enum `load`) is inlined by `Workout.entries.sets.load`, in
+/// the variant `Assisted`, with the part `note`, optional. Its column is nullable for two
+/// reasons (the variant and the field), and only the second is the field's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldSpot {
+    /// The judgement point of the innermost inlined value holding the field, by address;
+    /// `None` for a field of the table's own type.
+    pub inlined_by: Option<String>,
+    /// The enum variant holding the field (`Added`); empty when it is in none.
+    pub variant: String,
+    /// The field's own name in its struct or variant (`kg`); empty for what holds no field of
+    /// its own (a column the rules add, a tag, a list's value).
+    pub part: String,
+    /// `Optional` when the field itself is written optional, whatever holds it.
+    pub presence: Presence,
+}
+
+impl FieldSpot {
+    /// The spot of what holds no field of its own: no inlined value, no variant, no part.
+    pub fn none() -> FieldSpot {
+        FieldSpot {
+            inlined_by: None,
+            variant: String::new(),
+            part: String::new(),
+            presence: Presence::Always,
+        }
+    }
 }
 
 /// What a column is for.
@@ -214,7 +255,13 @@ pub struct JudgementPoint {
     /// The field's path inside the holder table's type (`weight`).
     pub field: String,
     pub type_name: String,
-    pub presence: Presence,
+    /// Where the field sits in the holder's type; its `inlined_by` is the point of the value
+    /// around it (`Workout.entries.sets.extra` for `extra.inner`), and its `presence` says
+    /// whether the field is written optional.
+    pub spot: FieldSpot,
+    /// `Optional` when the value's columns may all be empty: it, a value around it, or the
+    /// variant holding it may be absent.
+    pub columns_presence: Presence,
     /// The address of the table that holds the field.
     pub holder: String,
     pub choice: Judgement,
@@ -510,7 +557,7 @@ impl TableLayout {
         for table in &self.tables {
             rows.push(table.address.clone());
             for column in &table.columns {
-                if let Some(point) = &column.inlined_by
+                if let Some(point) = &column.spot.inlined_by
                     && !rows.contains(point)
                 {
                     rows.push(point.clone());
