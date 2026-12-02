@@ -1,5 +1,5 @@
 //! The marks a landed change shows: one Information diagnostic on the first changed line of
-//! each file, from source `conjure`, carrying the change's id, so the editor hands the id back
+//! each file (a change of no files: on the line asked), from source `conjure`, carrying the change's id, so the editor hands the id back
 //! when the person asks for the actions on the line. The words are built last in the file.
 
 use std::path::PathBuf;
@@ -27,12 +27,12 @@ pub(super) enum MarkKind {
     Main,
     /// On each other changed file: which file the change was asked in, and its goal.
     Other,
-    /// On the unit's first line when the writer changed nothing.
+    /// On the line the person asked on when the writer changed nothing.
     NoChange,
 }
 
 /// The marks of a change: the main one on its main file, one on each other file; a change of
-/// no files has one mark, on the first line of the unit it was asked in.
+/// no files has one mark, on the line it was asked on.
 pub(super) fn marks_of(change: &LandedChange) -> Vec<Mark> {
     let mark = |path: &PathBuf, line, kind| Mark {
         change_id: change.id.clone(),
@@ -43,7 +43,7 @@ pub(super) fn marks_of(change: &LandedChange) -> Vec<Mark> {
     let Some(main) = change.main_file() else {
         return vec![mark(
             &change.asked_path,
-            change.unit_line,
+            change.ask.line,
             MarkKind::NoChange,
         )];
     };
