@@ -53,32 +53,43 @@ impl Syntax for GrammarSyntax {
     }
 }
 
-/// Each comment the language captures, with its lines and whether it shares a line with code.
+/// Each comment the language captures, with its lines, whether it shares a line with code,
+/// and the column it starts at.
 fn comments_of(captures: &Captures, text: &str) -> Vec<CommentLines> {
     captures
         .nodes(&[COMMENT])
         .iter()
-        .map(|node| CommentLines {
-            lines: lines_of(node),
-            place: place_of(node, text),
-        })
+        .map(|node| comment_lines(node, text))
         .collect()
 }
 
-/// Where a comment sits: beside code when its first line holds text before it, or its last
-/// line holds text after it; else on lines of its own. Only whitespace does not count, so an
-/// indented comment, and a line ending `\r\n`, are still on their own lines.
+/// One comment of the shape. It is beside code when its first line holds text before it, or
+/// its last line holds text after it; else it is on lines of its own. Only whitespace does not
+/// count, so an indented comment, and a line ending `\r\n`, are still on their own lines. Its
+/// column counts the characters before it on its first line.
 ///
-/// Example: `use a; // why?` is beside code; `    // why?` alone is on its own lines.
-fn place_of(node: &Node, text: &str) -> CommentPlace {
-    let start_of_line = node.start_byte() - node.start_position().column;
-    let before = &text[start_of_line..node.start_byte()];
+/// Example: `use a; // why?` is beside code at column 7; `    // why?` alone is on its own
+/// lines at column 4.
+fn comment_lines(node: &Node, text: &str) -> CommentLines {
+    let before = text_before_on_first_line(node, text);
     let after = text_after_on_last_line(node, text);
-    if before.trim().is_empty() && after.trim().is_empty() {
+    let place = if before.trim().is_empty() && after.trim().is_empty() {
         CommentPlace::OwnLines
     } else {
         CommentPlace::BesideCode
+    };
+    CommentLines {
+        lines: lines_of(node),
+        place,
+        column: before.chars().count() as u32,
     }
+}
+
+/// The text before a node on its first line. A byte-order mark at the start of the file is
+/// not text: `str::trim` keeps it, and a file's first comment would read as beside code.
+fn text_before_on_first_line<'t>(node: &Node, text: &'t str) -> &'t str {
+    let start_of_line = node.start_byte() - node.start_position().column;
+    text[start_of_line..node.start_byte()].trim_start_matches('\u{feff}')
 }
 
 /// The text after a node up to the end of its last line. A node that takes in its newline (it

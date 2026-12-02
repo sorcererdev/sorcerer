@@ -106,3 +106,10 @@ fn a_comment_alone_on_a_line_in_a_body_is_on_its_own_lines() {
         ]
     );
 }
+
+#[test]
+fn a_byte_order_mark_is_not_code() {
+    let text = "\u{feff}// one\n// two\n";
+    let own = CommentPlace::OwnLines;
+    assert_eq!(rust_comments(text), [(1, 1, own), (2, 2, own)]);
+}
