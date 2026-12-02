@@ -84,7 +84,8 @@ pub struct Path<'t> {
 pub enum Step<'t> {
     /// `.name`: a part of a record.
     Field(&'t str),
-    /// `[path]`: the record's entry whose name is the text the inner path gives.
+    /// `[path]`: the record's entry whose name is the text the inner path gives; after a list,
+    /// the item whose `name` part is that text.
     Key(Path<'t>),
 }
 
@@ -228,6 +229,10 @@ impl<'b> Lookup<'b> {
             Step::Field(field) => (*field).to_string(),
             Step::Key(key) => self.key_text(key, path, at, template)?,
         };
+        if let (Datum::List(items), Step::Key(_)) = (datum, step) {
+            return item_named(items, &name)
+                .ok_or_else(|| no_item_named_text(path, at, &name, items));
+        }
         let Datum::Record(entries) = datum else {
             return Err(format!(
                 "`{path}` (line {}): `{}` is {}, it has no parts",
@@ -311,6 +316,32 @@ impl<'b> Lookup<'b> {
             known.join(", ")
         )
     }
+}
+
+/// The first item of a list whose `name` part is this text.
+fn item_named<'d>(items: &'d [Datum], name: &str) -> Option<&'d Datum> {
+    items.iter().find(|item| item_name(item) == Some(name))
+}
+
+fn item_name(item: &Datum) -> Option<&str> {
+    match item {
+        Datum::Record(entries) => match entries.get("name") {
+            Some(Datum::Text(name)) => Some(name),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// "`tables.tables[sets]` (line 3): no item named sets (the items are workouts, entries)".
+fn no_item_named_text(path: &Path<'_>, at: usize, name: &str, items: &[Datum]) -> String {
+    let names: Vec<&str> = items.iter().filter_map(item_name).collect();
+    format!(
+        "`{}[{name}]` (line {}): no item named {name} (the items are {})",
+        path.written_upto(at),
+        path.line,
+        names.join(", ")
+    )
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@
 //! id        = "{= name =}Id"        # a root has a field of its own id type
 //! reference = "{= target =}Id"      # an id of a type defined in another file
 //! owner     = "UserId"              # a root with a field of this type is one person's
-//! kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
+//! kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix", import = "import" }
 //! rebuild   = "from_parts"          # the function generated code rebuilds a type with
 //! stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
 //! constructor = "new"               # the function that makes a new root (create)
@@ -18,6 +18,8 @@
 //! …
 //! ```
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use sorcerer_core::domain::templates::{Piece, fill, pieces};
 
 use crate::domain::table_layout::Judgement;
@@ -25,7 +27,7 @@ use toml::{Table, Value};
 
 use crate::domain::generator_problems::unknown_key_text;
 use crate::domain::path_pattern::PathPattern;
-use crate::domain::tables::{TABLES_FILE, Tables};
+use crate::domain::tables::{Rows, TABLES_FILE, Tables};
 
 /// The file's name, as errors name it, beside `tables.toml`.
 pub const MODEL_FILE: &str = "model.toml";
@@ -46,7 +48,7 @@ const MODEL_KEYS: &[&str] = &[
 ];
 
 /// The keys of `kinds = { … }`.
-const KINDS_KEYS: &[&str] = &["table", "type", "also", "suffix"];
+const KINDS_KEYS: &[&str] = &["table", "type", "also", "suffix", "import"];
 
 /// The keys of `[tables]`: each naming template with the names it may use, then the others.
 const TABLE_TEMPLATES: &[(&str, &[&str])] = &[
@@ -225,6 +227,57 @@ pub struct KindColumns {
     pub type_column: String,
     /// The column holding other types the kind accepts, separated by spaces.
     pub also_column: Option<String>,
+    /// The column holding the text a file brings a kind in with (an import line), empty for a
+    /// kind that needs none. The engine never reads the text; it only sorts by it (see
+    /// [`KindOrder`]).
+    pub import_column: Option<String>,
+}
+
+/// The kinds of the kinds table in the order a file brings them in: by the text of their
+/// import cell, byte by byte (the order a formatter sorts import lines in), then by key. A
+/// kind with an empty import comes first; without an import column the order is the keys'.
+///
+/// Example: with `date = { import = "use time::Date;" }`, `user = { import = "use
+/// crate::a::UserId;" }` and `text = { import = "" }`, the kinds `date`, `text`, `user` in use
+/// come in the order `text`, `user`, `date`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KindOrder {
+    /// Each kind's import text, by kind.
+    imports: BTreeMap<String, String>,
+}
+
+impl KindOrder {
+    /// The order the kinds table's rows give, by the import column when one is named.
+    pub fn of(columns: &KindColumns, rows: &Rows) -> KindOrder {
+        let imports = rows
+            .iter()
+            .map(|(kind, cells)| {
+                let import = columns
+                    .import_column
+                    .as_ref()
+                    .and_then(|column| cells.get(column))
+                    .cloned()
+                    .unwrap_or_default();
+                (kind.clone(), import)
+            })
+            .collect();
+        KindOrder { imports }
+    }
+
+    /// The kinds given, each once, empty ones left out, in this order. A kind the table lacks
+    /// sorts as one with an empty import.
+    ///
+    /// Example: `used(["text", "", "date", "text"])` with no import column is `date`, `text`.
+    pub fn used<'k>(&self, kinds: impl IntoIterator<Item = &'k str>) -> Vec<String> {
+        let distinct: BTreeSet<&str> = kinds.into_iter().filter(|kind| !kind.is_empty()).collect();
+        let mut ordered: Vec<&str> = distinct.into_iter().collect();
+        ordered.sort_by_key(|kind| (self.import_of(kind), *kind));
+        ordered.into_iter().map(str::to_string).collect()
+    }
+
+    fn import_of(&self, kind: &str) -> &str {
+        self.imports.get(kind).map_or("", String::as_str)
+    }
 }
 
 /// A one-slot template read both ways: forwards to write a type's name, backwards to tell
@@ -309,8 +362,9 @@ pub fn read_model_conventions(text: &str) -> Result<ModelConventions, String> {
 }
 
 impl ModelConventions {
-    /// Checks the conventions against the lookup tables: the kinds table must be there, and
-    /// `[tables]` must name its rows and its columns.
+    /// Checks the conventions against the lookup tables: the kinds table must be there, with
+    /// the import column in every row when one is named, and `[tables]` must name its rows and
+    /// its columns.
     pub fn check_against(&self, tables: &Tables) -> Result<(), String> {
         let Some(rows) = tables.rows(&self.kinds.table) else {
             return Err(format!(
@@ -318,6 +372,14 @@ impl ModelConventions {
                 self.kinds.table
             ));
         };
+        if let Some(import) = &self.kinds.import_column
+            && let Some((row, _)) = rows.iter().find(|(_, cells)| !cells.contains_key(import))
+        {
+            return Err(format!(
+                "kinds: import = \"{import}\": row `{row}` of the kinds table has no `{import}` \
+                 (write {import} = \"\" for a kind that needs none)"
+            ));
+        }
         match &self.tables {
             Some(conventions) => conventions.check_against(rows),
             None => Ok(()),
@@ -533,6 +595,7 @@ fn kind_columns(table: &Table) -> Result<KindColumns, String> {
         table: required_text(kinds, "table")?,
         type_column: required_text(kinds, "type")?,
         also_column: optional_text(kinds, "also")?,
+        import_column: optional_text(kinds, "import")?,
     })
 }
 

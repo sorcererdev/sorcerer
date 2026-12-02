@@ -55,6 +55,7 @@ pub(crate) fn tables_by_rule(
         judgements: laid.judgements,
         kind_words: kind_words(conventions, kinds),
         proposed: BTreeMap::new(),
+        kind_order: aggregate.kind_order.clone(),
     })
 }
 

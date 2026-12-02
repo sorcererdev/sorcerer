@@ -499,6 +499,7 @@ In a template body:
 
 ```
 {= for f in fields =} … {= end =}               f is one item; loop.first, loop.last, loop.index inside
+{= for f in fields distinct kind =} … {= end =}  the first item for each kind only
 {= if COND =} … {= elif COND =} … {= else =} … {= end =}
 {= f.name =}   {= f.name | pascal =}   {= kinds[f.kind].rust =}   {= loop.index =}
 ```
@@ -510,6 +511,14 @@ In a template body:
   on something that is not a list is refused: "`{= for f in t.name =}` (line 4): `t.name` is not
   a list". For now a generator's loop still walks a list input by its bare name; a path is for
   the domain model's values (see "The domain model").
+- `distinct part` after the list keeps only the first item for each value of that part, in the
+  list's order: over `a:text,b:int,c:text`, `{= for f in fields distinct kind =}{= f.name =}
+  {= end =}` writes `a b ` (`loop.last` and `loop.index` count the kept items). It writes each
+  kind's import once, however many fields have the kind. The part must be text: one of the
+  pattern's parts for a list input (not a flag), a text part for a list of the model. Anything
+  else is refused when the generator loads: ``{= for t in root.types distinct fields =}` (line
+  1): `distinct` keeps one item for each value of a text part, and a type of `root` has the text
+  parts depth, form, name, parent, parent_field``.
 - A condition is a value alone (a flag is itself; text and lists hold when not empty, so
   `{= if notes =}` tests an optional input) or `==` / `!=` between values and `"quoted text"`,
   joined by `not`, `and`, `or` (in that order of binding: `not a and b or c` is
@@ -518,6 +527,15 @@ In a template body:
 - `kinds[f.kind].rust` looks a row up by an item's part and reads a column. The part must be one
   `keys_of` names for that table, and every row must have the column, so every lookup a plan meets
   has a cell.
+- `[key]` after a list of the model picks the item whose `name` is the key:
+  `{= tables.tables[t.parent].type =}` is the type of `t`'s parent table (`Entry` for `sets`).
+  Only a list whose items have a `name` may be picked from; any other is refused when the
+  generator loads (``t.inlined[t.name]` (line 2): an inlined value of `tables` has no name to
+  pick it by; walk `t.inlined` with `{= for … in t.inlined =}``). A name no item has stops the
+  plan with the list and the names it has: ``tables.tables[Workout]` (line 2): no item named
+  Workout (the items are workouts, entries, sets)``.
+- `{= if kinds[k.kind].import =}` holds when the cell is not empty, as for any text: a kind
+  whose import cell is `""` writes nothing in the branch.
 - **A line holding only a control tag** (`for`, `if`, `elif`, `else`, `end`) and spaces is removed
   whole, its newline too: a loop over four fields writes four lines, no blank ones. Tags on a line
   with other text stay inline: `{= if not loop.last =}, {= end =}`.
@@ -623,7 +641,7 @@ exclude   = ["src/features/accounts/**", "**/mod.rs", "**/*_test.rs"]
 id        = "{= name =}Id"        # a root has a field of its own id type
 reference = "{= target =}Id"      # an id of a type defined in another file
 owner     = "UserId"              # a root with a field of this type is one person's
-kinds     = { table = "kinds", type = "rust", also = "accepts" }
+kinds     = { table = "kinds", type = "rust", also = "accepts", import = "import" }
 rebuild   = "from_parts"          # the function generated code rebuilds a type with
 stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
 constructor = "new"               # the function that makes a new root
@@ -642,7 +660,11 @@ Key by key:
 - **`owner`** is the type that makes a root one person's. Leave it out and every root is shared.
 - **`kinds`** (required) names the table in `tables.toml` that lists the field kinds, the column
   holding each kind's type (`type`), and a column of other types it accepts, separated by spaces
-  (`also`). The table must exist.
+  (`also`). The table must exist. `import` (optional) names the column holding the line a file
+  brings the kind in with (`use time::Date;`, `""` for a kind that needs none); spellbook never
+  reads the line, it only sorts the kinds a root uses by it (`used_kinds`, in [A root as an
+  input](#a-root-as-an-input)). Every row must have the column: "kinds: import = \"import\": row
+  `bool` of the kinds table has no `import` (write import = \"\" for a kind that needs none)".
 - **`rebuild`** is the function each type rebuilds itself with from stored values, without
   re-running its rules. A type without it is flagged. Leave it out and nothing is checked.
 - **`stored`** is where a root's repository lives, filled with `feature` and `name`. A reference
@@ -864,6 +886,7 @@ body** it is the model that was read, a record; write its name as `{= root.name 
 | `edit` | the edit method's name (`edit`), empty when the root has none |
 | `constructor` | one record: `name`, `params`, `returns`, `error`, `error_variants`, as a method's; every part empty when the root has no constructor, so test `{= if root.constructor.name =}` |
 | `problems` | what was not understood: `type`, `field`, `why` |
+| `used_kinds` | each kind a field of any type uses, an enum variant's fields included, once, each `{ kind }`; an id, an owned type and a reference have no kind and are left out. Ordered as a formatter orders import lines: by the text of the kinds table's `import` column (`model.toml`'s `kinds.import`), byte by byte, so a kind with an empty import comes first, then by key; by key alone when no import column is named |
 
 A parameter (of a method or the constructor) has `name`, `address` (`Workout.log_set(reps)`,
 `Workout.new(owner)`), `role`, `kind`, `type`, `core`, the flags `many` and `optional` read as a
@@ -881,6 +904,23 @@ type inside its wrappers), `target` and `target_feature` (for a reference), and 
 `target_part` (the reference names, bare, a type this file defines other than its root, such as
 `entry: EntryId` in `Workout`; no for an imported or path-qualified id, and when not known). A template checking that a reference is the
 person's own skips it only for a part or a shared root, so anything unknown is checked.
+
+A file writes each kind's import once with `used_kinds`. Over `Workout`, with `import` cells
+`use time::Date;` for `date` and `""` for the others, this writes the one line `use time::Date;`:
+
+```text
+{= for k in root.used_kinds =}
+{= if kinds[k.kind].import =}
+{= kinds[k.kind].import =}
+{= end =}
+{= end =}
+```
+
+`used_kinds` comes in import order so a formatter that sorts imports finds nothing to move: with
+`date`'s import `use time::Date;` and `float`'s `use crate::a::UserId;`, Workout's kinds come
+`int`, `text` (empty imports, by key), then `float`, then `date`. The order is the byte order of
+the text, so it differs from a formatter that sorts numbers by value (`a2` before `a10`) or puts
+some paths first (`self::`, `super::`); keep import lines clear of both.
 
 For Workout, `{= for p in root.constructor.params =}{= if p.kind =}{= p.name =}: {=
 kinds[p.kind].rust =} {= end =}{= end =}` writes `performed_on: time::Date notes: String `, and
@@ -1214,6 +1254,9 @@ is shared as `<input>_shared` (`true` or `false`): `create =
 | `tables` | each table, the root's first (below) |
 | `root_table` | the root table's name (`workouts`) |
 | `shared` | a flag, set when the root has no owner |
+| `has_parts` | a flag, set when there is more than the root's table (`Workout`: yes; a `Tag` with only values: no) |
+| `has_lists` | a flag, set when a table holds a list (its `many` is set) |
+| `used_kinds` | each column's kind once, each `{ kind }`, in the order of the root's `used_kinds` (by the kinds table's `import` text, then by key). The columns the rules add bring theirs: Workout's are `date`, `float`, `int` (reps, and a position), `ref` (the ids and parent columns), `text` and `user` (the owner's) |
 
 A table has `name`, `address`, `type` (the model type a row holds, empty for a list of plain
 values), `parent` and `parent_column` (empty for the root's), `position` (the name of its position
@@ -1221,7 +1264,9 @@ column, empty when it has none), the flag `many` (it holds a list), `depth` (`"0
 `path` (the tables from the root down to its parent, each `name`, `parent_column` and `position`,
 so a template can join a grandchild to the root and order it by its parents' places without
 recursion). `parent_column` and `position` are the columns' names as they stand, renamed or not,
-`columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`). A
+`columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`), and
+`key`: its key column, a column like those in `columns` (`{= t.key.name =}` is `id`), every part
+empty when the table has none. A
 column has `name`, `address`, `kind` (a key of the kinds table), the flag `nullable`, `role` (`id`,
 `surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant` or `tag`), `field` (its
 path inside the table's type: `reps`, `weight.value`; empty for a column the rules add),
@@ -1244,7 +1289,7 @@ A migration-like loop:
 ```
 
 A path the tables do not have is refused when the generator loads: ``t.colour` (line 2): a table
-of `tables` has address, columns, depth, inlined, many, name, parent, parent_column, path, position, type``,
+of `tables` has address, columns, depth, inlined, key, many, name, parent, parent_column, path, position, type``,
 and only `kind` is a key of the kinds table (``c.name` is not a kind``).
 
 **`spellbook tables`.** The same tables on the command line, as the first generator with a

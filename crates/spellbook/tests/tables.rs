@@ -1283,7 +1283,7 @@ fn template_path_outside_the_layout_schema_is_refused() {
     assert_eq!(
         stow_load_problem(dir.path()),
         "templates/stow.txt.dt: `t.colour` (line 2): a table of `tables` has address, columns, \
-         depth, inlined, many, name, parent, parent_column, path, position, type"
+         depth, inlined, key, many, name, parent, parent_column, path, position, type"
     );
 
     let template = "{= for t in tables.tables =}{= for c in t.columns =}{= kinds[c.name].sqlite =}{= end =}{= end =}\n";
@@ -1292,5 +1292,109 @@ fn template_path_outside_the_layout_schema_is_refused() {
         stow_load_problem(dir.path()),
         "templates/stow.txt.dt: `{= kinds[c.name].sqlite =}` (line 1): `c.name` is not a kind; \
          look up the `kind` of a field or a column (`f.kind`, `c.kind`)"
+    );
+}
+
+// ---- facts about the layout, the kinds its columns use, and a table picked by name ----
+
+fn kinds_of(datum: &Value) -> Vec<String> {
+    datum["used_kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|used| used["kind"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn tables_used_kinds_include_the_rule_columns() {
+    let dir = stored_project();
+    let datum = layout(dir.path(), "Workout", "").json();
+    // ref: the ids and the parent columns; user: the owner's; int: a position (and reps)
+    assert_eq!(
+        kinds_of(&datum),
+        ["date", "float", "int", "ref", "text", "user"]
+    );
+}
+
+const TAG_PATH: &str = "src/features/tags/domain/tag.rs";
+const TAG_RS: &str = r#"crate::id_newtype!(TagId);
+
+pub struct Tag {
+    id: TagId,
+    label: String,
+}
+
+impl Tag {
+    pub(crate) fn from_parts(id: TagId, label: String) -> Self {
+        Tag { id, label }
+    }
+}
+"#;
+
+#[test]
+fn layout_facts() {
+    let dir = stored_project();
+    write_file(dir.path(), TAG_PATH, TAG_RS);
+    let workout = layout(dir.path(), "Workout", "").json();
+    assert_eq!(workout["has_parts"], true);
+    assert_eq!(workout["has_lists"], true);
+    assert_eq!(table(&workout, "workouts")["key"]["name"], "id");
+    assert_eq!(table(&workout, "workouts")["key"]["role"], "id");
+    assert_eq!(table(&workout, "sets")["key"]["name"], "id");
+
+    let tag = layout(dir.path(), "Tag", "").json();
+    assert_eq!(tag["has_parts"], false);
+    assert_eq!(tag["has_lists"], false);
+    assert_eq!(table(&tag, "tags")["key"]["name"], "id");
+
+    let weight_table = layout(dir.path(), "Workout", "Workout.entries.sets.weight=table").json();
+    assert_eq!(weight_table["has_parts"], true);
+}
+
+/// The stow generator's file with this template, for Workout.
+fn stowed_with(template: &str) -> Result<String, String> {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "stow", STOW_TOML, &[("stow.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    match rig.plan("stow", &[("root", "Workout")]) {
+        Ok(plan) => Ok(planned_file(&plan, STOW_OUTPUT).to_string()),
+        Err(stop) => Err(spellbook::domain::plan::plan_stop_text(&stop)),
+    }
+}
+
+#[test]
+fn a_list_item_by_name() {
+    let template = "{= for t in tables.tables =}{= if t.parent =}{= t.name =}:{= tables.tables[t.parent].type =} {= end =}{= end =}\n";
+    assert_eq!(
+        stowed_with(template),
+        Ok("entries:Workout sets:Entry \n".to_string())
+    );
+    let deeper = "{= for t in tables.tables =}{= if t.parent =}{= tables.tables[t.parent].key.name =} {= end =}{= end =}\n";
+    assert_eq!(stowed_with(deeper), Ok("id id \n".to_string()));
+}
+
+#[test]
+fn a_list_item_by_name_needs_items_with_names() {
+    let dir = model_project_with_stow();
+    let template = "{= for t in tables.tables =}\n{= t.inlined[t.name].field =}\n{= end =}\n";
+    write_generator(dir.path(), "stow", STOW_TOML, &[("stow.txt.dt", template)]);
+    assert_eq!(
+        stow_load_problem(dir.path()),
+        "templates/stow.txt.dt: `t.inlined[t.name]` (line 2): an inlined value of `tables` has \
+         no name to pick it by; walk `t.inlined` with `{= for … in t.inlined =}`"
+    );
+}
+
+#[test]
+fn a_missing_name_stops_the_plan() {
+    let template = "{= for t in tables.tables =}\n{= tables.tables[t.type].name =}\n{= end =}\n";
+    let stop = stowed_with(template).unwrap_err();
+    assert!(
+        stop.contains(
+            "`tables.tables[Workout]` (line 2): no item named Workout (the items are workouts, \
+             entries, sets)"
+        ),
+        "{stop}"
     );
 }

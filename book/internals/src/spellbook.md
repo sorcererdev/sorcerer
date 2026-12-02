@@ -1199,7 +1199,18 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   is the one `Record` part; `record_of` and `list_of` name what a part holds), `PROBLEM`.
   `KindKey` marks text that is a key of `model.toml`'s kinds table (`FIELD.kind`, `PARAM.kind`,
   so `root.constructor.params[].kind` too), so a template may look it up. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum
-  against it, so the two cannot drift.
+  against it, so the two cannot drift. `KIND_IN_USE` (one `KindKey` part, `kind`) is the item of
+  `ROOT.used_kinds` and `LAYOUT.used_kinds`; `text_part_names` lists a record's text parts (what a
+  `distinct` may name).
+- **The kinds in use.** `model_conventions.rs`'s `KindColumns::import_column` is `model.toml`'s
+  `kinds.import` (checked in `ModelConventions::check_against`: every row has the column).
+  `KindOrder::of(columns, rows)` keeps each kind's import cell; `KindOrder::used(kinds)` gives the
+  kinds once, empty ones left out, sorted by (import text, key): byte order, the order a formatter
+  sorts import lines in, so a written file's imports are already where the formatter puts them.
+  `Aggregate::read` stores the order (`Aggregate::kind_order`) and `tables_by_rule` copies it into
+  `TableLayout::kind_order`; `aggregate_datum.rs` gives `used_kinds` from every field of every type
+  and variant (`Aggregate::all_fields`), `table_layout_datum.rs` from every column
+  (`column_kinds`), both through `used_kinds_datum`.
 - `domain/template_checks.rs`: `model_record` names the record a path's root is (a root input, or
   a loop item whose list, read with the loops outside it, ends on a model list), `model_end`
   walks the steps through the schema (a `Record` part goes on to its own parts), `model_path` refuses a bare record (`bare_record_text`),
@@ -1212,7 +1223,12 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   `Lookup::empty_key_text`, which names the record by its `address` part (`Workout.entries`):
   `aggregate_datum.rs` gives every field and parameter one. `loops_walk_lists` finds each loop's list
   where `walk_paths` meets it (by address, so the loops around it are known) and accepts a list
-  input or a path ending on a model list.
+  input or a path ending on a model list; `distinct_part_problem` then refuses a `distinct` part
+  that is not one of the items' text parts (`item_text_parts`: a picks input's or a model list's
+  schema, `text_part_names`; a list input's pattern parts, `ItemPattern::text_parts`).
+  `model_end` lets a `[key]` follow a list whose items have a `name` part (the item picked by
+  name is a `Record` of the list's schema) and refuses it on any other list
+  (`items_without_names_text`).
 - `domain/generator_checks.rs`: `no_query_is_named_roots`, `roots_have_a_model` (from
   `enums_name_queries_over_earlier_inputs`, which also refuses an `optional` root input; `has_query` lets `query:roots` and
   `must_exist.query = "roots"` through when `model.toml` is there), and
@@ -1258,8 +1274,12 @@ the root, `inlined`; each column's `core` and `refers_to`, set by `field_column`
 `reference_column` and `owner_column`, and `target_column`, from `TableLayout::target_column_of`:
 the key (`LaidTable::key_column`) of the table of this layout it points at, as renamed, or the
 other root's `Column::target_key`, which `root_key_of` takes from that root's record
-(`OtherRecord::root_key`, `OtherTables::root_key_of`) else the `id` convention), checked against `layout_schema.rs` (`LAYOUT`, `TABLE`, `COLUMN`, whose `kind`
-is a `KindKey`) by `the_layout_schema_has_every_part_of_the_datum`. `table_layout_text.rs` draws
+(`OtherRecord::root_key`, `OtherTables::root_key_of`) else the `id` convention), the facts
+`has_parts` (more than one table) and `has_lists` (a table with `Held::Many`), `used_kinds`, and
+each table's `key` (`key_datum`: `LaidTable::key`, the column `key_column` names, as a column
+record; `no_column_datum`, every part empty, when there is none), checked against
+`layout_schema.rs` (`LAYOUT`, `TABLE`, `COLUMN`, whose `kind` is a `KindKey`; `TABLE.key` is a
+`Record` of `COLUMN`) by `the_layout_schema_has_every_part_of_the_datum`. `table_layout_text.rs` draws
 the screen (`tables_text`) and the stops (`layout_stop_text`).
 
 ### The record of an aggregate

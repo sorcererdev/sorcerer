@@ -1579,3 +1579,127 @@ fn the_edit_method_is_listed_once() {
         "the edit method is marked once, by what it is for: {screen:#?}"
     );
 }
+
+// ---- the kinds a root uses, and a loop that keeps one item per value ----
+
+fn used_kinds(model: &Value) -> Vec<String> {
+    model["used_kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|used| used["kind"].as_str().unwrap().to_string())
+        .collect()
+}
+
+const TAG_PATH: &str = "src/features/tags/domain/tag.rs";
+const TAG_RS: &str = r#"crate::id_newtype!(TagId);
+
+pub struct Tag {
+    id: TagId,
+    label: String,
+    mark: Mark,
+}
+
+pub enum Mark {
+    Plain,
+    Counted { count: u32, on: time::Date },
+}
+
+impl Tag {
+    pub(crate) fn from_parts(id: TagId, label: String, mark: Mark) -> Self {
+        Tag { id, label, mark }
+    }
+}
+"#;
+
+#[test]
+fn used_kinds_are_distinct_and_leave_out_empty_kinds() {
+    let dir = model_project();
+    let workout = found_in(dir.path()).named("Workout").unwrap().json();
+    // the id, the owner, the owned types and the reference to Exercise have no kind; text and
+    // int are each used twice or more, a float only by the nested Weight
+    assert_eq!(used_kinds(&workout), ["date", "float", "int", "text"]);
+
+    let tag = read_with(TAG_PATH, TAG_RS, "Tag");
+    // count and on are fields of the variant Counted
+    assert_eq!(used_kinds(&tag), ["date", "int", "text"]);
+}
+
+#[test]
+fn used_kinds_follow_the_import_column() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &MODEL_TOML.replacen(
+            "suffix = \"suffix\" }",
+            "suffix = \"suffix\", import = \"import\" }",
+            1,
+        ),
+    );
+    let imports = [
+        ("[kinds.text]\n", ""),
+        ("[kinds.int]\n", ""),
+        ("[kinds.float]\n", "use crate::a::UserId;"),
+        ("[kinds.bool]\n", ""),
+        ("[kinds.date]\n", "use time::Date;"),
+        ("[kinds.user]\n", ""),
+        ("[kinds.ref]\n", ""),
+    ];
+    let kinds = imports
+        .iter()
+        .fold(KINDS_TOML.to_string(), |kinds, (row, import)| {
+            kinds.replacen(row, &format!("{row}import  = \"{import}\"\n"), 1)
+        });
+    write_file(dir.path(), ".sorcerer/spellbook/tables.toml", &kinds);
+    let workout = found_in(dir.path()).named("Workout").unwrap().json();
+    // kinds with no import first (by key), then by the import text byte by byte: `use crate…`
+    // before `use time…`, as a formatter orders the lines
+    assert_eq!(used_kinds(&workout), ["int", "text", "float", "date"]);
+}
+
+#[test]
+fn an_import_column_a_row_lacks_is_refused() {
+    let conventions =
+        spellbook::domain::model_conventions::read_model_conventions(&MODEL_TOML.replacen(
+            "suffix = \"suffix\" }",
+            "suffix = \"suffix\", import = \"import\" }",
+            1,
+        ))
+        .unwrap();
+    let tables = spellbook::domain::tables::read_tables(KINDS_TOML).unwrap();
+    assert_eq!(
+        conventions.check_against(&tables).unwrap_err(),
+        "kinds: import = \"import\": row `bool` of the kinds table has no `import` (write \
+         import = \"\" for a kind that needs none)"
+    );
+}
+
+#[test]
+fn used_kinds_look_up_their_row() {
+    let dir = model_project();
+    let template = "{= for k in root.used_kinds =}{= kinds[k.kind].sqlite =} {= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].text, "TEXT REAL INTEGER TEXT \n");
+}
+
+#[test]
+fn distinct_must_name_a_value_part() {
+    let dir = model_project();
+    let template = "{= for t in root.types =}\n{= for f in t.fields distinct kind =}{= f.kind =}{= end =}\n{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].text, "datetext\n\nint\nfloat\n\n");
+
+    let template = "{= for t in root.types distinct fields =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= for t in root.types distinct fields =}` (line 1): \
+         `distinct` keeps one item for each value of a text part, and a type of `root` has the \
+         text parts depth, form, name, parent, parent_field"
+    );
+}

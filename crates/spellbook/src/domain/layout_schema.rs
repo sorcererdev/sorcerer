@@ -2,7 +2,7 @@
 //! written down so a template is checked against it when its generator loads (see
 //! `model_schema` for the model's).
 
-use crate::domain::model_schema::{Part, Schema};
+use crate::domain::model_schema::{KIND_IN_USE, Part, Schema};
 
 /// A column of a table. Its `kind` is a key of the kinds table (`{= kinds[c.kind].sqlite =}`).
 pub const COLUMN: Schema = Schema {
@@ -49,6 +49,7 @@ pub const TABLE: Schema = Schema {
         ("columns", Part::List(&COLUMN)),
         ("depth", Part::Value),
         ("inlined", Part::List(&INLINED)),
+        ("key", Part::Record(&COLUMN)),
         ("many", Part::Flag),
         ("name", Part::Value),
         ("parent", Part::Value),
@@ -63,8 +64,11 @@ pub const TABLE: Schema = Schema {
 pub const LAYOUT: Schema = Schema {
     called: "",
     parts: &[
+        ("has_lists", Part::Flag),
+        ("has_parts", Part::Flag),
         ("root_table", Part::Value),
         ("shared", Part::Flag),
         ("tables", Part::List(&TABLE)),
+        ("used_kinds", Part::List(&KIND_IN_USE)),
     ],
 };
