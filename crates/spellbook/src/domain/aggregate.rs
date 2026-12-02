@@ -20,6 +20,10 @@
 //! A field is tested in this order: its type's own id, the owner, a kind, an owned type, a
 //! reference. So `UserId` is the owner, not a reference. A field that passes none is not
 //! understood: it is listed as a problem, and the file is still an aggregate.
+//!
+//! With `fields = "public"` in `model.toml`, every field of a struct the walk reaches (the root
+//! and its owned types) must be public; each one that is not is a problem of its own, so all of
+//! them are named in one reading.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +35,7 @@ use crate::domain::file_shape::{
     FieldShape, FileShape, GenericArgs, Generics, MethodShape, ParamShape, Receiver, ShapeWords,
     TypeForm, TypeShape, TypeText, Variant, VariantData, Visibility, Wrapper,
 };
-use crate::domain::model_conventions::{KindOrder, ModelConventions};
+use crate::domain::model_conventions::{FieldsRule, KindOrder, ModelConventions};
 use crate::domain::tables::Rows;
 
 /// One aggregate, read from its file.
@@ -519,6 +523,7 @@ impl Aggregate {
         let walk = reader.walk_owned(root);
         let (methods, method_problems) = reader.changing_methods(root);
         let (constructor, constructor_problems) = reader.constructor(root);
+        let private_fields = reader.private_fields(&walk.types);
         Ok(Aggregate {
             name: root.name.clone(),
             feature: feature.to_string(),
@@ -530,7 +535,13 @@ impl Aggregate {
             edit: edit_of(&methods, rules.conventions),
             methods,
             constructor,
-            problems: [walk.problems, method_problems, constructor_problems].concat(),
+            problems: [
+                walk.problems,
+                method_problems,
+                constructor_problems,
+                private_fields,
+            ]
+            .concat(),
             kind_order: KindOrder::of(&rules.conventions.kinds, rules.kinds),
         })
     }
@@ -779,6 +790,37 @@ impl<'r> Reader<'r> {
         generic.into_iter().chain(cannot_rebuild).collect()
     }
 
+    /// A problem for each field of the walked structs (the root and its owned types) that is
+    /// not public, when `fields = "public"`, in walk order. An enum's fields are left alone:
+    /// they are as visible as the enum. These come after every other problem, because a layout
+    /// that stops on a field not understood quotes the first problem naming that field.
+    ///
+    /// Example: `pub struct Entry { pub exercise: ExerciseId, note: String }` gives one problem,
+    /// "Entry.note is private: this project's generated code reads fields directly (write it
+    /// pub)".
+    fn private_fields(&self, walked: &[ModelType]) -> Vec<ModelProblem> {
+        if self.rules.conventions.fields != Some(FieldsRule::Public) {
+            return Vec::new();
+        }
+        walked
+            .iter()
+            .filter_map(|model_type| self.type_named(&model_type.name))
+            .flat_map(|shape| match &shape.form {
+                TypeForm::Struct(fields) => fields
+                    .iter()
+                    .filter(|field| field.public == Visibility::Private)
+                    .map(|field| self.private_field(shape, field))
+                    .collect(),
+                TypeForm::Enum(_) => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn private_field(&self, shape: &TypeShape, field: &FieldShape) -> ModelProblem {
+        let why = private_field_text(&shape.name, &field.name, self.words.public.first());
+        problem(&shape.name, &field.name, why)
+    }
+
     /// A struct's or a variant's fields, read, and a problem for each not understood, its
     /// field named after `prefix` (`Kg.` for a variant's).
     fn fields(
@@ -871,7 +913,11 @@ impl<'r> Reader<'r> {
         }
         let why = match self.shape.nested.iter().any(|nested| nested == core) {
             true => inside_a_module_text(core),
-            false => not_understood_text(core, &conventions.reference.written("…")),
+            false => not_understood_text(
+                core,
+                self.kinds.types_shown(),
+                &conventions.reference.written("…"),
+            ),
         };
         unknown(held, presence, why)
     }
@@ -1255,17 +1301,20 @@ fn is_changing(method: &MethodShape) -> bool {
 ///
 /// Example: `int = { rust = "i64", accepts = "i32 u32" }` maps `i64`, `i32` and `u32` to `int`;
 /// `date = { rust = "time::Date" }` maps `Date` to `date`.
-struct KindIndex(BTreeMap<String, String>);
+struct KindIndex {
+    kind_of_type: BTreeMap<String, String>,
+    types_shown: Vec<String>,
+}
 
 impl KindIndex {
     fn of(rows: &Rows, conventions: &ModelConventions, words: &ShapeWords) -> KindIndex {
         let columns = &conventions.kinds;
         let mut index = BTreeMap::new();
         for (key, cells) in rows {
-            let written = cells
+            let cell = cells
                 .get(&columns.type_column)
-                .filter(|cell| !cell.trim().is_empty())
-                .map(|cell| TypeText::read(cell, words).core);
+                .filter(|cell| !cell.trim().is_empty());
+            let written = cell.map(|cell| TypeText::read(cell, words).core);
             let also: Vec<String> = columns
                 .also_column
                 .as_ref()
@@ -1276,12 +1325,40 @@ impl KindIndex {
                 index.entry(core).or_insert_with(|| key.clone());
             }
         }
-        KindIndex(index)
+        KindIndex {
+            kind_of_type: index,
+            types_shown: types_shown(rows, &columns.type_column),
+        }
     }
 
     fn kind_of(&self, core: &str) -> Option<&str> {
-        self.0.get(core).map(String::as_str)
+        self.kind_of_type.get(core).map(String::as_str)
     }
+
+    /// The kinds' types as the kinds table writes them, to tell a person what would have worked.
+    ///
+    /// Example: `bool, time::Date, f64, i64 and String` for the kinds `bool`, `date`, `float`,
+    /// `int` and `text`; a kind with no type (`ref`) adds nothing.
+    fn types_shown(&self) -> &[String] {
+        &self.types_shown
+    }
+}
+
+/// The type cells of the kinds table in its row order: empty cells left out, a repeated type
+/// once, and a path from `crate::` as its last segment only.
+fn types_shown(rows: &Rows, type_column: &str) -> Vec<String> {
+    let mut shown: Vec<String> = Vec::new();
+    for cell in rows.values().filter_map(|cells| cells.get(type_column)) {
+        let cell = cell.trim();
+        let text = match cell.starts_with("crate::") {
+            true => cell.rsplit("::").next().unwrap_or(cell),
+            false => cell,
+        };
+        if !text.is_empty() && !shown.iter().any(|already| already == text) {
+            shown.push(text.to_string());
+        }
+    }
+    shown
 }
 
 fn generic_arguments_text(written: &str) -> String {
@@ -1312,8 +1389,16 @@ fn inside_a_module_text(core: &str) -> String {
     format!("{core} is defined inside a module: move it to the top of the file")
 }
 
-fn not_understood_text(core: &str, reference_example: &str) -> String {
-    format!("{core} is not a kind, a type in this file or a reference ({reference_example})")
+/// Example: `NaiveDate is not a kind, a type in this file or a reference (ExerciseId); the
+/// kinds' types are String, i64 and time::Date`. With no kinds' types the sentence stops at the
+/// closing bracket.
+fn not_understood_text(core: &str, kinds: &[String], reference_example: &str) -> String {
+    let first =
+        format!("{core} is not a kind, a type in this file or a reference ({reference_example})");
+    match kinds.is_empty() {
+        true => first,
+        false => format!("{first}; the kinds' types are {}", joined(kinds, "and")),
+    }
 }
 
 fn unknown_parameter_text(name: &str, written: &str) -> String {
@@ -1326,6 +1411,17 @@ fn holds_back_text(core: &str) -> String {
 
 fn owned_generic_text(name: &str) -> String {
     format!("{name} is generic: an owned type cannot have generic parameters")
+}
+
+/// Why a field must be public, with the language's first `public` word as the fix.
+fn private_field_text(type_name: &str, field: &str, public_word: Option<&String>) -> String {
+    let fix = match public_word {
+        Some(word) => format!(" (write it {word})"),
+        None => String::new(),
+    };
+    format!(
+        "{type_name}.{field} is private: this project's generated code reads fields directly{fix}"
+    )
 }
 
 fn cannot_rebuild_text(name: &str, rebuild: &str) -> String {

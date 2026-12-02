@@ -346,8 +346,9 @@ pub enum LayoutStop {
     NotStored { address: String, target: String },
     /// A reference to a root no file holds.
     NotWritten { address: String, target: String },
-    /// A field the model did not understand, or a reference it could not settle.
-    NotUnderstood { address: String, why: String },
+    /// The fields the model did not understand, or a reference it could not settle: each with
+    /// its address and why, in field order. All are named at once so one run shows every fix.
+    NotUnderstood { fields: Vec<(String, String)> },
     /// A shape the rules do not lay out.
     NotLaidOut { address: String, why: String },
     /// A `[tables]` template that could not be filled.
@@ -397,6 +398,28 @@ pub struct TakenElsewhere {
 }
 
 impl LayoutStop {
+    /// A field the model did not understand: the stop for one field.
+    pub fn not_understood(address: String, why: String) -> LayoutStop {
+        LayoutStop::NotUnderstood {
+            fields: vec![(address, why)],
+        }
+    }
+
+    /// This stop with a later one beside it. Two fields not understood become one stop naming
+    /// both; any other pair keeps the earlier stop.
+    pub fn and_also(self, later: LayoutStop) -> LayoutStop {
+        match (self, later) {
+            (
+                LayoutStop::NotUnderstood { mut fields },
+                LayoutStop::NotUnderstood { fields: more },
+            ) => {
+                fields.extend(more);
+                LayoutStop::NotUnderstood { fields }
+            }
+            (earlier, _) => earlier,
+        }
+    }
+
     /// Who can mend this stop: another set of changes, or only the project's code or
     /// conventions.
     pub fn fix(&self) -> LayoutFix {

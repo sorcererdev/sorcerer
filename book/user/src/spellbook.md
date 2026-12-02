@@ -642,7 +642,7 @@ id        = "{= name =}Id"        # a root has a field of its own id type
 reference = "{= target =}Id"      # an id of a type defined in another file
 owner     = "UserId"              # a root with a field of this type is one person's
 kinds     = { table = "kinds", type = "rust", also = "accepts", import = "import" }
-rebuild   = "from_parts"          # the function generated code rebuilds a type with
+fields    = "public"              # generated code reads and writes fields directly
 stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
 constructor = "new"               # the function that makes a new root
 edit        = "edit"              # the changing method that edits a root's own values
@@ -665,8 +665,15 @@ Key by key:
   reads the line, it only sorts the kinds a root uses by it (`used_kinds`, in [A root as an
   input](#a-root-as-an-input)). Every row must have the column: "kinds: import = \"import\": row
   `bool` of the kinds table has no `import` (write import = \"\" for a kind that needs none)".
+- **`fields`** says what every field of a root and of its owned types must be. The one value
+  is `"public"`: the pack's generated code builds a value as a struct literal (`Set { reps,
+  weight }`) and reads `set.reps`, so each field must be written with one of the language's
+  `public` words (`pub reps: u32`). Any other value is refused: `fields = "private": write
+  fields = "public", or leave fields out`. Leave it out and nothing is checked.
 - **`rebuild`** is the function each type rebuilds itself with from stored values, without
-  re-running its rules. A type without it is flagged. Leave it out and nothing is checked.
+  re-running its rules (`rebuild = "from_parts"`), for a pack that keeps fields private and
+  rebuilds through a function instead. A type without it is flagged. Leave it out and nothing
+  is checked.
 - **`stored`** is where a root's repository lives, filled with `feature` and `name`. A reference
   to a root without one is shown "not generated yet".
 - **`constructor`** names the public function, with no receiver, that makes a new root. A root
@@ -744,8 +751,9 @@ function is never read, so test helpers in `mod tests` never become part of the 
   nor a part: generated code then checks it as one person's.
 
 A field that passes no test is **not understood**: it is listed among the problems, the file is
-still an aggregate, and a step that needs the field stops there. The cases with their own
-sentence:
+still an aggregate, and a step that needs the field stops there. When a step stops on several
+such fields it names them all at once, one line each under `the model has 2 fields it cannot
+read:`, so one edit of the file can mend them together. The cases with their own sentence:
 
 | written | why |
 |---|---|
@@ -754,12 +762,22 @@ sentence:
 | `Vec<ExerciseId>` | a list of references needs an owned type: Vec<Entry> with entry.exercise |
 | `HashMap<String, Tag>` | HashMap<String, Tag> has generic arguments that cannot be read |
 | `Vec<parts::Entry>`, `Entry` in `mod parts` | Entry is defined inside a module: move it to the top of the file |
-| a type the file does not define | Foo is not a kind, a type in this file or a reference (…Id) |
+| a type the file does not define | Foo is not a kind, a type in this file or a reference (…Id); the kinds' types are bool, time::Date, f64, i64 and String |
 | a method's `e: E` | the parameter e: E is not understood |
 | a method's `title: impl Into<String>` | the parameter title: impl Into<String> is not understood |
 
+The list at the end names the type cell of each row of the kinds table, as written (a
+`crate::…` path shows only its last segment), once each, and leaves out a row with no type (such
+as `ref`): it tells you which types would have been read.
+
 A parameter written `&str` is a kind only when the kinds table lists `&str` (the pack's `text`
 accepts it).
+
+With `fields = "public"`, each field of the root and its owned types that is not public is a
+problem of its own: "Entry.note is private: this project's generated code reads fields directly
+(write it pub)". The last words come from the language's first `public` word; `pub(crate)` is
+not one, so it counts as private. Every such field is named in one reading, so one pass over the
+file mends them all. An enum's variant fields are not checked: they are as visible as the enum.
 
 A type without `rebuild`'s function is flagged "Entry has no from_parts: generated code cannot
 rebuild it", and an owned type holding the type above it "Plan holds the type that holds it".

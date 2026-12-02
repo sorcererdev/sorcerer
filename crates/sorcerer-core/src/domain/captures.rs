@@ -19,7 +19,7 @@
 //! | `@prose`, `@heading` | `prose.scm` | a paragraph, a heading: where lackey cuts paragraphs |
 //! | `@shape.type`, `@shape.name`, `@shape.public`, `@shape.generics` | `shapes.scm` | a type (struct or enum), its name, its visibility, its generic parameters |
 //! | `@shape.variants`, `@shape.variant`, `@shape.variant.name`, `@shape.variant.data` | `shapes.scm` | an enum's list of variants, one variant, its name, the fields it holds |
-//! | `@field`, `@field.name`, `@field.type` | `shapes.scm` | a field, its name (none for a field by position), its type |
+//! | `@field`, `@field.name`, `@field.public`, `@field.type` | `shapes.scm` | a field, its name (none for a field by position), its visibility, its type |
 //! | `@method`, `@method.of`, `@method.name`, `@method.public`, `@method.receiver`, `@method.generics`, `@method.returns` | `shapes.scm` | a function in an impl of no trait, the type it is for, its name, visibility, receiver, generic parameters and return type |
 //! | `@param`, `@param.name`, `@param.type` | `shapes.scm` | a function's parameter, its name, its type |
 //! | `@shape.nested` | `shapes.scm` | a part of the file that is not its top level (a module's body, a function's body) |
@@ -73,6 +73,8 @@ pub const SHAPE_NESTED: &str = "shape.nested";
 pub const FIELD: &str = "field";
 /// A field's name; a field read by position has none.
 pub const FIELD_NAME: &str = "field.name";
+/// A field's visibility, present only when one is written.
+pub const FIELD_PUBLIC: &str = "field.public";
 /// A field's type, as written.
 pub const FIELD_TYPE: &str = "field.type";
 /// A function in an impl that implements no trait: a method of the type the impl is for.

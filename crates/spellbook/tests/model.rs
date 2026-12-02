@@ -1580,6 +1580,141 @@ fn the_edit_method_is_listed_once() {
     );
 }
 
+const KINDS_TYPES: &str = "the kinds' types are bool, time::Date, f64, i64 and String";
+
+#[test]
+fn an_unknown_type_lists_the_kinds_types() {
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        "pub struct Plan { id: PlanId, performed_on: NaiveDate }\n\nimpl Plan { pub fn from_parts() -> Self { todo!() } }\n",
+        "Plan",
+    );
+    assert_eq!(
+        problems(&model),
+        [format!(
+            "Plan.performed_on: NaiveDate is not a kind, a type in this file or a reference \
+             (…Id); {KINDS_TYPES}"
+        )]
+    );
+}
+
+#[test]
+fn a_kind_with_an_empty_type_cell_is_not_listed() {
+    // `user` and `ref` have an empty type cell: no `, ,` and no empty entry.
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        "pub struct Plan { id: PlanId, performed_on: NaiveDate }\n\nimpl Plan { pub fn from_parts() -> Self { todo!() } }\n",
+        "Plan",
+    );
+    let why = problems(&model).remove(0);
+    assert!(!why.contains(", ,") && !why.contains(", and"), "{why}");
+    assert!(why.ends_with(KINDS_TYPES), "{why}");
+}
+
+#[test]
+fn two_kinds_naming_one_type_list_it_once_and_crate_paths_are_shortened() {
+    let dir = model_project();
+    let kinds = format!(
+        "{KINDS_TOML}\n[kinds.day]\nsuffix = \"\"\nsqlite = \"TEXT\"\nrust = \"time::Date\"\n\
+         accepts = \"\"\nsample = \"\"\n\n[kinds.status]\nsuffix = \"\"\nsqlite = \"TEXT\"\n\
+         rust = \"crate::features::plans::Status\"\naccepts = \"\"\nsample = \"\"\n"
+    );
+    write_file(dir.path(), ".sorcerer/spellbook/tables.toml", &kinds);
+    write_file(
+        dir.path(),
+        "src/features/plans/domain/plan.rs",
+        "pub struct Plan { id: PlanId, performed_on: NaiveDate }\n\nimpl Plan { pub fn from_parts() -> Self { todo!() } }\n",
+    );
+    let model = found_in(dir.path()).named("Plan").unwrap().json();
+    let why = problems(&model).remove(0);
+    assert!(
+        why.ends_with("the kinds' types are bool, time::Date, f64, i64, Status and String"),
+        "{why}"
+    );
+}
+
+/// A root whose fields are public but `Plan.name` and `Step.note`.
+const PLAN_TWO_PRIVATE: &str = r#"crate::id_newtype!(PlanId);
+
+pub struct Plan {
+    pub id: PlanId,
+    name: String,
+    pub steps: Vec<Step>,
+}
+
+pub struct Step {
+    pub reps: u32,
+    note: String,
+}
+
+impl Plan { pub fn from_parts() -> Self { todo!() } }
+impl Step { pub fn from_parts() -> Self { todo!() } }
+"#;
+
+/// The model.toml of the fixture with `fields = "public"` added.
+fn model_toml_with_fields(value: &str) -> String {
+    MODEL_TOML.replace(
+        "edit        = \"edit\"\n",
+        &format!("edit        = \"edit\"\nfields      = \"{value}\"\n"),
+    )
+}
+
+/// The `Plan` aggregate read in a project whose model.toml has `fields = "public"`.
+fn plan_with_fields_public(text: &str) -> Value {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &model_toml_with_fields("public"),
+    );
+    write_file(dir.path(), PLAN_PATH, text);
+    found_in(dir.path())
+        .named("Plan")
+        .expect("the aggregate is read")
+        .json()
+}
+
+#[test]
+fn fields_public_reports_every_private_field() {
+    let model = plan_with_fields_public(PLAN_TWO_PRIVATE);
+    assert_eq!(
+        problems(&model),
+        [
+            "Plan.name: Plan.name is private: this project's generated code reads fields directly (write it pub)",
+            "Step.note: Step.note is private: this project's generated code reads fields directly (write it pub)",
+        ]
+    );
+}
+
+#[test]
+fn fields_public_accepts_pub_fields() {
+    let all_public = PLAN_TWO_PRIVATE
+        .replace("    name: String", "    pub name: String")
+        .replace("    note: String", "    pub note: String");
+    let model = plan_with_fields_public(&all_public);
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn without_the_key_nothing_is_checked() {
+    let model = read_with(PLAN_PATH, PLAN_TWO_PRIVATE, "Plan");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn fields_other_values_are_refused() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &model_toml_with_fields("private"),
+    );
+    assert_eq!(
+        project_model_conventions(dir.path()).unwrap_err(),
+        "model.toml: fields = \"private\": write fields = \"public\", or leave fields out"
+    );
+}
+
 // ---- the kinds a root uses, and a loop that keeps one item per value ----
 
 fn used_kinds(model: &Value) -> Vec<String> {

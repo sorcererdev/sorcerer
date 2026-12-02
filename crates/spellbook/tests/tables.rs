@@ -1295,6 +1295,63 @@ fn template_path_outside_the_layout_schema_is_refused() {
     );
 }
 
+#[test]
+fn every_field_not_understood_is_reported_at_once() {
+    let dir = with_workout_changed("performed_on: time::Date", "a: NaiveDate");
+    let path = dir.path().join(WORKOUT_PATH);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replacen("notes: Option<String>", "b: Chrono", 1);
+    std::fs::write(&path, text).unwrap();
+
+    let layout = layout_with(dir.path(), "Workout", "", &OtherTables::default());
+    let Err(LayoutStop::NotUnderstood { fields }) = layout else {
+        panic!("not a NotUnderstood stop");
+    };
+    let addresses: Vec<&str> = fields.iter().map(|(address, _)| address.as_str()).collect();
+    assert_eq!(addresses, ["Workout.a", "Workout.b"]);
+
+    let text = layout_stop_text(&LayoutStop::NotUnderstood { fields }, "persistence");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[0], "the model has 2 fields it cannot read:");
+    assert!(
+        lines[1].starts_with("  Workout.a: NaiveDate is not a kind"),
+        "{text}"
+    );
+    assert!(
+        lines[2].starts_with("  Workout.b: Chrono is not a kind"),
+        "{text}"
+    );
+}
+
+#[test]
+fn one_field_not_understood_keeps_the_one_line_form() {
+    let dir = with_workout_changed("performed_on: time::Date", "performed_on: NaiveDate");
+    let text = stop(dir.path(), "Workout", "");
+    assert!(
+        text.starts_with("Workout.performed_on: NaiveDate is not a kind"),
+        "{text}"
+    );
+    assert!(!text.contains('\n'), "{text}");
+}
+
+#[test]
+fn a_field_not_understood_is_named_by_its_reading_not_by_a_private_field_of_that_name() {
+    let dir = with_workout_changed("    exercise: ExerciseId,", "    notes: NaiveDate,");
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &MODEL_TOML.replace(
+            "edit        = \"edit\"\n",
+            "edit        = \"edit\"\nfields      = \"public\"\n",
+        ),
+    );
+    let text = stop(dir.path(), "Workout", "");
+    assert!(
+        text.starts_with("Workout.entries.notes: NaiveDate is not a kind"),
+        "{text}"
+    );
+}
+
 // ---- facts about the layout, the kinds its columns use, and a table picked by name ----
 
 fn kinds_of(datum: &Value) -> Vec<String> {

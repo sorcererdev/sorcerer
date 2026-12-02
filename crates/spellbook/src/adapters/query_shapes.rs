@@ -10,10 +10,10 @@ use std::path::Path;
 
 use sorcerer_core::Result;
 use sorcerer_core::domain::captures::{
-    CapturedMatch, Captures, FIELD, FIELD_NAME, FIELD_TYPE, IMPORT_PATH, METHOD, METHOD_GENERICS,
-    METHOD_NAME, METHOD_OF, METHOD_PUBLIC, METHOD_RECEIVER, METHOD_RETURNS, PARAM, PARAM_NAME,
-    PARAM_TYPE, SHAPE_GENERICS, SHAPE_NAME, SHAPE_NESTED, SHAPE_PUBLIC, SHAPE_TYPE, SHAPE_VARIANT,
-    SHAPE_VARIANT_DATA, SHAPE_VARIANT_NAME, SHAPE_VARIANTS,
+    CapturedMatch, Captures, FIELD, FIELD_NAME, FIELD_PUBLIC, FIELD_TYPE, IMPORT_PATH, METHOD,
+    METHOD_GENERICS, METHOD_NAME, METHOD_OF, METHOD_PUBLIC, METHOD_RECEIVER, METHOD_RETURNS, PARAM,
+    PARAM_NAME, PARAM_TYPE, SHAPE_GENERICS, SHAPE_NAME, SHAPE_NESTED, SHAPE_PUBLIC, SHAPE_TYPE,
+    SHAPE_VARIANT, SHAPE_VARIANT_DATA, SHAPE_VARIANT_NAME, SHAPE_VARIANTS,
 };
 use sorcerer_core::domain::language::Loaded;
 use tree_sitter::Node;
@@ -245,7 +245,8 @@ impl<'r, 't> ShapeReading<'r, 't> {
         self.named_by_place(own)
     }
 
-    /// Fields with their names, one read by position named by its place among them.
+    /// Fields with their names and visibility, one read by position named by its place among
+    /// them.
     fn named_by_place<'c>(&self, fields: impl Iterator<Item = &'c Captured<'t>>) -> Vec<FieldShape>
     where
         't: 'c,
@@ -258,6 +259,9 @@ impl<'r, 't> ShapeReading<'r, 't> {
                 });
                 Some(FieldShape {
                     name,
+                    public: self
+                        .words
+                        .visibility(self.part_text(field, FIELD_PUBLIC).as_deref()),
                     type_text: self.type_text(field, FIELD_TYPE),
                 })
             })
