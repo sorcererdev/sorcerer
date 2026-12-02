@@ -1,26 +1,32 @@
-//! Owned regions kept as the person saves: a save that makes a region's block stale (a file
-//! written, a file deleted) is followed by the sync, a region file the editor has open changed
-//! through one edit the person can undo (tied to the version the editor last reported), any
-//! other written to disk, each said in a line. A sync applied from the editor's plan
-//! (`spellbook.apply`) follows the same split (`split_landing` in `landing.rs`).
-//! `[spellbook] sync_on_save = false` leaves the blocks for the `region-stale` finding.
+//! Owned files and regions kept as the person saves: a save that makes a region's block stale
+//! (a file written, a file deleted) or an owned file differ from its template (the root
+//! changed, the file itself edited by hand) is followed by the sync, a file the editor has open
+//! changed through one edit the person can undo (tied to the version the editor last
+//! reported), any other written to disk, each said in a line. An owned file the sync leaves (its
+//! root does not read, its record is stale) is said once, not at every save. A sync applied
+//! from the editor's plan (`spellbook.apply`) follows the same split (`split_landing` in
+//! `landing.rs`). `[spellbook] sync_on_save = false` leaves them for their findings.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lsp_types::MessageType;
+use sorcerer_core::domain::fnv::fnv64_hex;
 use sorcerer_core::domain::paths::forward_slashes;
+use sorcerer_core::ports::view::CodebaseView;
 
+use super::landing::file_name;
 use super::project_paths::project_relative;
 use super::{Server, lock};
 use crate::adapters::wiring::Wired;
 use crate::domain::config::spellbook_config;
-use crate::domain::plan::{Plan, PlanStop, PlannedFile, plan_stop_text};
+use crate::domain::plan::{FileStatus, Plan, PlanStop, PlannedFile, plan_stop_text};
 use crate::ports::workspace::write_refused_text;
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::plan_generation::PlanDeps;
 use crate::usecases::planned_view::PlannedView;
+use crate::usecases::sync_owned::OwnedLeft;
 use crate::usecases::sync_regions::{SyncMode, instances, plan_sync};
 
 /// A sync planned over the project as the editor has it, and the version of each open document
@@ -28,24 +34,29 @@ use crate::usecases::sync_regions::{SyncMode, instances, plan_sync};
 pub(super) struct EditorSync {
     pub(super) plan: Plan,
     pub(super) versions: BTreeMap<String, i32>,
-    /// See [`crate::usecases::sync_regions::SyncPlan::declares_no_regions`].
-    pub(super) declares_no_regions: bool,
+    /// See [`crate::usecases::sync_regions::SyncPlan::keeps_nothing`].
+    pub(super) keeps_nothing: bool,
+    /// The owned files the sync leaves as they are, and why.
+    pub(super) left: Vec<OwnedLeft>,
 }
 
 impl Server {
-    /// Syncs the regions after a save: (1) nothing where spellbook may not run (not trusted,
-    /// turned off); (2) the sync planned over the files as the editor has them (an open file's
-    /// text and version as the editor last reported them); (3) a plan that cannot be made
-    /// (broken markers, a `regions.toml` that does not load) is said once; (4) with
-    /// `sync_on_save` off, the blocks out of date are said once and left for their findings;
-    /// (5) otherwise each region file the editor has open lands as an edit tied to its version,
-    /// each other one is written to disk, and an open one whose version is not known is left
-    /// for its finding.
+    /// Syncs the owned files and regions after a save of `saved`: (1) nothing where spellbook
+    /// may not run (not trusted, turned off); (2) the sync planned over the files as the editor
+    /// has them (an open file's text and version as the editor last reported them); (3) a plan
+    /// that cannot be made (broken markers, a `regions.toml` or `owned.toml` that does not load)
+    /// is said once; (4) each owned file left (its root does not read, its record is stale) is
+    /// said once; (5) with `sync_on_save` off, the files out of date are said once and left for
+    /// their findings; (6) otherwise each file the editor has open lands as an edit tied to its
+    /// version, each other one is written to disk, and an open one whose version is not known
+    /// is left for its finding. An owned file whose buffer has unsaved changes is never written
+    /// over: it is left, and said. The saved file itself, when spellbook owns it, is said as
+    /// written again, with what to change instead.
     ///
     /// Example: saving a new `commands/close_table.rs` in bistro-rs, with `commands/mod.rs` not
     /// open, writes `pub mod close_table;` into its block and says `spellbook: synced region
     /// modules in src/booking/commands/mod.rs (+1 −0)`.
-    pub(super) fn sync_on_save(self: &Arc<Self>) {
+    pub(super) fn sync_on_save(self: &Arc<Self>, saved: &Path) {
         let Ok(wired) = self.wired_for_commands() else {
             return;
         };
@@ -53,16 +64,23 @@ impl Server {
             Ok(sync) => sync,
             Err(stop) => return self.say_regions_cannot_sync(&stop),
         };
+        self.say_owned_left(&sync.left);
         if sync.plan.files.is_empty() {
             return;
         }
         if !sync_on_save_wanted(&wired) {
-            return self.say_out_of_date(sync.plan.files.len());
+            return self.say_out_of_date(&sync.plan);
         }
-        let split = self.split_landing(sync.plan, &sync.versions);
+        let (plan, unsaved) = without_unsaved_owned_files(&wired, sync.plan);
+        self.say_unsaved(&unsaved);
+        if plan.files.is_empty() {
+            return;
+        }
+        let saved = project_relative(&wired.project, saved).map(|file| forward_slashes(&file));
+        let split = self.split_landing(plan, &sync.versions);
         self.say_left_stale(&split.left_stale);
-        self.say_written(self.write_region_files(&wired, split.on_disk));
-        self.land_in_open_files(split.in_editor, sync.versions);
+        self.say_written(self.write_region_files(&wired, split.on_disk), &saved);
+        self.land_in_open_files(split.in_editor, sync.versions, saved);
     }
 
     /// A sync planned over the project as the editor has it: a file the editor has open is read
@@ -81,13 +99,14 @@ impl Server {
             ..wired.plan_deps()
         };
         let planned = plan_sync(&deps, mode)?;
-        let declares_no_regions = planned.declares_no_regions();
+        let keeps_nothing = planned.keeps_nothing();
         let plan = planned.plan;
         let versions = documents.versions_of(&plan);
         Ok(EditorSync {
             plan,
             versions,
-            declares_no_regions,
+            keeps_nothing,
+            left: planned.left,
         })
     }
 
@@ -139,13 +158,13 @@ impl Server {
     }
 
     /// Says each file written to disk synced, or why it was not.
-    fn say_written(&self, applied: Option<AppliedGeneration>) {
+    fn say_written(&self, applied: Option<AppliedGeneration>, saved: &Option<String>) {
         let Some(applied) = applied else {
             return;
         };
         for file in &applied.plan.files {
-            if applied.changed.contains(&file.path) {
-                self.say_line(&synced_text(file));
+            if applied.changed.contains(&file.path) || applied.written.contains(&file.path) {
+                self.say_line(&synced_text(file, saved));
             } else if let Some((_, why)) = &applied.refused {
                 self.say_line(&not_synced_text(file, &write_refused_text(why)));
             }
@@ -165,11 +184,16 @@ impl Server {
     /// Sends the region files the editor has open as one edit, each tied to the version the plan
     /// read; once it is applied the sync is recorded and each file said; refused (the buffer
     /// moved on), each file is said not synced, and its finding stays.
-    fn land_in_open_files(self: &Arc<Self>, plan: Plan, versions: BTreeMap<String, i32>) {
+    fn land_in_open_files(
+        self: &Arc<Self>,
+        plan: Plan,
+        versions: BTreeMap<String, i32>,
+        saved: Option<String>,
+    ) {
         if plan.files.is_empty() {
             return;
         }
-        self.send_edit(plan, versions, |server, plan, applied| {
+        self.send_edit(plan, versions, move |server, plan, applied| {
             if !applied {
                 for file in &plan.files {
                     server.say_line(&not_synced_text(file, "the editor refused the edit"));
@@ -182,7 +206,7 @@ impl Server {
                 .map(|f| server.root.join(&f.path))
                 .collect();
             for file in &plan.files {
-                server.say_line(&synced_text(file));
+                server.say_line(&synced_text(file, &saved));
             }
             server.record_landed_sync(plan);
             for path in paths {
@@ -213,12 +237,41 @@ impl Server {
         );
     }
 
-    fn say_out_of_date(&self, blocks: usize) {
+    /// Says each owned file the sync leaves, once for each reason: a root half typed is said
+    /// at the first save, not at every one.
+    fn say_owned_left(&self, left: &[OwnedLeft]) {
+        for file in left {
+            let text = file.text();
+            self.client.say_once(
+                &format!("owned-left {} {text}", file.path),
+                MessageType::WARNING,
+                &format!("spellbook: {text}"),
+            );
+        }
+    }
+
+    fn say_out_of_date(&self, plan: &Plan) {
         self.client.say_once(
             "regions-out-of-date",
             MessageType::INFO,
-            &out_of_date_text(blocks),
+            &out_of_date_text(plan),
         );
+    }
+
+    /// Says each owned file left because its buffer has unsaved changes, once for each text the
+    /// buffer holds.
+    fn say_unsaved(&self, unsaved: &[PlannedFile]) {
+        for file in unsaved {
+            self.client.say_once(
+                &format!(
+                    "owned-unsaved {} {}",
+                    file.path,
+                    fnv64_hex(file.before.as_bytes())
+                ),
+                MessageType::WARNING,
+                &unsaved_text(file),
+            );
+        }
     }
 
     fn say_line(&self, text: &str) {
@@ -232,31 +285,106 @@ fn sync_on_save_wanted(wired: &Wired) -> bool {
     spellbook_config(&wired.project).is_ok_and(|config| config.sync_on_save)
 }
 
-/// `spellbook: synced region modules in src/booking/commands/mod.rs (+1 −0)`.
-fn synced_text(file: &PlannedFile) -> String {
-    format!(
-        "spellbook: synced region {} in {} (+{} \u{2212}{})",
-        region_of(file),
-        file.path,
-        file.added,
-        file.removed
-    )
+/// `spellbook: synced region modules in src/booking/commands/mod.rs (+1 −0)`; for an owned
+/// file, `spellbook: wrote workout_rows.rs again (+12 −3)`, or, when it is the file just saved,
+/// `spellbook: workout_rows.rs is spellbook's: written again. Change Workout (then run
+/// persistence again) or the template instead.`
+fn synced_text(file: &PlannedFile, saved: &Option<String>) -> String {
+    let Some(owned) = &file.owned else {
+        return format!(
+            "spellbook: synced region {} in {} (+{} \u{2212}{})",
+            region_of(file),
+            file.path,
+            file.added,
+            file.removed
+        );
+    };
+    let name = file_name(&file.path);
+    match saved.as_deref() == Some(file.path.as_str()) {
+        true => format!(
+            "spellbook: {name} is spellbook's: written again. Change {} or the template instead.",
+            owned.made_from
+        ),
+        false => format!(
+            "spellbook: wrote {name} again (+{} \u{2212}{})",
+            file.added, file.removed
+        ),
+    }
 }
 
 /// `spellbook: region modules in src/booking/commands/mod.rs was not synced (the editor
-/// refused the edit); run spellbook sync`.
+/// refused the edit); run spellbook sync`; for an owned file, `spellbook: workout_rows.rs was
+/// not written again (…); run spellbook sync`.
 fn not_synced_text(file: &PlannedFile, why: &str) -> String {
-    format!(
-        "spellbook: region {} in {} was not synced ({why}); run spellbook sync",
-        region_of(file),
-        file.path
+    match &file.owned {
+        Some(_) => format!(
+            "spellbook: {} was not written again ({why}); run spellbook sync",
+            file_name(&file.path)
+        ),
+        None => format!(
+            "spellbook: region {} in {} was not synced ({why}); run spellbook sync",
+            region_of(file),
+            file.path
+        ),
+    }
+}
+
+/// The plan without the owned files whose buffer holds unsaved changes (the text the plan read
+/// is not the disk's), and those files: spellbook never writes over a person's unsaved typing.
+fn without_unsaved_owned_files(wired: &Wired, plan: Plan) -> (Plan, Vec<PlannedFile>) {
+    let has_unsaved_changes = |file: &PlannedFile| {
+        file.owned.is_some()
+            && file.status == FileStatus::Changed
+            && wired
+                .view
+                .text(Path::new(&file.path))
+                .is_ok_and(|on_disk| on_disk != file.before)
+    };
+    let (unsaved, kept): (Vec<PlannedFile>, Vec<PlannedFile>) =
+        plan.files.iter().cloned().partition(has_unsaved_changes);
+    (
+        Plan {
+            files: kept,
+            ..plan
+        },
+        unsaved,
     )
 }
 
-/// `spellbook: 1 region out of date; run spellbook sync`.
-fn out_of_date_text(blocks: usize) -> String {
-    let noun = if blocks == 1 { "region" } else { "regions" };
-    format!("spellbook: {blocks} {noun} out of date; run spellbook sync")
+/// `spellbook: workout_rows.rs has unsaved changes; spellbook did not write it again (save or
+/// undo them, then save)`.
+fn unsaved_text(file: &PlannedFile) -> String {
+    format!(
+        "spellbook: {} has unsaved changes; spellbook did not write it again (save or undo them, \
+         then save)",
+        file_name(&file.path)
+    )
+}
+
+/// `spellbook: 1 region out of date; run spellbook sync`, `spellbook: 1 owned file out of
+/// date; …`, or both joined by `and`.
+fn out_of_date_text(plan: &Plan) -> String {
+    let owned = plan
+        .files
+        .iter()
+        .filter(|file| file.owned.is_some())
+        .count();
+    let regions = plan.files.len() - owned;
+    let parts: Vec<String> = [
+        (regions > 0).then(|| count_text(regions, "region", "regions")),
+        (owned > 0).then(|| count_text(owned, "owned file", "owned files")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    format!(
+        "spellbook: {} out of date; run spellbook sync",
+        parts.join(" and ")
+    )
+}
+
+fn count_text(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 /// The region (or regions, `a, b`) a file of a sync rewrites.

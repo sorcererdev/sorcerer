@@ -302,6 +302,16 @@ starting on its lines, joined by one space, a `,` just before `)`, `]` or `}` le
 when the parser gives up there are none. Spaces and line breaks between tokens never count; a
 space inside a string or a comment does.
 
+`same_tokens(language, one, other)` asks the same of two whole texts of one file: both read
+with `\r\n` as `\n`, parsed, the two trees' `to_sexp()` compared (the named nodes and how they
+nest, so a line moved out of an indented block, or `(1,)` against `(1)`, is a difference while a
+reflow is not), then `tokens_of` each, a `,` before a closing bracket left out
+(`without_trailing_commas`, which `fingerprint_of_tokens` shares), and the two lists of token
+texts compared. With no language
+(`None`), or a text the parser gives up on, the texts are compared line by line, so `\r\n` and
+`\n` are the same. Spellbook's owned files are kept by it: `cargo fmt` reflowing a file spellbook
+wrote is not a difference, so the two never trade edits.
+
 `domain/compare.rs`: `compare_units(before, after)` pairs units by name and by which of that name
 they are (the second `Order` impl with the second), and says `Same`, `Changed`, `Added` or
 `Removed`. Scry's scope is the `Added` and `Changed` units of a file against `HEAD`.
@@ -371,8 +381,10 @@ The flat reader stays for one-line templates because they never need a loop, and
 on `pieces`/`fill` means a control tag in a path is refused rather than quietly read.
 
 `domain/generated_regions.rs`: `REGION_OPENS` (`spellbook:region`, the words that open a region
-spellbook keeps; spellbook's `region.rs` takes its `OPENS` from it) and `generated_regions_line(texts)`,
-`GENERATED_REGIONS_LINE` when any text holds a region. Conjure's situation and lackey's
+spellbook keeps; spellbook's `region.rs` takes its `OPENS` from it), `OWNED_OPENS`
+(`spellbook:owned`, the words that open the first line of a file spellbook owns) and
+`generated_regions_line(texts)`: `OWNED_FILE_LINE` when any text's first line holds
+`OWNED_OPENS`, else `GENERATED_REGIONS_LINE` when any text holds a region. Conjure's situation and lackey's
 first message and `write_file` answer add the line, so a writer adds a module by creating its
 file rather than typing a line into the region.
 

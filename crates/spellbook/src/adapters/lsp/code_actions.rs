@@ -31,12 +31,12 @@ use crate::adapters::checking::Checking;
 use crate::adapters::generator_dir::project_model_conventions;
 use crate::adapters::wiring::Wired;
 use crate::domain::aggregate::NotAnAggregate;
-use crate::domain::finding::Finding;
+use crate::domain::finding::{Finding, is_kept_by_sync};
 use crate::domain::generator::Generator;
 use crate::domain::model_conventions::ModelConventions;
 use crate::ports::generators::Generators;
 use crate::usecases::find_aggregates::{is_under_roots, root_in_file};
-use crate::usecases::fixes_for::{FixOffer, fixes_for, region_fix_offer};
+use crate::usecases::fixes_for::{FixOffer, built_in_fix_offer, fixes_for};
 use crate::usecases::planned_view::PlannedView;
 
 /// The client command a fix's action runs.
@@ -250,8 +250,8 @@ fn fix_actions(wired: &Wired, findings: &[Finding]) -> Vec<CodeActionOrCommand> 
 
 /// A finding's fixes: a region's built-in sync, or its rule's own.
 fn offers_for(wired: &Wired, checking: &Checking, finding: &Finding) -> Vec<FixOffer> {
-    if finding.region.is_some() {
-        return region_fix_offer(finding).into_iter().collect();
+    if is_kept_by_sync(finding) {
+        return built_in_fix_offer(finding).into_iter().collect();
     }
     let Some(rule) = checking.rules.iter().find(|rule| rule.id == finding.rule) else {
         return Vec::new();

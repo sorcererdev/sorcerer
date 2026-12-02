@@ -2519,11 +2519,14 @@ edit said. The marker is `#` because Python's `language.toml` says so.
 ### The commands and their exit codes
 
 ```
-spellbook sync                  refresh every region now (after a hand-made file, a rename, a revert)
+spellbook sync                  write the owned files again and refresh every region now (after a
+                                hand-made file, a rename, a revert)
 spellbook sync --init NAME      set up the region NAME in every file it matches that has no markers yet;
                                 files with markers are left alone (and refreshed)
-spellbook sync --check          write nothing; exit 1 when a region is out of date or not set up
-                                (a linter for hooks and CI)
+spellbook sync --own GEN --set INPUT=VALUE …
+                                take GEN's owned files over (see Owned files)
+spellbook sync --check          write nothing; exit 1 when an owned file or a region is out of date,
+                                or a region is not set up (a linter for hooks and CI)
 spellbook sync --plan           write nothing; print the refresh as a plan, with each file's hunks
 spellbook sync --json           with any of the above: the plan (or what was applied) as JSON
 ```
@@ -2607,6 +2610,143 @@ generator is `"sync"`, and its `changed` entries carry `region`. `spellbook doct
 
 A `new` or a fix planned in the editor shows its region rows the same way, `~ path (region NAME:
 +a −r)`, beside its own files.
+
+## Owned files
+
+An owned region keeps a list inside a file. An **owned file** is the whole-file sibling: a file a
+generator writes whole, and that `spellbook sync` (and a save in the editor) writes again whenever
+its template would now give something else. It is for code that is pure mapping, made from the
+model and the tables and never the person's to write: a pack's rows file is the example.
+
+### Marking it, and what it writes
+
+A `create` edit takes `owned = true`:
+
+```toml
+[[edits]]
+create   = "src/features/{= root_feature =}/adapters/{= root|snake =}_rows.rs"
+template = "rows.rs.dt"
+owned    = true
+```
+
+The generator does not load when an owned edit could not be written again whole: its template
+holds a hole someone fills (only `[holes.X] source = "derived"` holes, which the inputs fill, are
+allowed: a filled hole would be lost at the next writing), or the edit also has `on_exists`,
+`copy` or `each` (`[[edits]] 1: owned = true goes without each: …`).
+
+The plan that creates the file writes its first line, in the comment marks of the file's language,
+so no pack can forget it:
+
+```rust
+// spellbook:owned by persistence. Edits are lost: spellbook sync writes this file again (template .sorcerer/spellbook/generators/persistence/templates/rows.rs.dt, inputs in .sorcerer/spellbook/owned.toml).
+//! The rows of one workout: …
+```
+
+A file whose language has no comment cannot be owned, and the plan stops saying so (`… cannot be
+owned: its language has no comments, so the file cannot carry the line saying spellbook owns it;
+nothing was written`). The same plan lists the file in `.sorcerer/spellbook/owned.toml`, a committed
+file (see [The files it writes](#the-files-it-writes)), with the generator and the inputs it was
+given. Running the generator again on a file spellbook owns writes it again and updates its entry;
+a file that is there and that spellbook does not own stops the plan, naming the way out:
+
+```
+spellbook: src/features/workouts/adapters/workout_rows.rs is there, and spellbook does not own it; nothing was written (to have spellbook own it, run spellbook sync --own persistence with the same --set …; --plan shows the difference first)
+```
+
+### How sync keeps it
+
+`spellbook sync` keeps the owned files first, then the regions, in one plan. For each file
+`owned.toml` lists, it loads the generator, binds the inputs against the project as it is now,
+renders the owned edit whose path is that file, puts the owned line on top, and compares the
+result with the file. When they differ (or the file was deleted) the plan writes the whole file:
+
+```
+$ spellbook sync
+sync (1 file changed)
+  ~ src/features/workouts/adapters/workout_rows.rs  (owned by persistence: +12 −3)
+$ spellbook sync
+owned files up to date (1 file)
+```
+
+- **A formatter is not a difference.** The two texts are compared by their tokens and their
+  parse tree, as the language's parser reads them: spaces, line breaks, line endings (`\r\n` or
+  `\n`) and a comma before a closing bracket do not count; every other token, comment and string
+  does, and so does what the layout means (a line moved out of its block in a language where
+  indentation nests code; `(1,)` against `(1)`). `cargo fmt` reflowing the file leaves it up to
+  date, so sync and the formatter never trade edits. (A file of a language with no grammar is
+  compared as text, line endings aside.) A file written again keeps the line endings it had. A
+  template should still come out formatted.
+- **The tables are the approved ones.** A tables input is bound to the tables the root's record
+  approved, not the layout the model would give now: the rows file changes together with the
+  repository and the migration, when the step that approves tables runs again. While the model has
+  changed since the tables were approved (the record is stale), the file is left as it is:
+  `src/…/workout_rows.rs waits: the model changed since its tables were approved (Workout.place is
+  new); run persistence again`. A root with no record keeps the tables the file was made with.
+- **What sync leaves.** When the inputs no longer bind (the root does not read while you are half
+  way through an edit, a table change names a field that is gone, the generator lost the edit), the
+  file is left as it is, said as `src/…/workout_rows.rs is not kept current: …`; nothing is deleted.
+  A file whose first line no longer says `spellbook:owned` is left too: you took it back.
+- **What sync never does.** It never touches a file `owned.toml` does not list (a file from before
+  this change is never converted), never one whose owned line is gone, and never writes one that
+  changed since the plan.
+- **A hand edit is written again.** The file differs from what the template gives, so the next sync
+  replaces it; the owned line is the warning. On the command line git has your text. Change the
+  model or the template instead.
+
+A sync that leaves some says so in its count, `owned files up to date (1 of 2; 1 left)`, then
+each one's sentence. An `owned.toml` that does not read stops `sync` and `check` with exit 2.
+An owned edit may not use the built-in `timestamp` (a sync issues none): the generator does not
+load.
+
+`spellbook sync --check` lists `src/…/workout_rows.rs is out of date (+1 −1)  (run spellbook sync:
+spellbook owns it)` (or `… is missing`) and the files it leaves, and exits 1; `--plan` shows each
+file's diff. In JSON an owned file is a planned file with `"owned": { "generator": "persistence",
+"made_from": "Workout" }`.
+
+### Taking a file over, and back
+
+`spellbook sync --own GENERATOR --set INPUT=VALUE …` plans only that generator's owned edits, with
+the inputs given (a tables input bound to the approved tables, as sync binds it), replaces the
+files that are there, and writes their entries in `owned.toml`. With `--plan` it shows the
+difference and writes nothing. It is how a hand-written file becomes owned, on purpose:
+
+```
+$ spellbook sync --own persistence --set root=Exercise --plan
+sync (2 files changed)
+  ~ src/features/exercises/adapters/exercise_rows.rs  (owned by persistence: +40 −31)
+  + .sorcerer/spellbook/owned.toml                     (7 lines)
+…
+nothing written (--plan)
+```
+
+To take a file back, remove its entry from `owned.toml` and the file's first line.
+
+### Owned files in `check` and in the editor
+
+- `check` gives `owned-stale` (an error, on line 1, with the fix *Write it again*, which is `sync`;
+  `spellbook fix FILE:1` runs it),
+  `owned-waits` (a warning: a field added to a stored root does not fail the check until the
+  tables are approved again) and `owned-broken` (a warning: the inputs do not bind, or the owned
+  line is gone).
+- **On save.** A save that makes an owned file differ (the template changed, or the model it reads
+  changed while no record holds its tables; a file whose tables a record approved waits instead,
+  above) writes it again, as a save syncs a region: an open file changes in its buffer as one edit
+  tied to its version (labelled `spellbook: write workout_rows.rs again`; one `u` takes it back),
+  a file not open is written to disk, each said as `spellbook: wrote workout_rows.rs again (+12
+  −3)`. Saving the owned file itself after an edit puts the template's text back in the buffer,
+  and says why: `spellbook: workout_rows.rs is spellbook's: written again. Change Workout (then run
+  persistence again) or the template instead.` (a file whose tables a record approved follows the
+  model only once the step that approves tables runs again; without tables it says `Change
+  Workout or …`). An owned file open with unsaved changes is never written
+  over when another file is saved: it is left, and said once, `spellbook: workout_rows.rs has
+  unsaved changes; spellbook did not write it again (save or undo them, then save)`. A file sync
+  leaves (the root half typed, a stale record) is said once, not at every save. `sync_on_save =
+  false` leaves them to their findings (`spellbook: 1 owned file out of date; run spellbook
+  sync`).
+- Conjure and the lackey are told that a file whose first line says `spellbook:owned` is written
+  whole by spellbook, so they do not edit it.
+- `spellbook doctor` has an `owned files` row: `1 file (src/…/workout_rows.rs); spellbook sync
+  --check says which are out of date`.
 
 ## In Neovim
 
@@ -3058,8 +3198,8 @@ names).
 
 Besides the files you ask for by name, `.sorcerer/spellbook/baseline.toml` when you run `spellbook
 check --baseline`, and a pack's `.sorcerer/` files and `.sorcerer/pack.toml` when you run `spellbook
-init --pack`, and the records of the aggregates it laid tables out for (below), spellbook writes
-only its own state under `.sorcerer/state/spellbook/`:
+init --pack`, the records of the aggregates it laid tables out for and the list of the files it
+owns (below), spellbook writes only its own state under `.sorcerer/state/spellbook/`:
 
 | file | what it holds |
 |---|---|
@@ -3067,6 +3207,23 @@ only its own state under `.sorcerer/state/spellbook/`:
 | `holes.json` | the open holes, `{"version": 1, "data": {"holes": [...]}}`, refreshed by `new` and `holes` |
 | `timestamp` | one line, the last `{= timestamp =}` spellbook gave a generation it applied (`20261128185719`), so the next one is later; delete it and the next is the clock's time again |
 | `report.json` | the findings of the last check (a baselined one with `"existing": true`), `{"version": 1, "data": {"checked": …, "findings": [...]}}`: rewritten whole by `spellbook check`, a file at a time by the editor's server |
+
+**Owned files.** `.sorcerer/spellbook/owned.toml` lists the files spellbook owns (see [Owned
+files](#owned-files)), one table per path, written by the plan that creates or takes over a
+file, and committed with the code (a fresh clone could not sync without it):
+
+```toml
+# The files spellbook owns. `spellbook sync` (and a save in the editor) writes each again, whole,
+# from its generator's template and these inputs. Commit this file. To take a file back, remove
+# its entry and the file's first line.
+
+["src/features/workouts/adapters/workout_rows.rs"]
+generator = "persistence"
+inputs    = { root = "Workout", tables = "Workout.entries.sets.weight=table" }
+```
+
+It is read strictly (any other key is refused), and an older spellbook refuses a generator with
+`owned = true` with its unknown-key sentence.
 
 **Records.** A step that reads an aggregate (a generator with a root input, such as
 `persistence`) keeps a record of it, planned with the step's files (see "A tables input"),

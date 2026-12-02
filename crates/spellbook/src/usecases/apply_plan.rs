@@ -166,7 +166,7 @@ fn units_written_in(deps: &ApplyDeps, plan: &Plan, kept: &[String]) -> UnitsWrit
     plan.files
         .iter()
         .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
-        .filter(|file| file.record_of.is_none())
+        .filter(|file| !file.is_spellbooks_own())
         .filter(|file| kept.contains(&file.path))
         .map(|file| {
             (
@@ -239,7 +239,7 @@ fn land_changed_files(
         all: plan
             .changed_files()
             .iter()
-            .filter(|file| file.record_of.is_none() || landed.by_the_editor(&file.path))
+            .filter(|file| !file.is_spellbooks_own() || landed.by_the_editor(&file.path))
             .map(|file| file.path.clone())
             .collect(),
         saved_to_disk: to_disk.iter().map(|file| file.path.clone()).collect(),
@@ -283,7 +283,7 @@ pub fn first_changed_file_refused(
 fn changed_files_to_disk<'p>(plan: &'p Plan, landed: &ChangesLanded) -> Vec<&'p PlannedFile> {
     plan.changed_files()
         .into_iter()
-        .filter(|file| file.record_of.is_none() && !landed.by_the_editor(&file.path))
+        .filter(|file| !file.is_spellbooks_own() && !landed.by_the_editor(&file.path))
         .collect()
 }
 
@@ -292,7 +292,7 @@ fn changed_files_to_disk<'p>(plan: &'p Plan, landed: &ChangesLanded) -> Vec<&'p 
 fn records_to_disk<'p>(plan: &'p Plan, landed: &ChangesLanded) -> Vec<&'p PlannedFile> {
     plan.files
         .iter()
-        .filter(|file| file.record_of.is_some())
+        .filter(|file| file.is_spellbooks_own())
         .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
         .filter(|file| !landed.by_the_editor(&file.path))
         .collect()
@@ -349,7 +349,7 @@ fn write_new_files(
     for file in plan
         .new_files()
         .into_iter()
-        .filter(|file| file.record_of.is_none())
+        .filter(|file| !file.is_spellbooks_own())
     {
         if let Err(refused) = workspace.write_new(Path::new(&file.path), file.bytes()) {
             return (written, Some((file.path.clone(), refused)));

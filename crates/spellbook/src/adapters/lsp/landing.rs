@@ -360,13 +360,38 @@ fn text_edit(before: &str, change: &TextChange) -> TextEdit {
 /// for a sync, `spellbook: sync region modules`.
 fn edit_label(plan: &Plan) -> String {
     if plan.generator == SYNC_GENERATOR {
-        return format!("spellbook: sync region {}", region_names(plan).join(", "));
+        return sync_label(plan);
     }
     let named = plan
         .fix
         .as_ref()
         .map_or(plan.generator.as_str(), |fix| fix.label.as_str());
     format!("spellbook: {named}")
+}
+
+/// A sync's label: `spellbook: sync region modules`, `spellbook: write workout_rows.rs again`,
+/// or both joined by `; `.
+fn sync_label(plan: &Plan) -> String {
+    let regions = region_names(plan);
+    let owned: Vec<&str> = plan
+        .files
+        .iter()
+        .filter(|file| file.owned.is_some())
+        .map(|file| file_name(&file.path))
+        .collect();
+    let parts: Vec<String> = [
+        (!regions.is_empty()).then(|| format!("sync region {}", regions.join(", "))),
+        (!owned.is_empty()).then(|| format!("write {} again", owned.join(", "))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    format!("spellbook: {}", parts.join("; "))
+}
+
+/// The last part of a path: the file's own name.
+pub(super) fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// The regions a plan rewrites, each named once, in the order the plan first meets them.

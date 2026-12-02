@@ -1,6 +1,7 @@
 //! The workspace on disk: new files only, inside the project, off the fences, and nothing in
-//! `.sorcerer/` but spellbook's own aggregate records, under `.sorcerer/spellbook/records/` (a
-//! folder the fences leave open; never through a link, never past the person's
+//! `.sorcerer/` but spellbook's own files: the aggregate records, under
+//! `.sorcerer/spellbook/records/`, and the list of owned files, `.sorcerer/spellbook/owned.toml`
+//! (places the fences leave open; never through a link, never past the person's
 //! `not_evidence`).
 
 use std::fs::OpenOptions;
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 use sorcerer_core::domain::fences::Fences;
 
 use crate::domain::aggregate_record::is_a_record_path;
+use crate::domain::owned_files::is_owned_files_path;
 
 use crate::ports::workspace::{Workspace, WriteRefused};
 
@@ -72,12 +74,13 @@ impl Workspace for DiskWorkspace {
 impl DiskWorkspace {
     /// Whether a path relative to the root may be written: the fences allow writing there (they
     /// follow links, hold `.env*` and the person's `not_evidence` everywhere, and keep
-    /// generated files out of `.sorcerer/`), or it is an aggregate's record, which the fences
-    /// allow and which no link on the way moves elsewhere.
+    /// generated files out of `.sorcerer/`), or it is spellbook's own file (an aggregate's
+    /// record, `owned.toml`), which the fences allow and which no link on the way moves
+    /// elsewhere.
     fn may_write(&self, path: &Path) -> bool {
         let full = self.root.join(path);
         self.fences.allows_writing(&full)
-            || (is_a_record_path(path)
+            || ((is_a_record_path(path) || is_owned_files_path(path))
                 && self.fences.allows(&full)
                 && self.fences.relative(path).is_some_and(|rel| rel == path))
     }

@@ -108,22 +108,9 @@ pub(super) enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Refresh the owned regions (the lists spellbook keeps between their markers) from the
-    /// files on disk
-    Sync {
-        /// Set up the region NAME in every file it matches that has no markers for it yet
-        #[arg(long, value_name = "NAME")]
-        init: Option<String>,
-        /// Write nothing; exit 1 when a region is out of date or not set up (for hooks and CI)
-        #[arg(long)]
-        check: bool,
-        /// Show the refresh, write nothing
-        #[arg(long)]
-        plan: bool,
-        /// Print the plan (or what was applied) as JSON
-        #[arg(long)]
-        json: bool,
-    },
+    /// Write again the files spellbook owns and refresh the owned regions (the lists spellbook
+    /// keeps between their markers) from the files on disk
+    Sync(SyncArgs),
     /// The aggregates spellbook reads from the code (the domain model): the list, or one
     /// aggregate's root, owned types, references, owner and methods
     Model {
@@ -155,6 +142,32 @@ pub(super) enum Cmd {
         #[arg(long)]
         revoke: bool,
     },
+}
+
+/// `spellbook sync [--init NAME | --own GENERATOR --set INPUT=VALUE…] [--check] [--plan]
+/// [--json]`.
+#[derive(Args, Debug)]
+pub struct SyncArgs {
+    /// Set up the region NAME in every file it matches that has no markers for it yet
+    #[arg(long, value_name = "NAME", conflicts_with = "own")]
+    pub init: Option<String>,
+    /// Take GENERATOR's owned files over: write them whole, in place of the files there,
+    /// and list them in owned.toml (with --set for its inputs)
+    #[arg(long, value_name = "GENERATOR")]
+    pub own: Option<String>,
+    /// An input's value for --own (repeat it for each input)
+    #[arg(long = "set", value_name = "INPUT=VALUE", requires = "own")]
+    pub set: Vec<String>,
+    /// Write nothing; exit 1 when an owned file or a region is out of date, or a region is
+    /// not set up (for hooks and CI)
+    #[arg(long)]
+    pub check: bool,
+    /// Show the refresh, write nothing
+    #[arg(long)]
+    pub plan: bool,
+    /// Print the plan (or what was applied) as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// `spellbook show <generator> [--form [--set INPUT=VALUE]…]`.

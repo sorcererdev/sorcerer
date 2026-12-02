@@ -23,12 +23,12 @@ use spellbook::ports::sequences::Sequences;
 use spellbook::usecases::sequence_status::sequence_status;
 use support::{
     CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_FILE,
-    PEEK_TOML, PEEK_TXT, PlanRig, STOW_FILE, TWO_ROOTS_PATH, TWO_ROOTS_RS, WORKOUT_RECORD,
-    WORKOUT_RECORD_PATH, WORKOUT_RS, bistro_project, bistro_rs_project, bistro_rs_with_regions,
-    bistro_with_listing, bistro_with_the_fix, model_project, model_project_with_peek,
-    model_project_with_stash, model_project_with_stow, model_project_with_verbs, stash_checked_by,
-    test_cache, use_corpus_rules, vendored_project, wired_at, workout_record_with, write_file,
-    write_generator,
+    PEEK_TOML, PEEK_TXT, PlanRig, ROWS_PATH, ROWS_RS, STOW_FILE, TEMPLATE_PATH, TWO_ROOTS_PATH,
+    TWO_ROOTS_RS, WORKOUT_RECORD, WORKOUT_RECORD_PATH, WORKOUT_RS, bistro_project,
+    bistro_rs_project, bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix,
+    kept_project, model_project, model_project_with_peek, model_project_with_stash,
+    model_project_with_stow, model_project_with_verbs, stash_checked_by, test_cache,
+    use_corpus_rules, vendored_project, wired_at, workout_record_with, write_file, write_generator,
 };
 use tempfile::TempDir;
 
@@ -3285,4 +3285,129 @@ fn lsp_check_refused_when_untrusted() {
         ),
         "{note}"
     );
+}
+
+// ---- owned files in the editor ----
+
+#[test]
+fn saving_an_owned_file_writes_it_again_in_the_buffer() {
+    let dir = kept_project();
+    let written = on_disk(dir.path(), ROWS_PATH);
+    let by_hand = written.replace("RepoError::Corrupt", "RepoError::Missing");
+    write_file(dir.path(), ROWS_PATH, &by_hand);
+    let s = served_editing(dir.path());
+    s.open(ROWS_PATH);
+    s.save(ROWS_PATH);
+    let asked = edit_asked(&s);
+    assert_eq!(
+        asked.params["label"],
+        "spellbook: write workout_rows.rs again"
+    );
+    let documents = asked.params["edit"]["documentChanges"].as_array().unwrap();
+    assert_eq!(documents.len(), 1);
+    // one edit, tied to the version the editor reported, so one undo takes it back
+    assert_eq!(
+        documents[0]["textDocument"],
+        json!({ "uri": s.uri(ROWS_PATH), "version": 1 })
+    );
+    let landed = with_edits_made(&by_hand, documents[0]["edits"].as_array().unwrap());
+    assert_eq!(landed, written);
+    s.reply(asked.id, json!({ "applied": true }));
+    assert_eq!(
+        next_said(&s),
+        "spellbook: workout_rows.rs is spellbook's: written again. Change Workout (then run keep again) or the template instead."
+    );
+    // the buffer is the person's to save: the disk still has the hand edit
+    assert_eq!(on_disk(dir.path(), ROWS_PATH), by_hand);
+    s.stop();
+}
+
+#[test]
+fn an_owned_file_not_open_is_written_on_disk_and_said() {
+    let dir = kept_project();
+    write_file(
+        dir.path(),
+        TEMPLATE_PATH,
+        &ROWS_RS.replace("The tables of one", "The tables of each"),
+    );
+    let s = served_editing(dir.path());
+    s.open(WORKOUT_PATH);
+    s.save(WORKOUT_PATH);
+    assert_eq!(
+        next_said(&s),
+        "spellbook: wrote workout_rows.rs again (+1 \u{2212}1)"
+    );
+    assert!(on_disk(dir.path(), ROWS_PATH).contains("The tables of each workout."));
+    s.stop();
+}
+
+const WORKOUT_PATH: &str = "src/features/workouts/domain/workout.rs";
+
+#[test]
+fn a_broken_root_is_said_once() {
+    let dir = kept_project();
+    let rows = on_disk(dir.path(), ROWS_PATH);
+    write_file(
+        dir.path(),
+        TEMPLATE_PATH,
+        &ROWS_RS.replace("The tables of one", "The tables of each"),
+    );
+    write_file(
+        dir.path(),
+        WORKOUT_PATH,
+        "pub struct Workout {\n    id: WorkoutId,\n    owner:",
+    );
+    let s = served_editing(dir.path());
+    s.open(WORKOUT_PATH);
+    s.save(WORKOUT_PATH);
+    let said = next_said(&s);
+    assert!(
+        said.starts_with(&format!("spellbook: {ROWS_PATH} is not kept current: ")),
+        "{said}"
+    );
+    // the next save, the root still half typed, says nothing more and touches nothing
+    s.save(WORKOUT_PATH);
+    assert!(said_within(&s, QUIET).is_empty());
+    assert_eq!(on_disk(dir.path(), ROWS_PATH), rows);
+    s.stop();
+}
+
+#[test]
+fn an_owned_buffer_with_unsaved_changes_is_left_and_said() {
+    let dir = kept_project();
+    let written = on_disk(dir.path(), ROWS_PATH);
+    let s = served_editing(dir.path());
+    s.open(ROWS_PATH);
+    let typing = written.replace("RepoError::Corrupt", "RepoError::Missing");
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(ROWS_PATH), "version": 2 },
+                "contentChanges": [{ "text": typing }] }),
+    );
+    s.open(WORKOUT_PATH);
+    s.save(WORKOUT_PATH);
+    let messages = s.all_within(Duration::from_secs(2));
+    assert!(
+        !messages
+            .iter()
+            .any(|m| matches!(m, Message::Request(r) if r.method == "workspace/applyEdit")),
+        "the unsaved buffer must not be written over"
+    );
+    let said: Vec<&str> = messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::Notification(n) if n.method == "window/showMessage" => {
+                n.params["message"].as_str()
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "spellbook: workout_rows.rs has unsaved changes; spellbook did not write it again (save or undo them, then save)"
+        ]
+    );
+    assert_eq!(on_disk(dir.path(), ROWS_PATH), written);
+    s.stop();
 }

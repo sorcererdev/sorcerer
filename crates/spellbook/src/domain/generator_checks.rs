@@ -55,7 +55,98 @@ pub fn check_generator(generator: &Generator, languages: &Languages) -> Result<(
     in_generator_file(suggestions_name_queries(generator))?;
     tables_are_not_named_like_inputs(generator)?;
     templates_are_well_formed(generator)?;
+    owned_files_have_no_hole_to_fill(generator)?;
+    in_generator_file(owned_files_use_no_timestamp(generator))?;
     holes_agree(generator, languages)
+}
+
+/// An owned file is written again, whole, at every sync, so a hole someone filled in it would
+/// be lost: its template may hold only holes the inputs fill (`source = "derived"`).
+///
+/// Example: an owned create from `rows.rs.dt`, which holds `{= ? to_rows: block | … =}` and no
+/// `[holes.to_rows]`, is refused in `templates/rows.rs.dt` with "the hole to_rows is filled by
+/// someone, and [[edits]] 1 owns the file: …".
+fn owned_files_have_no_hole_to_fill(generator: &Generator) -> Result<(), CheckProblem> {
+    for (at, edit) in generator.edits.iter().enumerate() {
+        let EditBody::Template(name) = edit.body() else {
+            continue;
+        };
+        if !edit.is_owned() {
+            continue;
+        }
+        let Some(hole) = generator
+            .templates
+            .get(name)
+            .and_then(|text| first_hole_someone_fills(generator, text))
+        else {
+            continue;
+        };
+        return Err(CheckProblem {
+            file: format!("templates/{name}"),
+            why: owned_hole_text(&hole, at + 1),
+        });
+    }
+    Ok(())
+}
+
+/// An owned file is written again at every sync from the inputs `owned.toml` keeps, and the
+/// built-in `timestamp` is not one of them (a sync is not a generation and issues none), so its
+/// path and template may not use it, unless the generator declares an input of that name.
+///
+/// Example: an owned create at `migrations/{= timestamp =}_rows.sql` is refused with
+/// `[[edits]] 1: owned = true goes without the built-in timestamp: …`.
+fn owned_files_use_no_timestamp(generator: &Generator) -> Result<(), String> {
+    if generator.inputs.iter().any(|(name, _)| name == TIMESTAMP) {
+        return Ok(());
+    }
+    let uses_timestamp = |text: &str| {
+        Regex::new(r"\{=(?:[^=]|=[^}])*\btimestamp\b").is_ok_and(|tag| tag.is_match(text))
+    };
+    for (at, edit) in generator.edits.iter().enumerate() {
+        if !edit.is_owned() {
+            continue;
+        }
+        let template = match edit.body() {
+            EditBody::Template(name) => generator.templates.get(name).map(String::as_str),
+            EditBody::Text(text) => Some(text.as_str()),
+            EditBody::Copy(_) => None,
+        };
+        if uses_timestamp(edit.path()) || template.is_some_and(uses_timestamp) {
+            return Err(owned_timestamp_text(at + 1));
+        }
+    }
+    Ok(())
+}
+
+fn owned_timestamp_text(edit: usize) -> String {
+    format!(
+        "[[edits]] {edit}: owned = true goes without the built-in timestamp: spellbook sync writes \
+         an owned file again from the inputs owned.toml keeps, and a sync issues no timestamp"
+    )
+}
+
+/// The first hole of a template that the inputs do not fill, by its name as written.
+fn first_hole_someone_fills(generator: &Generator, template: &str) -> Option<String> {
+    let stood = holes_stood_in(template).ok()?;
+    let nodes = parse_body(&stood.text).ok()?;
+    holes_in(&nodes).into_iter().find_map(|hole| {
+        let Node::Hole { name, .. } = hole else {
+            return None;
+        };
+        let written = stood.written_name(name);
+        match generator.holes.get(written) {
+            Some(HoleSource::Derived { .. }) => None,
+            _ => Some(written.to_string()),
+        }
+    })
+}
+
+fn owned_hole_text(hole: &str, edit: usize) -> String {
+    format!(
+        "the hole {hole} is filled by someone, and [[edits]] {edit} owns the file: spellbook \
+         writes an owned file again at every sync, so the filling would be lost (fill it from \
+         the inputs with [holes.{hole}] source = \"derived\", or drop owned = true)"
+    )
 }
 
 fn in_generator_file(result: Result<(), String>) -> Result<(), CheckProblem> {

@@ -301,12 +301,17 @@ without those whose `unless` flag is set, each `made` when its `made` path, fill
 shape reader a root input needs, and a `OnceLock` that keeps the aggregates once `aggregates_for` has read them, so one request reads them once; build one per request); `root_model`, `root_named`, `aggregates_for`, `root_choices`), `plan_generation.rs` (`PlanDeps`, which
 carries `anchors`, `shapes`, `regions` and `timestamps` (`input_sources()` pairs its view with its shapes), and whose `timestamp_to_issue` is
 `Timestamp::next(timestamps.last(), clock.now())`; `plan_generation` = `plan_edits` then `refresh_regions`; `plan_edits`'s `Insert` places an insert edit and its `with_used` plans each
-`[[uses]]` over a `PlannedView`), `sync_regions.rs` (`SyncMode`, `SyncPlan`, `plan_sync`,
+`[[uses]]` over a `PlannedView`), `sync_regions.rs` (`SyncMode::{Refresh, Init, Own}`, `SyncPlan`
+with `blocks`, `owned`, `left` and `keeps_nothing`, `plan_sync`,
 `refresh_regions`, `region_findings`, `instances`, `not_set_up_text`; the private `Keeper` does the
-work), `planned_view.rs` (`PlannedView`: a `CodebaseView` that answers
+work), `sync_owned.rs` (`plan_owned`, `plan_take_over`, `owned_findings`, `KeptOwned`, `OwnedLeft`
+with `LeftBecause::{DoesNotBind, RecordStale, TakenBack}`; see [Owned files](#owned-files)),
+`owned_writing.rs` (what a generation and a sync share to write an owned file: `owned_text`,
+`comment_marks_of`, `owned_files_in`, `is_spellbooks`, `owned_mark`, `owned_files_planned`),
+`planned_view.rs` (`PlannedView`: a `CodebaseView` that answers
 `exists`, `text` and `glob` with the plan so far laid over the project and passes every other
 question on; a folder `exists` when a planned file lies under it, by whole path segments), `fixes_for.rs`
-(`FixOffer`, `fixes_for`, `region_fix_offer`), `plan_fix.rs` (`FixDeps`, `FindingAt`, `plan_fix`), `apply_plan.rs`
+(`FixOffer`, `fixes_for`, `built_in_fix_offer`), `plan_fix.rs` (`FixDeps`, `FindingAt`, `plan_fix`), `apply_plan.rs`
 (`ApplyDeps`, which carries `grammars` to find units with and `timestamps` to keep the plan's
 `issued_timestamp` in, `apply_plan(deps, plan, ChangesLanded)`, `AppliedGeneration` with `changed`;
 `units_written_in` reads every earlier record into a `WrittenEarlier`, parses each kept new or
@@ -451,7 +456,10 @@ one. A list
    the generator's language. A placeholder hole in a file no language covers stops the plan.
    Every new file a language covers is parsed (`parse_errors_of`), but a binary copy never is; an error line is
    `PlanStop::DoesNotParse` naming the template. Then the holes are gathered (`HoleBook`), the
-   `[notes] after` filled, and the `[[uses]]` planned by `with_uses` in three steps: the uses with
+   `[notes] after` filled, and `owned.toml` planned with an entry per owned file the own edits
+   wrote (`owned_files_planned`, over the view the own edits read; an owned create is
+   `draft_owned_file`, see [Owned files](#owned-files)), and the `[[uses]]` planned by `with_uses`
+   in three steps: the uses with
    `first = true` (`UseOrder::BeforeOwnEdits`) from an empty `PlanSoFar`, then the own edits
    (`own_edits`) over `PlanSoFar::view_over` (the project as those uses leave it, so an insert finds
    a file a use creates), then the other uses. Each use goes through `with_used`, which skips it when
@@ -484,9 +492,10 @@ one. A list
 4. `apply_plan` writes each new file's `PlannedFile::bytes()` through `Workspace::write_new` (`DiskWorkspace`
    refuses with `Fences::allows`, which follows links, and opens with `create_new`, so a file
    that appeared since the plan is never overwritten; `DiskWorkspace::may_write` also
-   refuses anything in `.sorcerer/` but an aggregate's record, `is_in_sorcerer_dir` and
-   `is_a_record_path`; `kept_path` refuses a generator's output there at plan time), stops at the first refusal,
-   then writes the aggregate records last and only when nothing was refused (`records_to_disk`,
+   refuses anything in `.sorcerer/` but spellbook's own files, an aggregate's record or
+   `owned.toml`, `is_in_sorcerer_dir`, `is_a_record_path` and `is_owned_files_path`; `kept_path` refuses a generator's output there at plan time), stops at the first refusal,
+   then writes spellbook's own files (`PlannedFile::is_spellbooks_own`: the aggregate records and
+   `owned.toml`) last and only when nothing was refused (`records_to_disk`,
    `write_records`; `first_changed_file_refused` checks them first, a new one with
    `Workspace::could_write_new`, so a refused record writes nothing and a record never names
    files that were not written), appends the
@@ -626,11 +635,72 @@ opening marker's line (the region's `severity`) with `Finding.region = RegionDri
 removed }` (flattened into the JSON); `NotSetUp` is `region-not-set-up` (warn, line 1); `Broken` is
 `region-broken` (error). A region that cannot be kept (`PlanStop::Region`) is a config error naming
 `regions.toml`, as a broken rules file is. `cli/check.rs::offers_for` gives a region's finding the
-built-in `region_fix_offer` (`usecases/fixes_for.rs`): generator `"sync"`, inputs `region` and `file`
-(and `mode = init`); `cli/fix.rs::region_finding_here` sends `spellbook fix` on such a line to
-`cli/sync.rs::sync`. `cli/doctor.rs::regions_row` uses the same `instances` and `region_findings` over
+built-in `built_in_fix_offer` (`usecases/fixes_for.rs`; `domain/finding.rs::is_kept_by_sync` says which
+findings take it): generator `"sync"`, inputs `region` and `file` (and `mode = init`);
+`cli/fix.rs::region_finding_here` sends `spellbook fix` on such a line to `cli/sync.rs::sync`. `cli/doctor.rs::regions_row` uses the same `instances` and `region_findings` over
 a `FilesView` and `CachedGrammars` whose `covers`/`comment_marks` read the languages' data, so the
 doctor loads no grammar.
+
+### Owned files
+
+An **owned file** is written whole by a generator's `create` with `owned = true` and written again
+by every sync (the user chapter's *Owned files* has the keys and the sentences). Nothing here names
+a language: the owned line is written in the file's language's comment marks
+(`Grammars::comment_marks`), and "the same file" is core's token comparison.
+
+1. **The key.** `domain/generator.rs`: `Edit::Create { owner: FileOwner::{Person, Spellbook}, … }`,
+   read from `owned` (a `CREATE_ONLY` key); `Keys::refuse_keys_beside_owned` refuses `on_exists`,
+   `copy` and `each` beside it, and `domain/generator_checks.rs::owned_files_have_no_hole_to_fill`
+   refuses a template with a hole the inputs do not fill (`first_hole_someone_fills`: any hole
+   whose `[holes.X]` is not `source = "derived"`), and `owned_files_use_no_timestamp` an owned
+   path or template naming the built-in `timestamp` (a sync issues none). `Edit::is_owned` asks.
+2. **The list and the line.** `domain/owned_files.rs`: `OWNED_FILES`
+   (`.sorcerer/spellbook/owned.toml`), `OwnedFiles` (by path; `read` strict, `with_entry`, `text`
+   with the comment at its top), `OwnedEntry { path, generator, inputs }`, `header_line(generator,
+   body, comment)` (`spellbook:owned by …`, from core's `generated_regions::OWNED_OPENS`),
+   `with_header`, `has_owned_header` (the first line is a comment opening with `spellbook:owned
+   by`), `is_owned_files_path`. It is read through the plan's view (`owned_writing.rs::owned_files_in`),
+   so a plan sees what the plan so far writes, and the editor what its buffer holds.
+3. **A generation.** `plan_generation.rs::draft_file` hands an owned create to `draft_owned_file`:
+   `owned_text` (the comment marks, which a file must have: `PlanStop::OwnedNeedsComments`; the
+   template rendered with `render_in_language`; the owned line on top; parsed, `DoesNotParse`), then
+   new when the file is not there, `PlannedFile::changed` when it is spellbook's already
+   (`is_spellbooks`: listed and its owned line on top), else `PlanStop::OwnedNotRegistered` naming
+   `spellbook sync --own`. The file carries `PlannedFile.owned = OwnedMark { generator, made_from }`
+   (`owned_mark`: the first root input's value, what to change instead), which `Draft::finished`
+   keeps. `own_edits` then plans `owned.toml` with an entry per owned file (`owned_files_planned`:
+   `Values::inputs()`, new or changed against the view's text, `None` when nothing changed).
+4. **A sync.** `sync_regions.rs::plan_sync` runs `owned_files_of` before the regions:
+   `sync_owned.rs::plan_owned` (or, under `SyncMode::Own`, `plan_take_over`), and the region
+   `Keeper` then reads a `PlannedView` with the owned files' texts, so a region lists a file they
+   write; `with_region_files` merges the two. `plan_owned` reads every entry (`kept_among`) and
+   `state_of` each: `WrittenNow::bind` loads the generator and binds the entry's inputs, a tables
+   input from the record (`bound_inputs`: `aggregate_of` the root, then `Records::read`; a current
+   record's `changes().written()`, the approved tables, replace the entry's; a stale record is
+   `LeftBecause::RecordStale`; no record keeps the entry's), then `resolve_inputs`; `text_at` finds
+   the owned create whose `kept_path` is the entry's path and renders it with `owned_text`; anything
+   that fails is `LeftBecause::DoesNotBind` with the stop's sentence. `compared` then plans a
+   missing file new, leaves a file without its owned line (`TakenBack`), and compares by tokens
+   (`sorcerer_core::domain::token_fingerprint::same_tokens`, the file's grammar, or the text when
+   it has none): the same tokens are `Fresh`, anything else the whole file changed, written in
+   the file's own line endings (`domain/change.rs::with_line_ending`, also in `draft_owned_file`
+   and `taken_over`). The left
+   files' sentences (`OwnedLeft::text`) are the plan's notes and `SyncPlan.left`.
+5. **Taking over.** `plan_take_over(deps, generator, given)` binds the given inputs as a sync does,
+   plans every owned create of the generator whole in place of what is there (`taken_over`), and
+   `owned.toml` with their entries; `cli/sync.rs` builds `SyncMode::Own` from `--own` and `--set`
+   (`SyncRequest::of`), and the plan's inputs carry `own`.
+6. **Apply.** Unchanged: an owned file is a new or changed file; `owned.toml` is written with the
+   records (`PlannedFile::is_spellbooks_own`), last, and only when nothing was refused, through
+   `DiskWorkspace::may_write`, which lets it past the fence on `.sorcerer/`.
+7. **Check.** `CheckDeps.owned` carries a `PlanDeps` (`Checking::deps` sets it; `None` checks no
+   owned file); `check_files.rs::owned_out_of_step` runs `owned_findings` over the check's own view:
+   `owned-stale` (error, line 1), `owned-waits` and `owned-broken` (warnings), only for the entries
+   among the files checked. `owned-stale` offers `built_in_fix_offer`'s *Write it again* (`sync`
+   with `file`), and `cli/fix.rs::owned_file_stale_here` sends `spellbook fix FILE:1` to the sync.
+   `cli/doctor.rs::owned_files_row` reads the list alone.
+8. **Writers.** core's `generated_regions_line` gives conjure and the lackey `OWNED_FILE_LINE` when
+   a file they may edit starts with the owned line.
 
 ## The server
 
@@ -965,8 +1035,8 @@ quickfix list through `spellbook_json`.
 
 ### Regions in the editor
 
-A save keeps the owned regions (`Server::saved` in `server_state.rs`: `forget_landing`, then
-`sync_on_save`, then `republish` of the saved file and `republish_region_files`, every other open
+A save keeps the owned files and regions (`Server::saved` in `server_state.rs`: `forget_landing`, then
+`sync_on_save(path)`, then `republish` of the saved file and `republish_region_files`, every other open
 file a region's `instances` name, since a file written or deleted makes another file's block stale or
 fresh). `sync_on_save` (`adapters/lsp/sync_on_save.rs`) reads as its steps:
 
@@ -976,8 +1046,13 @@ fresh). `sync_on_save` (`adapters/lsp/sync_on_save.rs`) reads as its steps:
    the editor last reported), so an open region file is planned from what its buffer holds,
    unsaved changes included, and a landed edit is not planned twice. It returns an `EditorSync {
    plan, versions }`: the version of each open file the plan read.
-3. A `PlanStop` (broken markers, a `regions.toml` that does not load) is `say_once` with
-   `plan_stop_text`; an empty plan says nothing.
+3. A `PlanStop` (broken markers, a `regions.toml` or `owned.toml` that does not load) is
+   `say_once` with `plan_stop_text`; each owned file the sync leaves (`EditorSync.left`) is
+   `say_once` keyed by its path and sentence (`say_owned_left`), so a root half typed is said at
+   the first save and not at the next; an empty plan says nothing more. After the `sync_on_save`
+   check, `without_unsaved_owned_files` takes out each owned file whose buffer is not the disk's
+   text (the person's unsaved typing), said once per buffer text (`say_unsaved`), so a save of
+   another file never writes over it.
 4. `[spellbook] sync_on_save = false` (`spellbook_config`): `say_once` `spellbook: N region(s) out of
    date; run spellbook sync`, and the blocks are left for their findings, which the republishing of
    step 6 shows on open region files.
@@ -986,7 +1061,9 @@ fresh). `sync_on_save` (`adapters/lsp/sync_on_save.rs`) reads as its steps:
    labelled `spellbook: sync region NAME` with each document tied to that version, so the editor
    refuses a buffer that moved on; the answer `applied` records the sync (`record_landed_sync`,
    `apply_plan(…, ByTheEditor)`, a `generations.jsonl` line whose generator is `sync`), says
-   `spellbook: synced region NAME in FILE (+a −r)` per file and republishes from the landed text;
+   `spellbook: synced region NAME in FILE (+a −r)` per file (`synced_text`; an owned file
+   `spellbook: wrote NAME again (+a −r)`, or, when it is the file just saved, `NAME is spellbook's:
+   written again. Change <made_from> or the template instead.`) and republishes from the landed text;
    a refusal (`send_edit` already forgot the landing and republished from the disk) says `… was
    not synced (the editor refused the edit); run spellbook sync`. A file not open goes to
    `write_region_files`: `apply_plan(…, NotYet)`, `write_changed` onto the text the plan saw, the
@@ -996,12 +1073,12 @@ fresh). `sync_on_save` (`adapters/lsp/sync_on_save.rs`) reads as its steps:
 
 `Server::send_edit(plan, versions, answered)` (`landing.rs`) is the one sender of a plan as an edit:
 it remembers the landing texts, sends `workspace/applyEdit` labelled by `edit_label` (`spellbook:
-<fix label>`, `spellbook: <generator>`, or for a sync `spellbook: sync region NAME`, the names from
-`region_names`), forgets the landing on a refusal, and runs `answered(server, plan, applied)` on the
+<fix label>`, `spellbook: <generator>`, or for a sync `sync_label`: `spellbook: sync region NAME`, the
+names from `region_names`, and `write FILE again` for each owned file), forgets the landing on a refusal, and runs `answered(server, plan, applied)` on the
 main loop; `land_in_the_editor` (an apply) and `land_in_open_files` (a save) both use it.
 
-The quick fix: `code_actions.rs::offers_for` gives a finding with a `region` the built-in
-`region_fix_offer` (the same one `check --json` prints), so `region-stale` offers `spellbook: Sync
+The quick fix: `code_actions.rs::offers_for` gives a region's or an owned file's finding
+(`is_kept_by_sync`) the built-in `built_in_fix_offer` (the same one `check --json` prints), so `region-stale` offers `spellbook: Sync
 region NAME` and `region-not-set-up` `spellbook: Set up region NAME`, each a `spellbook.fix` with
 `generator: "sync"`, `inputs { region, file[, mode: init] }` and `missing: []`. `commands.rs::plan`
 sends the generator `sync` (`SYNC_GENERATOR`, `usecases/sync_regions.rs`) to `Server::planned_sync`,
