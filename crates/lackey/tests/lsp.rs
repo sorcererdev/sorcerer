@@ -534,7 +534,7 @@ fn a_question_is_answered_on_save_and_its_answer_kept_as_a_comment() {
     s.type_text("src/cart.py", asked);
     state_holds(&project, &s, "regions.json", "why is the tax");
     s.save("src/cart.py");
-    let marks = s.marks_until("src/cart.py", |marks| !marks.is_empty());
+    let marks = s.marks_until("src/cart.py", answered);
     assert!(
         marks[0]
             .message
@@ -606,7 +606,7 @@ fn a_question_whose_answer_is_running_does_not_also_say_at_save() {
     s.marks_until("src/cart.py", |marks| !marks.is_empty());
     s.save("src/cart.py");
     s.marks_until("src/cart.py", |marks| marks.is_empty());
-    let marks = s.marks_until("src/cart.py", |marks| !marks.is_empty());
+    let marks = s.marks_until("src/cart.py", answered);
     assert!(
         marks[0].message.starts_with("lackey: Tax is added"),
         "{marks:?}"
@@ -969,7 +969,7 @@ fn a_question_being_researched_says_so_on_its_line_and_a_long_answer_opens_only_
     s.type_text("src/cart.py", ASKED);
     state_holds(&project, &s, "regions.json", "why is the tax");
     s.save("src/cart.py");
-    let marks = s.marks_until("src/cart.py", |marks| !marks.is_empty());
+    let marks = s.marks_until("src/cart.py", answered);
     assert!(
         marks[0]
             .message
@@ -1015,7 +1015,7 @@ fn a_failed_answer_says_why_on_its_line_and_the_next_save_asks_again() {
     s.type_text("src/cart.py", ASKED);
     state_holds(&project, &s, "regions.json", "why is the tax");
     s.save("src/cart.py");
-    let marks = s.marks_until("src/cart.py", |marks| !marks.is_empty());
+    let marks = s.marks_until("src/cart.py", answered);
     assert!(
         marks[0].message.starts_with(
             "lackey: could not answer: claude: Reached maximum budget ($0.25) (error_max_budget_usd) · save to ask again"
@@ -1051,7 +1051,7 @@ fn a_second_save_while_a_question_is_researched_does_not_research_it_again() {
     s.save("src/cart.py");
     s.settle(Duration::from_millis(150));
     s.save("src/cart.py");
-    s.marks_until("src/cart.py", |marks| !marks.is_empty());
+    s.marks_until("src/cart.py", answered);
     s.settle(Duration::from_millis(900));
     assert_eq!(researcher.prompts.lock().unwrap().len(), 1);
     s.stop();
@@ -1156,4 +1156,12 @@ fn notes_in_the_old_place_move_when_the_server_starts() {
     );
     assert!(!project.root.join(OLD).exists());
     s.stop();
+}
+
+/// Whether the marks hold an answer: some mark, none of them the at-save hint.
+fn answered(marks: &[lsp_types::Diagnostic]) -> bool {
+    !marks.is_empty()
+        && marks
+            .iter()
+            .all(|mark| !mark.message.contains("when you save"))
 }
