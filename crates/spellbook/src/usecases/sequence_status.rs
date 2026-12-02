@@ -339,10 +339,7 @@ fn check_state(
         return CheckState::NotRun;
     };
     let covered = CoveredNow::read(deps, &covered_files(step, here));
-    match (
-        covered.in_view_fingerprint().text() == kept.covers,
-        kept.result,
-    ) {
+    match (covered.as_checked(&kept.covers), kept.result) {
         (false, _) => CheckState::FilesChanged(covered.changed_since(kept)),
         (true, CheckResult::Passed) => CheckState::Passed {
             at: kept.at.clone(),
@@ -368,23 +365,36 @@ impl CoveredNow {
         }
     }
 
-    fn in_view_fingerprint(&self) -> Fingerprint {
-        Fingerprint::of(&self.in_view)
+    /// Whether the files are as the check saw them, both in the view and on disk. The editor's
+    /// buffer alone is not enough: a tool may have written the disk under a buffer that still
+    /// holds the checked text, and the command line, reading the disk, would not count the
+    /// check.
+    fn as_checked(&self, covers: &str) -> bool {
+        Fingerprint::of(&self.in_view).text() == covers
+            && Fingerprint::of(&self.on_disk).text() == covers
     }
 
-    /// Each covered file that differs from what the check ran over, and where: on disk, or only
-    /// in the open buffer. A record without each file's fingerprint (`each`, written before it
-    /// was kept) can still tell an open buffer apart while the disk gives the whole fingerprint;
-    /// otherwise every covered file is listed as `Unknown`, as it is when no single file can be
-    /// named (the covered files themselves changed).
+    /// Each file that differs from what the check ran over, and where: on disk, only in the
+    /// open buffer, on disk under a buffer not reloaded, new to the covered files, or no longer
+    /// among them. A record without each file's fingerprint (`each`, written before it was kept)
+    /// can still name the files whose buffer and disk differ while one of the two gives the
+    /// whole fingerprint; otherwise every covered file is listed as `Unknown`.
     ///
     /// Example: checked over `workout.rs` and `workout_test.rs`, then `workout_test.rs` saved
     /// with a new test: `[workout_test.rs OnDisk]`.
     fn changed_since(&self, kept: &CheckRun) -> Vec<ChangedFile> {
         let named = match kept.each.is_empty() {
-            false => self.differing_from_each(&kept.each),
+            false => [
+                self.differing_from_each(&kept.each),
+                self.new_since_the_check(&kept.each),
+                self.no_longer_covered(&kept.each),
+            ]
+            .concat(),
             true if Fingerprint::of(&self.on_disk).text() == kept.covers => {
-                self.only_in_the_open_buffer()
+                self.buffer_differs_from_disk(HowChanged::OnlyInTheOpenBuffer)
+            }
+            true if Fingerprint::of(&self.in_view).text() == kept.covers => {
+                self.buffer_differs_from_disk(HowChanged::OnDiskNotReloaded)
             }
             true => Vec::new(),
         };
@@ -394,49 +404,65 @@ impl CoveredNow {
         }
     }
 
-    /// The files whose text in the view gives another fingerprint than `each` keeps for it.
+    /// The covered files whose text in the view or on disk gives another fingerprint than
+    /// `each` keeps for it.
     fn differing_from_each(&self, each: &BTreeMap<String, String>) -> Vec<ChangedFile> {
         self.in_view
             .iter()
             .zip(&self.on_disk)
             .filter_map(|((path, in_view), (_, on_disk))| {
-                let checked = each.get(path).map(String::as_str);
-                let matches =
-                    |read: &FileRead| Some(Fingerprint::of_one(path, read).text()) == checked;
-                let how = match (matches(in_view), matches(on_disk)) {
-                    (true, _) => return None,
-                    (false, true) => HowChanged::OnlyInTheOpenBuffer,
-                    (false, false) => HowChanged::OnDisk,
-                };
-                Some(ChangedFile {
-                    path: path.clone(),
-                    how,
-                })
+                let checked = each.get(path)?;
+                let matches = |read: &FileRead| Fingerprint::of_one(path, read).text() == checked;
+                match (matches(in_view), matches(on_disk)) {
+                    (true, true) => None,
+                    (false, true) => Some(HowChanged::OnlyInTheOpenBuffer),
+                    (true, false) => Some(HowChanged::OnDiskNotReloaded),
+                    (false, false) => Some(HowChanged::OnDisk),
+                }
+                .map(|how| changed(path, how))
             })
             .collect()
     }
 
-    /// The files whose text in the view differs from the disk's, while the disk is as checked.
-    fn only_in_the_open_buffer(&self) -> Vec<ChangedFile> {
+    /// The files covered now that the check did not cover.
+    fn new_since_the_check(&self, each: &BTreeMap<String, String>) -> Vec<ChangedFile> {
+        self.in_view
+            .iter()
+            .filter(|(path, _)| !each.contains_key(path))
+            .map(|(path, _)| changed(path, HowChanged::NewSinceTheCheck))
+            .collect()
+    }
+
+    /// The files the check covered that it covers no longer.
+    fn no_longer_covered(&self, each: &BTreeMap<String, String>) -> Vec<ChangedFile> {
+        each.keys()
+            .filter(|path| !self.in_view.iter().any(|(covered, _)| covered == *path))
+            .map(|path| changed(path, HowChanged::NoLongerCovered))
+            .collect()
+    }
+
+    /// The files whose text in the view differs from the disk's, told as `how`.
+    fn buffer_differs_from_disk(&self, how: HowChanged) -> Vec<ChangedFile> {
         self.in_view
             .iter()
             .zip(&self.on_disk)
             .filter(|((_, in_view), (_, on_disk))| in_view != on_disk)
-            .map(|((path, _), _)| ChangedFile {
-                path: path.clone(),
-                how: HowChanged::OnlyInTheOpenBuffer,
-            })
+            .map(|((path, _), _)| changed(path, how))
             .collect()
     }
 
     fn every_file_unknown(&self) -> Vec<ChangedFile> {
         self.in_view
             .iter()
-            .map(|(path, _)| ChangedFile {
-                path: path.clone(),
-                how: HowChanged::Unknown,
-            })
+            .map(|(path, _)| changed(path, HowChanged::Unknown))
             .collect()
+    }
+}
+
+fn changed(path: &str, how: HowChanged) -> ChangedFile {
+    ChangedFile {
+        path: path.to_string(),
+        how,
     }
 }
 

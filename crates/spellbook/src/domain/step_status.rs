@@ -79,6 +79,13 @@ pub enum HowChanged {
     /// The disk still holds what the check ran over, but the editor's buffer of the file
     /// differs from it. The command line reads the disk, so there the check still counts.
     OnlyInTheOpenBuffer,
+    /// The disk differs from what the check ran over, but the editor's buffer still holds the
+    /// checked text: a tool wrote the file and the editor did not reload it.
+    OnDiskNotReloaded,
+    /// The check did not cover the file; it is covered now (a step's files grew).
+    NewSinceTheCheck,
+    /// The check covered the file; it is not covered now (a step's files shrank).
+    NoLongerCovered,
     /// The record is from before each file's fingerprint was kept, so which file changed is not
     /// known.
     Unknown,
@@ -372,10 +379,16 @@ fn files_changed_text(files: &[ChangedFile]) -> String {
     format!("files changed since the check: {}", named.join("; "))
 }
 
+/// What follows a file's name in the note: `changed on disk`, `new since the check`, ….
 fn how_changed_text(how: HowChanged) -> &'static str {
     match how {
         HowChanged::OnDisk => "changed on disk",
         HowChanged::OnlyInTheOpenBuffer => "your open buffer differs from the file on disk",
+        HowChanged::OnDiskNotReloaded => {
+            "changed on disk; your open buffer still has the checked text: reload it"
+        }
+        HowChanged::NewSinceTheCheck => "new since the check",
+        HowChanged::NoLongerCovered => "no longer covered by the check",
         HowChanged::Unknown => "changed",
     }
 }

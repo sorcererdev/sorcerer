@@ -3176,6 +3176,31 @@ fn an_open_buffer_that_differs_is_named() {
     s.stop();
 }
 
+/// A tool writes a covered file on disk while the editor holds the checked text and has not
+/// reloaded it. The command line reads the new disk, so the check does not count there, and it
+/// must not count in the editor either: the note says the disk changed and the buffer did not.
+#[test]
+fn a_file_changed_on_disk_under_an_old_buffer_is_not_passed() {
+    let dir = stash_checked_by(&passing_check(), 30);
+    let s = served(dir.path());
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    s.open(STOW_FILE);
+    let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
+    assert_eq!(reply["steps"][1]["status"], "done", "{reply}");
+
+    write_file(dir.path(), STOW_FILE, "workouts: id, name\n");
+    let reply = s.command("spellbook.steps", json!(["stash", "Workout"]));
+    assert_eq!(reply["steps"][1]["status"], "partial", "{reply}");
+    assert_eq!(
+        reply["steps"][1]["notes"],
+        json!([
+            "files changed since the check: workout.txt (changed on disk; your open buffer still has the checked text: reload it)"
+        ])
+    );
+    assert_eq!(step_on_disk(dir.path(), 2), "partial");
+    s.stop();
+}
+
 /// A record from before `each` was kept: while the disk is as checked, a buffer that differs is
 /// still named.
 #[test]

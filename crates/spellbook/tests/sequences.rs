@@ -471,6 +471,58 @@ fn a_changed_file_is_named_with_on_disk() {
     assert_eq!(statuses(&checklist_with(&wired, "Workout"))[1].0, "done");
 }
 
+/// The record as it is, its `covers` replaced (so the check no longer counts) and its `each`
+/// line replaced by `each`.
+fn record_with_each(dir: &Path, each: &str) {
+    let text = std::fs::read_to_string(dir.join(WORKOUT_RECORD)).unwrap();
+    let changed: String = text
+        .lines()
+        .map(|line| match line {
+            _ if line.starts_with("each") => format!("each    = {each}\n"),
+            _ if line.starts_with("covers") => "covers  = \"sha256:other\"\n".to_string(),
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    write_file(dir, WORKOUT_RECORD, &changed);
+}
+
+/// The covered files themselves changed since the check: a file it did not cover is new, and a
+/// file it covered that is no longer covered is named as such. Neither is told the record is old.
+#[test]
+fn a_covered_file_new_or_gone_since_the_check_is_named() {
+    let dir = stash_checked_by(&passing(), 30);
+    let wired = wired_at(dir.path());
+    check_step(&wired, 2).unwrap();
+    let record = record_of(dir.path());
+    let each = &record.checks["stash"]["stow"].each;
+    let fingerprint_of = |path: &str| each[path].clone();
+    let workout = "src/features/workouts/domain/workout.rs";
+
+    record_with_each(
+        dir.path(),
+        &format!(
+            "{{ \"gone.txt\" = \"sha256:x\", \"{workout}\" = \"{}\", \"{STOW_FILE}\" = \"{}\" }}",
+            fingerprint_of(workout),
+            fingerprint_of(STOW_FILE)
+        ),
+    );
+    assert_eq!(
+        statuses(&checklist_with(&wired, "Workout"))[1].1,
+        vec![
+            "files changed since the check: gone.txt (no longer covered by the check)".to_string()
+        ]
+    );
+
+    record_with_each(
+        dir.path(),
+        &format!("{{ \"{workout}\" = \"{}\" }}", fingerprint_of(workout)),
+    );
+    assert_eq!(
+        statuses(&checklist_with(&wired, "Workout"))[1].1,
+        vec!["files changed since the check: workout.txt (new since the check)".to_string()]
+    );
+}
+
 /// A record written before each file's fingerprint was kept (no `each`) still reads, and its
 /// check still counts while the files are as checked; once one changes the note cannot say
 /// which.

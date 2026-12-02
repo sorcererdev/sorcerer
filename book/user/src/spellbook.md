@@ -1469,10 +1469,17 @@ Several files are separated by `; `, each by its name, or its path when two shar
 - `files changed since the check: workout.rs (your open buffer differs from the file on disk)`:
   only the editor's text differs; the disk still holds what the check ran over, and `spellbook
   steps` on the command line says the check passed. A check runs over the disk, so running it
-  again does not help: save the file (or, when a tool wrote the file and the editor did not
-  reload it, reload it).
-- `files changed since the check (run the check again to see which)`: the record is from before
-  spellbook kept each file's fingerprint (0.11), so it cannot say which.
+  before you save does not help: save the file and run the check again.
+- `files changed since the check: workout.rs (changed on disk; your open buffer still has the
+  checked text: reload it)`: a tool wrote the file and the editor did not reload it. The check
+  does not count, in the editor or on the command line: reload the file and run the check again.
+- `… workout_repo.rs (new since the check)` and `… sqlite_workout_repo.rs (no longer covered by
+  the check)`: the step's files changed (its generator ran again and wrote other files). Run
+  the check again.
+- `files changed since the check (run the check again to see which)`: spellbook cannot say which
+  file; a record from before it kept each file's fingerprint (0.11) reads so.
+
+A check counts only while both the editor's text and the disk are as it saw them.
 
 Change the step's `check` (or update the pack) and it reads `check not run`. Only the covered
 files are watched: a change elsewhere that the check also depends on (`Cargo.toml`, shared code,
