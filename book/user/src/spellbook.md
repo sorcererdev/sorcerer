@@ -2516,7 +2516,7 @@ first field goes to the generators.
 | text (Model, a row's Name) | typing starts only on an explicit key, as in a normal buffer: `<CR>` or `i` types after the value (so does `A`), `c`, `cc` or `S` clears it and types; any other printable key does nothing. Arriving at a text cell that wants a value leaves it in normal mode, so press `i` or `<CR>`. `<CR>` or `<Tab>` keeps it and moves on, `<Esc>` keeps it and stays |
 | menu (Feature, a row's Kind) | `<CR>`, `<Space>` or `i` opens `vim.ui.select`, each choice shown with its label (`reference: points to a row in another table`). Arriving at a menu by finishing the field before it opens it. With `allow_new` the last item is `new…`, which asks a name, and a new value shows `new · will be created`. A Kind cell shows its label's words before the `:` (`reference`); the text gets the value (`ref`) |
 | suggested (a row's Points to) | `<CR>`, `<Space>` or `i` opens `vim.ui.select` over the part's suggestions (the features the project has) and `other…`, which asks for any other name. Arriving at an empty one opens it, so picking `reference` goes straight to it. With nothing to suggest it is a text cell |
-| checkbox (Unique, Optional) | `<Space>` or `<CR>` toggles it |
+| checkbox (Unique, Optional) | `<Space>` or `<CR>` toggles it. A pick in a row (Kind, Points to) moves on to the row's first checkbox that applies, so the row is finished where it is (`text` goes to Unique, `reference` to Optional) |
 | tick box (a `picks` input) | `<Space>`, `x` or `<CR>` ticks or unticks it (see **Tick boxes** below) |
 | `+ add a field` | `<CR>` or `a` adds a row and starts typing its Name at once |
 
@@ -2596,9 +2596,9 @@ it, a default.
 
 `<C-s>` in the form, or `<CR>` in the preview, applies (step 4 below) and closes the window
 (`<CR>` in the form edits, so applying has its own key there). The generator moves to the top of
-the list once the apply is done (an apply spellbook stops does not move it). `<C-o>` closes the
-window and opens the plan in the full review float (every new file's text, every hunk), to apply
-from there with `<CR>`. `<Esc>` or `q` closes it, as does `:q` in any of its floats.
+the list once the apply is done (an apply spellbook stops does not move it). `<C-o>` opens the
+plan in the full review float (every new file's text, every hunk) on top of the window: `<CR>`
+there applies, `q` or `<Esc>` goes back to the form with everything you typed. `<Esc>` or `q` closes it, as does `:q` in any of its floats.
 
 A generator input that names an aggregate (a root) is a menu whose choices read
 `workouts · Workout`: the feature, then the name. It starts on the root of the file you are in,
