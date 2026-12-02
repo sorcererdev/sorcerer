@@ -1493,9 +1493,21 @@ change.
 
 A check runs the project's code, so the editor's server runs one only in a project on your
 trust list, trusted with its check commands as they are now: `spellbook trust` lists each step's
-`check` among what needs trust (`.sorcerer/spellbook/sequences/aggregate.toml [[steps]] 2
-(Persistence) check = make test-{= root_feature =}`) and remembers a digest of them beside the
-root. A `git pull` or a pack update that changes a check command makes the editor ask again
+`check` by sequence file and step, with each template part written `<name>` (it is filled in for
+the root you check), and remembers a digest of the commands beside the root:
+
+```text
+trusted: /home/me/sisyphus
+the editor may now run these checks (each <name> is filled in for the root you check):
+  .sorcerer/spellbook/sequences/aggregate.toml
+    step 1 (Aggregate)    cargo test --lib features::<root_feature>::domain::<root>::
+    step 2 (Persistence)  make test-<root_feature>
+```
+
+A step with no name shows as `step 2`. Settings of the config that run code (a provider's
+`runner` or `url`, a grammar) come first, as `key = value` lines under `settings that run code:`.
+
+A `git pull` or a pack update that changes a check command makes the editor ask again
 (`check not run: trust this project …`), and `spellbook doctor` says `the check commands changed
 since "spellbook trust"`. The command line always may: typing the command is the consent.
 

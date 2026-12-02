@@ -676,13 +676,12 @@ fn broken_record_stops_the_check_and_writes_nothing() {
 #[test]
 fn sequence_check_needs_trust() {
     let dir = stash_checked_by(&["make".to_string(), "{= root_feature =}".to_string()], 30);
-    let reasons = sequence_trust_reasons(dir.path());
-    assert_eq!(reasons.len(), 1, "{reasons:?}");
-    assert_eq!(
-        reasons[0].key,
-        ".sorcerer/spellbook/sequences/stash.toml [[steps]] 2 (Stow) check"
-    );
-    assert_eq!(reasons[0].value, "make {= root_feature =}");
+    let checks = sequence_trust_reasons(dir.path());
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    assert_eq!(checks[0].file, ".sorcerer/spellbook/sequences/stash.toml");
+    assert_eq!(checks[0].step, 2);
+    assert_eq!(checks[0].title, "Stow");
+    assert_eq!(checks[0].command, "make {= root_feature =}");
 
     let plain = model_project_with_stash();
     assert!(sequence_trust_reasons(plain.path()).is_empty());
@@ -700,10 +699,118 @@ fn sequence_check_needs_trust() {
     assert_eq!(code, 0);
     let printed = String::from_utf8(out).unwrap();
     assert!(
-        printed.contains(".sorcerer/spellbook/sequences/stash.toml [[steps]] 2 (Stow) check = make {= root_feature =}"),
+        printed.contains("step 2 (Stow)  make <root_feature>"),
         "{printed}"
     );
 }
+
+/// The stash sequence with a check on each of its two steps.
+fn stash_with_two_checks() -> tempfile::TempDir {
+    let dir = model_project_with_stash();
+    let text = STASH_TOML
+        .replace(
+            "done      = { exists = [\"peek/{= root|snake =}.txt\"] }",
+            "done      = { exists = [\"peek/{= root|snake =}.txt\"] }\ncheck = [\"cargo\", \"test\", \"--lib\", \"{= root_feature =}::{= root|snake =}::\"]",
+        )
+        .replace(
+            "holes = \"none\" }",
+            "holes = \"none\" }\ncheck = [\"make\", \"{= root_feature|snake =}\"]",
+        );
+    write_file(dir.path(), STASH_PATH, &text);
+    dir
+}
+
+/// What `spellbook trust` printed in the project.
+fn trust_printed(dir: &Path) -> String {
+    let env = sorcerer_core::adapters::env::MapEnv::default().with_user_dirs(dir);
+    let mut out = Vec::new();
+    let code = spellbook::cli::main_with(
+        vec!["spellbook".into(), "trust".into()],
+        dir,
+        &env,
+        &|project: sorcerer_core::domain::project::Project| Ok(wired_at(&project.root)),
+        &mut out,
+        &mut Vec::new(),
+    );
+    assert_eq!(code, 0);
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn trust_lists_checks_by_step_with_names_for_template_parts() {
+    let dir = stash_with_two_checks();
+    let printed = trust_printed(dir.path());
+    let (first_line, rest) = printed.split_once('\n').unwrap();
+    assert!(first_line.starts_with("trusted: "), "{printed}");
+    let expected = "the editor may now run these checks (each <name> is filled in for the root you check):\n\
+         \x20 .sorcerer/spellbook/sequences/stash.toml\n\
+         \x20   step 1 (Peek)  cargo test --lib <root_feature>::<root>::\n\
+         \x20   step 2 (Stow)  make <root_feature>\n";
+    assert_eq!(rest, expected);
+}
+
+#[test]
+fn a_step_with_no_name_is_shown_by_number() {
+    let dir = stash_with_two_checks();
+    let stash = std::fs::read_to_string(dir.path().join(STASH_PATH)).unwrap();
+    write_file(
+        dir.path(),
+        STASH_PATH,
+        &stash.replace("name      = \"Stow\"\n", ""),
+    );
+    let printed = trust_printed(dir.path());
+    assert!(printed.contains("    step 2 "), "{printed}");
+    assert!(!printed.contains("step 2 ("), "{printed}");
+    assert!(printed.contains("make <root_feature>\n"), "{printed}");
+}
+
+#[test]
+fn a_sequence_file_that_does_not_load_still_lists_its_checks() {
+    let dir = stash_with_two_checks();
+    let stash = std::fs::read_to_string(dir.path().join(STASH_PATH)).unwrap();
+    write_file(
+        dir.path(),
+        STASH_PATH,
+        &stash.replace("over    = \"roots\"", "over    = \"nothing at all\""),
+    );
+    let printed = trust_printed(dir.path());
+    assert!(printed.contains("step 1 (Peek)  cargo test"), "{printed}");
+    assert!(
+        printed.contains("step 2 (Stow)  make <root_feature>"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn settings_that_run_code_come_under_their_own_heading() {
+    let dir = stash_with_two_checks();
+    write_file(
+        dir.path(),
+        ".sorcerer/config.toml",
+        "[model.providers.mine]\nrunner = \"/x/run\"\n",
+    );
+    let printed = trust_printed(dir.path());
+    let (settings, checks) = printed.split_once("the editor may now run").unwrap();
+    assert!(
+        settings.ends_with("settings that run code:\n  [model.providers.mine] runner = /x/run\n"),
+        "{printed}"
+    );
+    assert!(checks.contains("step 1 (Peek)"), "{printed}");
+}
+
+#[test]
+fn a_project_trusted_before_this_reading_stays_trusted() {
+    let dir = stash_with_two_checks();
+    let home = tempfile::TempDir::new().unwrap();
+    let list = TrustList::at(home.path());
+    list.trust_commands(dir.path(), DIGEST_OF_STASH_WITH_TWO_CHECKS)
+        .unwrap();
+    assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::Yes);
+}
+
+/// The digest 0.11 wrote for `stash_with_two_checks`; it must not change.
+const DIGEST_OF_STASH_WITH_TWO_CHECKS: &str =
+    "sha256:cf3b38a63454a72a2e4eed30202c1482f30ca6654fb8835aa2e65fc8a048a309";
 
 // What the review of slice 4a found (2026-11-30).
 

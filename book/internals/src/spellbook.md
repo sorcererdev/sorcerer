@@ -1391,7 +1391,10 @@ everything else (in the editor, its buffers).
 `choices` and sets `shared` from the model. Trust stays in sorcerer-core's `needs_trust` for the server as
 a whole; a sequence's checks are spellbook's own reasons, `adapters/sequence_dir.rs`'s
 `sequence_trust_reasons` (read loosely, so a broken sequence still lists its commands, via
-`checks_declared`), which `cli/trust.rs` prints and `cli/doctor.rs`'s `trust_row` reads.
+`checks_declared`). It returns `CheckToTrust` values (file, step number, step name, command), which
+`cli/trust.rs`'s `checks_text` prints grouped by file with each template part as `<name>`, and
+`cli/doctor.rs`'s `trust_row` reads. The digest still hashes `DeclaredCheck`'s `key`, which keeps
+its old wording, so a project trusted before the readable text stays trusted.
 `spellbook trust` calls `trust_checks`, which keeps `checks_digest` (a SHA-256 over every check's
 key and arguments) beside the root through core's `TrustList::trust_commands`
 (`trusted-commands.toml`, a file of its own so `trusted.toml` stays readable by older versions);
