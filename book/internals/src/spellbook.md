@@ -1276,7 +1276,11 @@ template never sees tables that broke the rules. Its story:
 5. **Give each row its status** — `with_statuses`, from the changes and their `ChangeOrigin`.
 
 `model_conventions.rs` reads `[tables]` into `TableConventions` (each name a `NameTemplate` checked
-by `name_template` against `TABLE_TEMPLATES`, `variant` among them; `names_form`, the filter a
+by `name_template` against `TABLE_TEMPLATES`, `variant` among them; `present`, optional, read
+with the `presence` kind by `presence_rule` into a `PresenceRule` (both or neither;
+`check_against` checks its kind too), which `Rules::presence_column` turns into the first column,
+role `ColumnRole::Presence` at `<value>#presence`, of an optional struct kept inline (`inlined`),
+nullable as the holder's place, its `FieldSpot` only `inlined_by`; `names_form`, the filter a
 given name must be in, which `TableLayout::names_are_in_the_form` applies (`is_in_form`);
 `suffix_column`, required when `column` uses `suffix`; every added kind, `owner` too, required; the rule choices `Judgement`, `OwnerOn`, `ChildKey`,
 `ListOrder` by `one_of`; `AddedKinds`; `check_against` the kinds table). `table_changes.rs` holds

@@ -16,7 +16,7 @@
 //! address is the path of fields from the root (`Workout.entries.sets`), a column's its field's
 //! path (`Workout.entries.sets.reps`, `Workout.entries.sets.weight.value`), and a column the
 //! rules add is its table's address with `#id`, `#parent`, `#position`, `#owner`, `#value` or
-//! `#tag` (`Workout.entries#parent`).
+//! `#tag` or `#presence` (`Workout.entries#parent`).
 
 use std::collections::BTreeMap;
 
@@ -227,6 +227,8 @@ pub enum ColumnRole {
     Variant,
     /// Which variant an enum with data holds.
     Tag,
+    /// Whether an optional value kept inline is there.
+    Presence,
 }
 
 impl ColumnRole {
@@ -242,6 +244,7 @@ impl ColumnRole {
             ColumnRole::Reference => "reference",
             ColumnRole::Variant => "variant",
             ColumnRole::Tag => "tag",
+            ColumnRole::Presence => "presence",
         }
     }
 }

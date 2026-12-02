@@ -64,6 +64,7 @@ const TABLE_TEMPLATES: &[(&str, &[&str])] = &[
     ("tag", &["field"]),
     ("variant", &["variant", "part"]),
     ("value", &[]),
+    ("present", &["field"]),
 ];
 const TABLE_OTHER_KEYS: &[&str] = &[
     "shown",
@@ -76,7 +77,7 @@ const TABLE_OTHER_KEYS: &[&str] = &[
 ];
 
 /// The keys of `[tables] kinds = { … }`: the kinds of the columns the rules add.
-const ADDED_KINDS_KEYS: &[&str] = &["id", "position", "variant", "owner"];
+const ADDED_KINDS_KEYS: &[&str] = &["id", "position", "variant", "owner", "presence"];
 
 /// The slot `roots` names the feature folder with.
 pub const FEATURE_SLOT: &str = "feature";
@@ -145,6 +146,9 @@ pub struct TableConventions {
     pub variant: NameTemplate,
     /// The one column of a list of plain values.
     pub value: NameTemplate,
+    /// The column saying whether an optional value kept inline is there; `None` when the pack
+    /// gives none.
+    pub present: Option<PresenceRule>,
     /// The kinds table's column the tables screen shows beside a column; its key when `None`.
     pub shown: Option<String>,
     /// The filter a name the person gives must already be in (`names = "snake"`): a rename is
@@ -208,6 +212,19 @@ pub struct AddedKinds {
     pub position: String,
     pub variant: String,
     pub owner: String,
+}
+
+/// The pack's presence column, which an optional struct value kept inline gets: its name
+/// (`present`, from `field`, the holder's field) and its kind (`kinds = { …, presence = … }`).
+/// The two are given together or not at all.
+///
+/// Example: with `present = "{= field =}_present"` and `presence = "bool"`, a set's
+/// `spare: Option<Weight>` kept inline gets the column `spare_present` of the kind `bool`, set
+/// whenever the value is there, so a value whose own fields are all empty still reads back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresenceRule {
+    pub name: NameTemplate,
+    pub kind: String,
 }
 
 /// One naming template of `[tables]`, with the key it was given under.
@@ -411,8 +428,13 @@ impl TableConventions {
             ("position", &self.kinds.position),
             ("variant", &self.kinds.variant),
             ("owner", &self.kinds.owner),
-        ];
-        if let Some((key, kind)) = added.iter().find(|(_, kind)| !rows.contains_key(*kind)) {
+        ]
+        .into_iter()
+        .chain(self.present.iter().map(|rule| ("presence", &rule.kind)));
+        if let Some((key, kind)) = added
+            .into_iter()
+            .find(|(_, kind)| !rows.contains_key(*kind))
+        {
             return Err(format!(
                 "[tables] kinds: {key} = \"{kind}\" is not a row of the kinds table"
             ));
@@ -470,6 +492,7 @@ fn table_conventions(top: &Table) -> Result<Option<TableConventions>, String> {
         tag: template("tag")?,
         variant: template("variant")?,
         value: template("value")?,
+        present: presence_rule(table)?,
         shown: optional_text(table, "shown").map_err(|why| format!("[tables] {why}"))?,
         names: names_form(table)?,
         kinds: added_kinds(table)?,
@@ -492,6 +515,34 @@ fn table_conventions(top: &Table) -> Result<Option<TableConventions>, String> {
             None => return Err("[tables] ordered_lists is missing: write true or false".into()),
         },
     }))
+}
+
+/// The presence column's name and kind, when `present` and `kinds.presence` are both given;
+/// `None` when neither is, and refused when only one is.
+fn presence_rule(table: &Table) -> Result<Option<PresenceRule>, String> {
+    let kind = match table.get("kinds") {
+        Some(Value::Table(kinds)) => {
+            optional_text(kinds, "presence").map_err(|why| format!("[tables] kinds: {why}"))?
+        }
+        _ => None,
+    };
+    match (table.contains_key("present"), kind) {
+        (true, Some(kind)) => Ok(Some(PresenceRule {
+            name: name_template(table, "present")?,
+            kind,
+        })),
+        (false, None) => Ok(None),
+        (true, None) => Err(present_without_kind_text()),
+        (false, Some(_)) => Err(kind_without_present_text()),
+    }
+}
+
+fn present_without_kind_text() -> String {
+    "[tables] present needs its kind: write kinds = { …, presence = \"…\" }".into()
+}
+
+fn kind_without_present_text() -> String {
+    "[tables] kinds: presence needs the present rule: write present = \"…\"".into()
 }
 
 /// The filter a name the person gives must be in: required, and a filter that exists.

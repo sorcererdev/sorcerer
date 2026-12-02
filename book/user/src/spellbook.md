@@ -1118,16 +1118,20 @@ inline   = "{= field =}_{= part =}"           # an inlined value's columns: weig
 tag      = "{= field|snake =}_kind"           # which variant an enum holds: load_kind
 variant  = "{= variant|snake =}_{= part =}"   # a variant's column: Added.kg → added_kg
 value    = "value"                            # the one column of a list of plain values
+present  = "{= field =}_present"              # an optional value kept inline is there: spare_present
 names    = "snake"                            # the filter a name you give must already be in
 shown    = "sqlite"                           # the kinds column the screen shows (the kind's key without it)
-kinds    = { id = "ref", position = "int", variant = "text", owner = "user" }
+kinds    = { id = "ref", position = "int", variant = "text", owner = "user", presence = "bool" }
 judgement     = "inline"      # what a judgement point takes until someone chooses: inline or table
 owner_on      = "root"        # which tables get the owner column: root or every
 child_key     = "surrogate"   # the key of a type with no id of its own (the only one so far)
 ordered_lists = true          # whether a list's table keeps each row's position
 ```
 
-Every key is required but `shown`; spellbook holds no default of its own. Each name is a one-line
+Every key is required but `shown`, `present` and `kinds.presence`; spellbook holds no default
+of its own. `present` and `kinds.presence` go together: one without the other is refused
+(`[tables] present needs its kind: write kinds = { …, presence = "…" }`), and a pack with
+neither gets no presence column. Each name is a one-line
 template over a fixed list of names, checked when `model.toml` is read: `[tables] table = "{=
 colour =}": `colour` is not a name here; table may use name`. `tag` is given the holder's field for
 an enum kept in its holder's table (`load`) and the enum type's own name for an enum in its own
@@ -1157,7 +1161,14 @@ its words is refused with them: `[tables] owner_on = "all": write root or every`
 whose variants hold data are either inlined into the holder's table or given a table of their
 own. Until someone chooses, a point takes the pack's `judgement` and is marked `default · not
 reviewed`, with the other choice shown. Inlined, a value's fields are columns named by `inline`
-(`weight_value`, `weight_unit`), all nullable when the value is optional; an enum with data gets
+(`weight_value`, `weight_unit`), all nullable when the value is optional. An optional struct
+value kept inline (`spare: Option<Weight>`) also gets, first, a column named by `present` (from
+`field`, the holder's field: `spare_present`) of the `presence` kind, role `presence`, which the
+code sets whenever the value is there, so a value whose fields are all empty still reads back.
+It is not nullable unless something holding the value may be absent (`extra_backup_present`
+inside an optional `extra`), is renamed at `<value>#presence`
+(`Workout.entries.sets.spare#presence=has_spare`), and is kept in the record like any column.
+An enum needs none: its tag says whether one is there. An enum with data gets
 its `tag` column and every variant's fields, all nullable (`load_added_kg`). In its own table a
 value gets a key and a parent column, and no position.
 
@@ -1289,7 +1300,7 @@ empty when the table has none. A table also says which field of its parent's typ
 `field` (that field's path, `entries`, `weight`, `tags`; empty for the root's), with `within`,
 `variant`, `part` and `optional` as a column has them. A
 column has `name`, `address`, `kind` (a key of the kinds table), the flag `nullable`, `role` (`id`,
-`surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant` or `tag`), `field` (its
+`surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant`, `tag` or `presence`), `field` (its
 path inside the table's type: `reps`, `weight.value`; empty for a column the rules add),
 `target` (the table a parent, reference or owner column points at), `target_column` (the key
 column of that table, as renamed: the parent table's key for a parent column, the key the other
@@ -1306,9 +1317,9 @@ columns to fields without taking `field` apart:
 
 | part | what it is |
 |---|---|
-| `within` | the `field` of the innermost inlined value holding it, written as `t.inlined` writes it (`weight`, `load`, `extra.inner`); a tag column has its value's. Empty for the table's own columns |
+| `within` | the `field` of the innermost inlined value holding it, written as `t.inlined` writes it (`weight`, `load`, `extra.inner`); a tag or presence column has its value's. Empty for the table's own columns |
 | `variant` | the enum variant its field is in (`Added`), for an inlined enum and for an enum in its own table; empty otherwise |
-| `part` | the field's own name in its struct or variant (`reps`, `value`, `kg`); empty for a tag, a list's `value` and a column the rules add (a type's own id and the root's owner keep theirs) |
+| `part` | the field's own name in its struct or variant (`reps`, `value`, `kg`); empty for a tag, a presence column, a list's `value` and a column the rules add (a type's own id and the root's owner keep theirs) |
 | `optional` | a flag: the field itself is written optional. Unlike `nullable`, it does not count what holds the field |
 
 An inlined value says the same of itself: `within` (the value around it: `extra` for

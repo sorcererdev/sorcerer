@@ -1485,6 +1485,7 @@ pub enum Load {
 pub struct Extra {
     note: String,
     inner: Weight,
+    backup: Option<Weight>,
 }
 ",
     )
@@ -1686,5 +1687,123 @@ fn a_template_matches_columns_to_their_inlined_value() {
     assert_eq!(
         stowed_with(template),
         Ok("weight: value unit\n".to_string())
+    );
+}
+
+// ---- a presence column for an optional value kept inline ----
+
+/// The every-shape project with the pack's `present` rule and its kind.
+fn presence_project() -> tempfile::TempDir {
+    let dir = every_shape_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &with_presence_rule(MODEL_TOML),
+    );
+    dir
+}
+
+fn with_presence_rule(toml: &str) -> String {
+    toml.replace(
+        "value    = \"value\"\n",
+        "value    = \"value\"\npresent  = \"{= field =}_present\"\n",
+    )
+    .replace(
+        "owner = \"user\" }",
+        "owner = \"user\", presence = \"bool\" }",
+    )
+}
+
+#[test]
+fn an_optional_value_kept_inline_has_a_presence_column() {
+    let dir = presence_project();
+    let found = layout(dir.path(), "Workout", "");
+    let datum = found.json();
+    let sets = table(&datum, "sets");
+    let spare = column_at(sets, &format!("{SETS}.spare#presence"));
+    assert_eq!(spare["name"], "spare_present");
+    assert_eq!(spare["role"], "presence");
+    assert_eq!(spare["kind"], "bool");
+    assert_eq!(spare["nullable"], false);
+    assert_eq!(spare["field"], "spare");
+    assert_eq!(
+        place_of(spare),
+        [json!("spare"), json!(""), json!(""), json!(false)]
+    );
+    assert!(
+        screen(&found).contains("spare_present bool, spare_value float optional"),
+        "{}",
+        screen(&found)
+    );
+    // inside an optional value, the presence column may itself be empty
+    let backup = column_at(sets, &format!("{SETS}.extra.backup#presence"));
+    assert_eq!(backup["name"], "extra_backup_present");
+    assert_eq!(backup["nullable"], true);
+    assert_eq!(backup["within"], "extra.backup");
+    assert_eq!(
+        column_at(sets, &format!("{SETS}.extra#presence"))["nullable"],
+        false
+    );
+}
+
+#[test]
+fn a_value_that_is_always_there_or_an_enum_has_no_presence_column() {
+    let dir = presence_project();
+    let datum = layout(dir.path(), "Workout", "").json();
+    let presence: Vec<&str> = table(&datum, "sets")["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|column| column["role"] == "presence")
+        .map(|column| column["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        presence,
+        ["spare_present", "extra_present", "extra_backup_present"]
+    );
+
+    let own = layout(dir.path(), "Workout", "Workout.entries.sets.spare=table").json();
+    assert!(own.to_string().contains("extra_present"));
+    assert!(!own.to_string().contains("spare_present"));
+}
+
+#[test]
+fn a_pack_without_the_present_rule_gets_no_presence_column() {
+    let dir = every_shape_project();
+    let datum = layout(dir.path(), "Workout", "").json();
+    assert!(!datum.to_string().contains("\"presence\""), "{datum:#}");
+}
+
+#[test]
+fn a_presence_column_is_renamed_like_any_other() {
+    let dir = presence_project();
+    let found = layout(
+        dir.path(),
+        "Workout",
+        "Workout.entries.sets.spare#presence=has_spare",
+    );
+    let datum = found.json();
+    assert_eq!(
+        column_at(table(&datum, "sets"), &format!("{SETS}.spare#presence"))["name"],
+        "has_spare"
+    );
+}
+
+#[test]
+fn the_present_rule_needs_its_kind() {
+    let toml = with_presence_rule(MODEL_TOML);
+    assert_eq!(
+        read_model_conventions(&toml.replace(", presence = \"bool\"", "")).unwrap_err(),
+        "[tables] present needs its kind: write kinds = { …, presence = \"…\" }"
+    );
+    assert_eq!(
+        read_model_conventions(&toml.replace("present  = \"{= field =}_present\"\n", ""))
+            .unwrap_err(),
+        "[tables] kinds: presence needs the present rule: write present = \"…\""
+    );
+    assert_eq!(
+        read_model_conventions(&toml.replace("{= field =}_present", "{= part =}_present"))
+            .unwrap_err(),
+        "[tables] present = \"{= part =}_present\": `part` is not a name here; present may use field"
     );
 }

@@ -11,7 +11,7 @@ use crate::domain::aggregate::{
 };
 use crate::domain::file_shape::VariantData;
 use crate::domain::model_conventions::{
-    ChildKey, ListOrder, NameTemplate, OwnerOn, TableConventions,
+    ChildKey, ListOrder, NameTemplate, OwnerOn, PresenceRule, TableConventions,
 };
 use crate::domain::table_changes::TableChanges;
 use crate::domain::table_layout::{
@@ -786,7 +786,8 @@ impl Rules<'_> {
     }
 
     /// A value's columns in its holder's table, each named by `inline` from the field and the
-    /// name it would have in a table of its own.
+    /// name it would have in a table of its own; an optional struct's first column says
+    /// whether it is there, when the pack names one.
     fn inlined(
         &self,
         field: &ModelField,
@@ -813,9 +814,10 @@ impl Rules<'_> {
                             ..column
                         })
                     })
-                    .collect::<Result<_, LayoutStop>>()?;
+                    .collect::<Result<Vec<Column>, LayoutStop>>()?;
+                let presence = self.presence_column(field, place, point)?;
                 Ok(FieldsLaid {
-                    columns,
+                    columns: [presence.into_iter().collect(), columns].concat(),
                     below: laid.below,
                 })
             }
@@ -824,6 +826,37 @@ impl Rules<'_> {
                 self.enum_columns(model, &inside, &tag, &part_name)
             }
         }
+    }
+
+    /// The column saying an optional value kept inline is there, at `<value>#presence`: none
+    /// for a value always there or when the pack has no `present` rule. It may be empty only
+    /// when what holds the value may be absent.
+    fn presence_column(
+        &self,
+        field: &ModelField,
+        place: &FieldsPlace,
+        point: &str,
+    ) -> Result<Option<Column>, LayoutStop> {
+        let (Presence::Optional, Some(PresenceRule { name, kind })) =
+            (field.presence, &self.conventions.present)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Column {
+            presence: place.presence,
+            field: place.path_of(&field.name),
+            spot: FieldSpot {
+                inlined_by: Some(point.to_string()),
+                ..FieldSpot::none()
+            },
+            ..self.added_column(
+                point,
+                "presence",
+                self.named(name, &[("field", &field.name)])?,
+                kind,
+                ColumnRole::Presence,
+            )
+        }))
     }
 
     /// An enum with data as columns: the tag naming the variant, then each variant's fields,
