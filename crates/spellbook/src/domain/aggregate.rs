@@ -20,6 +20,10 @@
 //! A field is tested in this order: its type's own id, the owner, a kind, an owned type, a
 //! reference. So `UserId` is the owner, not a reference. A field that passes none is not
 //! understood: it is listed as a problem, and the file is still an aggregate.
+//!
+//! With `fields = "public"` in `model.toml`, every field of a struct the walk reaches (the root
+//! and its owned types) must be public; each one that is not is a problem of its own, so all of
+//! them are named in one reading.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,7 +35,7 @@ use crate::domain::file_shape::{
     FieldShape, FileShape, GenericArgs, Generics, MethodShape, ParamShape, Receiver, ShapeWords,
     TypeForm, TypeShape, TypeText, Variant, VariantData, Visibility, Wrapper,
 };
-use crate::domain::model_conventions::ModelConventions;
+use crate::domain::model_conventions::{FieldsRule, ModelConventions};
 use crate::domain::tables::Rows;
 
 /// One aggregate, read from its file.
@@ -516,6 +520,7 @@ impl Aggregate {
         let walk = reader.walk_owned(root);
         let (methods, method_problems) = reader.changing_methods(root);
         let (constructor, constructor_problems) = reader.constructor(root);
+        let private_fields = reader.private_fields(&walk.types);
         Ok(Aggregate {
             name: root.name.clone(),
             feature: feature.to_string(),
@@ -527,7 +532,13 @@ impl Aggregate {
             edit: edit_of(&methods, rules.conventions),
             methods,
             constructor,
-            problems: [walk.problems, method_problems, constructor_problems].concat(),
+            problems: [
+                walk.problems,
+                method_problems,
+                constructor_problems,
+                private_fields,
+            ]
+            .concat(),
         })
     }
 
@@ -773,6 +784,37 @@ impl<'r> Reader<'r> {
             _ => None,
         };
         generic.into_iter().chain(cannot_rebuild).collect()
+    }
+
+    /// A problem for each field of the walked structs (the root and its owned types) that is
+    /// not public, when `fields = "public"`, in walk order. An enum's fields are left alone:
+    /// they are as visible as the enum. These come after every other problem, because a layout
+    /// that stops on a field not understood quotes the first problem naming that field.
+    ///
+    /// Example: `pub struct Entry { pub exercise: ExerciseId, note: String }` gives one problem,
+    /// "Entry.note is private: this project's generated code reads fields directly (write it
+    /// pub)".
+    fn private_fields(&self, walked: &[ModelType]) -> Vec<ModelProblem> {
+        if self.rules.conventions.fields != Some(FieldsRule::Public) {
+            return Vec::new();
+        }
+        walked
+            .iter()
+            .filter_map(|model_type| self.type_named(&model_type.name))
+            .flat_map(|shape| match &shape.form {
+                TypeForm::Struct(fields) => fields
+                    .iter()
+                    .filter(|field| field.public == Visibility::Private)
+                    .map(|field| self.private_field(shape, field))
+                    .collect(),
+                TypeForm::Enum(_) => Vec::new(),
+            })
+            .collect()
+    }
+
+    fn private_field(&self, shape: &TypeShape, field: &FieldShape) -> ModelProblem {
+        let why = private_field_text(&shape.name, &field.name, self.words.public.first());
+        problem(&shape.name, &field.name, why)
     }
 
     /// A struct's or a variant's fields, read, and a problem for each not understood, its
@@ -1365,6 +1407,17 @@ fn holds_back_text(core: &str) -> String {
 
 fn owned_generic_text(name: &str) -> String {
     format!("{name} is generic: an owned type cannot have generic parameters")
+}
+
+/// Why a field must be public, with the language's first `public` word as the fix.
+fn private_field_text(type_name: &str, field: &str, public_word: Option<&String>) -> String {
+    let fix = match public_word {
+        Some(word) => format!(" (write it {word})"),
+        None => String::new(),
+    };
+    format!(
+        "{type_name}.{field} is private: this project's generated code reads fields directly{fix}"
+    )
 }
 
 fn cannot_rebuild_text(name: &str, rebuild: &str) -> String {

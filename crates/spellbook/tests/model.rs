@@ -1632,3 +1632,85 @@ fn two_kinds_naming_one_type_list_it_once_and_crate_paths_are_shortened() {
         "{why}"
     );
 }
+
+/// A root whose fields are public but `Plan.name` and `Step.note`.
+const PLAN_TWO_PRIVATE: &str = r#"crate::id_newtype!(PlanId);
+
+pub struct Plan {
+    pub id: PlanId,
+    name: String,
+    pub steps: Vec<Step>,
+}
+
+pub struct Step {
+    pub reps: u32,
+    note: String,
+}
+
+impl Plan { pub fn from_parts() -> Self { todo!() } }
+impl Step { pub fn from_parts() -> Self { todo!() } }
+"#;
+
+/// The model.toml of the fixture with `fields = "public"` added.
+fn model_toml_with_fields(value: &str) -> String {
+    MODEL_TOML.replace(
+        "edit        = \"edit\"\n",
+        &format!("edit        = \"edit\"\nfields      = \"{value}\"\n"),
+    )
+}
+
+/// The `Plan` aggregate read in a project whose model.toml has `fields = "public"`.
+fn plan_with_fields_public(text: &str) -> Value {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &model_toml_with_fields("public"),
+    );
+    write_file(dir.path(), PLAN_PATH, text);
+    found_in(dir.path())
+        .named("Plan")
+        .expect("the aggregate is read")
+        .json()
+}
+
+#[test]
+fn fields_public_reports_every_private_field() {
+    let model = plan_with_fields_public(PLAN_TWO_PRIVATE);
+    assert_eq!(
+        problems(&model),
+        [
+            "Plan.name: Plan.name is private: this project's generated code reads fields directly (write it pub)",
+            "Step.note: Step.note is private: this project's generated code reads fields directly (write it pub)",
+        ]
+    );
+}
+
+#[test]
+fn fields_public_accepts_pub_fields() {
+    let all_public = PLAN_TWO_PRIVATE
+        .replace("    name: String", "    pub name: String")
+        .replace("    note: String", "    pub note: String");
+    let model = plan_with_fields_public(&all_public);
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn without_the_key_nothing_is_checked() {
+    let model = read_with(PLAN_PATH, PLAN_TWO_PRIVATE, "Plan");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn fields_other_values_are_refused() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &model_toml_with_fields("private"),
+    );
+    assert_eq!(
+        project_model_conventions(dir.path()).unwrap_err(),
+        "model.toml: fields = \"private\": write fields = \"public\", or leave fields out"
+    );
+}

@@ -1333,3 +1333,21 @@ fn one_field_not_understood_keeps_the_one_line_form() {
     );
     assert!(!text.contains('\n'), "{text}");
 }
+
+#[test]
+fn a_field_not_understood_is_named_by_its_reading_not_by_a_private_field_of_that_name() {
+    let dir = with_workout_changed("    exercise: ExerciseId,", "    notes: NaiveDate,");
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &MODEL_TOML.replace(
+            "edit        = \"edit\"\n",
+            "edit        = \"edit\"\nfields      = \"public\"\n",
+        ),
+    );
+    let text = stop(dir.path(), "Workout", "");
+    assert!(
+        text.starts_with("Workout.entries.notes: NaiveDate is not a kind"),
+        "{text}"
+    );
+}

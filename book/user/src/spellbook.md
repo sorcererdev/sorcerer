@@ -624,7 +624,7 @@ id        = "{= name =}Id"        # a root has a field of its own id type
 reference = "{= target =}Id"      # an id of a type defined in another file
 owner     = "UserId"              # a root with a field of this type is one person's
 kinds     = { table = "kinds", type = "rust", also = "accepts" }
-rebuild   = "from_parts"          # the function generated code rebuilds a type with
+fields    = "public"              # generated code reads and writes fields directly
 stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
 constructor = "new"               # the function that makes a new root
 edit        = "edit"              # the changing method that edits a root's own values
@@ -643,8 +643,15 @@ Key by key:
 - **`kinds`** (required) names the table in `tables.toml` that lists the field kinds, the column
   holding each kind's type (`type`), and a column of other types it accepts, separated by spaces
   (`also`). The table must exist.
+- **`fields`** says what every field of a root and of its owned types must be. The one value
+  is `"public"`: the pack's generated code builds a value as a struct literal (`Set { reps,
+  weight }`) and reads `set.reps`, so each field must be written with one of the language's
+  `public` words (`pub reps: u32`). Any other value is refused: `fields = "private": write
+  fields = "public", or leave fields out`. Leave it out and nothing is checked.
 - **`rebuild`** is the function each type rebuilds itself with from stored values, without
-  re-running its rules. A type without it is flagged. Leave it out and nothing is checked.
+  re-running its rules (`rebuild = "from_parts"`), for a pack that keeps fields private and
+  rebuilds through a function instead. A type without it is flagged. Leave it out and nothing
+  is checked.
 - **`stored`** is where a root's repository lives, filled with `feature` and `name`. A reference
   to a root without one is shown "not generated yet".
 - **`constructor`** names the public function, with no receiver, that makes a new root. A root
@@ -743,6 +750,12 @@ as `ref`): it tells you which types would have been read.
 
 A parameter written `&str` is a kind only when the kinds table lists `&str` (the pack's `text`
 accepts it).
+
+With `fields = "public"`, each field of the root and its owned types that is not public is a
+problem of its own: "Entry.note is private: this project's generated code reads fields directly
+(write it pub)". The last words come from the language's first `public` word; `pub(crate)` is
+not one, so it counts as private. Every such field is named in one reading, so one pass over the
+file mends them all. An enum's variant fields are not checked: they are as visible as the enum.
 
 A type without `rebuild`'s function is flagged "Entry has no from_parts: generated code cannot
 rebuild it", and an owned type holding the type above it "Plan holds the type that holds it".

@@ -1103,7 +1103,8 @@ through the same seam as anchors: the language's query captures, never its node 
   the `@import.path` captures squeezed, which `target_found` reads; `words` is the
   `[shape]` table, so a sentence can write `Vec<Entry>` in the file's language), with `TypeShape { name,
   public: Visibility, generic: Generics, form: TypeForm::{Struct, Enum}, methods }`,
-  `FieldShape`, `MethodShape { receiver: Receiver::{Changes, Consumes, Reads, None}, params,
+  `FieldShape { name, public: Visibility, type_text }` (the `@field.public` capture, read by
+  `named_by_place`), `MethodShape { receiver: Receiver::{Changes, Consumes, Reads, None}, params,
   returns, result, generic }`. `ShapeWords::of(language)` reads the `[shape]` table, squeezing
   whitespace out of every word; `ShapeWords::receiver` matches the receiver against `changes` and
   `consumes` as patterns (`pattern_holes`, so `&'{}mutself` takes any lifetime). A receiver
@@ -1120,8 +1121,9 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 
 - `domain/model_conventions.rs`: `read_model_conventions(text)` reads `model.toml` (`MODEL_FILE`)
   key by key, refusing an unknown one with `unknown_key_text`. `ModelConventions { roots,
-  exclude, id, reference, owner, kinds: KindColumns, rebuild, stored, constructor, edit }`
-  (the last two names, `None` when the key is left out); `roots` and `exclude`
+  exclude, id, reference, owner, kinds: KindColumns, rebuild, stored, constructor, edit,
+  fields: Option<FieldsRule> }` (`constructor` and `edit` are names, `None` when the key is left
+  out; `fields_rule` takes only `"public"`, giving `FieldsRule::Public`); `roots` and `exclude`
   are `PathPattern`s, `roots` must have the `{feature}` slot (`FEATURE_SLOT`). `Convention` is a
   one-slot template read both ways: `written(name)` and `matched(type_core)`.
   `check_against(tables)` refuses a `kinds.table` that `tables.toml` lacks.
@@ -1153,7 +1155,10 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   bare name), then a module's type or not understood. `walk_owned` walks depth first from the
   root (`visit`, `follow`), so only types the fields reach are owned; a type on the path to its
   holder is a problem, a type already read is not read again. `type_problems` adds an owned
-  generic type and a struct without `rebuild`'s function. `changing_methods` keeps public methods
+  generic type, a struct without `rebuild`'s function, and (`private_fields`, under
+  `FieldsRule::Public`) one problem per struct field whose `FieldShape.public` is `Private`,
+  worded by `private_field_text` with the first of `ShapeWords.public`. Enum variant fields are
+  not checked. `changing_methods` keeps public methods
   whose receiver changes, or consumes and returns `itself`; `params` reads each parameter as a
   field (a `ModelParam` has its `target`, `held` and `presence`, given as `many` and `optional`), `error_of` takes the result's error core and
   `error_variants` reads that enum's variants when the file defines it (`ErrorVariant { name,

@@ -12,6 +12,7 @@
 //! stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
 //! constructor = "new"               # the function that makes a new root (create)
 //! edit        = "edit"              # the changing method that edits a root's values (update)
+//! fields      = "public"            # every field of a root and its owned types is public
 //!
 //! [tables]                          # how an aggregate's tables are named (see table_layout)
 //! table    = "{= name|snake|plural =}"
@@ -42,6 +43,7 @@ const MODEL_KEYS: &[&str] = &[
     "stored",
     "constructor",
     "edit",
+    "fields",
     "tables",
 ];
 
@@ -102,6 +104,9 @@ pub struct ModelConventions {
     /// The name of the changing method that edits a root's own values (`edit`); `None` when no
     /// method is read as the edit.
     pub edit: Option<String>,
+    /// What the fields of a root and of its owned types must be (`fields = "public"`); `None`
+    /// when nothing is checked.
+    pub fields: Option<FieldsRule>,
     /// How an aggregate's tables are named (`[tables]`); `None` when the pack lays out none.
     pub tables: Option<TableConventions>,
 }
@@ -154,6 +159,16 @@ pub struct TableConventions {
     pub child_key: ChildKey,
     /// Whether a list's child table keeps each row's place (`ordered_lists = true`).
     pub ordered_lists: ListOrder,
+}
+
+/// What `fields` asks of every field of a root and of its owned types.
+///
+/// Example: with `fields = "public"`, `pub reps: u32` is fine and `note: String` is a model
+/// problem, because the pack's generated code reads and writes fields directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldsRule {
+    /// Each is written with one of the language's `public` words.
+    Public,
 }
 
 /// Which tables carry the owner column of a root that has an owner.
@@ -304,6 +319,7 @@ pub fn read_model_conventions(text: &str) -> Result<ModelConventions, String> {
         stored: optional_text(&table, "stored")?,
         constructor: optional_text(&table, "constructor")?,
         edit: optional_text(&table, "edit")?,
+        fields: fields_rule(&table)?,
         tables: table_conventions(&table)?,
     })
 }
@@ -348,6 +364,20 @@ impl TableConventions {
             )),
             None => Ok(()),
         }
+    }
+}
+
+/// `fields`, when the file has it: only `"public"` is taken.
+///
+/// Example: `fields = "private"` is refused with "fields = \"private\": write fields =
+/// \"public\", or leave fields out".
+fn fields_rule(table: &Table) -> Result<Option<FieldsRule>, String> {
+    match optional_text(table, "fields")?.as_deref() {
+        None => Ok(None),
+        Some("public") => Ok(Some(FieldsRule::Public)),
+        Some(other) => Err(format!(
+            "fields = \"{other}\": write fields = \"public\", or leave fields out"
+        )),
     }
 }
 

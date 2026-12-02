@@ -193,6 +193,7 @@ table; a language without them reads nothing, and `spellbook model` says so for 
 | `@shape.variants` | an enum's list of variants: what makes the type an enum, even with none |
 | `@shape.variant`, `@shape.variant.name`, `@shape.variant.data` | one variant, its name, and the fields it holds when it holds some |
 | `@field`, `@field.name`, `@field.type` | a field, its name (leave it out for a field by position: they are named `0`, `1`, …), its type |
+| `@field.public` | a field's visibility, only when written (`model.toml`'s `fields = "public"` checks it) |
 | `@method`, `@method.of`, `@method.name` | a method of a type's own impl (not a trait's), the type it is for, its name |
 | `@method.public`, `@method.receiver`, `@method.generics`, `@method.returns` | its visibility, receiver, generic parameters and return type, each only when written |
 | `@param`, `@param.name`, `@param.type` | a parameter (the receiver left out), its name (for `mut name`, capture the name alone) and type |
@@ -200,7 +201,8 @@ table; a language without them reads nothing, and `spellbook model` says so for 
 | `@shape.nested` | a part of the file that is not its top level (a module's body, a function's body): nothing inside it is read |
 
 A field belongs to the type around it, a parameter to the method around it, and a method to the
-type its impl names. Rust's file captures no trait impl and no impl that declares generics. A
+type its impl names. A field by position has no node of its own, so Rust captures its visibility
+as the sibling just before its type (`pub u32` in `struct Pair(pub u32, String)`). Rust's file captures no trait impl and no impl that declares generics. A
 receiver written with its type (`self: &mut Self`) is captured as `@method.receiver` and is then
 not a parameter.
 
@@ -218,7 +220,7 @@ path_separator = "::"                    # a type is matched by its last segment
 changes        = ["&mut self", "&'{} mut self", "self: &mut Self", "self: &'{} mut Self"]
 # a receiver that takes the value and gives one back
 consumes       = ["self", "mut self", "self: Self", "mut self: Self"]
-public         = ["pub"]                 # what makes a type or method public
+public         = ["pub"]                 # what makes a type, method or field public
 ```
 
 So `Option < Vec<a::Entry> >` reads as optional, many, `Entry`; `HashMap<String, Tag>` reads as

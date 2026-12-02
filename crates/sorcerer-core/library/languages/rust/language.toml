@@ -58,5 +58,5 @@ path_separator = "::"
 # stands for any name (a lifetime).
 changes        = ["&mut self", "&'{} mut self", "self: &mut Self", "self: &'{} mut Self"]
 consumes       = ["self", "mut self", "self: Self", "mut self: Self"]
-# The visibility a type or method is public with.
+# The visibility a type, method or field is public with.
 public         = ["pub"]
