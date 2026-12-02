@@ -654,7 +654,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 - `server_config.rs`: `ServerConfig { open, cache, trust, clock }` (`live(env)`; tests give the
   vendored grammars and a clock they move; there is no `wire`, spellbook has no writer).
   `server_state.rs`: `Server` (`publish`, `republish`, `closed`, `trusted`) and `NOT_TRUSTED`.
-- `commands.rs`: the nine commands (`spellbook.steps` and `spellbook.check` in `steps.rs`), all through `workspace/executeCommand`, which the product
+- `commands.rs`: the ten commands (`spellbook.steps`, `spellbook.check` and `spellbook.status` in `steps.rs`), all through `workspace/executeCommand`, which the product
   takes through `Product::request_later` so an apply can answer once the editor has landed its
   changes (`Server::execute(params, reply)`). Each opens the project
   afresh (config edits need no restart), refuses an untrusted one with a `{ "stop": … }` reply,
@@ -668,8 +668,8 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
   | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_sentence`, which names the file of a root that is not read) |
   | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given), so only an editor with no window (VS Code) reaches the server |
-  | `spellbook.apply` | plan id | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
-  | `spellbook.generators` (sequences) | none | after the generators, each sequence as `SequenceSummary { id, name, summary, kind: "sequence" }` (`list_sequences`); a generator's row has no `kind` |
+  | `spellbook.apply` | plan id, then optionally `{ "open_first_hole": false }` (`FirstHole::asked`; the status buffer applies so, and `Server::applied` then sends no `window/showDocument`; `land_generation`, `land_in_the_editor` and `generation_landed` carry the `FirstHole` through) | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
+  | `spellbook.status` | root (a name, or null) and file (absolute or from the root, or null; `from_the_project_root` makes it relative through `project_relative`) | the `RootStatus` (`domain/step_status.rs`) from `usecases/root_status.rs` over the editor's buffers and records (`view_as_edited`, `records_as_edited`): `{ root, feature, label, headline, done, trusted, problem, flows: [{ id, name, input, steps: [{ number, name, key, generator, status, mark, line, notes, holes: [{ name, kind, file, line, column, end_column, text }], check, enter }] }], roots: [{ name, feature, label, mark, progress, shown }], start? }`; `enter` is one of `{ form: { generator, given } }`, `{ file: { path, line } }`, `{ say }`; `{ stop }` for an unknown root. Sequences are no longer rows of `spellbook.generators` (`list_sequences` is only `spellbook steps`'s list) |
   | `spellbook.steps` | sequence id, and the root (`Workout`, or `feature::Name` when two features share it) or nothing for the first root | the `Checklist` (`domain/step_status.rs`) over the editor's buffers: `{ sequence, name, input, roots: [{name, feature}], root, trusted, steps: [{ number, name, generator, status, mark, line, notes, check: null or { state, at?, command } }], output_tail: null, problem: null }`; `roots` in the order `model.toml` finds them, `root` the one answered for; `trusted` is whether the project is on the trust list with its check commands as they are now (`Server::checks_trusted`, `sequence_dir::checks_trusted`); `{ stop }` for an unknown sequence or root |
   | `spellbook.check` | sequence id, root, step number (from 1) | `{ stop: NOT_TRUSTED }` at once when the project is not on the trust list (with these check commands), and nothing runs; `{ stop: "a check for Workout is running already: wait for it to end" }` while `Server::checking` holds the root; otherwise `Server::check` answers from a thread of its own (`std::thread::spawn`, the `Reply` moved in) once `run_check` is done, its runner listing the process in `Server::checks` so `shutdown` stops it: the checklist again, with `output_tail` the check's last lines (a list, at most 40) when it failed, or `problem` the `CheckStop` sentence (`check waits: …`, `the step Peek names no check`) when it did not run |
 
@@ -1336,11 +1336,13 @@ edited view) and lists the folder on disk (the view's listing leaves hidden fold
 ## Sequences
 
 A sequence is read in `domain/sequence.rs`: `Sequence::read(id, text, generators)` deserialises
-`SequenceFile` strictly, then checks each step (`step_of`: `generator_takes`, `done_of`,
-`check_of`) and `each_generator_once`; every template goes through `reads_only_root_pairs`
+`SequenceFile` strictly, then checks each step (`step_of`: a generator, through
+`generator_takes`, or an `id` for a step done by hand, through `id_is_a_bare_key` and
+`no_picks_by_hand`; neither or both is refused; then `done_of`, `check_of`), `each_key_once`
+and `start_of` (the `start` generator exists and loads); every template goes through `reads_only_root_pairs`
 (`pieces` for the names, then `fill` over sample values for the filters). Its types say what it
-guarantees: `Sequence { id, name, summary, over: Over::Roots, input, steps }`, `Step { name,
-generator, done: DoneTest { exists, holes: HolesRule, picks }, check: Option<Check> }`
+guarantees: `Sequence { id, name, summary, over: Over::Roots, input, steps, start: Option<String> }`, `Step { name,
+key, generator: Option<String>, done: DoneTest { exists, holes: HolesRule, picks }, check: Option<Check> }`
 (`picks_is_an_input_of` checks `done.picks` names a picks input of the step's generator).
 `RootPairs::of(model)` fills a step's templates (`Step::exists_paths`, `Step::check_args`) from
 `inputs::root_pairs`, the same pairs a generator's one-line templates see
@@ -1353,12 +1355,13 @@ call to check the steps against. `Wired::sequences` carries it.
 
 The status is worked out in `usecases/sequence_status.rs`, never kept, and nothing is written
 while it is: a checklist is a question. `sequence_status(deps, sequence, root: Option<&str>,
-trusted)`: (1) `aggregates_of` reads the aggregates with the first step's generator's
-`model.toml` (`choices_for::aggregates_for`, the same cache a root input uses) and
+trusted)`: (1) `aggregates_of` reads the aggregates with the `model.toml` of the first step that has a
+generator (a sequence whose every step is done by hand is told so) (`choices_for::aggregates_for`, the same cache a root input uses) and
 `root_in_sequence` finds the root (`first_root` when none is given: the first of
-`FoundAggregates::aggregates`, path order), its `RootPairs`, its record (a record that does not
-read counts as none) and `generations_elsewhere` (the ids of the generations whose root input
-names another aggregate, from `StatusDeps::generations`); (2) `open_holes::holes_still_open`
+`FoundAggregates::aggregates`, path order) and builds its `RootInSequence::of`: its `RootPairs`,
+its record (a record that does not read counts as none) and `generations_elsewhere` (the ids of
+the generations whose root input names another aggregate: `GenerationsForRoots::read` resolves
+each generation of `StatusDeps::generations` once, `elsewhere` filters them per root); (2) `open_holes::holes_still_open`
 once, which looks each saved hole up again and writes nothing (`open_holes`, which forgets the
 filled ones under the store's lock through `HolesStore::change`, is for `spellbook holes`, the
 marks and apply); (3) `step_lines` folds over the steps: `step_found` gathers a `StepFound`
@@ -1366,7 +1369,11 @@ marks and apply); (3) `step_lines` folds over the steps: `step_found` gathers a 
 `covered_files` plus those the step's generator left anywhere unless `generations_elsewhere`
 holds their generation, so the status does not rest on the record; the step's `HolesRule`;
 `picks_new`, the new items of its `done.picks` input from `pick_offer` over a `Values` holding
-the root's model, as the form asks it, each a `NotYet::PickNew`; its `CheckState`), and `StepStatus::of(before, found)`
+the root's model, as the form asks it, each a `NotYet::PickNew`; `tables_stale`, what changed
+since the record's approved tables when the step's generator has a tables input and
+`AggregateRecord::age` is `Stale`, a `NotYet::TablesStale`; its `CheckState`). A step done by
+hand has no generator: `covered_files` adds no files from the record, `holes_of_step` counts
+only the holes in its files, and it has no picks, and `StepStatus::of(before, found)`
 in `domain/step_status.rs` decides `Done`, `Partial(Vec<NotYet>)`, `NotStarted` or
 `Waits { on }`. `StepLine::shown(trusted)` turns each into the `StepShown` the reply carries
 (every note's text is built there: `not_yet_text`, `waits_text`), and `Checklist` is the whole
@@ -1375,7 +1382,7 @@ reply, with `roots: [RootOffered { name, feature }]` for the window's root picke
 line.
 
 A step's check state comes from `sequence_status::check_state`: the record's
-`[checks.<sequence>.<generator>]` (`AggregateRecord::check_of`; `CheckRun { result: CheckResult,
+`[checks.<sequence>.<key>]` (`AggregateRecord::check_of(sequence, key)`, the key being `Step::key`: the generator, or the id of a step done by hand; `CheckRun { result: CheckResult,
 at, command, covers, files, each }` in `domain/aggregate_record.rs`, `ChecksBySequence` the map)
 counts only when its `command` is the step's `check_args` now, and only while the fingerprint of
 `covered_files` is its `covers` both through `sources.view` and on disk (`CoveredNow::as_checked`:
@@ -1445,6 +1452,35 @@ key and arguments) beside the root through core's `TrustList::trust_commands`
 (`trusted-commands.toml`, a file of its own so `trusted.toml` stays readable by older versions);
 `checks_trusted` is `Yes` only while `TrustList::commands_trusted` finds the same digest, so a
 changed command asks for trust again.
+
+### The status
+
+`usecases/root_status.rs` answers `spellbook.status` and `spellbook status` (`cli/status.rs`).
+`root_status(deps, sequences, asked: StatusAsked { root, file }, trusted)` reads as its steps:
+`LoadedFlows::of` keeps the sequences that load (the first problem becomes `problem`) and
+`start_offered` the first `start`; `aggregates_of` finds the roots (with none, or no sequence,
+`nothing_to_show` answers `root = null` and the reason as `headline`); `holes_still_open` once;
+`every_root` works out each root in each flow once (`RootWorkedOut::of`: `RootInSequence::of`,
+then `step_lines`, public in `sequence_status.rs`) into a `RootWorkedOut { named, aggregate,
+in_flows, last_worked_on }`. The names come from `FoundAggregates::menu_values` (one pass,
+the same rule as `choices`) and each flow's generations from `GenerationsForRoots::read`, once
+per request, so the work grows with the number of roots, not faster. `last_worked_on` parses
+the record's `[steps.*].at` and `[checks.*.*].at` as times. `root_shown` picks the root asked
+for by name, else among the roots whose `covered_files` hold the file
+(`RootWorkedOut::covers`) the one worked on last (else the first), else the latest worked on,
+else the first not done, else the first. `RootInFlow::shown` builds each `StepWithHoles` from
+`StepLine::shown_with(trusted, HoleNotes::ListedApart)` (the hole-count notes left out),
+`holes_of_step` (each placed by `hole_shown` through `open_hole_places::placeholder_span`, its
+columns in characters; holes sharing a placeholder on one line take its matches in turn,
+`nth_placeholder_span`) and `enter_of`. `roots_summarised` sorts by `ListedOrder` (group, latest
+first, model order) and summarises each with `RootProgress` (over the `StepLine`s: `mark`,
+`progress_text`, `headline_text`, `all_done`, the one rule for a root being done). The sentences
+(`done_step_text`, `waits_step_text`, `hole_text`, the done headline, `problem_text`) live in
+`domain/step_status.rs`, which also draws the lines (`status_text`, with the problem under the
+head; `spellbook status` then exits 1). Every root is worked out on each request: on sisyphus
+(two roots, one sequence of four steps) `spellbook status --json` takes about 0.2 s, the whole
+program included; the status itself takes about 0.33 s at 300 roots and 0.66 s at 600 (release
+build, `a_project_of_hundreds_of_roots_is_answered_quickly`).
 
 ### The checklist in Neovim
 

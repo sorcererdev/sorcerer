@@ -105,7 +105,8 @@ pub struct AggregateRecord {
     /// from before has none.
     #[serde(default)]
     pub shared: Option<bool>,
-    /// Each step's last check, by its sequence, then its generator.
+    /// Each step's last check, by its sequence, then its key (its generator, or the id of a step
+    /// done by hand).
     #[serde(default)]
     pub checks: ChecksBySequence,
     /// The values remembered for inputs with `remember = true`, by input name.
@@ -124,8 +125,9 @@ pub struct Choice {
     pub left_out: Vec<String>,
 }
 
-/// The last check of each step, by the sequence's id, then the step's generator:
-/// `checks["aggregate"]["persistence"]`. Two sequences that share a generator keep a result
+/// The last check of each step, by the sequence's id, then the step's key (its generator, or the
+/// id of a step done by hand): `checks["aggregate"]["persistence"]`,
+/// `checks["aggregate"]["domain-model"]`. Two sequences that share a generator keep a result
 /// each.
 pub type ChecksBySequence = BTreeMap<String, BTreeMap<String, CheckRun>>;
 
@@ -331,19 +333,20 @@ impl AggregateRecord {
         }
     }
 
-    /// The last check of the step with this generator in this sequence, when it ran.
-    pub fn check_of(&self, sequence: &str, generator: &str) -> Option<&CheckRun> {
-        self.checks.get(sequence)?.get(generator)
+    /// The last check of the step with this key (its generator, or its id when done by hand)
+    /// in this sequence, when it ran.
+    pub fn check_of(&self, sequence: &str, key: &str) -> Option<&CheckRun> {
+        self.checks.get(sequence)?.get(key)
     }
 
-    /// The record with this check kept for the step with this generator in this sequence, in
-    /// place of the one before.
-    pub fn with_check(self, sequence: &str, generator: &str, run: CheckRun) -> AggregateRecord {
+    /// The record with this check kept for the step with this key (its generator, or its id
+    /// when done by hand) in this sequence, in place of the one before.
+    pub fn with_check(self, sequence: &str, key: &str, run: CheckRun) -> AggregateRecord {
         let mut checks = self.checks;
         checks
             .entry(sequence.to_string())
             .or_default()
-            .insert(generator.to_string(), run);
+            .insert(key.to_string(), run);
         AggregateRecord { checks, ..self }
     }
 

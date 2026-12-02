@@ -280,7 +280,7 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 9] = [
+const COMMANDS: [&str; 10] = [
     "spellbook.generators",
     "spellbook.choices",
     "spellbook.form",
@@ -290,10 +290,11 @@ const COMMANDS: [&str; 9] = [
     "spellbook.open",
     "spellbook.steps",
     "spellbook.check",
+    "spellbook.status",
 ];
 
 #[test]
-fn the_handshake_announces_the_nine_commands_code_actions_and_full_text_sync() {
+fn the_handshake_announces_the_ten_commands_code_actions_and_full_text_sync() {
     let dir = bistro_project();
     let s = served(dir.path());
     let caps = s.handshake.borrow()["capabilities"].clone();
@@ -577,6 +578,21 @@ fn apply_reply_lists_the_stops_in_order() {
     assert_eq!(reply["first"]["line"], first.start.line + 1);
     let shown = s.shown_document();
     assert_eq!(shown["selection"], stops[0]["range"]);
+    s.stop();
+}
+
+#[test]
+fn apply_asked_not_to_open_the_first_hole_shows_no_document() {
+    let dir = bistro_project();
+    let s = served(dir.path());
+    let id = planned(&s);
+    let reply = s.command("spellbook.apply", json!([id, { "open_first_hole": false }]));
+    assert_eq!(reply["first"]["file"], MAIN, "{reply}");
+    let shown = s
+        .all_within(Duration::ZERO)
+        .iter()
+        .any(|m| matches!(m, Message::Request(r) if r.method == "window/showDocument"));
+    assert!(!shown, "a document was shown");
     s.stop();
 }
 
@@ -3041,28 +3057,37 @@ fn failing_check() -> Vec<String> {
 }
 
 #[test]
-fn generators_list_includes_sequences() {
+fn generators_list_has_no_sequence_rows() {
     let dir = model_project_with_stash();
     let s = served(dir.path());
     let reply = s.command("spellbook.generators", json!([]));
-    let sequences: Vec<&Value> = reply
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["kind"] == "sequence")
-        .collect();
-    assert_eq!(sequences.len(), 1, "{reply}");
-    assert_eq!(sequences[0]["id"], "stash");
-    assert_eq!(sequences[0]["name"], "Stash");
-    assert_eq!(sequences[0]["summary"], "Peek at a root, then stow it");
-    // the generators are still there, without a kind
-    assert!(
-        reply
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["id"] == "peek")
-    );
+    let rows = reply.as_array().unwrap();
+    assert!(rows.iter().all(|row| row["kind"].is_null()), "{reply}");
+    assert!(rows.iter().all(|row| row["id"] != "stash"), "{reply}");
+    assert!(rows.iter().any(|row| row["id"] == "peek"));
+}
+
+#[test]
+fn lsp_status_reply() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let s = served(dir.path());
+    let file = s.path(STOW_FILE).display().to_string();
+    let reply = s.command("spellbook.status", json!([null, file]));
+    assert_eq!(reply["root"], "Workout", "{reply}");
+    assert_eq!(reply["headline"], "1 of 2 steps done");
+    assert_eq!(reply["trusted"], false);
+    assert_eq!(reply["flows"][0]["steps"][0]["status"], "done");
+    assert_eq!(reply["roots"].as_array().unwrap().len(), 2);
+
+    let reply = s.command("spellbook.status", json!(["Exercise", null]));
+    assert_eq!(reply["root"], "Exercise", "{reply}");
+    let reply = s.command("spellbook.status", json!([null, null]));
+    assert!(reply["root"].is_string(), "{reply}");
+    let reply = s.command("spellbook.status", json!([]));
+    assert!(reply["root"].is_string(), "{reply}");
+    let reply = s.command("spellbook.status", json!(["Nope", null]));
+    assert!(reply["stop"].as_str().unwrap().contains("Nope"), "{reply}");
 }
 
 #[test]

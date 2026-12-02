@@ -1,5 +1,5 @@
 //! The generators of a project, as `spellbook list` and the editor's picker show them, and its
-//! sequences, which the picker lists beside them.
+//! sequences, as `spellbook steps` lists them.
 
 use std::path::Path;
 
@@ -102,14 +102,12 @@ fn default_from_built_ins(
         .flatten()
 }
 
-/// A sequence as the editor's picker lists it beside the generators.
+/// A sequence as `spellbook steps` lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SequenceSummary {
     pub id: String,
     pub name: String,
     pub summary: String,
-    /// Always `sequence`: what tells it from a generator in the picker's list.
-    pub kind: &'static str,
 }
 
 /// Every sequence of the project, by id, each summarised or the problem that stopped it.
@@ -122,7 +120,6 @@ pub fn list_sequences(sequences: &dyn Sequences) -> Vec<Result<SequenceSummary, 
                 id: sequence.id,
                 name: sequence.name,
                 summary: sequence.summary,
-                kind: "sequence",
             })
         })
         .collect()

@@ -85,7 +85,7 @@ fn sequence_loads_and_lists_its_steps() {
     let steps: Vec<(&str, &str, HolesRule)> = stash
         .steps
         .iter()
-        .map(|step| (step.name.as_str(), step.generator.as_str(), step.done.holes))
+        .map(|step| (step.name.as_str(), step.key.as_str(), step.done.holes))
         .collect();
     assert_eq!(
         steps,
@@ -133,7 +133,7 @@ fn sequence_step_generator_without_the_input_is_refused() {
 fn sequence_same_generator_twice_is_refused() {
     let said = refusal_of(&STASH_TOML.replace("generator = \"stow\"", "generator = \"peek\""));
     assert!(
-        said.contains("[[steps]] 2 (Stow): generator `peek` is already step 1"),
+        said.contains("[[steps]] 2 (Stow): `peek` is already step 1"),
         "{said}"
     );
 }
@@ -1123,5 +1123,112 @@ fn done_picks_names_a_picks_input_of_the_steps_generator() {
             "done.picks = \"writes\": generator `verbs` has no picks input of that name"
         ),
         "{problem}"
+    );
+}
+
+// A step done by hand, and the generator that starts a new root (design §6.4).
+
+/// The hand stash's sequence file, with its check filled.
+fn hand_stash_text() -> String {
+    let dir = model_project_with_hand_stash(&passing());
+    std::fs::read_to_string(dir.path().join(STASH_PATH)).unwrap()
+}
+
+#[test]
+fn a_step_without_a_generator_is_done_by_hand() {
+    let dir = model_project_with_hand_stash(&passing());
+    write_file(dir.path(), WORKOUT_TEST_FILE, "// tests\n");
+    let wired = wired_at(dir.path());
+    let stash = wired.sequences.named("stash").unwrap().unwrap();
+    assert_eq!(stash.steps[0].key, "domain-model");
+    assert_eq!(stash.steps[0].generator, None);
+    assert_eq!(stash.steps[1].key, "peek");
+    assert_eq!(stash.steps[1].generator.as_deref(), Some("peek"));
+
+    let before = checklist_with(&wired, "Workout");
+    assert_eq!(
+        statuses(&before)[0],
+        ("partial", vec!["check not run".to_string()])
+    );
+    assert_eq!(before.steps[0].key, "domain-model");
+    assert_eq!(before.steps[0].generator, None);
+    check_step(&wired, 1).unwrap();
+    let after = checklist_with(&wired, "Workout");
+    assert_eq!(statuses(&after)[0], ("done", vec![]));
+    assert_eq!(after.steps[1].status, "not started");
+}
+
+#[test]
+fn a_hand_step_needs_an_id() {
+    let said = refusal_of(&hand_stash_text().replace("id      = \"domain-model\"\n", ""));
+    assert!(
+        said.contains(
+            "[[steps]] 1 (Domain model): a step names its generator, or, done by hand, its id"
+        ),
+        "{said}"
+    );
+    let said = refusal_of(&hand_stash_text().replace(
+        "id      = \"domain-model\"",
+        "id      = \"domain-model\"\ngenerator = \"peek\"",
+    ));
+    assert!(
+        said.contains("[[steps]] 1 (Domain model): a step names its generator or its id, not both"),
+        "{said}"
+    );
+}
+
+#[test]
+fn two_steps_with_one_key_are_refused() {
+    let said = refusal_of(&hand_stash_text().replace("\"domain-model\"", "\"peek\""));
+    assert!(
+        said.contains("[[steps]] 2 (Peek): `peek` is already step 1"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_sequence_names_its_start() {
+    let dir = model_project_with_hand_stash(&passing());
+    let wired = wired_at(dir.path());
+    let stash = wired.sequences.named("stash").unwrap().unwrap();
+    assert_eq!(stash.start.as_deref(), Some("peek"));
+
+    let said = refusal_of(&hand_stash_text().replace("start   = \"peek\"", "start = \"pek\""));
+    assert!(
+        said.contains("start = \"pek\": the project has no generator `pek`"),
+        "{said}"
+    );
+    let plain = model_project_with_stash();
+    let stash = wired_at(plain.path())
+        .sequences
+        .named("stash")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stash.start, None);
+}
+
+#[test]
+fn a_hand_steps_check_is_kept_under_its_id() {
+    let dir = model_project_with_hand_stash(&passing());
+    write_file(dir.path(), WORKOUT_TEST_FILE, "// tests\n");
+    let wired = wired_at(dir.path());
+    check_step(&wired, 1).unwrap();
+    let record = record_of(dir.path());
+    assert_eq!(
+        record.checks["stash"]["domain-model"].result,
+        CheckResult::Passed
+    );
+    let written = std::fs::read_to_string(dir.path().join(WORKOUT_RECORD)).unwrap();
+    assert!(written.contains("[checks.stash.domain-model]"), "{written}");
+}
+
+#[test]
+fn hand_written_root_without_tests_reads_missing() {
+    let dir = model_project_with_hand_stash(&passing());
+    let checklist = checklist_of(dir.path(), "Workout");
+    assert_eq!(checklist.steps[0].status, "partial");
+    assert_eq!(
+        checklist.steps[0].notes[0],
+        "missing src/features/workouts/domain/workout_test.rs"
     );
 }

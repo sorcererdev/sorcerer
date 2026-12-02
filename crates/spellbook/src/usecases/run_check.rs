@@ -70,7 +70,7 @@ struct StepCheck {
 /// hole holding it back, or the check waits (it would only fail on the placeholders); (3) the
 /// covered files read before and after the command runs in the project's root until its
 /// timeout, and nothing kept when they changed meanwhile (the result would be for neither
-/// text); (4) `[checks.<sequence>.<generator>]` put into the record as it is when the check
+/// text); (4) `[checks.<sequence>.<key>]` put into the record as it is when the check
 /// ends, so whatever was written to it meanwhile stays.
 ///
 /// Example: step 2 of `aggregate` for Workout with `workout_repo.rs` written runs its `check`
@@ -103,7 +103,7 @@ pub fn run_check(
         files: covered,
         each: each_fingerprint(&after),
     };
-    keep_in_record(deps, here.aggregate, &sequence.id, &step.generator, &run)?;
+    keep_in_record(deps, here.aggregate, &sequence.id, &step.key, &run)?;
     Ok(ran)
 }
 
@@ -192,12 +192,12 @@ fn keep_in_record(
     deps: &CheckDeps,
     aggregate: &Aggregate,
     sequence: &str,
-    generator: &str,
+    key: &str,
     run: &CheckRun,
 ) -> Result<(), CheckStop> {
     let path = record_path(&aggregate.feature, &aggregate.name);
     let written = (0..RECORD_TRIES)
-        .map(|_| write_record_once(deps, aggregate, &path, sequence, generator, run))
+        .map(|_| write_record_once(deps, aggregate, &path, sequence, key, run))
         .find(|written| !matches!(written, Err(KeepStop::Changed)))
         .unwrap_or(Err(KeepStop::Changed));
     written.map_err(|stop| match stop {
@@ -221,7 +221,7 @@ fn write_record_once(
     aggregate: &Aggregate,
     path: &str,
     sequence: &str,
-    generator: &str,
+    key: &str,
     run: &CheckRun,
 ) -> Result<(), KeepStop> {
     let before = deps.status.sources.view.text(Path::new(path)).ok();
@@ -232,7 +232,7 @@ fn write_record_once(
     };
     let after = AggregateRecord {
         shared: Some(aggregate.owner.is_none()),
-        ..record.with_check(sequence, generator, run.clone())
+        ..record.with_check(sequence, key, run.clone())
     }
     .written();
     let written = match &before {

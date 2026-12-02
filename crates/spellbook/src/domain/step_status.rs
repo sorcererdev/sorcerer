@@ -13,6 +13,8 @@
 //!   ○ 3  Use cases         waits for step 2
 //! ```
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use crate::domain::sequence::HolesRule;
@@ -43,6 +45,9 @@ pub enum NotYet {
     Check(CheckState),
     /// An item of the step's picks input that is neither made nor left out.
     PickNew(String),
+    /// The step lays out the root's tables, and the model changed since they were approved:
+    /// what changed (`Set gained rpe`).
+    TablesStale { what_changed: String },
 }
 
 /// What is known of a step's check for the files as they are now.
@@ -109,6 +114,9 @@ pub struct StepFound {
     pub holes: HolesRule,
     /// The new items of the step's `done.picks` input (none when the step names none).
     pub picks_new: Vec<String>,
+    /// What changed in the model since the tables the step laid out were approved; `None`
+    /// when the step lays out no tables, or the record's tables are for the model as it is.
+    pub tables_stale: Option<String>,
     pub check: CheckState,
 }
 
@@ -141,11 +149,22 @@ impl StepStatus {
                 count: *count,
             });
         let picks = found.picks_new.iter().cloned().map(NotYet::PickNew);
+        let stale = found
+            .tables_stale
+            .iter()
+            .map(|what_changed| NotYet::TablesStale {
+                what_changed: what_changed.clone(),
+            });
         let check = found
             .check
             .holds_back()
             .then(|| NotYet::Check(found.check.clone()));
-        let reasons: Vec<NotYet> = missing.chain(holes).chain(picks).chain(check).collect();
+        let reasons: Vec<NotYet> = missing
+            .chain(stale)
+            .chain(holes)
+            .chain(picks)
+            .chain(check)
+            .collect();
         match reasons.is_empty() {
             true => StepStatus::Done,
             false => StepStatus::Partial(reasons),
@@ -186,7 +205,10 @@ pub struct StepShown {
     /// From 1.
     pub number: usize,
     pub name: String,
-    pub generator: String,
+    /// What keys the step's check in the record: its generator, or its id when done by hand.
+    pub key: String,
+    /// `None` (null) for a step done by hand.
+    pub generator: Option<String>,
     /// `done`, `partial`, `not started` or `waits`.
     pub status: &'static str,
     pub mark: &'static str,
@@ -216,7 +238,8 @@ pub struct CheckShown {
 pub struct StepLine {
     pub number: usize,
     pub name: String,
-    pub generator: String,
+    pub key: String,
+    pub generator: Option<String>,
     pub status: StepStatus,
     /// The paths `exists` names that are there.
     pub files_there: Vec<String>,
@@ -232,12 +255,26 @@ impl StepLine {
     /// Example: a partial step whose check has not run, in a project not trusted, has the note
     /// `check not run: trust this project (spellbook trust) to let the editor run make test`.
     pub fn shown(&self, trusted: Trusted) -> StepShown {
+        self.shown_with(trusted, HoleNotes::Counted)
+    }
+
+    /// The step as the checklist shows it, with or without the `2 holes open in …` notes (the
+    /// status lists the holes themselves under the step instead).
+    pub fn shown_with(&self, trusted: Trusted, hole_notes: HoleNotes) -> StepShown {
         let command = self.command.as_deref().map(command_text);
+        let told = NoteTold {
+            trusted,
+            command: command.as_deref(),
+            step: &self.name,
+        };
         let notes = match &self.status {
             StepStatus::Waits { on } => vec![waits_text(*on)],
             StepStatus::Partial(reasons) => reasons
                 .iter()
-                .map(|reason| not_yet_text(reason, trusted, command.as_deref()))
+                .filter(|reason| {
+                    hole_notes == HoleNotes::Counted || !matches!(reason, NotYet::HolesOpen { .. })
+                })
+                .map(|reason| not_yet_text(reason, &told))
                 .collect(),
             StepStatus::Done | StepStatus::NotStarted => Vec::new(),
         };
@@ -248,6 +285,7 @@ impl StepLine {
         StepShown {
             number: self.number,
             name: self.name.clone(),
+            key: self.key.clone(),
             generator: self.generator.clone(),
             status: self.status.word(),
             mark: self.status.mark(),
@@ -256,6 +294,14 @@ impl StepLine {
             check,
         }
     }
+}
+
+/// Whether a step's notes count its open holes (`2 holes open in …`), as the checklist's do, or
+/// leave them to the holes listed under the step, as the status's do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoleNotes {
+    Counted,
+    ListedApart,
 }
 
 /// A root a sequence can be walked over, as the window's root picker offers it. The picker
@@ -328,6 +374,336 @@ pub fn steps_text(checklist: &Checklist) -> Vec<String> {
     head.into_iter().chain(steps).collect()
 }
 
+/// The status of one root: where it stands in every flow (a sequence, as the person sees it),
+/// with the holes under each step and what Enter does on it, and every root's progress. The
+/// reply of `spellbook.status` and `spellbook status --json`; all its text is built here, so an
+/// editor only draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RootStatus {
+    /// The root shown, as a root input takes it (`Workout`, or `workouts::Workout` when two
+    /// features have one); `None` (null) when the project has no root.
+    pub root: Option<String>,
+    pub feature: Option<String>,
+    /// `workouts · Workout`; empty when there is no root.
+    pub label: String,
+    /// `2 of 4 steps done`, the finished sentence when every step is done, or why there is
+    /// nothing to show.
+    pub headline: String,
+    /// Every step of every flow is done.
+    pub done: bool,
+    #[serde(serialize_with = "trusted_as_flag")]
+    pub trusted: Trusted,
+    /// A sentence about the root as a whole: its record does not read, the file asked about
+    /// does not read as an aggregate, or a sequence does not load.
+    pub problem: Option<String>,
+    /// One per sequence file that loads, in file-name order.
+    pub flows: Vec<FlowShown>,
+    /// Every root: not done and worked on (latest first), not done and never worked on (in the
+    /// order `model.toml` finds them), then done.
+    pub roots: Vec<RootSummary>,
+    /// The generator that makes a new root; left out when no sequence names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<StartOffered>,
+}
+
+/// One sequence's steps for the root shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FlowShown {
+    /// The sequence's id: what `spellbook.check` takes.
+    pub id: String,
+    pub name: String,
+    /// The input each step's generator takes the root by.
+    pub input: String,
+    pub steps: Vec<StepWithHoles>,
+}
+
+/// A step as the status shows it: the checklist's step without its hole counts, the holes that
+/// hold it back listed one by one, and what Enter does on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StepWithHoles {
+    pub number: usize,
+    pub name: String,
+    pub key: String,
+    pub generator: Option<String>,
+    pub status: &'static str,
+    pub mark: &'static str,
+    pub line: String,
+    pub notes: Vec<String>,
+    pub holes: Vec<HoleShown>,
+    pub check: Option<CheckShown>,
+    pub enter: Enter,
+}
+
+impl StepWithHoles {
+    /// The step shown (with its notes left without hole counts), its holes and its Enter.
+    pub fn of(shown: StepShown, holes: Vec<HoleShown>, enter: Enter) -> StepWithHoles {
+        StepWithHoles {
+            number: shown.number,
+            name: shown.name,
+            key: shown.key,
+            generator: shown.generator,
+            status: shown.status,
+            mark: shown.mark,
+            line: shown.line,
+            notes: shown.notes,
+            holes,
+            check: shown.check,
+            enter,
+        }
+    }
+}
+
+/// An open hole under its step: where its placeholder stands now (the file from the project's
+/// root; the line, and the columns in characters, from 1), and the line the status draws for
+/// it. The placeholder runs from `column` up to, not including, `end_column`, on its line.
+///
+/// Example: `{ name: "refuse_log_set", file: "src/…/log_set_workout_test.rs", line: 219,
+/// column: 9, end_column: 37, text: "refuse_log_set  log_set_workout_test.rs:219" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HoleShown {
+    pub name: String,
+    pub kind: String,
+    pub file: String,
+    pub line: u32,
+    pub column: usize,
+    pub end_column: usize,
+    pub text: String,
+}
+
+/// Where a placeholder stands on its line: its line from 1, and its first column and the
+/// column just after it, in characters from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaceholderPlace {
+    pub line: u32,
+    pub column: usize,
+    pub end_column: usize,
+}
+
+impl HoleShown {
+    pub fn at(name: &str, kind: &str, file: &str, place: PlaceholderPlace) -> HoleShown {
+        HoleShown {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            file: file.to_string(),
+            line: place.line,
+            column: place.column,
+            end_column: place.end_column,
+            text: hole_text(name, file, place.line),
+        }
+    }
+}
+
+/// What Enter on a step does, so the editor decides nothing. Serialised as one of
+/// `{"form": {"generator", "given"}}`, `{"file": {"path", "line"}}` or `{"say": "…"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Enter {
+    /// Open the generator's form with the root given: `given = { root = "Workout" }`.
+    Form {
+        generator: String,
+        given: BTreeMap<String, String>,
+    },
+    /// Open a file (a path from the project's root) at a line from 1: a step done by hand.
+    File { path: String, line: u32 },
+    /// Only show this sentence: a done step, or one that waits.
+    Say(String),
+}
+
+/// One root in the status's list of roots, to switch to.
+///
+/// Example: `{ name: "Workout", label: "workouts · Workout", mark: "◐", progress: "2 of 4 ·
+/// step 3: check not run", shown: true }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RootSummary {
+    /// As a root input takes it, and as `spellbook.status` takes it back.
+    pub name: String,
+    pub feature: String,
+    pub label: String,
+    pub mark: &'static str,
+    pub progress: String,
+    /// Whether this is the root the status shows.
+    pub shown: bool,
+}
+
+/// How far a root is through its steps, in every flow: the one place that says whether a root
+/// is done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootProgress<'a> {
+    steps: Vec<&'a StepLine>,
+    trusted: Trusted,
+}
+
+impl<'a> RootProgress<'a> {
+    /// The steps of every flow, in order; `trusted` words a check not run as the editor would.
+    pub fn of(steps: Vec<&'a StepLine>, trusted: Trusted) -> RootProgress<'a> {
+        RootProgress { steps, trusted }
+    }
+
+    /// Whether every step is done (a root with no steps is not).
+    pub fn all_done(&self) -> bool {
+        !self.steps.is_empty() && self.first_not_done().is_none()
+    }
+
+    fn done_count(&self) -> usize {
+        self.steps
+            .iter()
+            .filter(|step| step.status == StepStatus::Done)
+            .count()
+    }
+
+    /// `✔` when every step is done, else the mark of the first step not done.
+    pub fn mark(&self) -> &'static str {
+        match self.first_not_done() {
+            None => StepStatus::Done.mark(),
+            Some(step) => step.status.mark(),
+        }
+    }
+
+    fn first_not_done(&self) -> Option<&'a StepLine> {
+        self.steps
+            .iter()
+            .copied()
+            .find(|step| step.status != StepStatus::Done)
+    }
+
+    /// `2 of 4 · step 3: check not run`, or `done`.
+    pub fn progress_text(&self) -> String {
+        match self.first_not_done() {
+            None => "done".into(),
+            Some(step) => {
+                let shown = step.shown(self.trusted);
+                format!(
+                    "{} of {} · step {}: {}",
+                    self.done_count(),
+                    self.steps.len(),
+                    step.number,
+                    shown.notes.first().map_or(shown.status, String::as_str)
+                )
+            }
+        }
+    }
+
+    /// `2 of 4 steps done`, or, when every step is done, `All 4 steps are done and checked:
+    /// nothing left to do for Exercise.`
+    pub fn headline_text(&self, root: &str) -> String {
+        match self.all_done() {
+            true => all_done_text(self.steps.len(), root),
+            false => format!("{} of {} steps done", self.done_count(), self.steps.len()),
+        }
+    }
+}
+
+/// The generator that makes a new root, with its name from the pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StartOffered {
+    pub generator: String,
+    pub label: String,
+}
+
+/// The status drawn as lines, as the editor's buffer draws it (without its key line): the root
+/// and the headline, the problem when there is one, each flow's steps with their notes and holes under them, then each other
+/// root with its progress.
+///
+/// Example:
+///
+/// ```text
+/// workouts · Workout   2 of 4 steps done
+///
+///   ✔ 1  Domain model      workout.rs · workout_test.rs
+///   ◐ 3  Use cases         find_workout.rs
+///          check not run
+///          refuse_log_set  log_set_workout_test.rs:219
+///
+/// ◐ workouts · Routine  0 of 4 · step 1: check not run
+/// ```
+pub fn status_text(status: &RootStatus) -> Vec<String> {
+    let problem = status.problem.iter().map(|problem| problem_text(problem));
+    let head = std::iter::once(head_text(status))
+        .chain(problem)
+        .chain([String::new()]);
+    let several_flows = status.flows.len() > 1;
+    let steps = status.flows.iter().flat_map(|flow| {
+        let name = several_flows.then(|| flow.name.clone());
+        name.into_iter().chain(flow_text(flow))
+    });
+    let others: Vec<String> = status
+        .roots
+        .iter()
+        .filter(|root| !root.shown)
+        .map(|root| format!("{} {}  {}", root.mark, root.label, root.progress))
+        .collect();
+    let gap = (!others.is_empty() && !status.flows.is_empty()).then(String::new);
+    head.into_iter()
+        .chain(steps)
+        .chain(gap)
+        .chain(others)
+        .collect()
+}
+
+/// `workouts · Workout   2 of 4 steps done`, or the headline alone when no root is shown.
+fn head_text(status: &RootStatus) -> String {
+    match status.label.is_empty() {
+        true => status.headline.clone(),
+        false => format!("{}   {}", status.label, status.headline),
+    }
+}
+
+/// `problem: .sorcerer/spellbook/records/workouts.workout.toml: …`.
+fn problem_text(problem: &str) -> String {
+    format!("problem: {problem}")
+}
+
+/// One flow's steps: a line each, then its notes and its holes under it.
+fn flow_text(flow: &FlowShown) -> Vec<String> {
+    let width = flow
+        .steps
+        .iter()
+        .map(|step| step.name.chars().count())
+        .max()
+        .unwrap_or(0);
+    flow.steps
+        .iter()
+        .flat_map(|step| {
+            let after_name = match step.status {
+                "not started" => "not started",
+                _ => step.line.as_str(),
+            };
+            let line = format!(
+                "  {} {}  {:width$}  {after_name}",
+                step.mark, step.number, step.name
+            );
+            let under = step
+                .notes
+                .iter()
+                .chain(step.holes.iter().map(|hole| &hole.text))
+                .map(|text| format!("         {text}"));
+            std::iter::once(line.trim_end().to_string()).chain(under)
+        })
+        .collect()
+}
+
+/// `All 4 steps are done and checked: nothing left to do for Exercise.`
+fn all_done_text(steps: usize, root: &str) -> String {
+    format!("All {steps} steps are done and checked: nothing left to do for {root}.")
+}
+
+/// What Enter on a done step says: `Step 2, Persistence, is done and checked. Edit its files and
+/// it opens again.`
+pub fn done_step_text(number: usize, name: &str) -> String {
+    format!("Step {number}, {name}, is done and checked. Edit its files and it opens again.")
+}
+
+/// What Enter on a step that waits says: `Routes and pages waits for step 3.`
+pub fn waits_step_text(name: &str, on: usize) -> String {
+    format!("{name} waits for step {on}.")
+}
+
+/// A hole's line under its step: `refuse_log_set  log_set_workout_test.rs:219`.
+fn hole_text(name: &str, file: &str, line: u32) -> String {
+    let file_name = file.rsplit('/').next().unwrap_or(file);
+    format!("{name}  {file_name}:{line}")
+}
+
 // The checklist's text.
 
 /// `waits for step 1`.
@@ -335,18 +711,32 @@ fn waits_text(on: usize) -> String {
     format!("waits for step {on}")
 }
 
-fn not_yet_text(reason: &NotYet, trusted: Trusted, command: Option<&str>) -> String {
+/// What a note about a step may need to say: whether the editor may run its check, the check's
+/// command, and the step's name.
+struct NoteTold<'a> {
+    trusted: Trusted,
+    command: Option<&'a str>,
+    step: &'a str,
+}
+
+fn not_yet_text(reason: &NotYet, told: &NoteTold) -> String {
     match reason {
         NotYet::Missing(path) => format!("missing {path}"),
         NotYet::HolesOpen { path, count: 1 } => format!("1 hole open in {path}"),
         NotYet::HolesOpen { path, count } => format!("{count} holes open in {path}"),
         NotYet::PickNew(name) => format!("{name} new"),
-        NotYet::Check(CheckState::NotRun) if trusted == Trusted::No => format!(
+        NotYet::TablesStale { what_changed } => tables_stale_text(what_changed, told.step),
+        NotYet::Check(CheckState::NotRun) if told.trusted == Trusted::No => format!(
             "check not run: trust this project (spellbook trust) to let the editor run {}",
-            command.unwrap_or_default()
+            told.command.unwrap_or_default()
         ),
         NotYet::Check(state) => check_state_text(state),
     }
+}
+
+/// `the model changed since its tables were approved (Set gained rpe): run Persistence again`.
+fn tables_stale_text(what_changed: &str, step: &str) -> String {
+    format!("the model changed since its tables were approved ({what_changed}): run {step} again")
 }
 
 /// `check failed 2026-12-01T01:12:03-05:00`, `check not run`, `files changed since the check:
