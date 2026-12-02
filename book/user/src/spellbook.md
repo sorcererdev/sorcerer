@@ -2680,13 +2680,35 @@ not read as an aggregate, the reason takes their place on the form's Problem lin
 "holds two roots, Plan and Routine: keep one aggregate per file"), and the plan waits until you
 pick another root.
 
-### A sequence's checklist
+### The status buffer
 
-This section describes sorcerer.nvim up to its 0.11 release. The server no longer lists sequences in `spellbook.generators`, so with this spellbook the checklist below is not reached from `:Spellbook new`: the status buffer, which draws `spellbook.status`, replaces it (see the plugin's help), and `spellbook status` shows the same in a terminal.
+`:Spellbook status [Root]`, or `<leader>mm` (also `<leader>mbm`), opens one read-only buffer, `spellbook://status`, in a split along the bottom of the editor, 15 lines high. It shows where the steps of a root stand. From a file of a root it shows that root; from anywhere else it shows the root you worked on last. If a window already shows it, the command moves there.
 
-A sequence, such as the pack's `aggregate`, appears in the generator list of `:Spellbook new` with the others. Enter on it opens its checklist instead of a form: one line per step with its mark (done, partly done, waiting), the step's name and what exists, and under it, dimmed, the notes that say why it is not done ("log_set new", "check not run", "waits for step 3"). The root the checklist is about is on its top line. The checklist opens on the aggregate the file you are in declares, else on the project's first aggregate; `o` lists the project's aggregates (by feature and name) to pick another. A step whose check is already running, or whose files changed while it ran, says so under the step.
+```
+workouts · Workout                                      2 of 4 steps done
 
-A step that is done (✔: made, holes filled, check passed) is not opened or checked again: Enter or `r` on it only says so, until an edit to its files reopens it. When every step is done the checklist says so under the steps (`All 4 steps are done and checked: nothing left to do for Exercise.`) and its key line keeps only `R`, `o` and Esc. Keys: Enter on a step opens that step's generator window with the root already filled in (a step that waits says what it waits for and does not open); `r` on a step first rechecks, in order, each earlier step whose check has not run or whose files changed since (an edit of the root file leaves them all so), skipping any with a hole still open, then the step itself; it stops at the first check that fails and shows the last lines of its output in a split, and each answer redraws the checklist, so steps that waited are freed as the ones before them pass; `R` asks again; `o` (other aggregate) picks another aggregate; Esc closes. Running a check runs your project's own command (such as `cargo test …`), so the editor does it only in a trusted project; in an untrusted one the line says how to trust it (`spellbook trust`). After you apply a step from the checklist, a trusted project checks that step by itself, unless the apply left holes to fill, and the checklist comes back with the new marks.
+  ✔ 1  Domain model   workout.rs · workout_test.rs
+  ✔ 2  Persistence    workout_repo.rs · workout_rows.rs
+  ◐ 3  Use cases      find_workout.rs · list_workouts.rs
+         check not run
+         refuse_log_set    log_set_workout_test.rs:219
+  ○ 4  Routes and pages
+         waits for step 3
+
+  ⏎ open   r check   s switch   n new Aggregate root   R refresh   q close
+```
+
+Every sentence in it comes from spellbook (`spellbook.status`); the plugin only draws it. A hole that holds a step back is listed under the step, with its file and line. The keys work in this buffer only:
+
+- `<CR>` on a step does what that step needs: opens its generator's form with the root filled in, opens the step's file (a step you do by hand), or says why there is nothing to do (a step that waits, or is done). On a hole line it opens the hole's file at the placeholder, in the window you came from, and starts the hole session.
+- `r` checks the step under the cursor (a hole line counts as its step). Earlier steps whose check has not run, or whose files changed, are checked first, skipping any with a hole still open; the run stops at the first failure. The step says `checking…` until the answer. A failed check's last lines (at most 40) are shown dimmed under the step until you check it again. Running a check runs your project's own command (such as `cargo test …`), so the editor does it only in a trusted project; in an untrusted one the step says how to trust it (`spellbook trust`).
+- `s` lists every root with its mark, label and progress; pick one to show it.
+- `n` opens the form that makes a new root. It is shown only when the project's sequence names a start.
+- `R` asks again. `q` closes the window and keeps the buffer.
+
+The buffer stays on its root while you save files of other roots; run the command from another root's file, or press `s`, to change root. It draws again after a save in the project, after any apply, after a check answers, and when the cursor enters it, and keeps the cursor on the same step. When every step is done the first line says so (`All 4 steps are done and checked: nothing left to do for Exercise.`), and `<CR>` on a step shows its finished sentence; `s`, `n`, `R` and `q` still work. A later edit to a file a step covers makes it partial again.
+
+After an apply started here (`<CR>` or `n`), no file is opened and no hole session starts by itself: the cursor goes to the step that was applied, or to its first hole. In a trusted project a step that left no hole is checked at once. `:Spellbook new` no longer lists a sequence. The setting `spellbook.status = { position = "bottom" | "right" | "tab", size = 15 }` moves or resizes the window (`size` is lines for the bottom, columns for the right).
 
 ### Without the window
 
