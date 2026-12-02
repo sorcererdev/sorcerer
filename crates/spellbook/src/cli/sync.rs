@@ -1,13 +1,16 @@
-//! `spellbook sync [--init NAME] [--check] [--plan] [--json]`: refreshes the owned regions,
-//! sets one up, checks them, or shows the refresh.
+//! `spellbook sync [--init NAME | --own GENERATOR --set …] [--check] [--plan] [--json]`: writes
+//! the owned files again and refreshes the owned regions, sets a region up, takes a generator's
+//! owned files over, checks them, or shows the refresh.
 
 use std::io::Write;
 
 use anyhow::Result;
 use serde_json::json;
 
+use super::arguments::SyncArgs;
 use crate::adapters::wiring::Wired;
-use crate::domain::plan::{Plan, PlanStop, plan_stop_text};
+use crate::domain::inputs::Given;
+use crate::domain::plan::{FileStatus, Plan, PlanStop, PlannedFile, plan_stop_text};
 use crate::ports::workspace::write_refused_text;
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::sync_regions::{NO_REGIONS, SyncMode, SyncPlan, plan_sync};
@@ -16,18 +19,40 @@ use super::format::{columns, count, file_row, hunks_text, notes_text};
 
 /// What the person asked `sync` for.
 pub(super) struct SyncRequest {
-    /// The region to set up (`--init NAME`).
-    pub(super) init: Option<String>,
+    /// A refresh, a region to set up (`--init NAME`), or a generator to take over (`--own`).
+    pub(super) mode: SyncMode,
     pub(super) check: bool,
     pub(super) only_plan: bool,
     pub(super) json: bool,
 }
 
+impl SyncRequest {
+    /// The sync asked for on the command line: a refresh, `--init`, or `--own` with its `--set`
+    /// pairs (the argument parser keeps `--init` and `--own` apart, and `--set` with `--own`).
+    pub(super) fn of(asked: SyncArgs) -> Result<SyncRequest> {
+        let mode = match (asked.init, asked.own) {
+            (Some(name), _) => SyncMode::Init(name),
+            (None, Some(generator)) => {
+                let given = Given::from_pairs(&asked.set)
+                    .map_err(|pair| anyhow::anyhow!("--set {pair}: write it as INPUT=VALUE"))?;
+                SyncMode::Own { generator, given }
+            }
+            (None, None) => SyncMode::Refresh,
+        };
+        Ok(SyncRequest {
+            mode,
+            check: asked.check,
+            only_plan: asked.plan,
+            json: asked.json,
+        })
+    }
+}
+
 /// Plans the sync, then (1) under `--check` prints what is out of date or not set up and exits
-/// 1 when anything is; (2) says the regions are up to date when there is nothing to write;
-/// (3) under `--plan` prints the rows and each file's hunks; (4) else writes it. The exit code
-/// is 0 when the regions are up to date or were brought up to date, 1 when the plan stopped
-/// (broken markers, a refused write) or `--check` found work, 2 when it could not run (a
+/// 1 when anything is; (2) says the owned files and regions are up to date when there is
+/// nothing to write; (3) under `--plan` prints the rows and each file's hunks; (4) else writes
+/// it. The exit code is 0 when they are up to date or were brought up to date, 1 when the plan
+/// stopped (broken markers, a refused write) or `--check` found work, 2 when it could not run (a
 /// `regions.toml` that does not load, no region by that name).
 pub(super) fn sync(
     wired: &Wired,
@@ -35,11 +60,7 @@ pub(super) fn sync(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<i32> {
-    let mode = match &request.init {
-        Some(name) => SyncMode::Init(name.clone()),
-        None => SyncMode::Refresh,
-    };
-    let planned = match plan_sync(&wired.plan_deps(), &mode) {
+    let planned = match plan_sync(&wired.plan_deps(), &request.mode) {
         Ok(planned) => planned,
         Err(stop) => return print_stop(&stop, request.json, out, err),
     };
@@ -74,8 +95,8 @@ fn print_stop(
     })
 }
 
-/// `--check`: a line for each block out of date and each region not set up, then `nothing
-/// written (--check)`; or that the regions are up to date.
+/// `--check`: a line for each owned file and block out of date, each region not set up and
+/// each owned file left, then `nothing written (--check)`; or that everything is up to date.
 fn print_check(planned: &SyncPlan, as_json: bool, out: &mut dyn Write) -> Result<i32> {
     let has_work = !planned.plan.files.is_empty() || !planned.plan.notes.is_empty();
     if as_json {
@@ -87,18 +108,32 @@ fn print_check(planned: &SyncPlan, as_json: bool, out: &mut dyn Write) -> Result
         return Ok(0);
     }
     for file in &planned.plan.files {
-        writeln!(
-            out,
-            "region {} is out of date in {} (+{} \u{2212}{})  (run spellbook sync)",
-            file.region.as_deref().unwrap_or_default(),
-            file.path,
-            file.added,
-            file.removed
-        )?;
+        writeln!(out, "{}", out_of_date_text(file))?;
     }
     write!(out, "{}", notes_text(&planned.plan))?;
     writeln!(out, "nothing written (--check)")?;
     Ok(1)
+}
+
+/// `region modules is out of date in src/a/mod.rs (+1 −0)  (run spellbook sync)`, or for an
+/// owned file `src/x_rows.rs is out of date (+1 −1)  (run spellbook sync: spellbook owns it)`.
+fn out_of_date_text(file: &PlannedFile) -> String {
+    let counts = format!("+{} \u{2212}{}", file.added, file.removed);
+    match (&file.owned, &file.region) {
+        (Some(_), _) if file.status == FileStatus::New => format!(
+            "{} is missing  (run spellbook sync: spellbook owns it)",
+            file.path
+        ),
+        (Some(_), _) => format!(
+            "{} is out of date ({counts})  (run spellbook sync: spellbook owns it)",
+            file.path
+        ),
+        (None, region) => format!(
+            "region {} is out of date in {} ({counts})  (run spellbook sync)",
+            region.as_deref().unwrap_or_default(),
+            file.path
+        ),
+    }
 }
 
 fn print_up_to_date(planned: &SyncPlan, as_json: bool, out: &mut dyn Write) -> Result<()> {
@@ -112,15 +147,26 @@ fn print_up_to_date(planned: &SyncPlan, as_json: bool, out: &mut dyn Write) -> R
     Ok(())
 }
 
-/// `regions up to date (5 regions)`, or that the project declares none.
+/// `regions up to date (5 regions)`, `owned files up to date (1 file)`, both on one line
+/// joined by `; `, or that the project keeps nothing.
 fn up_to_date_text(planned: &SyncPlan) -> String {
-    if planned.declares_no_regions() {
+    if planned.keeps_nothing() {
         return format!("{NO_REGIONS}\n");
     }
-    format!(
-        "regions up to date ({})\n",
-        count(planned.blocks, "region", "regions")
-    )
+    let regions = (planned.blocks > 0 || planned.owned == 0).then(|| {
+        format!(
+            "regions up to date ({})",
+            count(planned.blocks, "region", "regions")
+        )
+    });
+    let owned = (planned.owned > 0).then(|| {
+        format!(
+            "owned files up to date ({})",
+            count(planned.owned, "file", "files")
+        )
+    });
+    let parts: Vec<String> = regions.into_iter().chain(owned).collect();
+    format!("{}\n", parts.join("; "))
 }
 
 fn print_planned(plan: &Plan, as_json: bool, out: &mut dyn Write) -> Result<()> {

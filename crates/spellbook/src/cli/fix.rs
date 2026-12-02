@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::adapters::checking::Checking;
 use crate::adapters::wiring::Wired;
-use crate::domain::finding::{REGION_NOT_SET_UP, REGION_STALE};
+use crate::domain::finding::{OWNED_STALE, REGION_NOT_SET_UP, REGION_STALE};
 use crate::domain::inputs::Given;
 use crate::domain::plan::{FileStatus, Plan, PlanStop, PlannedFile, plan_stop_text};
 use crate::domain::rule::Rule;
@@ -16,7 +16,8 @@ use crate::ports::generators::Generators;
 use crate::ports::workspace::write_refused_text;
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
-use crate::usecases::sync_regions::region_findings;
+use crate::usecases::sync_owned::owned_findings;
+use crate::usecases::sync_regions::{SyncMode, region_findings};
 
 use super::format::{columns, count, file_row, hunks_text, input_hint_text, notes_text};
 use super::new::hole_row;
@@ -37,7 +38,8 @@ pub(super) struct FixRequest {
 /// Plans the fix, prints it, and (without `--plan`) applies it. Exit 0 when applied (or
 /// planned), 1 when the plan stopped or a file was refused, 2 when an input is missing (its
 /// choices are printed, as `new` does), 3 when there is nothing to do (the fix is applied).
-/// A region's finding on the line is fixed by `spellbook sync` (its built-in fix).
+/// A region's finding on the line, and an owned file out of date, are fixed by `spellbook sync`
+/// (their built-in fix).
 pub(super) fn fix(
     wired: &Wired,
     request: &FixRequest,
@@ -46,6 +48,9 @@ pub(super) fn fix(
 ) -> Result<i32> {
     let checking = wired.checking().map_err(|why| anyhow!(why))?;
     if let Some(sync_request) = region_finding_here(wired, &checking, request)? {
+        return sync(wired, &sync_request, out, err);
+    }
+    if let Some(sync_request) = owned_file_stale_here(wired, request)? {
         return sync(wired, &sync_request, out, err);
     }
     let planned = Given::from_pairs(&request.set)
@@ -70,6 +75,32 @@ pub(super) fn fix(
     }
     let applied = apply_plan(&wired.apply_deps(), plan, ChangesLanded::NotYet)?;
     print_applied(&applied, request.json, out, err)
+}
+
+/// The sync that writes an owned file again, when the request is for line 1 of an owned file
+/// out of date (`owned-stale`) and names no other rule.
+fn owned_file_stale_here(wired: &Wired, request: &FixRequest) -> Result<Option<SyncRequest>> {
+    let asks_for_another_rule = request
+        .rule
+        .as_deref()
+        .is_some_and(|rule| rule != OWNED_STALE);
+    if asks_for_another_rule || request.line != 1 {
+        return Ok(None);
+    }
+    let found = owned_findings(
+        &wired.plan_deps(),
+        Some(std::slice::from_ref(&request.file)),
+    )
+    .map_err(|stop| anyhow!(plan_stop_text(&stop)))?;
+    Ok(found
+        .iter()
+        .any(|finding| finding.rule == OWNED_STALE)
+        .then_some(SyncRequest {
+            mode: SyncMode::Refresh,
+            check: false,
+            only_plan: request.only_plan,
+            json: request.json,
+        }))
 }
 
 /// The sync that fixes a region's finding on the requested line, when there is one: a refresh
@@ -102,7 +133,7 @@ fn region_finding_here(
         _ => return Ok(None),
     };
     Ok(Some(SyncRequest {
-        init,
+        mode: init.map_or(SyncMode::Refresh, SyncMode::Init),
         check: false,
         only_plan: request.only_plan,
         json: request.json,

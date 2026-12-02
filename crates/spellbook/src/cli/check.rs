@@ -14,13 +14,13 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::baseline_toml::{BASELINE_FILE, write_baseline};
 use crate::adapters::wiring::Wired;
 use crate::domain::baseline::{Baseline, BaselineChange};
-use crate::domain::finding::Finding;
+use crate::domain::finding::{Finding, is_kept_by_sync};
 use crate::domain::rule::{Rule, Severity};
 use crate::usecases::check_files::check_files;
 use crate::usecases::check_project::check_project;
 use crate::usecases::check_since::check_since;
 use crate::usecases::check_texts::check_texts;
-use crate::usecases::fixes_for::{FixOffer, fixes_for, region_fix_offer};
+use crate::usecases::fixes_for::{FixOffer, built_in_fix_offer, fixes_for};
 
 use super::format::count;
 
@@ -216,8 +216,8 @@ struct FindingWithFixes<'f> {
 
 /// The fixes of the finding's rule, filled from the finding; a region's finding offers `sync`.
 fn offers_for(wired: &Wired, rules: &[Rule], finding: &Finding) -> Vec<FixOffer> {
-    if finding.region.is_some() {
-        return region_fix_offer(finding).into_iter().collect();
+    if is_kept_by_sync(finding) {
+        return built_in_fix_offer(finding).into_iter().collect();
     }
     match rules.iter().find(|rule| rule.id == finding.rule) {
         Some(rule) if !rule.fixes.is_empty() => fixes_for(
@@ -255,7 +255,7 @@ fn check_text(
             count(paid_off, "baseline entry is", "baseline entries are")
         ));
     }
-    if no_rules && !found.iter().any(|finding| finding.region.is_some()) {
+    if no_rules && !found.iter().any(is_kept_by_sync) {
         text.push_str("this project has no rules yet: add .sorcerer/spellbook/rules.toml\n");
     }
     text

@@ -16,6 +16,7 @@ use crate::domain::finding::{
     fingerprint,
 };
 use crate::domain::model_conventions::ModelConventions;
+use crate::domain::owned_files::OWNED_FILES;
 use crate::domain::plan::plan_stop_text;
 use crate::domain::region::{REGIONS_FILE, Region};
 use crate::domain::report::sort_findings;
@@ -28,6 +29,8 @@ use crate::ports::report_store::ReportStore;
 use crate::ports::rule_runner::RuleRunner;
 use crate::ports::shapes::Shapes;
 use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates};
+use crate::usecases::plan_generation::PlanDeps;
+use crate::usecases::sync_owned::owned_findings;
 use crate::usecases::sync_regions::region_findings;
 
 /// What checking reads and writes.
@@ -50,6 +53,9 @@ pub struct CheckDeps<'a> {
     pub records: &'a dyn Records,
     /// What reading the aggregates now needs, to confirm a record's `shared`.
     pub model: ModelSources<'a>,
+    /// What writing the owned files again needs, to find those out of date; read over this
+    /// check's view. `None` checks no owned file.
+    pub owned: Option<PlanDeps<'a>>,
 }
 
 /// What reading the aggregates now needs: the shape reader, and `model.toml` with its tables
@@ -79,6 +85,7 @@ pub(super) fn findings_of_files(deps: &CheckDeps, files: &[PathBuf]) -> Result<V
     let names: Vec<String> = files.iter().map(|file| forward_slashes(file)).collect();
     let mut found = rule_findings_of_files(deps, files)?;
     found.extend(regions_out_of_step(deps, Some(&names))?);
+    found.extend(owned_out_of_step(deps, Some(&names))?);
     sort_findings(&mut found);
     Ok(deps.baseline.marked(found))
 }
@@ -275,6 +282,26 @@ pub(super) fn regions_out_of_step(
     }
     region_findings(deps.view, deps.grammars, deps.regions, files).map_err(|stop| Error::Config {
         file: PathBuf::from(REGIONS_FILE),
+        why: plan_stop_text(&stop),
+    })
+}
+
+/// The findings of the owned files among these files (every one when `None`), each written
+/// again over this check's view; an `owned.toml` that does not read stops the check as a broken
+/// `regions.toml` does.
+pub(super) fn owned_out_of_step(
+    deps: &CheckDeps,
+    files: Option<&[String]>,
+) -> Result<Vec<Finding>> {
+    let Some(owned) = deps.owned else {
+        return Ok(Vec::new());
+    };
+    let over_this_view = PlanDeps {
+        view: deps.view,
+        ..owned
+    };
+    owned_findings(&over_this_view, files).map_err(|stop| Error::Config {
+        file: PathBuf::from(OWNED_FILES),
         why: plan_stop_text(&stop),
     })
 }

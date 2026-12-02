@@ -34,11 +34,15 @@ use crate::ports::issued_timestamps::IssuedTimestamps;
 use crate::ports::records::Records;
 use crate::ports::shapes::Shapes;
 use crate::usecases::choices_for::{InputSources, Resolved, resolve_inputs};
+use crate::usecases::owned_writing::{
+    comment_marks_of, is_spellbooks, owned_files_in, owned_files_planned, owned_mark, owned_text,
+};
 use crate::usecases::planned_view::PlannedView;
 use crate::usecases::record_step::{ThisStep, record_edits};
 use crate::usecases::sync_regions::refresh_regions;
 
 /// What planning reads: the project's files, its grammars and anchors, its fences and the clock.
+#[derive(Clone, Copy)]
 pub struct PlanDeps<'a> {
     pub view: &'a dyn CodebaseView,
     /// The project's root folder, whose name is the built-in `project`.
@@ -256,7 +260,7 @@ impl PlanSoFar {
     fn created(&self) -> Vec<String> {
         self.files
             .iter()
-            .filter(|file| file.status == FileStatus::New && file.record_of.is_none())
+            .filter(|file| file.status == FileStatus::New && !file.is_spellbooks_own())
             .map(|file| file.path.clone())
             .collect()
     }
@@ -366,12 +370,26 @@ fn own_edits(
         .iter()
         .map(|note| fill(note, &values.pairs()).map_err(PlanStop::Template))
         .collect::<Result<Vec<_>, _>>()?;
+    let owned_list = owned_files_planned(deps.view, generator, values, &owned_paths(&drafts))?;
     let none_yet = PlanSoFar {
-        files: drafts.into_iter().map(|draft| draft.file).collect(),
+        files: drafts
+            .into_iter()
+            .map(|draft| draft.file)
+            .chain(owned_list)
+            .collect(),
         holes,
         notes: Vec::new(),
     };
     Ok(none_yet.with_notes(notes))
+}
+
+/// The paths of the owned files the drafts write, new or again.
+fn owned_paths(drafts: &[Draft]) -> Vec<String> {
+    drafts
+        .iter()
+        .filter(|draft| draft.file.owned.is_some())
+        .map(|draft| draft.file.path.clone())
+        .collect()
 }
 
 /// One edit to make, by its number in the file, with the values it is made with: the
@@ -557,8 +575,10 @@ impl Draft {
         if self.file.status != FileStatus::Changed {
             return self;
         }
+        let owned = self.file.owned;
+        let changed = PlannedFile::changed(self.file.path, self.file.before, self.file.text);
         Draft {
-            file: PlannedFile::changed(self.file.path, self.file.before, self.file.text),
+            file: PlannedFile { owned, ..changed },
             holes: self.holes,
         }
     }
@@ -819,7 +839,8 @@ fn file_name(path: &str) -> &str {
 }
 
 /// One edit planned: its path kept, an existing file decided, its text rendered (or its file
-/// copied unchanged) and parsed; a binary copy is never parsed.
+/// copied unchanged) and parsed; a binary copy is never parsed. An owned create is planned by
+/// [`draft_owned_file`].
 fn draft_file(
     deps: &PlanDeps,
     generator: &Generator,
@@ -827,6 +848,9 @@ fn draft_file(
     edit: &Edit,
 ) -> Result<Draft, PlanStop> {
     let path = kept_path(deps.fences, edit.path(), values)?;
+    if edit.is_owned() {
+        return draft_owned_file(deps, generator, values, edit, path);
+    }
     if deps.view.exists(Path::new(&path)) {
         return match edit {
             Edit::Create {
@@ -865,8 +889,48 @@ fn draft_file(
     Ok(draft)
 }
 
+/// An owned create planned: its whole text (see [`owned_text`]), new when the file is not
+/// there, written again when it is spellbook's already (listed in `owned.toml`, its owned line
+/// on top), and a stop naming `spellbook sync --own` when a file is there that spellbook does
+/// not own.
+///
+/// Example: running `stow` for Workout again after its template changed plans
+/// `stow/workouts/workout.rs` changed; with a hand-written file at that path and no entry, the
+/// plan stops.
+fn draft_owned_file(
+    deps: &PlanDeps,
+    generator: &Generator,
+    values: &Values,
+    edit: &Edit,
+    path: String,
+) -> Result<Draft, PlanStop> {
+    let text = owned_text(deps, generator, values, edit, &path)?;
+    let file = match deps.view.exists(Path::new(&path)) {
+        false => PlannedFile::new_file(path, text),
+        true => {
+            let before = deps
+                .view
+                .text(Path::new(&path))
+                .map_err(|e| PlanStop::Template(format!("{path}: {e}")))?;
+            let owned = owned_files_in(deps.view)?;
+            let comment = comment_marks_of(deps, &path)?;
+            if !is_spellbooks(&owned, &path, &before, &comment) {
+                return Err(PlanStop::OwnedNotRegistered {
+                    path,
+                    generator: generator.id.clone(),
+                });
+            }
+            PlannedFile::changed(path, before, text)
+        }
+    };
+    Ok(Draft {
+        file: file.as_owned(owned_mark(generator, values)),
+        holes: Vec::new(),
+    })
+}
+
 /// The edit's path filled and kept only when it stays in the project and off the fences.
-fn kept_path(fences: &Fences, create: &str, values: &Values) -> Result<String, PlanStop> {
+pub fn kept_path(fences: &Fences, create: &str, values: &Values) -> Result<String, PlanStop> {
     let filled = fill(create, &values.pairs()).map_err(PlanStop::Template)?;
     let path = relative_path(&filled).map_err(|why| PlanStop::PathRefused {
         path: filled.clone(),
@@ -896,7 +960,7 @@ fn skipped(path: String) -> Draft {
 
 /// A template rendered with the placeholders of the language the path belongs to; a hole in a
 /// file no language covers stops the plan.
-fn render_in_language(
+pub fn render_in_language(
     generator: &Generator,
     values: &Values,
     template: &str,

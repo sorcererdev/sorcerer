@@ -150,20 +150,7 @@ fn run_command(
             };
             fix::fix(&wire(project)?, &request, out, err)
         }
-        Cmd::Sync {
-            init,
-            check,
-            plan,
-            json,
-        } => {
-            let request = sync::SyncRequest {
-                init,
-                check,
-                only_plan: plan,
-                json,
-            };
-            sync::sync(&wire(project)?, &request, out, err)
-        }
+        Cmd::Sync(asked) => sync::sync(&wire(project)?, &sync::SyncRequest::of(asked)?, out, err),
         Cmd::Tables(asked) => tables::tables(&wire(project)?, &asked, out, err),
         Cmd::Steps(asked) => steps::steps(&wire(project)?, &asked, out, err),
         Cmd::Model { aggregate, json } => {

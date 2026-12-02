@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use sorcerer_core::domain::fingerprint::Fingerprint;
 use sorcerer_core::domain::language::Loaded;
-use sorcerer_core::domain::token_fingerprint::TokenFingerprints;
+use sorcerer_core::domain::token_fingerprint::{TokenFingerprints, same_tokens};
 use sorcerer_core::domain::unit::units_of;
 
 fn loaded(name: &str) -> Arc<Loaded> {
@@ -91,4 +91,44 @@ fn reindenting_keeps_it_in_another_language_too() {
         fingerprints(&python, flat, "f").1,
         fingerprints(&python, spread, "f").1
     );
+}
+
+/// A whole file as a template wrote it: a header comment, imports, a struct and a function.
+const WHOLE_FILE: &str = "// spellbook:owned by stow.\nuse crate::a::B;\nuse crate::c::D;\n\npub struct Rows { pub a: B, pub d: D }\n\npub fn rows(a: B, d: D) -> Rows { Rows { a, d, } }\n";
+
+/// The same file after cargo fmt: the struct and the function spread over lines, the trailing
+/// comma moved.
+const WHOLE_FILE_FORMATTED: &str = "// spellbook:owned by stow.\nuse crate::a::B;\nuse crate::c::D;\n\npub struct Rows {\n    pub a: B,\n    pub d: D,\n}\n\npub fn rows(a: B, d: D) -> Rows {\n    Rows { a, d }\n}\n";
+
+#[test]
+fn a_whole_file_reflowed_has_the_same_tokens() {
+    let rust = loaded("rust");
+    assert!(same_tokens(Some(&rust), WHOLE_FILE, WHOLE_FILE_FORMATTED).unwrap());
+}
+
+#[test]
+fn a_whole_file_with_a_changed_token_comment_or_string_differs() {
+    let rust = loaded("rust");
+    let renamed = WHOLE_FILE.replace("pub d: D", "pub e: D");
+    let commented = WHOLE_FILE.replace("owned by stow", "owned by me");
+    let with_string = "fn f() -> &'static str { \"a b\" }\n";
+    let other_string = "fn f() -> &'static str { \"a  b\" }\n";
+    let reordered = WHOLE_FILE.replace(
+        "use crate::a::B;\nuse crate::c::D;",
+        "use crate::c::D;\nuse crate::a::B;",
+    );
+    for (one, other) in [
+        (WHOLE_FILE, renamed.as_str()),
+        (WHOLE_FILE, commented.as_str()),
+        (with_string, other_string),
+        (WHOLE_FILE, reordered.as_str()),
+    ] {
+        assert!(!same_tokens(Some(&rust), one, other).unwrap(), "{other}");
+    }
+}
+
+#[test]
+fn a_file_of_no_language_is_compared_as_text_but_its_line_endings() {
+    assert!(same_tokens(None, "a = 1\nb = 2\n", "a = 1\r\nb = 2\r\n").unwrap());
+    assert!(!same_tokens(None, "a = 1\nb = 2\n", "a = 1\nb =  2\n").unwrap());
 }

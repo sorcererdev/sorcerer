@@ -472,3 +472,66 @@ pub fn stash_checked_by(command: &[String], timeout_secs: u64) -> TempDir {
     write_file(dir.path(), STOW_FILE, "workouts: id\n");
     dir
 }
+
+/// A generator like the pack's persistence: a root, its tables, and one owned Rust file that
+/// lists the tables, its `use` lines in the order rustfmt keeps them.
+pub const KEEP_TOML: &str = r#"name     = "Keep"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+
+[inputs.tables]
+type  = "tables"
+of    = "root"
+label = "Tables"
+
+[[edits]]
+create   = "src/features/{= root_feature =}/adapters/{= root|snake =}_rows.rs"
+template = "rows.rs.dt"
+owned    = true
+"#;
+
+pub const ROWS_RS: &str = "//! The tables of one {= root.name|snake =}.\n\nuse crate::shared::repo::RepoError;\nuse std::collections::BTreeMap;\n\npub fn tables() -> Vec<&'static str> {\n    vec![{= for t in tables.tables =}\"{= t.name =}\", {= end =}]\n}\n\npub fn columns(table: &str) -> &'static [&'static str] {\n    match table {\n{= for t in tables.tables =}        \"{= t.name =}\" => &[{= for c in t.columns =}\"{= c.name =}\", {= end =}],\n{= end =}        _ => &[],\n    }\n}\n\npub fn refused() -> RepoError {\n    RepoError::Corrupt(\"{= root.name =}\".into())\n}\n\npub fn none() -> BTreeMap<String, String> {\n    BTreeMap::new()\n}\n";
+
+pub const ROWS_PATH: &str = "src/features/workouts/adapters/workout_rows.rs";
+pub const OWNED_TOML: &str = ".sorcerer/spellbook/owned.toml";
+pub const TEMPLATE_PATH: &str = ".sorcerer/spellbook/generators/keep/templates/rows.rs.dt";
+pub const HEADER: &str = "// spellbook:owned by keep. Edits are lost: spellbook sync writes this file again (template .sorcerer/spellbook/generators/keep/templates/rows.rs.dt, inputs in .sorcerer/spellbook/owned.toml).";
+
+/// The model project with Exercise stored and the `keep` generator.
+pub fn keep_project() -> tempfile::TempDir {
+    let dir = model_project_with_stow();
+    write_generator(dir.path(), "keep", KEEP_TOML, &[("rows.rs.dt", ROWS_RS)]);
+    dir
+}
+
+/// The model project with Workout's rows file written by `keep` (with no change to its
+/// tables), planned and applied as `spellbook new` would.
+pub fn kept_project() -> TempDir {
+    use spellbook::ports::generators::Generators;
+    let dir = keep_project();
+    let wired = super::wired_at(dir.path());
+    let generator = wired.generators.named("keep").unwrap().unwrap();
+    let given = spellbook::domain::inputs::Given(
+        [("root", "Workout"), ("tables", "")]
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
+    );
+    let plan = spellbook::usecases::plan_generation::plan_generation(
+        &wired.plan_deps(),
+        &generator,
+        &given,
+    )
+    .unwrap();
+    spellbook::usecases::apply_plan::apply_plan(
+        &wired.apply_deps(),
+        plan,
+        spellbook::usecases::apply_plan::ChangesLanded::NotYet,
+    )
+    .unwrap();
+    dir
+}

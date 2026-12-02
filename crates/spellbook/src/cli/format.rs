@@ -62,6 +62,9 @@ fn new_file_size_text(file: &PlannedFile) -> String {
 
 fn changed_text(file: &PlannedFile) -> String {
     let counts = format!("+{} \u{2212}{}", file.added, file.removed);
+    if let Some(owned) = &file.owned {
+        return format!("(owned by {}: {counts})", owned.generator);
+    }
     match (&file.region, file.set_up) {
         (None, _) => format!("({counts})"),
         (Some(region), None) => format!("(region {region}: {counts})"),

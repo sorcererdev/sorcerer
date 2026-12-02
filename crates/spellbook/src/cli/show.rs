@@ -10,7 +10,7 @@ use sorcerer_core::domain::template_blocks::{Node, holes_in, parse_body};
 use crate::adapters::wiring::Wired;
 use crate::cli::arguments::ShowArgs;
 use crate::domain::generator::{
-    Edit, EditBody, Generator, HoleSource, InputKind, OnExists, OnMissing,
+    Edit, EditBody, FileOwner, Generator, HoleSource, InputKind, OnExists, OnMissing,
 };
 use crate::domain::hole_values::holes_stood_in;
 use crate::domain::inputs::{Given, input_stop_text};
@@ -285,6 +285,10 @@ fn edit_rows(generator: &Generator) -> Vec<Vec<String>> {
                 EditBody::Copy(file) => format!("copied from files/{file}"),
             };
             let when = match edit {
+                Edit::Create {
+                    owner: FileOwner::Spellbook,
+                    ..
+                } => "owned: spellbook sync writes it again".to_string(),
                 Edit::Create {
                     on_exists: OnExists::Error,
                     ..

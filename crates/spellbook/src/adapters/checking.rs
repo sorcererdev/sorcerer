@@ -101,6 +101,7 @@ impl Checking<'_> {
                     .as_ref()
                     .map(|(conventions, tables)| (conventions, tables)),
             },
+            owned: Some(self.wired.plan_deps()),
         }
     }
 }

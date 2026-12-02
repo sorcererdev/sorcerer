@@ -31,6 +31,9 @@ use crate::domain::list_items::{AppliesWhen, ItemFlag, ItemPattern, OPTIONAL};
 use crate::domain::model_conventions::ModelConventions;
 use crate::domain::tables::Tables;
 
+/// Where a project keeps its generators, relative to its root.
+pub const GENERATORS_DIR: &str = ".sorcerer/spellbook/generators";
+
 /// One generator, its file read and checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Generator {
@@ -435,6 +438,9 @@ pub enum Edit {
         /// input), each made with `item` bound to that item.
         each: Option<String>,
         when_input: WhenInput,
+        /// Who keeps the file once it is written: the person, or spellbook (`owned = true`),
+        /// which writes it again, whole, whenever its template would now give something else.
+        owner: FileOwner,
     },
     /// `insert`: lines put in a file that is there (or that an earlier edit of the plan creates).
     ///
@@ -485,6 +491,17 @@ impl Edit {
         }
     }
 
+    /// Whether spellbook owns the file the edit writes (`owned = true` on a create).
+    pub fn is_owned(&self) -> bool {
+        matches!(
+            self,
+            Edit::Create {
+                owner: FileOwner::Spellbook,
+                ..
+            }
+        )
+    }
+
     /// The key that names the path: `create` or `insert`.
     pub fn word(&self) -> &'static str {
         match self {
@@ -492,6 +509,17 @@ impl Edit {
             Edit::Insert { .. } => "insert",
         }
     }
+}
+
+/// Who keeps a created file once it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileOwner {
+    /// The person: the file is written once and is theirs from then on (the default).
+    Person,
+    /// Spellbook (`owned = true`): the file carries a first line saying so, is listed in
+    /// `.sorcerer/spellbook/owned.toml`, and `spellbook sync` writes it again whenever its
+    /// template would now give something else.
+    Spellbook,
 }
 
 /// What an `insert` does when its file is not there or none of its phrases resolves.
@@ -650,8 +678,9 @@ const EDIT_KEYS: &[&str] = &[
     "on_missing",
     "each",
     "when_input",
+    "owned",
 ];
-const CREATE_ONLY: &[&str] = &["on_exists", "copy", "each"];
+const CREATE_ONLY: &[&str] = &["on_exists", "copy", "each", "owned"];
 const INSERT_ONLY: &[&str] = &["at", "unless", "when", "on_missing"];
 const HOLE_KEYS: &[&str] = &["source", "value", "guide"];
 
@@ -1107,11 +1136,16 @@ fn edit(number: usize, table: &Table) -> Result<Edit, String> {
     match (keys.text("create")?, keys.text("insert")?) {
         (Some(path), None) => {
             keys.refuse_keys_of_the_other("create", INSERT_ONLY)?;
+            keys.refuse_keys_beside_owned()?;
             Ok(Edit::Create {
                 path,
                 body,
                 each: keys.text("each")?,
                 when_input: keys.when_input()?,
+                owner: match keys.flag("owned")? {
+                    true => FileOwner::Spellbook,
+                    false => FileOwner::Person,
+                },
                 on_exists: match keys.text("on_exists")?.as_deref() {
                     None | Some("error") => OnExists::Error,
                     Some("skip") => OnExists::Skip,
@@ -1152,6 +1186,15 @@ fn edit(number: usize, table: &Table) -> Result<Edit, String> {
             Err(keys.at("give create (a new file) or insert (lines in a file that is there)"))
         }
     }
+}
+
+/// "owned = true goes without each: spellbook writes an owned file again, whole, from one
+/// template and the inputs it was made with".
+fn owned_with_text(key: &str) -> String {
+    format!(
+        "owned = true goes without {key}: spellbook writes an owned file again, whole, from one \
+         template and the inputs it was made with"
+    )
 }
 
 /// What an edit writes: a template, a text, or a file copied from `files/`, exactly one.
@@ -1315,6 +1358,22 @@ impl<'t> Keys<'t> {
     }
 
     /// A key of the other kind of edit: `on_exists` in an `insert`, `at` in a `create`.
+    /// An owned create is written again whole, from one template, at every sync: it takes no
+    /// `on_exists` (a file there already is either its own or stops the plan), no `copy` (a
+    /// copy is never rendered) and no `each` (the ticks are not there at a sync).
+    fn refuse_keys_beside_owned(&self) -> Result<(), String> {
+        if !self.flag("owned")? {
+            return Ok(());
+        }
+        match ["on_exists", "copy", "each"]
+            .into_iter()
+            .find(|key| self.table.contains_key(*key))
+        {
+            Some(key) => Err(self.at(&owned_with_text(key))),
+            None => Ok(()),
+        }
+    }
+
     fn refuse_keys_of_the_other(&self, word: &str, others: &[&str]) -> Result<(), String> {
         match others.iter().find(|key| self.table.contains_key(**key)) {
             Some(key) => Err(self.at(&format!("`{key}` does not go with {word}"))),

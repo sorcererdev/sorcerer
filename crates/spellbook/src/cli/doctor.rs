@@ -24,6 +24,7 @@ use crate::adapters::sequence_dir::{checks_trusted, sequence_trust_reasons};
 use crate::domain::config::spellbook_config;
 use crate::domain::finding::{REGION_BROKEN, REGION_NOT_SET_UP, REGION_STALE};
 use crate::domain::holes_table::holes_table;
+use crate::domain::owned_files::{OWNED_FILES, OwnedFiles};
 use crate::domain::plan::plan_stop_text;
 use crate::domain::record::HolesFile;
 use crate::domain::region::REGIONS_FILE;
@@ -68,6 +69,7 @@ pub fn doctor_rows(project: &Project, env: &dyn Env) -> Vec<DoctorRow> {
         row("generators", generators_row(project)),
         row("rules", rules_row(project)),
         row("regions", regions_row(project, env)),
+        row("owned files", owned_files_row(project)),
         row("languages", Ok(languages_row(project))),
         row("conjure", Ok(conjure_row(env))),
         row(
@@ -229,6 +231,28 @@ fn regions_row(project: &Project, env: &dyn Env) -> Result<String, String> {
         }
     }
     Ok(text)
+}
+
+/// The files spellbook owns, as `owned.toml` lists them. Only reads the list: whether each is
+/// out of date takes the generators and the model, which `spellbook sync --check` reads.
+///
+/// Example: `1 file (src/features/workouts/adapters/workout_rows.rs); spellbook sync --check
+/// says which are out of date`.
+fn owned_files_row(project: &Project) -> Result<String, String> {
+    let text = match std::fs::read_to_string(project.root.join(OWNED_FILES)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok("none (a generator's create with owned = true lists its file here)".into());
+        }
+        Err(e) => return Err(format!("{OWNED_FILES}: {e}")),
+    };
+    let owned = OwnedFiles::read(&text)?;
+    let paths: Vec<&str> = owned.entries().map(|entry| entry.path.as_str()).collect();
+    Ok(format!(
+        "{} ({}); spellbook sync --check says which are out of date",
+        count(paths.len(), "file", "files"),
+        paths.join(", ")
+    ))
 }
 
 /// The last check: how many findings it left and when.

@@ -19,6 +19,20 @@ pub const REGION_STALE: &str = "region-stale";
 pub const REGION_NOT_SET_UP: &str = "region-not-set-up";
 /// The rule id of a region whose markers are not a pair.
 pub const REGION_BROKEN: &str = "region-broken";
+/// The rule id of a file spellbook owns that is not what its template gives now.
+pub const OWNED_STALE: &str = "owned-stale";
+/// The rule id of a file spellbook owns that sync cannot write now: its inputs do not bind, or
+/// its owned line is gone.
+pub const OWNED_BROKEN: &str = "owned-broken";
+/// The rule id of a file spellbook owns that waits while its root's record is stale.
+pub const OWNED_WAITS: &str = "owned-waits";
+
+/// Whether a finding is spellbook's own (a region's, an owned file's), whose fix is the
+/// built-in sync rather than a rule's.
+pub fn is_kept_by_sync(finding: &Finding) -> bool {
+    finding.region.is_some()
+        || [OWNED_STALE, OWNED_BROKEN, OWNED_WAITS].contains(&finding.rule.as_str())
+}
 
 /// One finding, as `report.json` keeps it and `check --json` prints it.
 ///

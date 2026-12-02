@@ -1,7 +1,7 @@
 //! Owned regions kept: every region laid on the files it matches, each block worked out again
 //! from the files on disk (or in a plan), and the difference planned (`spellbook sync`), found
-//! (`check`) or added to a generation's plan (`new`, `fix`). Nothing is written here;
-//! `apply_plan` writes a sync like any plan.
+//! (`check`) or added to a generation's plan (`new`, `fix`). A sync keeps the owned files first
+//! (`sync_owned`). Nothing is written here; `apply_plan` writes a sync like any plan.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,6 +16,7 @@ use crate::domain::anchor::{Anchor, Place, Resolution, resolution_text};
 use crate::domain::finding::{
     Finding, REGION_BROKEN, REGION_NOT_SET_UP, REGION_STALE, RegionDrift, fingerprint,
 };
+use crate::domain::inputs::Given;
 use crate::domain::plan::{FileStatus, Plan, PlanStop, PlannedFile, plan_id};
 use crate::domain::region::{
     Block, Markers, Region, RegionInstance, adopt, find_block, first_lost_line,
@@ -26,25 +27,31 @@ use crate::ports::anchors::Anchors;
 use crate::ports::grammars::Grammars;
 use crate::usecases::plan_generation::PlanDeps;
 use crate::usecases::planned_view::PlannedView;
+use crate::usecases::sync_owned::{KeptOwned, OwnedLeft, plan_owned, plan_take_over};
 
 /// The name a sync goes by where a generator's would: in its plan, its record, the fix a
 /// region's finding offers, and the editor's `spellbook.plan`.
 pub const SYNC_GENERATOR: &str = "sync";
 
-/// What `spellbook sync` does: refresh every region, or also set one up in the files it
-/// matches that have no markers for it yet.
+/// What `spellbook sync` does: refresh every owned file and region, also set a region up in
+/// the files it matches that have no markers for it yet, or take a generator's owned files over
+/// (`--own`), with the inputs given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncMode {
     Refresh,
     Init(String),
+    Own { generator: String, given: Given },
 }
 
-/// A sync planned: the plan (its files are the regions it rewrites, its notes the regions not
-/// set up) and how many region blocks the project has.
+/// A sync planned: the plan (its files are the owned files and regions it rewrites, its notes
+/// the regions not set up and the owned files left), how many region blocks the project has,
+/// how many files it owns, and the owned files left as they are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncPlan {
     pub plan: Plan,
     pub blocks: usize,
+    pub owned: usize,
+    pub left: Vec<OwnedLeft>,
 }
 
 /// What a sync in a project that declares no regions is told, on the command line and in the
@@ -52,22 +59,25 @@ pub struct SyncPlan {
 pub const NO_REGIONS: &str = "no regions here: declare them in .sorcerer/spellbook/regions.toml";
 
 impl SyncPlan {
-    /// True when the project has no region to sync: no block in any file and no region waiting
-    /// to be set up (a region declared but not set up is a note instead).
+    /// True when the project has nothing to sync: no block in any file, no region waiting to
+    /// be set up (a region declared but not set up is a note instead), and no file it owns.
     ///
-    /// Example: a project with no `regions.toml` declares none; one whose `modules` region has
-    /// no markers yet has a note saying so, so it does declare one.
-    pub fn declares_no_regions(&self) -> bool {
-        self.blocks == 0 && self.plan.notes.is_empty()
+    /// Example: a project with no `regions.toml` and no `owned.toml` keeps nothing; one whose
+    /// `modules` region has no markers yet has a note saying so, so it keeps something.
+    pub fn keeps_nothing(&self) -> bool {
+        self.blocks == 0 && self.owned == 0 && self.plan.notes.is_empty()
     }
 }
 
 /// Plans a sync (a query): (1) the regions, which must load; (2) for `Init`, a region by that
-/// name; (3) every region laid on the files it matches; (4) each block worked out again from
-/// the files its query lists, and under `Init` the markers put in each file of that region
-/// that has none (the hand-written lines that match an item moved into the block); (5) each
-/// file a block changes planned as a changed file naming its region, and parsed again; (6) the
-/// regions not set up said in the notes. A broken marker pair stops the whole plan.
+/// name; (3) the owned files first (see [`plan_owned`]; under `Own`, only that generator's,
+/// taken over), so a region lists a file they write in the same plan; (4) every region laid on
+/// the files it matches, over the project as the owned files leave it; (5) each block worked out
+/// again from the files its query lists, and under `Init` the markers put in each file of that
+/// region that has none (the hand-written lines that match an item moved into the block);
+/// (6) each file a block changes planned as a changed file naming its region, and parsed again;
+/// (7) the regions not set up and the owned files left said in the notes. A broken marker pair
+/// stops the whole plan.
 ///
 /// Example: in bistro-rs with `modules` set up, after `queries/get_day_schedule.rs` was
 /// deleted, the plan changes `src/booking/queries/mod.rs` (region modules: +0 −1).
@@ -84,29 +94,70 @@ pub fn plan_sync(deps: &PlanDeps, mode: &SyncMode) -> Result<SyncPlan, PlanStop>
             known: regions.iter().map(|region| region.name.clone()).collect(),
         });
     }
+    let owned = owned_files_of(deps, mode)?;
+    let view = PlannedView::new(deps.view, planned_texts(&owned.files));
     let keeper = Keeper {
-        view: deps.view,
+        view: &view,
         grammars: deps.grammars,
         anchors: Some(deps.anchors),
     };
     let kept = keeper.keep_all(regions, mode)?;
-    let inputs = match mode {
-        SyncMode::Refresh => BTreeMap::new(),
-        SyncMode::Init(name) => BTreeMap::from([("init".to_string(), name.clone())]),
+    let inputs = sync_inputs(mode);
+    let plan = Plan {
+        id: plan_id(SYNC_GENERATOR, &inputs, &deps.clock.now().to_rfc3339()),
+        generator: SYNC_GENERATOR.into(),
+        inputs,
+        files: owned.files,
+        holes: Vec::new(),
+        fix: None,
+        notes: owned.left.iter().map(OwnedLeft::text).collect(),
+        issued_timestamp: None,
     };
     Ok(SyncPlan {
         blocks: kept.blocks,
-        plan: Plan {
-            id: plan_id(SYNC_GENERATOR, &inputs, &deps.clock.now().to_rfc3339()),
-            generator: SYNC_GENERATOR.into(),
-            inputs,
-            files: kept.files,
-            holes: Vec::new(),
-            fix: None,
-            notes: kept.notes,
-            issued_timestamp: None,
-        },
+        owned: owned.owned,
+        left: owned.left,
+        plan: with_region_files(plan, kept),
     })
+}
+
+/// The owned files a sync plans: every one kept, or under `Own` that generator's taken over.
+fn owned_files_of(deps: &PlanDeps, mode: &SyncMode) -> Result<KeptOwned, PlanStop> {
+    match mode {
+        SyncMode::Own { generator, given } => {
+            let files = plan_take_over(deps, generator, given)?;
+            Ok(KeptOwned {
+                owned: files.len(),
+                files,
+                left: Vec::new(),
+            })
+        }
+        SyncMode::Refresh | SyncMode::Init(_) => plan_owned(deps),
+    }
+}
+
+/// The new and changed files' texts, by path, for a view of the project as they leave it.
+fn planned_texts(files: &[PlannedFile]) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
+        .map(|file| (file.path.clone(), file.text.clone()))
+        .collect()
+}
+
+/// What a sync's plan records as its inputs: none, the region set up (`init`), or the
+/// generator taken over (`own`) with the inputs given.
+fn sync_inputs(mode: &SyncMode) -> BTreeMap<String, String> {
+    match mode {
+        SyncMode::Refresh => BTreeMap::new(),
+        SyncMode::Init(name) => BTreeMap::from([("init".to_string(), name.clone())]),
+        SyncMode::Own { generator, given } => given
+            .0
+            .clone()
+            .into_iter()
+            .chain([("own".to_string(), generator.clone())])
+            .collect(),
+    }
 }
 
 /// A generation's plan with every region refreshed over the project as the plan would leave
@@ -127,13 +178,7 @@ pub fn refresh_regions(deps: &PlanDeps, plan: Plan) -> Result<Plan, PlanStop> {
             return Ok(plan);
         }
     };
-    let planned = plan
-        .files
-        .iter()
-        .filter(|file| matches!(file.status, FileStatus::New | FileStatus::Changed))
-        .map(|file| (file.path.clone(), file.text.clone()))
-        .collect();
-    let view = PlannedView::new(deps.view, planned);
+    let view = PlannedView::new(deps.view, planned_texts(&plan.files));
     let keeper = Keeper {
         view: &view,
         grammars: deps.grammars,
@@ -151,12 +196,14 @@ fn with_region_files(mut plan: Plan, kept: Kept) -> Plan {
             Some(at) if plan.files[at].status == FileStatus::New => {
                 let mut rewritten = PlannedFile::new_file(file.path, file.text);
                 rewritten.region = file.region;
+                rewritten.owned = plan.files[at].owned.take();
                 plan.files[at] = rewritten;
             }
             Some(at) if plan.files[at].status == FileStatus::Changed => {
                 let before = plan.files[at].before.clone();
                 let mut changed = PlannedFile::changed(file.path, before, file.text);
                 changed.region = file.region;
+                changed.owned = plan.files[at].owned.take();
                 plan.files[at] = changed;
             }
             Some(at) => plan.files[at] = file,

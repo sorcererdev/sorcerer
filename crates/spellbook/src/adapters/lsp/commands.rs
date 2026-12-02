@@ -292,7 +292,7 @@ impl Server {
         let sync = self
             .sync_planned(wired, &mode)
             .map_err(|why| plan_stop_reply(&why))?;
-        if sync.declares_no_regions {
+        if sync.keeps_nothing {
             return Err(stop(NO_REGIONS));
         }
         Ok(KeptPlan {

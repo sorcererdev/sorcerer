@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::domain::finding::{Finding, REGION_NOT_SET_UP, REGION_STALE};
+use crate::domain::finding::{Finding, OWNED_STALE, REGION_NOT_SET_UP, REGION_STALE};
 use crate::domain::fix::{FixBuiltins, fix_inputs, fix_label};
 use crate::domain::generator::Generator;
 use crate::domain::inputs::{Given, InputStop};
@@ -15,6 +15,9 @@ use crate::domain::timestamp::Timestamp;
 use crate::ports::generators::Generators;
 use crate::usecases::choices_for::{InputSources, Resolved, resolve_inputs};
 use crate::usecases::sync_regions::SYNC_GENERATOR;
+
+/// The label of the fix an owned file out of date offers.
+const WRITE_IT_AGAIN: &str = "Write it again";
 
 /// One fix offered for a finding: which of the rule's fixes (from 1), what it shows, its
 /// generator, the inputs the finding settles and the inputs still to ask.
@@ -68,14 +71,24 @@ pub fn fixes_for(
         .collect()
 }
 
-/// The fix a region's finding offers, built in: `sync` with the region and the file (and
-/// `mode = init` for a region not set up). A broken marker pair offers none: it is fixed by
-/// hand.
+/// The fix a region's or an owned file's finding offers, built in: `sync` with the region and
+/// the file (and `mode = init` for a region not set up), or for an owned file out of date,
+/// "Write it again" with the file. A broken marker pair offers none, nor does an owned file sync
+/// leaves: each is fixed by hand.
 ///
 /// Example: `region-stale` on `src/booking/queries/mod.rs` offers `{ index: 1, label: "Sync
 /// region modules", generator: "sync", inputs: { region: "modules", file:
 /// "src/booking/queries/mod.rs" }, missing: [] }`.
-pub fn region_fix_offer(finding: &Finding) -> Option<FixOffer> {
+pub fn built_in_fix_offer(finding: &Finding) -> Option<FixOffer> {
+    if finding.rule == OWNED_STALE {
+        return Some(FixOffer {
+            index: 1,
+            label: WRITE_IT_AGAIN.into(),
+            generator: SYNC_GENERATOR.into(),
+            inputs: BTreeMap::from([("file".to_string(), finding.file.clone())]),
+            missing: Vec::new(),
+        });
+    }
     let region = &finding.region.as_ref()?.region;
     let mut inputs = BTreeMap::from([
         ("region".to_string(), region.clone()),

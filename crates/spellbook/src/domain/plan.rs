@@ -10,6 +10,7 @@ use crate::domain::aggregate_record::{RecordProblem, record_problem_text};
 use crate::domain::change::{Hunk, TextChange, added_and_removed, changes_between, hunks};
 use crate::domain::holes::{Hole, HoleOrigin};
 use crate::domain::inputs::{InputStop, input_stop_text};
+use crate::domain::owned_files::{OWNED_FILES, is_owned_files_path};
 use crate::domain::region::REGIONS_FILE;
 use crate::domain::timestamp::Timestamp;
 
@@ -119,6 +120,20 @@ pub struct PlannedFile {
     /// never a region.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_of: Option<String>,
+    /// For a file spellbook owns, written whole: the generator that owns it, and what a person
+    /// changes instead of the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owned: Option<OwnedMark>,
+}
+
+/// Who owns a file a plan writes whole, and what to change instead of it.
+///
+/// Example: `{ generator: "persistence", made_from: "Workout" }` for `workout_rows.rs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OwnedMark {
+    pub generator: String,
+    /// The root it is made from, or, when its generator reads none, its inputs (`its inputs`).
+    pub made_from: String,
 }
 
 /// A binary file's bytes. It serializes as its length, so a plan's JSON says
@@ -153,6 +168,7 @@ impl PlannedFile {
             set_up: None,
             binary: None,
             record_of: None,
+            owned: None,
         }
     }
 
@@ -201,6 +217,22 @@ impl PlannedFile {
             set_up: None,
             binary: None,
             record_of: None,
+            owned: None,
+        }
+    }
+
+    /// Whether the file is spellbook's own, written past the fence on `.sorcerer/`: an
+    /// aggregate's record, or the list of owned files. Such a file holds no units, is never a
+    /// region, and is written last, only when every other file was.
+    pub fn is_spellbooks_own(&self) -> bool {
+        self.record_of.is_some() || is_owned_files_path(std::path::Path::new(&self.path))
+    }
+
+    /// This file as one spellbook owns.
+    pub fn as_owned(self, mark: OwnedMark) -> PlannedFile {
+        PlannedFile {
+            owned: Some(mark),
+            ..self
         }
     }
 
@@ -234,6 +266,7 @@ impl PlannedFile {
             set_up: None,
             binary: None,
             record_of: None,
+            owned: None,
         }
     }
 }
@@ -323,6 +356,19 @@ pub enum PlanStop {
         name: String,
         known: Vec<String>,
     },
+    /// An owned create meets a file that is there and that spellbook does not own (no entry in
+    /// `owned.toml`, or no owned line on top): only `spellbook sync --own` takes it over.
+    OwnedNotRegistered {
+        path: String,
+        generator: String,
+    },
+    /// An owned file's language has no comment marks (or no language covers it), so it cannot
+    /// carry the line saying spellbook owns it.
+    OwnedNeedsComments {
+        path: String,
+    },
+    /// `owned.toml` does not read: the sentence naming where.
+    OwnedFilesUnreadable(String),
     /// A region cannot be kept in one of its files: no comment syntax, a `comment` where the
     /// language has one, a glob that does not fill.
     Region {
@@ -393,7 +439,29 @@ pub fn plan_stop_text(stop: &PlanStop) -> String {
         PlanStop::Region { name, file, why } => {
             format!("{REGIONS_FILE}: region {name}, in {file}: {why}; nothing was written")
         }
+        PlanStop::OwnedNotRegistered { path, generator } => {
+            owned_not_registered_text(path, generator)
+        }
+        PlanStop::OwnedNeedsComments { path } => format!(
+            "{path} cannot be owned: its language has no comments, so the file cannot carry the \
+             line saying spellbook owns it; nothing was written"
+        ),
+        PlanStop::OwnedFilesUnreadable(why) => format!(
+            "{why}: fix it (spellbook writes {OWNED_FILES} whole, and would lose what it says of \
+             the other files)"
+        ),
     }
+}
+
+/// "src/x_rows.rs is there, and spellbook does not own it; nothing was written (to have
+/// spellbook own it, run spellbook sync --own persistence with the same --set …; --plan shows
+/// the difference first)".
+fn owned_not_registered_text(path: &str, generator: &str) -> String {
+    format!(
+        "{path} is there, and spellbook does not own it; nothing was written (to have spellbook \
+         own it, run spellbook sync --own {generator} with the same --set …; --plan shows the \
+         difference first)"
+    )
 }
 
 fn region_not_there_text(name: &str, known: &[String]) -> String {

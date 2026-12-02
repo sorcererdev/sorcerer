@@ -16,8 +16,7 @@ use crate::domain::model_conventions::{MODEL_FILE, ModelConventions, read_model_
 use crate::domain::tables::{TABLES_FILE, Tables, read_tables};
 use crate::ports::generators::Generators;
 
-/// Where a project keeps its generators, relative to its root.
-pub const GENERATORS_DIR: &str = ".sorcerer/spellbook/generators";
+pub use crate::domain::generator::GENERATORS_DIR;
 
 /// Every generator of the project, by directory name, each loaded or the problem that stopped
 /// it: one broken generator does not hide the others.

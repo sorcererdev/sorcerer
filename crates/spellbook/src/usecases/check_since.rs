@@ -10,7 +10,9 @@ use sorcerer_core::domain::paths::forward_slashes;
 use crate::domain::change::added_lines;
 use crate::domain::finding::Finding;
 use crate::domain::report::sort_findings;
-use crate::usecases::check_files::{CheckDeps, regions_out_of_step, rule_findings_of_files};
+use crate::usecases::check_files::{
+    CheckDeps, owned_out_of_step, regions_out_of_step, rule_findings_of_files,
+};
 use crate::usecases::check_project::is_spellbooks_own;
 
 /// Checks the files changed since `rev` (anything git knows as a commit: `main`, `HEAD~3`) and
@@ -35,6 +37,7 @@ pub fn check_since(deps: &CheckDeps, rev: &str) -> Result<Vec<Finding>> {
         .filter(|finding| on_added_line(&added, finding))
         .collect();
     found.extend(regions_out_of_step(deps, None)?);
+    found.extend(owned_out_of_step(deps, None)?);
     sort_findings(&mut found);
     Ok(found)
 }
