@@ -44,7 +44,7 @@
     "commands": [
       {
         "command": "conjure.keys.here",
-        "title": "Next step",
+        "title": "Conjure (do the next step)",
         "category": "conjure"
       },
       {
@@ -59,7 +59,7 @@
       },
       {
         "command": "conjure.keys.showWhy",
-        "title": "Why this step",
+        "title": "Why conjure made this change",
         "category": "conjure"
       },
       {

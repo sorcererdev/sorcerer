@@ -2468,6 +2468,9 @@ A project with no `model.toml` gets the server's sentence on the message line.
 `:Spellbook new [generator] [input=value…]` (`<leader>mg`) opens one window: the generators
 across the top, the form and the plan side by side under them, and a key line at the bottom. The
 key line lists only the keys that work on what the cursor is on.
+It fills the screen but for a small margin, and so do the checklist, the full review and
+`:Spellbook model`'s read-out: the same box, set by the editor's size alone, so nothing grows,
+shrinks or moves as you work in one or go from one to the next.
 
 ```
 ╭ generators ─────────────────────────────────────────────────────────────────────────────────╮
@@ -2481,12 +2484,12 @@ key line lists only the keys that work on what the cursor is on.
 │Fields     Name   Kind       Points to  Unique  Optional││1 hole to fill                      │
 │           title  text                  [x]     [ ]     ││                                    │
 │           owner  reference                     [ ]     ││                                    │
-│           + add a field (a)                            ││                                    │
+│           + add a row (a)                              ││                                    │
 │Page size  50                                           ││                                    │
 │                                                        ││                                    │
 │Problem: Choose what "owner" points to.                 ││                                    │
 ╰────────────────────────────────────────────────────────╯╰────────────────────────────────────╯
- i/Enter edit · c clear · Tab/h/l next cell · j/k row · a add a field · dd remove · C-s apply · …
+ i/Enter edit · c clear · Tab/h/l next cell · j/k row · a add a row · dd remove · C-s apply · …
 ```
 
 - **Generators**, top: the project's generators, the ones you applied lately in this project
@@ -2516,17 +2519,17 @@ first field goes to the generators.
 | text (Model, a row's Name) | typing starts only on an explicit key, as in a normal buffer: `<CR>` or `i` types after the value (so does `A`), `c`, `cc` or `S` clears it and types; any other printable key does nothing. Arriving at a text cell that wants a value leaves it in normal mode, so press `i` or `<CR>`. `<CR>` or `<Tab>` keeps it and moves on, `<Esc>` keeps it and stays |
 | menu (Feature, a row's Kind) | `<CR>`, `<Space>` or `i` opens `vim.ui.select`, each choice shown with its label (`reference: points to a row in another table`). Arriving at a menu by finishing the field before it opens it. With `allow_new` the last item is `new…`, which asks a name, and a new value shows `new · will be created`. A Kind cell shows its label's words before the `:` (`reference`); the text gets the value (`ref`) |
 | suggested (a row's Points to) | `<CR>`, `<Space>` or `i` opens `vim.ui.select` over the part's suggestions (the features the project has) and `other…`, which asks for any other name. Arriving at an empty one opens it, so picking `reference` goes straight to it. With nothing to suggest it is a text cell |
-| checkbox (Unique, Optional) | `<Space>` or `<CR>` toggles it |
+| checkbox (Unique, Optional) | `<Space>` or `<CR>` toggles it. A pick in a row (Kind, Points to) moves on to the row's first checkbox that applies, so the row is finished where it is (`text` goes to Unique, `reference` to Optional) |
 | tick box (a `picks` input) | `<Space>`, `x` or `<CR>` ticks or unticks it (see **Tick boxes** below) |
-| `+ add a field` | `<CR>` or `a` adds a row and starts typing its Name at once |
+| `+ add a row` | `<CR>` or `a` adds a row and starts typing its Name at once |
 
 **The fields table.** A list input is a table: a column per part, then a checkbox column per flag,
 each headed by its label (`Name  Kind  Points to  Unique  Optional`). A cell that does not apply
 to its row (`applies_when`: Points to on a text field, Unique on a reference) is blank and
 skipped. `<Tab>`, `h`/`l` and the arrows move cell to cell, on to the next row's Name, then to
-`+ add a field`, then to the next input; `j`/`k` move row to row. `a` anywhere in the table adds a
+`+ add a row`, then to the next input; `j`/`k` move row to row. `a` anywhere in the table adds a
 row and walks it: type the Name, `<CR>` opens Kind, picking `reference` opens Points to's picker, and
-then the cursor waits on `+ add a field`, where `<CR>` adds the next one and `<Tab>` or `j` leaves
+then the cursor waits on `+ add a row`, where `<CR>` adds the next one and `<Tab>` or `j` leaves
 the table. Finishing an empty Name on a new row removes it and leaves the table. `dd` removes the
 row under the cursor. A row with a problem has its Name underlined. Picking a kind clears a cell
 that stops applying. A cell takes no `,`, `:` or `?` (they would split the comma text), and
@@ -2596,9 +2599,9 @@ it, a default.
 
 `<C-s>` in the form, or `<CR>` in the preview, applies (step 4 below) and closes the window
 (`<CR>` in the form edits, so applying has its own key there). The generator moves to the top of
-the list once the apply is done (an apply spellbook stops does not move it). `<C-o>` closes the
-window and opens the plan in the full review float (every new file's text, every hunk), to apply
-from there with `<CR>`. `<Esc>` or `q` closes it, as does `:q` in any of its floats.
+the list once the apply is done (an apply spellbook stops does not move it). `<C-o>` opens the
+plan in the full review float (every new file's text, every hunk) on top of the window: `<CR>`
+there applies, `q` or `<Esc>` goes back to the form with everything you typed. `<Esc>` or `q` closes it, as does `:q` in any of its floats.
 
 A generator input that names an aggregate (a root) is a menu whose choices read
 `workouts · Workout`: the feature, then the name. It starts on the root of the file you are in,
@@ -2613,7 +2616,7 @@ pick another root.
 
 A sequence, such as the pack's `aggregate`, appears in the generator list of `:Spellbook new` with the others. Enter on it opens its checklist instead of a form: one line per step with its mark (done, partly done, waiting), the step's name and what exists, and under it, dimmed, the notes that say why it is not done ("log_set new", "check not run", "waits for step 3"). The root the checklist is about is on its top line. The checklist opens on the aggregate the file you are in declares, else on the project's first aggregate; `o` lists the project's aggregates (by feature and name) to pick another. A step whose check is already running, or whose files changed while it ran, says so under the step.
 
-Keys: Enter on a step opens that step's generator window with the root already filled in (a step that waits says what it waits for and does not open); `r` on a step first rechecks, in order, each earlier step whose check has not run or whose files changed since (an edit of the root file leaves them all so), skipping any with a hole still open, then the step itself; it stops at the first check that fails and shows the last lines of its output in a split, and each answer redraws the checklist, so steps that waited are freed as the ones before them pass; `R` asks again; `o` changes the root; Esc closes. Running a check runs your project's own command (such as `cargo test …`), so the editor does it only in a trusted project; in an untrusted one the line says how to trust it (`spellbook trust`). After you apply a step from the checklist, a trusted project checks that step by itself, unless the apply left holes to fill, and the checklist comes back with the new marks.
+A step that is done (✔: made, holes filled, check passed) is not opened or checked again: Enter or `r` on it only says so, until an edit to its files reopens it. When every step is done the checklist says so under the steps (`All 4 steps are done and checked: nothing left to do for Exercise.`) and its key line keeps only `R`, `o` and Esc. Keys: Enter on a step opens that step's generator window with the root already filled in (a step that waits says what it waits for and does not open); `r` on a step first rechecks, in order, each earlier step whose check has not run or whose files changed since (an edit of the root file leaves them all so), skipping any with a hole still open, then the step itself; it stops at the first check that fails and shows the last lines of its output in a split, and each answer redraws the checklist, so steps that waited are freed as the ones before them pass; `R` asks again; `o` (other aggregate) picks another aggregate; Esc closes. Running a check runs your project's own command (such as `cargo test …`), so the editor does it only in a trusted project; in an untrusted one the line says how to trust it (`spellbook trust`). After you apply a step from the checklist, a trusted project checks that step by itself, unless the apply left holes to fill, and the checklist comes back with the new marks.
 
 ### Without the window
 

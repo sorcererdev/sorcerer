@@ -177,7 +177,7 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>ma` | `ctrl+m a` | do this: lackey's offer on the line | lackey |
 | `<leader>mf` | `ctrl+m f` | fix this: the line's spellbook fix, else the line's preferred quick fix | spellbook (Neovim: any) |
 | `<leader>mg` | `ctrl+m g` | generate…: pick a generator and write its files | spellbook |
-| `<leader>mn` | `ctrl+m n` | next step: conjure writes one change here | conjure |
+| `<leader>mn` | `ctrl+m n` | conjure (do the next step): conjure writes one change here | conjure |
 | `<leader>mu` | `ctrl+m u` | undo the last change, whichever tool made it, and say which | conjure, lackey, spellbook |
 | `<leader>mw` | `ctrl+m w` | why is this flagged? scry's explanation of the finding | scry |
 | `<leader>mq` | `ctrl+m q` | stop the running task | lackey |
@@ -186,10 +186,10 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>msx` | `ctrl+m s x` | dismiss the finding, here or everywhere | scry |
 | `<leader>msl` | `ctrl+m s l` | list findings (Neovim: the quickfix list; VS Code: Problems) | scry |
 | `<leader>msc` | `ctrl+m s c` | show the code the finding cites | scry |
-| `<leader>mcn` | `ctrl+m c n` | next step | conjure |
+| `<leader>mcn` | `ctrl+m c n` | conjure (do the next step) | conjure |
 | `<leader>mct` | `ctrl+m c t` | try the change again with more effort | conjure |
-| `<leader>mcu` | `ctrl+m c u` | undo the change on this line | conjure |
-| `<leader>mcw` | `ctrl+m c w` | why this step | conjure |
+| `<leader>mcu` | `ctrl+m c u` | undo conjure's change on this line | conjure |
+| `<leader>mcw` | `ctrl+m c w` | why conjure made this change | conjure |
 | `<leader>mbg` | `ctrl+m b g` | generate… | spellbook |
 | `<leader>mbf` | `ctrl+m b f` | fix: the line's spellbook fix only | spellbook |
 | `<leader>mbk` | `ctrl+m b k` | check (Neovim: this file, into the quickfix list; VS Code: the project, into Problems, since an open file is checked as you type) | spellbook |

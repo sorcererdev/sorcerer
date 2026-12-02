@@ -25,8 +25,8 @@ require("sorcerer").setup({ conjure = { enabled = true } })
 ```
 
 The plugin binds the keys: `<leader>mn` asks for the next step here (select lines first for a
-range), and conjure's own group, `<leader>mc`, has `<leader>mcn` next step, `<leader>mct` try
-the change again with more effort, `<leader>mcu` undo the change and `<leader>mcw` why this step.
+range), and conjure's own group, `<leader>mc`, has `<leader>mcn` conjure (do the next step), `<leader>mct` try
+the change again with more effort, `<leader>mcu` undo conjure's change and `<leader>mcw` why conjure made this change.
 `<leader>mu` undoes the last change whichever tool made it, so after a conjured change it is
 conjure's Undo too. Each runs the code action of that name on the cursor's line (*Conjure here*,
 *conjure: Try harder*, *conjure: Undo*, *conjure: Show why*), so the line offers what it always
@@ -68,8 +68,8 @@ workspace's settings cannot choose the program it runs), then `PATH`, `~/.cargo/
 checksum, as the Scry extension does. The actions are in the quick-fix menu (`Ctrl+.`), the
 marks in the Problems panel and, for a conjured change, as a green gutter icon and an
 overview-ruler tick. The keys are the Neovim plugin's, after `ctrl+m` on every system
-(`ctrl` is Control on macOS too): `ctrl+m n` (and `ctrl+m c n`) next step, `ctrl+m c t` try the
-change again with more effort, `ctrl+m c u` undo the change, `ctrl+m c w` why this step, and
+(`ctrl` is Control on macOS too): `ctrl+m n` (and `ctrl+m c n`) conjure (do the next step), `ctrl+m c t` try the
+change again with more effort, `ctrl+m c u` undo conjure's change, `ctrl+m c w` why conjure made this change, and
 `ctrl+m u` undo the last change when conjure made it; a line with no such action says so in the
 status bar. In the Command Palette they are under **conjure** (**conjure: Next step**). On
 Windows and Linux the chord replaces VS Code's "Toggle Tab Key Moves Focus" (`ctrl+m`); rebind
