@@ -1067,7 +1067,13 @@ contract grows by `files[].region`, `files[].set_up`, `notes`, the two finding c
 4. `QueryRules::findings_in` (`adapters/query_rules.rs`) parses the file with `Loaded::parse`,
    compiles each rule's query once for each language (`sorcerer_core::domain::query::compile`, which
    refuses predicates tree-sitter would skip; the cache is per `QueryRules`, so per command or per
-   save), refuses one with no `@finding` capture, and reports each capture's start line and text.
+   save), refuses one with no `@finding` capture, and reports each capture's start line and text
+   (`findings_of`). When a rule has `except_annotated` (`Rule::except_annotated`, a `Regex`
+   compiled when the rules load), `annotated_items` reads the file's annotated items once, through
+   core's `Captures::annotated` (`domain/captures.rs`, the `@annotation`/`@annotated` pairs of the
+   language's `annotations.scm`), and `findings_outside_annotated` drops each of that rule's
+   findings whose span lies inside an item an annotation matching the regex marks. A file whose
+   rules have no such key skips that read: it runs every query file of the language.
 
 The server's `file_diagnostics` calls `check_files` for the one file, so a save refreshes the report
 and the findings; a rules file that does not load is said once with `Client::say_once`.
