@@ -9,14 +9,15 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::aggregate::Aggregate;
-use crate::domain::aggregate_record::{AggregateRecord, CheckResult};
+use crate::domain::aggregate_record::{AggregateRecord, CheckResult, CheckRun};
 use crate::domain::fingerprint_files::{FileRead, Fingerprint};
 use crate::domain::inputs::Values;
 use crate::domain::picks::PickState;
 use crate::domain::record::OpenHole;
 use crate::domain::sequence::{RootPairs, Sequence, Step};
 use crate::domain::step_status::{
-    CheckState, Checklist, RootOffered, StepFound, StepLine, StepStatus, Trusted,
+    ChangedFile, CheckState, Checklist, HowChanged, RootOffered, StepFound, StepLine, StepStatus,
+    Trusted,
 };
 use crate::ports::generation_store::GenerationStore;
 use crate::ports::generators::Generators;
@@ -29,6 +30,10 @@ use crate::usecases::pick_offer::pick_offer;
 pub struct StatusDeps<'a> {
     /// The files, their shapes and the records, with the aggregates read once.
     pub sources: &'a InputSources<'a>,
+    /// The files as the disk has them, which is what a check's command runs over. In the editor
+    /// `sources` reads the open buffers instead, and a covered file whose buffer differs from
+    /// the disk is told apart from one changed on disk. On the command line both are the disk.
+    pub on_disk: &'a dyn CodebaseView,
     pub generators: &'a dyn Generators,
     /// The saved holes, looked for again in the files as `sources` has them.
     pub holes: HolesDeps<'a>,
@@ -229,7 +234,7 @@ fn step_found(
         holes_open: holes_holding_back(step, here, holes),
         holes: step.done.holes,
         picks_new: picks_new(deps, step, here),
-        check: check_state(view, sequence, step, here),
+        check: check_state(deps, sequence, step, here),
     }
 }
 
@@ -314,10 +319,10 @@ pub fn holes_holding_back(
 
 /// The step's check for the files as they are now: the record's last result for this sequence
 /// when it ran this same command and the covered files' fingerprint is still the one it was
-/// taken against; `FilesChanged` when the files changed; `NotRun` when the record has none, or
-/// one for another command.
+/// taken against; `FilesChanged`, naming each file that differs, when the files changed;
+/// `NotRun` when the record has none, or one for another command.
 fn check_state(
-    view: &dyn CodebaseView,
+    deps: &StatusDeps,
     sequence: &Sequence,
     step: &Step,
     here: &RootInSequence,
@@ -333,9 +338,12 @@ fn check_state(
     let Some(kept) = kept else {
         return CheckState::NotRun;
     };
-    let now = covered_fingerprint(view, &covered_files(step, here));
-    match (now.text() == kept.covers, kept.result) {
-        (false, _) => CheckState::FilesChanged,
+    let covered = CoveredNow::read(deps, &covered_files(step, here));
+    match (
+        covered.in_view_fingerprint().text() == kept.covers,
+        kept.result,
+    ) {
+        (false, _) => CheckState::FilesChanged(covered.changed_since(kept)),
         (true, CheckResult::Passed) => CheckState::Passed {
             at: kept.at.clone(),
         },
@@ -345,9 +353,91 @@ fn check_state(
     }
 }
 
-/// The fingerprint of these files as the view has them now.
-pub fn covered_fingerprint(view: &dyn CodebaseView, files: &[String]) -> Fingerprint {
-    Fingerprint::of(&covered_reads(view, files))
+/// The covered files as they read now, twice: in the view the checklist reads (the editor's
+/// buffers, in the editor) and on disk (what a check runs over).
+struct CoveredNow {
+    in_view: Vec<(String, FileRead)>,
+    on_disk: Vec<(String, FileRead)>,
+}
+
+impl CoveredNow {
+    fn read(deps: &StatusDeps, files: &[String]) -> CoveredNow {
+        CoveredNow {
+            in_view: covered_reads(deps.sources.view, files),
+            on_disk: covered_reads(deps.on_disk, files),
+        }
+    }
+
+    fn in_view_fingerprint(&self) -> Fingerprint {
+        Fingerprint::of(&self.in_view)
+    }
+
+    /// Each covered file that differs from what the check ran over, and where: on disk, or only
+    /// in the open buffer. A record without each file's fingerprint (`each`, written before it
+    /// was kept) can still tell an open buffer apart while the disk gives the whole fingerprint;
+    /// otherwise every covered file is listed as `Unknown`, as it is when no single file can be
+    /// named (the covered files themselves changed).
+    ///
+    /// Example: checked over `workout.rs` and `workout_test.rs`, then `workout_test.rs` saved
+    /// with a new test: `[workout_test.rs OnDisk]`.
+    fn changed_since(&self, kept: &CheckRun) -> Vec<ChangedFile> {
+        let named = match kept.each.is_empty() {
+            false => self.differing_from_each(&kept.each),
+            true if Fingerprint::of(&self.on_disk).text() == kept.covers => {
+                self.only_in_the_open_buffer()
+            }
+            true => Vec::new(),
+        };
+        match named.is_empty() {
+            false => named,
+            true => self.every_file_unknown(),
+        }
+    }
+
+    /// The files whose text in the view gives another fingerprint than `each` keeps for it.
+    fn differing_from_each(&self, each: &BTreeMap<String, String>) -> Vec<ChangedFile> {
+        self.in_view
+            .iter()
+            .zip(&self.on_disk)
+            .filter_map(|((path, in_view), (_, on_disk))| {
+                let checked = each.get(path).map(String::as_str);
+                let matches =
+                    |read: &FileRead| Some(Fingerprint::of_one(path, read).text()) == checked;
+                let how = match (matches(in_view), matches(on_disk)) {
+                    (true, _) => return None,
+                    (false, true) => HowChanged::OnlyInTheOpenBuffer,
+                    (false, false) => HowChanged::OnDisk,
+                };
+                Some(ChangedFile {
+                    path: path.clone(),
+                    how,
+                })
+            })
+            .collect()
+    }
+
+    /// The files whose text in the view differs from the disk's, while the disk is as checked.
+    fn only_in_the_open_buffer(&self) -> Vec<ChangedFile> {
+        self.in_view
+            .iter()
+            .zip(&self.on_disk)
+            .filter(|((_, in_view), (_, on_disk))| in_view != on_disk)
+            .map(|((path, _), _)| ChangedFile {
+                path: path.clone(),
+                how: HowChanged::OnlyInTheOpenBuffer,
+            })
+            .collect()
+    }
+
+    fn every_file_unknown(&self) -> Vec<ChangedFile> {
+        self.in_view
+            .iter()
+            .map(|(path, _)| ChangedFile {
+                path: path.clone(),
+                how: HowChanged::Unknown,
+            })
+            .collect()
+    }
 }
 
 /// What each of these files reads as now: its text, or that it is missing, or that it is there

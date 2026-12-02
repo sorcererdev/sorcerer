@@ -1330,12 +1330,32 @@ line.
 
 A step's check state comes from `sequence_status::check_state`: the record's
 `[checks.<sequence>.<generator>]` (`AggregateRecord::check_of`; `CheckRun { result: CheckResult,
-at, command, covers, files }` in `domain/aggregate_record.rs`, `ChecksBySequence` the map) counts
-only when its `command` is the step's `check_args` now, and only while `covered_fingerprint` of
-`covered_files` now is its `covers`, else `FilesChanged`; no entry, or one for another command,
-is `NotRun`. `domain/fingerprint_files.rs` (`Fingerprint::of`) hashes the sorted
+at, command, covers, files, each }` in `domain/aggregate_record.rs`, `ChecksBySequence` the map)
+counts only when its `command` is the step's `check_args` now, and only while the fingerprint of
+`covered_files` read through `sources.view` is its `covers`; no entry, or one for another
+command, is `NotRun`. `domain/fingerprint_files.rs` (`Fingerprint::of`) hashes the sorted
 `(path, FileRead)` pairs (`Text`, `Missing` or `Unreadable`, tagged, each text with its length
-first); `covered_reads` gives them.
+first); `covered_reads` gives them, and `Fingerprint::of_one` is the same over one file, which
+`run_check` keeps per file in `each` (path to `sha256:…`; empty in a 0.11 record, and then not
+written).
+
+When `covers` no longer matches, the state is `FilesChanged(Vec<ChangedFile>)` (`domain/
+step_status.rs`; `ChangedFile { path, how: HowChanged }`). `CoveredNow` reads the covered files
+twice: through `sources.view` and through `StatusDeps::on_disk`, the disk, which is what the
+check's command ran over (`Wired::status_deps` sets it to `Wired::view`; on the command line
+both are the disk, in the editor `sources.view` is `Server::view_as_edited`, the buffers and
+landing texts over the disk). `CoveredNow::changed_since` names each file whose view text does
+not give its `each` fingerprint: `OnlyInTheOpenBuffer` when the disk's text still does, else
+`OnDisk`. For a record without `each`, when the disk still gives `covers`, the files whose
+view text differs from the disk's are `OnlyInTheOpenBuffer`; otherwise (or when no single file
+can be named) every covered file is `Unknown`. `files_changed_text` writes the note, naming the
+files as conjure does (`names_told_apart`, copied: spellbook cannot depend on conjure), or
+`files changed since the check (run the check again to see which)` when all are `Unknown`.
+
+The editor's check (`Server::checked`) reads the covered files from the disk
+(`Wired::input_sources`), as the command does, so the fingerprint it keeps is the disk's. A
+buffer that differs from the disk therefore keeps the step partial however often the check
+runs again; the note says it is only the buffer, which is what the trial's stale check was.
 
 `usecases/run_check.rs` runs one: `run_check(deps, sequence, root, number)` (1) finds the root,
 checks that its record reads (`record_reads`: a broken record is `CheckStop::Record`, and

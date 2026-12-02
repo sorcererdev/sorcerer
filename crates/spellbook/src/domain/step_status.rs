@@ -54,10 +54,34 @@ pub enum CheckState {
     Failed { at: String },
     /// It never ran (or its result is not in the record).
     NotRun,
-    /// It ran, but a covered file changed since.
-    FilesChanged,
+    /// It ran, but a covered file changed since: each one, and where it differs.
+    FilesChanged(Vec<ChangedFile>),
     /// The step names no check.
     NotDeclared,
+}
+
+/// A covered file that no longer reads as the check saw it, by its path from the project's root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub how: HowChanged,
+}
+
+/// Where a covered file differs from the text the check ran over.
+///
+/// Example: the check passed, then the person typed in `workout.rs` without saving. The disk
+/// still holds what the check ran over, so `workout.rs` is `OnlyInTheOpenBuffer`; once saved, it
+/// is `OnDisk` until the check runs again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HowChanged {
+    /// The file on disk differs from what the check ran over.
+    OnDisk,
+    /// The disk still holds what the check ran over, but the editor's buffer of the file
+    /// differs from it. The command line reads the disk, so there the check still counts.
+    OnlyInTheOpenBuffer,
+    /// The record is from before each file's fingerprint was kept, so which file changed is not
+    /// known.
+    Unknown,
 }
 
 impl CheckState {
@@ -318,15 +342,60 @@ fn not_yet_text(reason: &NotYet, trusted: Trusted, command: Option<&str>) -> Str
     }
 }
 
-/// `check failed 2026-12-01T01:12:03-05:00`, `check not run`, `files changed since the check`.
+/// `check failed 2026-12-01T01:12:03-05:00`, `check not run`, `files changed since the check:
+/// workout.rs (changed on disk)`.
 fn check_state_text(state: &CheckState) -> String {
     match state {
         CheckState::Passed { at } => format!("check passed {at}"),
         CheckState::Failed { at } => format!("check failed {at}"),
         CheckState::NotRun => "check not run".into(),
-        CheckState::FilesChanged => "files changed since the check".into(),
+        CheckState::FilesChanged(files) => files_changed_text(files),
         CheckState::NotDeclared => "no check".into(),
     }
+}
+
+/// Each changed file named, with where it differs, separated by `; `. When which file changed is
+/// not known (an old record), the note says to run the check again.
+///
+/// Example: `files changed since the check: workout.rs (your open buffer differs from the file
+/// on disk); workout_test.rs (changed on disk)`.
+fn files_changed_text(files: &[ChangedFile]) -> String {
+    if files.iter().all(|file| file.how == HowChanged::Unknown) {
+        return "files changed since the check (run the check again to see which)".into();
+    }
+    let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
+    let named: Vec<String> = names_told_apart(&paths)
+        .into_iter()
+        .zip(files)
+        .map(|(name, file)| format!("{name} ({})", how_changed_text(file.how)))
+        .collect();
+    format!("files changed since the check: {}", named.join("; "))
+}
+
+fn how_changed_text(how: HowChanged) -> &'static str {
+    match how {
+        HowChanged::OnDisk => "changed on disk",
+        HowChanged::OnlyInTheOpenBuffer => "your open buffer differs from the file on disk",
+        HowChanged::Unknown => "changed",
+    }
+}
+
+/// How the person is told each file (paths from the root, with `/`), in the same order: its
+/// name alone, or its path when another file listed shares the name. The same rule as conjure's
+/// list of the files a change touched.
+///
+/// Example: `src/ports/mod.rs`, `src/ports/walk_in_log/mod.rs` and `src/seat.rs` are told
+/// `src/ports/mod.rs`, `src/ports/walk_in_log/mod.rs` and `seat.rs`.
+fn names_told_apart(paths: &[String]) -> Vec<String> {
+    let name_of = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+    paths
+        .iter()
+        .map(|path| {
+            let name = name_of(path);
+            let shared = paths.iter().filter(|other| name_of(other) == name).count() > 1;
+            if shared { path.clone() } else { name }
+        })
+        .collect()
 }
 
 fn check_shown(state: &CheckState, command: String) -> CheckShown {
@@ -334,7 +403,7 @@ fn check_shown(state: &CheckState, command: String) -> CheckShown {
         CheckState::Passed { at } => ("passed", Some(at.clone())),
         CheckState::Failed { at } => ("failed", Some(at.clone())),
         CheckState::NotRun | CheckState::NotDeclared => ("not run", None),
-        CheckState::FilesChanged => ("files changed", None),
+        CheckState::FilesChanged(_) => ("files changed", None),
     };
     CheckShown {
         state: word,
@@ -361,4 +430,39 @@ fn files_line(paths: &[String]) -> String {
         .map(|path| path.rsplit('/').next().unwrap_or(path))
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn changed(path: &str, how: HowChanged) -> ChangedFile {
+        ChangedFile {
+            path: path.into(),
+            how,
+        }
+    }
+
+    #[test]
+    fn two_changed_files_that_share_a_name_are_told_by_their_paths() {
+        let state = CheckState::FilesChanged(vec![
+            changed("a/mod.txt", HowChanged::OnDisk),
+            changed("b/mod.txt", HowChanged::OnlyInTheOpenBuffer),
+            changed("b/seat.txt", HowChanged::OnDisk),
+        ]);
+        assert_eq!(
+            check_state_text(&state),
+            "files changed since the check: a/mod.txt (changed on disk); \
+             b/mod.txt (your open buffer differs from the file on disk); seat.txt (changed on disk)"
+        );
+    }
+
+    #[test]
+    fn an_old_record_says_to_check_again() {
+        let state = CheckState::FilesChanged(vec![changed("a.txt", HowChanged::Unknown)]);
+        assert_eq!(
+            check_state_text(&state),
+            "files changed since the check (run the check again to see which)"
+        );
+    }
 }

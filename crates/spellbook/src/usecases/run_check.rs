@@ -1,6 +1,7 @@
 //! A step's check, run for one root: the project's own command over the step's files, its result
 //! kept in the root's record with the command and the fingerprint of the files it covered.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use crate::domain::aggregate::Aggregate;
 use crate::domain::aggregate_record::{
     AggregateRecord, CheckRun, record_path, record_problem_text,
 };
-use crate::domain::fingerprint_files::Fingerprint;
+use crate::domain::fingerprint_files::{FileRead, Fingerprint};
 use crate::domain::sequence::{Sequence, Step};
 use crate::ports::check_runner::CheckRunner;
 use crate::ports::clock::Clock;
@@ -100,6 +101,7 @@ pub fn run_check(
         command: check.args,
         covers: Fingerprint::of(&after).text().to_string(),
         files: covered,
+        each: each_fingerprint(&after),
     };
     keep_in_record(deps, here.aggregate, &sequence.id, &step.generator, &run)?;
     Ok(ran)
@@ -170,6 +172,17 @@ fn files_unchanged<T: PartialEq>(
             &changed,
         ))),
     }
+}
+
+/// Each file's own fingerprint, by its path, as the record keeps it in `each`.
+fn each_fingerprint(reads: &[(String, FileRead)]) -> BTreeMap<String, String> {
+    reads
+        .iter()
+        .map(|(path, read)| {
+            let fingerprint = Fingerprint::of_one(path, read);
+            (path.clone(), fingerprint.text().to_string())
+        })
+        .collect()
 }
 
 /// The record as it is now with this check put in (a new record when there is none: the root,

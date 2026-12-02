@@ -1,5 +1,7 @@
 //! The fingerprint of the files a check covered: one SHA-256 over their paths and what each
-//! read as, so any edit to one of them, or a file appearing or going, changes it.
+//! read as, so any edit to one of them, or a file appearing or going, changes it. Each file
+//! also has a fingerprint of its own ([`Fingerprint::of_one`]), so the checklist can name the
+//! file that changed.
 
 use sha2::{Digest, Sha256};
 
@@ -58,6 +60,13 @@ impl Fingerprint {
         Fingerprint(format!("sha256:{hex}"))
     }
 
+    /// The fingerprint of one file: the same as [`Fingerprint::of`] over that file alone.
+    ///
+    /// Example: `of_one("a.rs", &Text("x"))` is `of(&[("a.rs", Text("x"))])`.
+    pub fn of_one(path: &str, read: &FileRead) -> Fingerprint {
+        Fingerprint::of(&[(path.to_string(), read.clone())])
+    }
+
     /// As the record writes it: `sha256:…`.
     pub fn text(&self) -> &str {
         &self.0
@@ -83,6 +92,19 @@ mod tests {
         assert_ne!(one, Fingerprint::of(&files(&[("ab", ""), ("c", "")])));
         assert!(one.text().starts_with("sha256:"));
         assert_eq!(one.text().len(), "sha256:".len() + 64);
+    }
+
+    #[test]
+    fn one_file_alone_is_hashed_as_a_set_of_one() {
+        let read = FileRead::Text("x".into());
+        assert_eq!(
+            Fingerprint::of_one("a", &read),
+            Fingerprint::of(&files(&[("a", "x")]))
+        );
+        assert_ne!(
+            Fingerprint::of_one("a", &read),
+            Fingerprint::of_one("b", &read)
+        );
     }
 
     #[test]
