@@ -1600,3 +1600,31 @@ fn cli_steps_json_is_the_reply() {
     assert_eq!(reply["output_tail"], serde_json::Value::Null);
     assert_eq!(reply["problem"], serde_json::Value::Null);
 }
+
+#[test]
+fn spellbook_status_prints_the_buffer_lines() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let (code, out, err) = run(dir.path(), &["status", "Workout"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        out,
+        "workouts · Workout   1 of 2 steps done\n\n  ✔ 1  Peek  workout.txt\n  ○ 2  Stow  not started\n\n\
+         ○ exercises · Exercise  0 of 2 · step 1: not started\n"
+    );
+    let (code, _, err) = run(dir.path(), &["status", "Nope"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("no aggregate is named \"Nope\""), "{err}");
+}
+
+#[test]
+fn spellbook_status_json_is_the_payload() {
+    let dir = model_project_with_stash();
+    let (code, out, err) = run(dir.path(), &["status", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let reply: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(reply["root"], "Exercise");
+    assert_eq!(reply["trusted"], true);
+    assert_eq!(reply["flows"][0]["steps"][0]["key"], "peek");
+    assert_eq!(reply["roots"].as_array().unwrap().len(), 2);
+}

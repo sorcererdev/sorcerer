@@ -141,6 +141,9 @@ pub(super) enum Cmd {
     /// The project's sequences; with one named, where a root stands in it: each step done,
     /// partial (and why), not started, or waiting
     Steps(StepsArgs),
+    /// Where a root stands: its steps in every sequence, the holes under each, and every other
+    /// root's progress; with no root named, the one worked on last
+    Status(StatusArgs),
     /// Whether spellbook can run here: generators, languages and their holes, conjure, trust,
     /// the records
     Doctor,
@@ -192,6 +195,17 @@ pub struct StepsArgs {
     #[arg(long)]
     pub check: bool,
     /// Print the checklist as JSON, as the editor's server replies it
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `spellbook status [ROOT] [--json]`.
+#[derive(Args, Debug)]
+pub struct StatusArgs {
+    /// The root (`Workout`, or `workouts::Workout` when two features have one); none shows the
+    /// one worked on last
+    pub root: Option<String>,
+    /// Print the status as JSON, as the editor's server replies it
     #[arg(long)]
     pub json: bool,
 }

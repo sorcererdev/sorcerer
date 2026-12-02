@@ -1,0 +1,469 @@
+//! The status of one root, as the editor's status buffer and `spellbook status` show it: where
+//! the root stands in every sequence, the holes under each step, what Enter does on each step,
+//! and every other root's progress. Worked out from the project on every request; nothing is
+//! written.
+
+use std::cmp::Reverse;
+use std::path::Path;
+
+use chrono::{DateTime, FixedOffset};
+
+use crate::domain::aggregate::Aggregate;
+use crate::domain::aggregate_record::{AggregateRecord, record_problem_text};
+use crate::domain::aggregate_text::not_an_aggregate_text;
+use crate::domain::open_hole_places::placeholder_span;
+use crate::domain::record::OpenHole;
+use crate::domain::sequence::{SEQUENCES_DIR, Sequence, SequenceProblem, Step};
+use crate::domain::step_status::{
+    Enter, FlowShown, HoleNotes, HoleShown, PlaceholderPlace, RootProgress, RootStatus,
+    RootSummary, StartOffered, StepLine, StepShown, StepStatus, StepWithHoles, Trusted,
+    done_step_text, waits_step_text,
+};
+use crate::usecases::find_aggregates::FoundAggregates;
+use crate::usecases::open_holes::holes_still_open;
+use crate::usecases::sequence_status::{
+    RootInSequence, StatusDeps, aggregates_of, covered_files, holes_of_step, no_roots_text,
+    root_in_sequence, step_lines,
+};
+
+/// What the status is asked for: a root by name (`Workout`, or `workouts::Workout`), and the
+/// file the person is in, as a path from the project's root. Either may be missing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusAsked {
+    pub root: Option<String>,
+    pub file: Option<String>,
+}
+
+/// The status of the root asked for, over every sequence that loads. `trusted` says whether the
+/// editor may run the checks (the command line passes [`Trusted::Yes`]). An error is the
+/// sentence to stop with: the root asked for has no aggregate, or the project's model does not
+/// read.
+///
+/// Story: (1) the sequences that load, and the generator one of them starts a new root with;
+/// (2) the project's roots, or a status that says there are none; (3) every root's steps in
+/// every sequence, worked out once; (4) the root shown: the one asked for, else the one the
+/// file belongs to, else the one worked on last, else the first not done, else the first;
+/// (5) its steps with their holes and what Enter does, and every root summarised.
+///
+/// Example: asked from `workout_repo.rs` with Workout's use cases half done, the status shows
+/// Workout, `2 of 4 steps done`, and lists Routine and Exercise under it with their progress.
+pub fn root_status(
+    deps: &StatusDeps,
+    sequences: &[Result<Sequence, SequenceProblem>],
+    asked: &StatusAsked,
+    trusted: Trusted,
+) -> Result<RootStatus, String> {
+    let flows = LoadedFlows::of(sequences);
+    let start = start_offered(deps, &flows.loaded);
+    let Some(first) = flows.loaded.first() else {
+        return Ok(nothing_to_show(no_sequences_text(), &flows, start, trusted));
+    };
+    let found = aggregates_of(deps, first)?;
+    if found.aggregates().is_empty() {
+        return Ok(nothing_to_show(no_roots_text(), &flows, start, trusted));
+    }
+    let holes =
+        holes_still_open(&deps.holes, None).map_err(|e| format!("the open holes: {e:#}"))?;
+    let roots = every_root(deps, found, &flows.loaded, &holes)?;
+    let shown = root_shown(found, &roots, asked)?;
+    let root = &roots[shown];
+    let steps = root.progress(trusted);
+    let progress = RootProgress::of(steps.iter().collect());
+    Ok(RootStatus {
+        root: Some(root.named.clone()),
+        feature: Some(root.aggregate.feature.clone()),
+        label: root_label(root.aggregate),
+        headline: progress.headline_text(&root.aggregate.name),
+        done: progress.all_done(),
+        trusted,
+        problem: problem_of(deps, found, root.aggregate, asked).or(flows.problem.clone()),
+        flows: flows_shown(deps, root, &holes, trusted),
+        roots: roots_summarised(&roots, shown, trusted),
+        start,
+    })
+}
+
+/// The sequences that load, in file-name order, and the first one's problem when one does not.
+struct LoadedFlows<'q> {
+    loaded: Vec<&'q Sequence>,
+    problem: Option<String>,
+}
+
+impl<'q> LoadedFlows<'q> {
+    fn of(sequences: &'q [Result<Sequence, SequenceProblem>]) -> LoadedFlows<'q> {
+        LoadedFlows {
+            loaded: sequences
+                .iter()
+                .filter_map(|loaded| loaded.as_ref().ok())
+                .collect(),
+            problem: sequences
+                .iter()
+                .find_map(|loaded| loaded.as_ref().err())
+                .map(ToString::to_string),
+        }
+    }
+}
+
+/// The generator the first sequence that names one starts a new root with, labelled with its
+/// name from the pack (its id when it does not load).
+fn start_offered(deps: &StatusDeps, flows: &[&Sequence]) -> Option<StartOffered> {
+    let generator = flows.iter().find_map(|flow| flow.start.clone())?;
+    let label = match deps.generators.named(&generator) {
+        Some(Ok(loaded)) => loaded.name,
+        _ => generator.clone(),
+    };
+    Some(StartOffered { generator, label })
+}
+
+/// The status of a project with no root to show: why, in the headline.
+fn nothing_to_show(
+    headline: String,
+    flows: &LoadedFlows,
+    start: Option<StartOffered>,
+    trusted: Trusted,
+) -> RootStatus {
+    RootStatus {
+        root: None,
+        feature: None,
+        label: String::new(),
+        headline,
+        done: false,
+        trusted,
+        problem: flows.problem.clone(),
+        flows: Vec::new(),
+        roots: Vec::new(),
+        start,
+    }
+}
+
+/// One root with its steps in every sequence, worked out once for both the root shown and the
+/// list of roots.
+struct RootWorkedOut<'s> {
+    /// As a root input takes it.
+    named: String,
+    aggregate: &'s Aggregate,
+    in_flows: Vec<RootInFlow<'s>>,
+    /// The latest time its record holds, among its steps' and its checks' times.
+    last_worked_on: Option<DateTime<FixedOffset>>,
+}
+
+/// One root in one sequence: the root's pairs and record, and each step's line.
+struct RootInFlow<'s> {
+    flow: &'s Sequence,
+    here: RootInSequence<'s>,
+    lines: Vec<StepLine>,
+}
+
+impl RootWorkedOut<'_> {
+    /// Every step of every flow, as the checklist shows it.
+    fn progress(&self, trusted: Trusted) -> Vec<StepShown> {
+        self.in_flows
+            .iter()
+            .flat_map(|in_flow| in_flow.lines.iter().map(|line| line.shown(trusted)))
+            .collect()
+    }
+
+    /// Whether the file (a path from the project's root) is one a step of this root covers:
+    /// the aggregate's own file, a file its record says a step wrote, or a file a step's
+    /// `exists` names for it.
+    fn covers(&self, file: &str) -> bool {
+        self.in_flows.iter().any(|in_flow| {
+            in_flow
+                .flow
+                .steps
+                .iter()
+                .any(|step| covered_files(step, &in_flow.here).iter().any(|f| f == file))
+        })
+    }
+
+    fn all_done(&self) -> bool {
+        self.in_flows
+            .iter()
+            .flat_map(|in_flow| &in_flow.lines)
+            .all(|line| line.status == StepStatus::Done)
+    }
+}
+
+/// Every root, in the order `model.toml` finds them, with its steps in every flow.
+fn every_root<'s>(
+    deps: &StatusDeps,
+    found: &'s FoundAggregates,
+    flows: &[&'s Sequence],
+    holes: &[OpenHole],
+) -> Result<Vec<RootWorkedOut<'s>>, String> {
+    found
+        .aggregates()
+        .into_iter()
+        .map(|aggregate| {
+            let named = name_in_menu(found, aggregate);
+            let in_flows = flows
+                .iter()
+                .map(|flow| {
+                    let here = root_in_sequence(deps, found, flow, Some(&named))?;
+                    let lines = step_lines(deps, flow, &here, holes);
+                    Ok(RootInFlow { flow, here, lines })
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            let last_worked_on = in_flows
+                .first()
+                .and_then(|in_flow| in_flow.here.record.as_ref())
+                .and_then(last_worked_on);
+            Ok(RootWorkedOut {
+                named,
+                aggregate,
+                in_flows,
+                last_worked_on,
+            })
+        })
+        .collect()
+}
+
+/// The aggregate's name as the root menu offers it: with its feature when two features share
+/// the name.
+fn name_in_menu(found: &FoundAggregates, aggregate: &Aggregate) -> String {
+    found
+        .choices()
+        .into_iter()
+        .map(|choice| choice.value)
+        .find(|value| {
+            found
+                .named(value)
+                .is_ok_and(|one| std::ptr::eq(one, aggregate))
+        })
+        .unwrap_or_else(|| aggregate.name.clone())
+}
+
+/// The latest of the times a record holds for its steps and its checks. Times are compared as
+/// times, so `08:00-05:00` is after `10:00+00:00`; one that does not read is left out.
+fn last_worked_on(record: &AggregateRecord) -> Option<DateTime<FixedOffset>> {
+    let steps = record.steps.values().map(|run| run.at.as_str());
+    let checks = record
+        .checks
+        .values()
+        .flat_map(|runs| runs.values())
+        .map(|run| run.at.as_str());
+    steps
+        .chain(checks)
+        .filter_map(|at| DateTime::parse_from_rfc3339(at).ok())
+        .max()
+}
+
+/// Which root is shown, as its place in `roots`: the one asked for by name; else the one the
+/// file belongs to; else the one whose record holds the latest time; else the first not done;
+/// else the first.
+fn root_shown(
+    found: &FoundAggregates,
+    roots: &[RootWorkedOut],
+    asked: &StatusAsked,
+) -> Result<usize, String> {
+    if let Some(name) = &asked.root {
+        let aggregate = found
+            .named(name)
+            .map_err(|stop| found.name_stop_sentence(name, &stop))?;
+        return Ok(roots
+            .iter()
+            .position(|root| std::ptr::eq(root.aggregate, aggregate))
+            .unwrap_or(0));
+    }
+    let of_the_file = asked
+        .file
+        .as_deref()
+        .and_then(|file| roots.iter().position(|root| root.covers(file)));
+    let worked_on_last = || {
+        roots
+            .iter()
+            .enumerate()
+            .filter_map(|(place, root)| root.last_worked_on.map(|at| (at, Reverse(place))))
+            .max()
+            .map(|(_, Reverse(place))| place)
+    };
+    let first_not_done = || roots.iter().position(|root| !root.all_done());
+    Ok(of_the_file
+        .or_else(worked_on_last)
+        .or_else(first_not_done)
+        .unwrap_or(0))
+}
+
+/// What the person must read about the root as a whole: its record does not read, or the file
+/// asked about is matched by `roots` but does not read as an aggregate.
+fn problem_of(
+    deps: &StatusDeps,
+    found: &FoundAggregates,
+    aggregate: &Aggregate,
+    asked: &StatusAsked,
+) -> Option<String> {
+    let record = deps
+        .sources
+        .records
+        .read(&aggregate.feature, &aggregate.name)
+        .err()
+        .map(|problem| record_problem_text(&problem));
+    let file = asked.file.as_deref().and_then(|file| {
+        found
+            .not_aggregates()
+            .into_iter()
+            .find(|(path, _)| *path == Path::new(file))
+            .map(|(_, why)| file_not_a_root_text(file, &not_an_aggregate_text(why)))
+    });
+    record.or(file)
+}
+
+/// The shown root's steps in each flow, each with the holes that hold it back and what Enter
+/// does on it.
+fn flows_shown(
+    deps: &StatusDeps,
+    root: &RootWorkedOut,
+    holes: &[OpenHole],
+    trusted: Trusted,
+) -> Vec<FlowShown> {
+    root.in_flows
+        .iter()
+        .map(|in_flow| FlowShown {
+            id: in_flow.flow.id.clone(),
+            name: in_flow.flow.name.clone(),
+            input: in_flow.flow.input.clone(),
+            steps: in_flow
+                .flow
+                .steps
+                .iter()
+                .zip(&in_flow.lines)
+                .map(|(step, line)| {
+                    let held_back_by = holes_of_step(step, &in_flow.here, holes);
+                    StepWithHoles::of(
+                        line.shown_with(trusted, HoleNotes::ListedApart),
+                        held_back_by
+                            .into_iter()
+                            .map(|hole| hole_shown(deps, hole))
+                            .collect(),
+                        enter_of(step, line, in_flow),
+                    )
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// The hole where its placeholder stands now, its columns counted in characters from 1. When the
+/// line cannot be read or no longer holds the placeholder, it is said to start the line and run
+/// as long as the placeholder.
+fn hole_shown(deps: &StatusDeps, hole: &OpenHole) -> HoleShown {
+    let row = deps
+        .sources
+        .view
+        .text(Path::new(&hole.file))
+        .ok()
+        .and_then(|text| {
+            let index = usize::try_from(hole.line.checked_sub(1)?).ok()?;
+            text.lines().nth(index).map(str::to_string)
+        });
+    let (column, end_column) = row
+        .as_deref()
+        .and_then(|row| {
+            let span = placeholder_span(hole, row)?;
+            let column = row[..span.start].chars().count() + 1;
+            Some((column, column + row[span].chars().count()))
+        })
+        .unwrap_or((1, 1 + hole.placeholder.chars().count()));
+    let place = PlaceholderPlace {
+        line: hole.line,
+        column,
+        end_column,
+    };
+    HoleShown::at(&hole.name, &hole.kind, &hole.file, place)
+}
+
+/// What Enter does on a step: a done step and a waiting one only say so; a step done by hand
+/// opens its first file that is there (else the first it names); any other step opens its
+/// generator's form with the root given.
+fn enter_of(step: &Step, line: &StepLine, in_flow: &RootInFlow) -> Enter {
+    match (&line.status, &step.generator) {
+        (StepStatus::Done, _) => Enter::Say(done_step_text(line.number, &line.name)),
+        (StepStatus::Waits { on }, _) => Enter::Say(waits_step_text(&line.name, *on)),
+        (_, Some(generator)) => Enter::Form {
+            generator: generator.clone(),
+            given: [(in_flow.flow.input.clone(), in_flow.here.named.clone())].into(),
+        },
+        (_, None) => Enter::File {
+            path: line
+                .files_there
+                .first()
+                .cloned()
+                .or_else(|| step.exists_paths(&in_flow.here.pairs).into_iter().next())
+                .unwrap_or_default(),
+            line: 1,
+        },
+    }
+}
+
+/// Every root summarised, in the order the status lists them: not done and worked on (latest
+/// first), then not done and never worked on, then done, each group in the order `model.toml`
+/// finds them.
+fn roots_summarised(roots: &[RootWorkedOut], shown: usize, trusted: Trusted) -> Vec<RootSummary> {
+    let mut places: Vec<usize> = (0..roots.len()).collect();
+    places.sort_by_key(|place| ListedOrder::of(&roots[*place], *place));
+    places
+        .into_iter()
+        .map(|place| root_summary(&roots[place], place == shown, trusted))
+        .collect()
+}
+
+/// Where a root goes in the list of roots: its group first, then the latest worked on first,
+/// then the order `model.toml` finds them (its place among the roots).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ListedOrder {
+    group: ListedGroup,
+    latest_first: Reverse<Option<DateTime<FixedOffset>>>,
+    place: usize,
+}
+
+impl ListedOrder {
+    fn of(root: &RootWorkedOut, place: usize) -> ListedOrder {
+        let group = match (root.all_done(), root.last_worked_on) {
+            (false, Some(_)) => ListedGroup::WorkedOn,
+            (false, None) => ListedGroup::NotWorkedOn,
+            (true, _) => ListedGroup::Done,
+        };
+        ListedOrder {
+            group,
+            latest_first: Reverse(root.last_worked_on),
+            place,
+        }
+    }
+}
+
+/// Which group a root is listed in, first group first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ListedGroup {
+    WorkedOn,
+    NotWorkedOn,
+    Done,
+}
+
+fn root_summary(root: &RootWorkedOut, shown: bool, trusted: Trusted) -> RootSummary {
+    let steps = root.progress(trusted);
+    let progress = RootProgress::of(steps.iter().collect());
+    RootSummary {
+        name: root.named.clone(),
+        feature: root.aggregate.feature.clone(),
+        label: root_label(root.aggregate),
+        mark: progress.mark(),
+        progress: progress.progress_text(),
+        shown,
+    }
+}
+
+// The status's text.
+
+/// `workouts · Workout`.
+fn root_label(aggregate: &Aggregate) -> String {
+    format!("{} · {}", aggregate.feature, aggregate.name)
+}
+
+fn no_sequences_text() -> String {
+    format!("the project has no sequence that loads: a pack keeps its steps under {SEQUENCES_DIR}/")
+}
+
+/// `src/features/plans/domain/plan.rs does not read as an aggregate: holds two roots, …`.
+fn file_not_a_root_text(file: &str, why: &str) -> String {
+    format!("{file} does not read as an aggregate: {why}")
+}
