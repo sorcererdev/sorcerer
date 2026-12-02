@@ -2468,6 +2468,9 @@ A project with no `model.toml` gets the server's sentence on the message line.
 `:Spellbook new [generator] [input=value…]` (`<leader>mg`) opens one window: the generators
 across the top, the form and the plan side by side under them, and a key line at the bottom. The
 key line lists only the keys that work on what the cursor is on.
+It fills the screen but for a small margin, and so do the checklist, the full review and
+`:Spellbook model`'s read-out: the same box, set by the editor's size alone, so nothing grows,
+shrinks or moves as you work in one or go from one to the next.
 
 ```
 ╭ generators ─────────────────────────────────────────────────────────────────────────────────╮
