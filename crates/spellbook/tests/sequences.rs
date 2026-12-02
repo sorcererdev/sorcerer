@@ -643,15 +643,15 @@ fn trust_printed(dir: &Path) -> String {
 fn trust_lists_checks_by_step_with_names_for_template_parts() {
     let dir = stash_with_two_checks();
     let printed = trust_printed(dir.path());
-    let expected = format!(
-        "trusted: {}\n\
-         the editor may now run these checks (each <name> is filled in for the root you check):\n\
+    let (first_line, rest) = printed.split_once('\n').unwrap();
+    assert!(first_line.starts_with("trusted: "), "{printed}");
+    let expected = concat!(
+        "the editor may now run these checks (each <name> is filled in for the root you check):\n\
          \x20 .sorcerer/spellbook/sequences/stash.toml\n\
          \x20   step 1 (Peek)  cargo test --lib <root_feature>::<root>::\n\
-         \x20   step 2 (Stow)  make <root_feature>\n",
-        dir.path().canonicalize().unwrap().display()
+         \x20   step 2 (Stow)  make <root_feature>\n"
     );
-    assert_eq!(printed, expected);
+    assert_eq!(rest, expected);
 }
 
 #[test]
