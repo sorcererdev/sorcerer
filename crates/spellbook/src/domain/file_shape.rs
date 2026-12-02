@@ -1,6 +1,6 @@
 //! The shape of the types one file defines, as its language's `queries/shapes.scm` captures
 //! them, with no language word in it: each type's name, its fields with their type text, and the
-//! methods of its own impls. The domain model ([`crate::domain`]'s aggregate reading) is built
+//! methods of its own impls, each with whether it is public. The domain model ([`crate::domain`]'s aggregate reading) is built
 //! from this.
 //!
 //! What a type's text means (which wrapper makes a value optional, which receiver changes it)
@@ -46,7 +46,7 @@ pub struct TypeShape {
     pub methods: Vec<MethodShape>,
 }
 
-/// Whether a type or a method is written with one of the language's `public` words. A
+/// Whether a type, a method or a field is written with one of the language's `public` words. A
 /// restricted visibility (one the table does not list) counts as private.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Visibility {
@@ -89,6 +89,9 @@ pub enum VariantData {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldShape {
     pub name: String,
+    /// Whether the field is written with one of the language's `public` words: `pub reps: u32`
+    /// is public, `reps: u32` and `pub(crate) reps: u32` are not.
+    pub public: Visibility,
     pub type_text: TypeText,
 }
 

@@ -19,13 +19,20 @@
   name: (identifier) @shape.variant.name
   body: (_)? @shape.variant.data) @shape.variant
 
-; fields: named, then by position (a tuple struct's)
+; fields: named, then by position (a tuple struct's), each with its visibility when one is written
 
 (field_declaration
+  (visibility_modifier)? @field.public
   name: (field_identifier) @field.name
   type: (_) @field.type) @field
 
 (ordered_field_declaration_list
+  type: (_) @field.type @field)
+
+; a field by position has no node of its own: its visibility is the sibling just before its type
+(ordered_field_declaration_list
+  (visibility_modifier) @field.public
+  .
   type: (_) @field.type @field)
 
 ; methods: functions in an impl that implements no trait and declares no generics
