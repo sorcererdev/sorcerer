@@ -324,7 +324,10 @@ fn in_file_order(mut units: Vec<Unit>) -> Vec<Unit> {
 
 /// The lines a node covers. A node ending at column 0 of a line really ends on the line
 /// before (its last character is the newline).
-pub(crate) fn lines_of(node: &Node) -> Span {
+///
+/// Example: a line comment on line 1 that takes in its newline ends at column 0 of line 2;
+/// its lines are 1–1. A one-line node that ends partway along line 1 is 1–1 too.
+pub fn lines_of(node: &Node) -> Span {
     let (start, end) = (node.start_position(), node.end_position());
     let end_line = if end.column == 0 && end.row > start.row {
         end.row
