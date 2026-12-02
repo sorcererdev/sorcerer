@@ -85,7 +85,7 @@ fn sequence_loads_and_lists_its_steps() {
     let steps: Vec<(&str, &str, HolesRule)> = stash
         .steps
         .iter()
-        .map(|step| (step.name.as_str(), step.generator.as_str(), step.done.holes))
+        .map(|step| (step.name.as_str(), step.key.as_str(), step.done.holes))
         .collect();
     assert_eq!(
         steps,
@@ -133,7 +133,7 @@ fn sequence_step_generator_without_the_input_is_refused() {
 fn sequence_same_generator_twice_is_refused() {
     let said = refusal_of(&STASH_TOML.replace("generator = \"stow\"", "generator = \"peek\""));
     assert!(
-        said.contains("[[steps]] 2 (Stow): generator `peek` is already step 1"),
+        said.contains("[[steps]] 2 (Stow): `peek` is already step 1"),
         "{said}"
     );
 }
@@ -433,7 +433,7 @@ fn check_passes_and_is_kept_against_the_fingerprint() {
 }
 
 #[test]
-fn edit_to_a_covered_file_makes_the_check_files_changed() {
+fn a_changed_file_is_named_with_on_disk() {
     let dir = stash_checked_by(&passing(), 30);
     let wired = wired_at(dir.path());
     check_step(&wired, 2).unwrap();
@@ -441,17 +441,114 @@ fn edit_to_a_covered_file_makes_the_check_files_changed() {
     let after = checklist_with(&wired, "Workout");
     assert_eq!(
         statuses(&after)[1],
-        ("partial", vec!["files changed since the check".to_string()])
+        (
+            "partial",
+            vec!["files changed since the check: workout.txt (changed on disk)".to_string()]
+        )
     );
     assert_eq!(
         after.steps[1].check.as_ref().unwrap().state,
         "files changed"
     );
 
+    // several files, one note, each named
+    let workout = "src/features/workouts/domain/workout.rs";
+    let model = std::fs::read_to_string(dir.path().join(workout)).unwrap();
+    write_file(dir.path(), workout, &format!("{model}// edited\n"));
+    assert_eq!(
+        statuses(&checklist_with(&wired, "Workout"))[1].1,
+        vec![
+            "files changed since the check: workout.rs (changed on disk); \
+             workout.txt (changed on disk)"
+                .to_string()
+        ]
+    );
+
     // an edit outside what it covers changes nothing
+    write_file(dir.path(), workout, &model);
     write_file(dir.path(), STOW_FILE, "workouts: id\n");
     write_file(dir.path(), "elsewhere.txt", "anything\n");
     assert_eq!(statuses(&checklist_with(&wired, "Workout"))[1].0, "done");
+}
+
+/// The record as it is, its `covers` replaced (so the check no longer counts) and its `each`
+/// line replaced by `each`.
+fn record_with_each(dir: &Path, each: &str) {
+    let text = std::fs::read_to_string(dir.join(WORKOUT_RECORD)).unwrap();
+    let changed: String = text
+        .lines()
+        .map(|line| match line {
+            _ if line.starts_with("each") => format!("each    = {each}\n"),
+            _ if line.starts_with("covers") => "covers  = \"sha256:other\"\n".to_string(),
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    write_file(dir, WORKOUT_RECORD, &changed);
+}
+
+/// The covered files themselves changed since the check: a file it did not cover is new, and a
+/// file it covered that is no longer covered is named as such. Neither is told the record is old.
+#[test]
+fn a_covered_file_new_or_gone_since_the_check_is_named() {
+    let dir = stash_checked_by(&passing(), 30);
+    let wired = wired_at(dir.path());
+    check_step(&wired, 2).unwrap();
+    let record = record_of(dir.path());
+    let each = &record.checks["stash"]["stow"].each;
+    let fingerprint_of = |path: &str| each[path].clone();
+    let workout = "src/features/workouts/domain/workout.rs";
+
+    record_with_each(
+        dir.path(),
+        &format!(
+            "{{ \"gone.txt\" = \"sha256:x\", \"{workout}\" = \"{}\", \"{STOW_FILE}\" = \"{}\" }}",
+            fingerprint_of(workout),
+            fingerprint_of(STOW_FILE)
+        ),
+    );
+    assert_eq!(
+        statuses(&checklist_with(&wired, "Workout"))[1].1,
+        vec![
+            "files changed since the check: gone.txt (no longer covered by the check)".to_string()
+        ]
+    );
+
+    record_with_each(
+        dir.path(),
+        &format!("{{ \"{workout}\" = \"{}\" }}", fingerprint_of(workout)),
+    );
+    assert_eq!(
+        statuses(&checklist_with(&wired, "Workout"))[1].1,
+        vec!["files changed since the check: workout.txt (new since the check)".to_string()]
+    );
+}
+
+/// A record written before each file's fingerprint was kept (no `each`) still reads, and its
+/// check still counts while the files are as checked; once one changes the note cannot say
+/// which.
+#[test]
+fn an_old_record_without_each_still_reads() {
+    let dir = stash_checked_by(&passing(), 30);
+    let wired = wired_at(dir.path());
+    check_step(&wired, 2).unwrap();
+    let text = std::fs::read_to_string(dir.path().join(WORKOUT_RECORD)).unwrap();
+    let old: String = text
+        .lines()
+        .filter(|line| !line.starts_with("each"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(old, text, "the new record has an each line: {text}");
+    write_file(dir.path(), WORKOUT_RECORD, &old);
+    assert_eq!(statuses(&checklist_with(&wired, "Workout"))[1].0, "done");
+
+    write_file(dir.path(), STOW_FILE, "workouts: id, name\n");
+    assert_eq!(
+        statuses(&checklist_with(&wired, "Workout"))[1],
+        (
+            "partial",
+            vec!["files changed since the check (run the check again to see which)".to_string()]
+        )
+    );
 }
 
 #[test]
@@ -579,13 +676,12 @@ fn broken_record_stops_the_check_and_writes_nothing() {
 #[test]
 fn sequence_check_needs_trust() {
     let dir = stash_checked_by(&["make".to_string(), "{= root_feature =}".to_string()], 30);
-    let reasons = sequence_trust_reasons(dir.path());
-    assert_eq!(reasons.len(), 1, "{reasons:?}");
-    assert_eq!(
-        reasons[0].key,
-        ".sorcerer/spellbook/sequences/stash.toml [[steps]] 2 (Stow) check"
-    );
-    assert_eq!(reasons[0].value, "make {= root_feature =}");
+    let checks = sequence_trust_reasons(dir.path());
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    assert_eq!(checks[0].file, ".sorcerer/spellbook/sequences/stash.toml");
+    assert_eq!(checks[0].step, 2);
+    assert_eq!(checks[0].title, "Stow");
+    assert_eq!(checks[0].command, "make {= root_feature =}");
 
     let plain = model_project_with_stash();
     assert!(sequence_trust_reasons(plain.path()).is_empty());
@@ -603,10 +699,118 @@ fn sequence_check_needs_trust() {
     assert_eq!(code, 0);
     let printed = String::from_utf8(out).unwrap();
     assert!(
-        printed.contains(".sorcerer/spellbook/sequences/stash.toml [[steps]] 2 (Stow) check = make {= root_feature =}"),
+        printed.contains("step 2 (Stow)  make <root_feature>"),
         "{printed}"
     );
 }
+
+/// The stash sequence with a check on each of its two steps.
+fn stash_with_two_checks() -> tempfile::TempDir {
+    let dir = model_project_with_stash();
+    let text = STASH_TOML
+        .replace(
+            "done      = { exists = [\"peek/{= root|snake =}.txt\"] }",
+            "done      = { exists = [\"peek/{= root|snake =}.txt\"] }\ncheck = [\"cargo\", \"test\", \"--lib\", \"{= root_feature =}::{= root|snake =}::\"]",
+        )
+        .replace(
+            "holes = \"none\" }",
+            "holes = \"none\" }\ncheck = [\"make\", \"{= root_feature|snake =}\"]",
+        );
+    write_file(dir.path(), STASH_PATH, &text);
+    dir
+}
+
+/// What `spellbook trust` printed in the project.
+fn trust_printed(dir: &Path) -> String {
+    let env = sorcerer_core::adapters::env::MapEnv::default().with_user_dirs(dir);
+    let mut out = Vec::new();
+    let code = spellbook::cli::main_with(
+        vec!["spellbook".into(), "trust".into()],
+        dir,
+        &env,
+        &|project: sorcerer_core::domain::project::Project| Ok(wired_at(&project.root)),
+        &mut out,
+        &mut Vec::new(),
+    );
+    assert_eq!(code, 0);
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn trust_lists_checks_by_step_with_names_for_template_parts() {
+    let dir = stash_with_two_checks();
+    let printed = trust_printed(dir.path());
+    let (first_line, rest) = printed.split_once('\n').unwrap();
+    assert!(first_line.starts_with("trusted: "), "{printed}");
+    let expected = "the editor may now run these checks (each <name> is filled in for the root you check):\n\
+         \x20 .sorcerer/spellbook/sequences/stash.toml\n\
+         \x20   step 1 (Peek)  cargo test --lib <root_feature>::<root>::\n\
+         \x20   step 2 (Stow)  make <root_feature>\n";
+    assert_eq!(rest, expected);
+}
+
+#[test]
+fn a_step_with_no_name_is_shown_by_number() {
+    let dir = stash_with_two_checks();
+    let stash = std::fs::read_to_string(dir.path().join(STASH_PATH)).unwrap();
+    write_file(
+        dir.path(),
+        STASH_PATH,
+        &stash.replace("name      = \"Stow\"\n", ""),
+    );
+    let printed = trust_printed(dir.path());
+    assert!(printed.contains("    step 2 "), "{printed}");
+    assert!(!printed.contains("step 2 ("), "{printed}");
+    assert!(printed.contains("make <root_feature>\n"), "{printed}");
+}
+
+#[test]
+fn a_sequence_file_that_does_not_load_still_lists_its_checks() {
+    let dir = stash_with_two_checks();
+    let stash = std::fs::read_to_string(dir.path().join(STASH_PATH)).unwrap();
+    write_file(
+        dir.path(),
+        STASH_PATH,
+        &stash.replace("over    = \"roots\"", "over    = \"nothing at all\""),
+    );
+    let printed = trust_printed(dir.path());
+    assert!(printed.contains("step 1 (Peek)  cargo test"), "{printed}");
+    assert!(
+        printed.contains("step 2 (Stow)  make <root_feature>"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn settings_that_run_code_come_under_their_own_heading() {
+    let dir = stash_with_two_checks();
+    write_file(
+        dir.path(),
+        ".sorcerer/config.toml",
+        "[model.providers.mine]\nrunner = \"/x/run\"\n",
+    );
+    let printed = trust_printed(dir.path());
+    let (settings, checks) = printed.split_once("the editor may now run").unwrap();
+    assert!(
+        settings.ends_with("settings that run code:\n  [model.providers.mine] runner = /x/run\n"),
+        "{printed}"
+    );
+    assert!(checks.contains("step 1 (Peek)"), "{printed}");
+}
+
+#[test]
+fn a_project_trusted_before_this_reading_stays_trusted() {
+    let dir = stash_with_two_checks();
+    let home = tempfile::TempDir::new().unwrap();
+    let list = TrustList::at(home.path());
+    list.trust_commands(dir.path(), DIGEST_OF_STASH_WITH_TWO_CHECKS)
+        .unwrap();
+    assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::Yes);
+}
+
+/// The digest 0.11 wrote for `stash_with_two_checks`; it must not change.
+const DIGEST_OF_STASH_WITH_TWO_CHECKS: &str =
+    "sha256:cf3b38a63454a72a2e4eed30202c1482f30ca6654fb8835aa2e65fc8a048a309";
 
 // What the review of slice 4a found (2026-11-30).
 
@@ -919,5 +1123,112 @@ fn done_picks_names_a_picks_input_of_the_steps_generator() {
             "done.picks = \"writes\": generator `verbs` has no picks input of that name"
         ),
         "{problem}"
+    );
+}
+
+// A step done by hand, and the generator that starts a new root (design §6.4).
+
+/// The hand stash's sequence file, with its check filled.
+fn hand_stash_text() -> String {
+    let dir = model_project_with_hand_stash(&passing());
+    std::fs::read_to_string(dir.path().join(STASH_PATH)).unwrap()
+}
+
+#[test]
+fn a_step_without_a_generator_is_done_by_hand() {
+    let dir = model_project_with_hand_stash(&passing());
+    write_file(dir.path(), WORKOUT_TEST_FILE, "// tests\n");
+    let wired = wired_at(dir.path());
+    let stash = wired.sequences.named("stash").unwrap().unwrap();
+    assert_eq!(stash.steps[0].key, "domain-model");
+    assert_eq!(stash.steps[0].generator, None);
+    assert_eq!(stash.steps[1].key, "peek");
+    assert_eq!(stash.steps[1].generator.as_deref(), Some("peek"));
+
+    let before = checklist_with(&wired, "Workout");
+    assert_eq!(
+        statuses(&before)[0],
+        ("partial", vec!["check not run".to_string()])
+    );
+    assert_eq!(before.steps[0].key, "domain-model");
+    assert_eq!(before.steps[0].generator, None);
+    check_step(&wired, 1).unwrap();
+    let after = checklist_with(&wired, "Workout");
+    assert_eq!(statuses(&after)[0], ("done", vec![]));
+    assert_eq!(after.steps[1].status, "not started");
+}
+
+#[test]
+fn a_hand_step_needs_an_id() {
+    let said = refusal_of(&hand_stash_text().replace("id      = \"domain-model\"\n", ""));
+    assert!(
+        said.contains(
+            "[[steps]] 1 (Domain model): a step names its generator, or, done by hand, its id"
+        ),
+        "{said}"
+    );
+    let said = refusal_of(&hand_stash_text().replace(
+        "id      = \"domain-model\"",
+        "id      = \"domain-model\"\ngenerator = \"peek\"",
+    ));
+    assert!(
+        said.contains("[[steps]] 1 (Domain model): a step names its generator or its id, not both"),
+        "{said}"
+    );
+}
+
+#[test]
+fn two_steps_with_one_key_are_refused() {
+    let said = refusal_of(&hand_stash_text().replace("\"domain-model\"", "\"peek\""));
+    assert!(
+        said.contains("[[steps]] 2 (Peek): `peek` is already step 1"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_sequence_names_its_start() {
+    let dir = model_project_with_hand_stash(&passing());
+    let wired = wired_at(dir.path());
+    let stash = wired.sequences.named("stash").unwrap().unwrap();
+    assert_eq!(stash.start.as_deref(), Some("peek"));
+
+    let said = refusal_of(&hand_stash_text().replace("start   = \"peek\"", "start = \"pek\""));
+    assert!(
+        said.contains("start = \"pek\": the project has no generator `pek`"),
+        "{said}"
+    );
+    let plain = model_project_with_stash();
+    let stash = wired_at(plain.path())
+        .sequences
+        .named("stash")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stash.start, None);
+}
+
+#[test]
+fn a_hand_steps_check_is_kept_under_its_id() {
+    let dir = model_project_with_hand_stash(&passing());
+    write_file(dir.path(), WORKOUT_TEST_FILE, "// tests\n");
+    let wired = wired_at(dir.path());
+    check_step(&wired, 1).unwrap();
+    let record = record_of(dir.path());
+    assert_eq!(
+        record.checks["stash"]["domain-model"].result,
+        CheckResult::Passed
+    );
+    let written = std::fs::read_to_string(dir.path().join(WORKOUT_RECORD)).unwrap();
+    assert!(written.contains("[checks.stash.domain-model]"), "{written}");
+}
+
+#[test]
+fn hand_written_root_without_tests_reads_missing() {
+    let dir = model_project_with_hand_stash(&passing());
+    let checklist = checklist_of(dir.path(), "Workout");
+    assert_eq!(checklist.steps[0].status, "partial");
+    assert_eq!(
+        checklist.steps[0].notes[0],
+        "missing src/features/workouts/domain/workout_test.rs"
     );
 }

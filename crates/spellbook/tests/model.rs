@@ -1579,3 +1579,262 @@ fn the_edit_method_is_listed_once() {
         "the edit method is marked once, by what it is for: {screen:#?}"
     );
 }
+
+const KINDS_TYPES: &str = "the kinds' types are bool, time::Date, f64, i64 and String";
+
+#[test]
+fn an_unknown_type_lists_the_kinds_types() {
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        "pub struct Plan { id: PlanId, performed_on: NaiveDate }\n\nimpl Plan { pub fn from_parts() -> Self { todo!() } }\n",
+        "Plan",
+    );
+    assert_eq!(
+        problems(&model),
+        [format!(
+            "Plan.performed_on: NaiveDate is not a kind, a type in this file or a reference \
+             (…Id); {KINDS_TYPES}"
+        )]
+    );
+}
+
+#[test]
+fn a_kind_with_an_empty_type_cell_is_not_listed() {
+    // `user` and `ref` have an empty type cell: no `, ,` and no empty entry.
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        "pub struct Plan { id: PlanId, performed_on: NaiveDate }\n\nimpl Plan { pub fn from_parts() -> Self { todo!() } }\n",
+        "Plan",
+    );
+    let why = problems(&model).remove(0);
+    assert!(!why.contains(", ,") && !why.contains(", and"), "{why}");
+    assert!(why.ends_with(KINDS_TYPES), "{why}");
+}
+
+#[test]
+fn two_kinds_naming_one_type_list_it_once_and_crate_paths_are_shortened() {
+    let dir = model_project();
+    let kinds = format!(
+        "{KINDS_TOML}\n[kinds.day]\nsuffix = \"\"\nsqlite = \"TEXT\"\nrust = \"time::Date\"\n\
+         accepts = \"\"\nsample = \"\"\n\n[kinds.status]\nsuffix = \"\"\nsqlite = \"TEXT\"\n\
+         rust = \"crate::features::plans::Status\"\naccepts = \"\"\nsample = \"\"\n"
+    );
+    write_file(dir.path(), ".sorcerer/spellbook/tables.toml", &kinds);
+    write_file(
+        dir.path(),
+        "src/features/plans/domain/plan.rs",
+        "pub struct Plan { id: PlanId, performed_on: NaiveDate }\n\nimpl Plan { pub fn from_parts() -> Self { todo!() } }\n",
+    );
+    let model = found_in(dir.path()).named("Plan").unwrap().json();
+    let why = problems(&model).remove(0);
+    assert!(
+        why.ends_with("the kinds' types are bool, time::Date, f64, i64, Status and String"),
+        "{why}"
+    );
+}
+
+/// A root whose fields are public but `Plan.name` and `Step.note`.
+const PLAN_TWO_PRIVATE: &str = r#"crate::id_newtype!(PlanId);
+
+pub struct Plan {
+    pub id: PlanId,
+    name: String,
+    pub steps: Vec<Step>,
+}
+
+pub struct Step {
+    pub reps: u32,
+    note: String,
+}
+
+impl Plan { pub fn from_parts() -> Self { todo!() } }
+impl Step { pub fn from_parts() -> Self { todo!() } }
+"#;
+
+/// The model.toml of the fixture with `fields = "public"` added.
+fn model_toml_with_fields(value: &str) -> String {
+    MODEL_TOML.replace(
+        "edit        = \"edit\"\n",
+        &format!("edit        = \"edit\"\nfields      = \"{value}\"\n"),
+    )
+}
+
+/// The `Plan` aggregate read in a project whose model.toml has `fields = "public"`.
+fn plan_with_fields_public(text: &str) -> Value {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &model_toml_with_fields("public"),
+    );
+    write_file(dir.path(), PLAN_PATH, text);
+    found_in(dir.path())
+        .named("Plan")
+        .expect("the aggregate is read")
+        .json()
+}
+
+#[test]
+fn fields_public_reports_every_private_field() {
+    let model = plan_with_fields_public(PLAN_TWO_PRIVATE);
+    assert_eq!(
+        problems(&model),
+        [
+            "Plan.name: Plan.name is private: this project's generated code reads fields directly (write it pub)",
+            "Step.note: Step.note is private: this project's generated code reads fields directly (write it pub)",
+        ]
+    );
+}
+
+#[test]
+fn fields_public_accepts_pub_fields() {
+    let all_public = PLAN_TWO_PRIVATE
+        .replace("    name: String", "    pub name: String")
+        .replace("    note: String", "    pub note: String");
+    let model = plan_with_fields_public(&all_public);
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn without_the_key_nothing_is_checked() {
+    let model = read_with(PLAN_PATH, PLAN_TWO_PRIVATE, "Plan");
+    assert!(problems(&model).is_empty(), "{:?}", problems(&model));
+}
+
+#[test]
+fn fields_other_values_are_refused() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &model_toml_with_fields("private"),
+    );
+    assert_eq!(
+        project_model_conventions(dir.path()).unwrap_err(),
+        "model.toml: fields = \"private\": write fields = \"public\", or leave fields out"
+    );
+}
+
+// ---- the kinds a root uses, and a loop that keeps one item per value ----
+
+fn used_kinds(model: &Value) -> Vec<String> {
+    model["used_kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|used| used["kind"].as_str().unwrap().to_string())
+        .collect()
+}
+
+const TAG_PATH: &str = "src/features/tags/domain/tag.rs";
+const TAG_RS: &str = r#"crate::id_newtype!(TagId);
+
+pub struct Tag {
+    id: TagId,
+    label: String,
+    mark: Mark,
+}
+
+pub enum Mark {
+    Plain,
+    Counted { count: u32, on: time::Date },
+}
+
+impl Tag {
+    pub(crate) fn from_parts(id: TagId, label: String, mark: Mark) -> Self {
+        Tag { id, label, mark }
+    }
+}
+"#;
+
+#[test]
+fn used_kinds_are_distinct_and_leave_out_empty_kinds() {
+    let dir = model_project();
+    let workout = found_in(dir.path()).named("Workout").unwrap().json();
+    // the id, the owner, the owned types and the reference to Exercise have no kind; text and
+    // int are each used twice or more, a float only by the nested Weight
+    assert_eq!(used_kinds(&workout), ["date", "float", "int", "text"]);
+
+    let tag = read_with(TAG_PATH, TAG_RS, "Tag");
+    // count and on are fields of the variant Counted
+    assert_eq!(used_kinds(&tag), ["date", "int", "text"]);
+}
+
+#[test]
+fn used_kinds_follow_the_import_column() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/model.toml",
+        &MODEL_TOML.replacen(
+            "suffix = \"suffix\" }",
+            "suffix = \"suffix\", import = \"import\" }",
+            1,
+        ),
+    );
+    let imports = [
+        ("[kinds.text]\n", ""),
+        ("[kinds.int]\n", ""),
+        ("[kinds.float]\n", "use crate::a::UserId;"),
+        ("[kinds.bool]\n", ""),
+        ("[kinds.date]\n", "use time::Date;"),
+        ("[kinds.user]\n", ""),
+        ("[kinds.ref]\n", ""),
+    ];
+    let kinds = imports
+        .iter()
+        .fold(KINDS_TOML.to_string(), |kinds, (row, import)| {
+            kinds.replacen(row, &format!("{row}import  = \"{import}\"\n"), 1)
+        });
+    write_file(dir.path(), ".sorcerer/spellbook/tables.toml", &kinds);
+    let workout = found_in(dir.path()).named("Workout").unwrap().json();
+    // kinds with no import first (by key), then by the import text byte by byte: `use crate…`
+    // before `use time…`, as a formatter orders the lines
+    assert_eq!(used_kinds(&workout), ["int", "text", "float", "date"]);
+}
+
+#[test]
+fn an_import_column_a_row_lacks_is_refused() {
+    let conventions =
+        spellbook::domain::model_conventions::read_model_conventions(&MODEL_TOML.replacen(
+            "suffix = \"suffix\" }",
+            "suffix = \"suffix\", import = \"import\" }",
+            1,
+        ))
+        .unwrap();
+    let tables = spellbook::domain::tables::read_tables(KINDS_TOML).unwrap();
+    assert_eq!(
+        conventions.check_against(&tables).unwrap_err(),
+        "kinds: import = \"import\": row `bool` of the kinds table has no `import` (write \
+         import = \"\" for a kind that needs none)"
+    );
+}
+
+#[test]
+fn used_kinds_look_up_their_row() {
+    let dir = model_project();
+    let template = "{= for k in root.used_kinds =}{= kinds[k.kind].sqlite =} {= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].text, "TEXT REAL INTEGER TEXT \n");
+}
+
+#[test]
+fn distinct_must_name_a_value_part() {
+    let dir = model_project();
+    let template = "{= for t in root.types =}\n{= for f in t.fields distinct kind =}{= f.kind =}{= end =}\n{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(plan.files[0].text, "datetext\n\nint\nfloat\n\n");
+
+    let template = "{= for t in root.types distinct fields =}{= end =}\n";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    assert_eq!(
+        load_problem(dir.path()),
+        "templates/peek.txt.dt: `{= for t in root.types distinct fields =}` (line 1): \
+         `distinct` keeps one item for each value of a text part, and a type of `root` has the \
+         text parts depth, form, name, parent, parent_field"
+    );
+}

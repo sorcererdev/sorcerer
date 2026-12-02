@@ -369,6 +369,7 @@ fn record_with_checks_round_trips() {
                     command: vec!["make".into(), "test".into()],
                     covers: "sha256:abc".into(),
                     files: vec!["src/features/workouts/ports/workout_repo.rs".into()],
+                    each: BTreeMap::new(),
                 },
             )]),
         )]),
@@ -395,6 +396,42 @@ fn record_with_checks_round_trips() {
     );
     let unknown = text.replace("result  = \"passed\"", "result  = \"green\"");
     assert!(AggregateRecord::read(&unknown).is_err());
+}
+
+/// Each covered file's own fingerprint is written on one line after `files`, and read back.
+#[test]
+fn each_is_written_and_read_back() {
+    let dir = stored_project();
+    let record = AggregateRecord {
+        shared: Some(false),
+        checks: BTreeMap::from([(
+            "aggregate".to_string(),
+            BTreeMap::from([(
+                "aggregate".to_string(),
+                CheckRun {
+                    result: CheckResult::Passed,
+                    at: "2026-12-01T01:12:03-05:00".into(),
+                    command: vec!["make".into(), "test".into()],
+                    covers: "sha256:abc".into(),
+                    files: vec!["a/workout.rs".into(), "a/workout_test.rs".into()],
+                    each: BTreeMap::from([
+                        ("a/workout.rs".to_string(), "sha256:one".to_string()),
+                        ("a/workout_test.rs".to_string(), "sha256:two".to_string()),
+                    ]),
+                },
+            )]),
+        )]),
+        ..workout_record(dir.path())
+    };
+    let text = record.written();
+    assert!(
+        text.ends_with(
+            "files   = [\n  \"a/workout.rs\",\n  \"a/workout_test.rs\",\n]\n\
+             each    = { \"a/workout.rs\" = \"sha256:one\", \"a/workout_test.rs\" = \"sha256:two\" }\n"
+        ),
+        "{text}"
+    );
+    assert_eq!(AggregateRecord::read(&text).unwrap(), record);
 }
 
 #[test]

@@ -473,6 +473,51 @@ pub fn stash_checked_by(command: &[String], timeout_secs: u64) -> TempDir {
     dir
 }
 
+/// The stash sequence with a step done by hand before it: the root's file and its test file,
+/// checked by a command, and `peek` named as the generator that starts a new root.
+pub const HAND_STASH_TOML: &str = r#"name    = "Stash"
+summary = "Write a root, peek at it, then stow it"
+over    = "roots"
+input   = "root"
+start   = "peek"
+
+[[steps]]
+name    = "Domain model"
+id      = "domain-model"
+done    = { exists = ["{= root_file =}", "src/features/{= root_feature =}/domain/{= root|snake =}_test.rs"] }
+check   = CHECK
+timeout = 30
+
+[[steps]]
+name      = "Peek"
+generator = "peek"
+done      = { exists = ["peek/{= root|snake =}.txt"] }
+
+[[steps]]
+name      = "Stow"
+generator = "stow"
+done      = { exists = ["stow/{= root_feature =}/{= root|snake =}.txt"], holes = "none" }
+"#;
+
+/// Workout's test file, which the step done by hand names.
+pub const WORKOUT_TEST_FILE: &str = "src/features/workouts/domain/workout_test.rs";
+
+/// The sisyphus-like project with `peek`, `stow` and the stash sequence whose first step is done
+/// by hand, checked by `command`.
+pub fn model_project_with_hand_stash(command: &[String]) -> TempDir {
+    let dir = model_project_with_stash();
+    let check = toml::Value::Array(command.iter().cloned().map(toml::Value::String).collect());
+    write_file(
+        dir.path(),
+        STASH_PATH,
+        &HAND_STASH_TOML.replace("CHECK", &check.to_string()),
+    );
+    dir
+}
+
+/// A third root, in the feature `routines`.
+pub const ROUTINE_PATH: &str = "src/features/routines/domain/routine.rs";
+pub const ROUTINE_RS: &str = "pub struct Routine {\n    id: RoutineId,\n    name: String,\n}\n";
 /// A generator like the pack's persistence: a root, its tables, and one owned Rust file that
 /// lists the tables, its `use` lines in the order rustfmt keeps them.
 pub const KEEP_TOML: &str = r#"name     = "Keep"

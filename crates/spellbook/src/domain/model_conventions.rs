@@ -7,16 +7,19 @@
 //! id        = "{= name =}Id"        # a root has a field of its own id type
 //! reference = "{= target =}Id"      # an id of a type defined in another file
 //! owner     = "UserId"              # a root with a field of this type is one person's
-//! kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
+//! kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix", import = "import" }
 //! rebuild   = "from_parts"          # the function generated code rebuilds a type with
 //! stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
 //! constructor = "new"               # the function that makes a new root (create)
 //! edit        = "edit"              # the changing method that edits a root's values (update)
+//! fields      = "public"            # every field of a root and its owned types is public
 //!
 //! [tables]                          # how an aggregate's tables are named (see table_layout)
 //! table    = "{= name|snake|plural =}"
 //! …
 //! ```
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use sorcerer_core::domain::templates::{Piece, fill, pieces};
 
@@ -25,7 +28,7 @@ use toml::{Table, Value};
 
 use crate::domain::generator_problems::unknown_key_text;
 use crate::domain::path_pattern::PathPattern;
-use crate::domain::tables::{TABLES_FILE, Tables};
+use crate::domain::tables::{Rows, TABLES_FILE, Tables};
 
 /// The file's name, as errors name it, beside `tables.toml`.
 pub const MODEL_FILE: &str = "model.toml";
@@ -42,11 +45,12 @@ const MODEL_KEYS: &[&str] = &[
     "stored",
     "constructor",
     "edit",
+    "fields",
     "tables",
 ];
 
 /// The keys of `kinds = { … }`.
-const KINDS_KEYS: &[&str] = &["table", "type", "also", "suffix"];
+const KINDS_KEYS: &[&str] = &["table", "type", "also", "suffix", "import"];
 
 /// The keys of `[tables]`: each naming template with the names it may use, then the others.
 const TABLE_TEMPLATES: &[(&str, &[&str])] = &[
@@ -60,6 +64,7 @@ const TABLE_TEMPLATES: &[(&str, &[&str])] = &[
     ("tag", &["field"]),
     ("variant", &["variant", "part"]),
     ("value", &[]),
+    ("present", &["field"]),
 ];
 const TABLE_OTHER_KEYS: &[&str] = &[
     "shown",
@@ -72,7 +77,7 @@ const TABLE_OTHER_KEYS: &[&str] = &[
 ];
 
 /// The keys of `[tables] kinds = { … }`: the kinds of the columns the rules add.
-const ADDED_KINDS_KEYS: &[&str] = &["id", "position", "variant", "owner"];
+const ADDED_KINDS_KEYS: &[&str] = &["id", "position", "variant", "owner", "presence"];
 
 /// The slot `roots` names the feature folder with.
 pub const FEATURE_SLOT: &str = "feature";
@@ -102,6 +107,9 @@ pub struct ModelConventions {
     /// The name of the changing method that edits a root's own values (`edit`); `None` when no
     /// method is read as the edit.
     pub edit: Option<String>,
+    /// What the fields of a root and of its owned types must be (`fields = "public"`); `None`
+    /// when nothing is checked.
+    pub fields: Option<FieldsRule>,
     /// How an aggregate's tables are named (`[tables]`); `None` when the pack lays out none.
     pub tables: Option<TableConventions>,
 }
@@ -138,6 +146,9 @@ pub struct TableConventions {
     pub variant: NameTemplate,
     /// The one column of a list of plain values.
     pub value: NameTemplate,
+    /// The column saying whether an optional value kept inline is there; `None` when the pack
+    /// gives none.
+    pub present: Option<PresenceRule>,
     /// The kinds table's column the tables screen shows beside a column; its key when `None`.
     pub shown: Option<String>,
     /// The filter a name the person gives must already be in (`names = "snake"`): a rename is
@@ -154,6 +165,16 @@ pub struct TableConventions {
     pub child_key: ChildKey,
     /// Whether a list's child table keeps each row's place (`ordered_lists = true`).
     pub ordered_lists: ListOrder,
+}
+
+/// What `fields` asks of every field of a root and of its owned types.
+///
+/// Example: with `fields = "public"`, `pub reps: u32` is fine and `note: String` is a model
+/// problem, because the pack's generated code reads and writes fields directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldsRule {
+    /// Each is written with one of the language's `public` words.
+    Public,
 }
 
 /// Which tables carry the owner column of a root that has an owner.
@@ -193,6 +214,19 @@ pub struct AddedKinds {
     pub owner: String,
 }
 
+/// The pack's presence column, which an optional struct value kept inline gets: its name
+/// (`present`, from `field`, the holder's field) and its kind (`kinds = { …, presence = … }`).
+/// The two are given together or not at all.
+///
+/// Example: with `present = "{= field =}_present"` and `presence = "bool"`, a set's
+/// `spare: Option<Weight>` kept inline gets the column `spare_present` of the kind `bool`, set
+/// whenever the value is there, so a value whose own fields are all empty still reads back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresenceRule {
+    pub name: NameTemplate,
+    pub kind: String,
+}
+
 /// One naming template of `[tables]`, with the key it was given under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NameTemplate {
@@ -225,6 +259,57 @@ pub struct KindColumns {
     pub type_column: String,
     /// The column holding other types the kind accepts, separated by spaces.
     pub also_column: Option<String>,
+    /// The column holding the text a file brings a kind in with (an import line), empty for a
+    /// kind that needs none. The engine never reads the text; it only sorts by it (see
+    /// [`KindOrder`]).
+    pub import_column: Option<String>,
+}
+
+/// The kinds of the kinds table in the order a file brings them in: by the text of their
+/// import cell, byte by byte (the order a formatter sorts import lines in), then by key. A
+/// kind with an empty import comes first; without an import column the order is the keys'.
+///
+/// Example: with `date = { import = "use time::Date;" }`, `user = { import = "use
+/// crate::a::UserId;" }` and `text = { import = "" }`, the kinds `date`, `text`, `user` in use
+/// come in the order `text`, `user`, `date`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KindOrder {
+    /// Each kind's import text, by kind.
+    imports: BTreeMap<String, String>,
+}
+
+impl KindOrder {
+    /// The order the kinds table's rows give, by the import column when one is named.
+    pub fn of(columns: &KindColumns, rows: &Rows) -> KindOrder {
+        let imports = rows
+            .iter()
+            .map(|(kind, cells)| {
+                let import = columns
+                    .import_column
+                    .as_ref()
+                    .and_then(|column| cells.get(column))
+                    .cloned()
+                    .unwrap_or_default();
+                (kind.clone(), import)
+            })
+            .collect();
+        KindOrder { imports }
+    }
+
+    /// The kinds given, each once, empty ones left out, in this order. A kind the table lacks
+    /// sorts as one with an empty import.
+    ///
+    /// Example: `used(["text", "", "date", "text"])` with no import column is `date`, `text`.
+    pub fn used<'k>(&self, kinds: impl IntoIterator<Item = &'k str>) -> Vec<String> {
+        let distinct: BTreeSet<&str> = kinds.into_iter().filter(|kind| !kind.is_empty()).collect();
+        let mut ordered: Vec<&str> = distinct.into_iter().collect();
+        ordered.sort_by_key(|kind| (self.import_of(kind), *kind));
+        ordered.into_iter().map(str::to_string).collect()
+    }
+
+    fn import_of(&self, kind: &str) -> &str {
+        self.imports.get(kind).map_or("", String::as_str)
+    }
 }
 
 /// A one-slot template read both ways: forwards to write a type's name, backwards to tell
@@ -304,13 +389,15 @@ pub fn read_model_conventions(text: &str) -> Result<ModelConventions, String> {
         stored: optional_text(&table, "stored")?,
         constructor: optional_text(&table, "constructor")?,
         edit: optional_text(&table, "edit")?,
+        fields: fields_rule(&table)?,
         tables: table_conventions(&table)?,
     })
 }
 
 impl ModelConventions {
-    /// Checks the conventions against the lookup tables: the kinds table must be there, and
-    /// `[tables]` must name its rows and its columns.
+    /// Checks the conventions against the lookup tables: the kinds table must be there, with
+    /// the import column in every row when one is named, and `[tables]` must name its rows and
+    /// its columns.
     pub fn check_against(&self, tables: &Tables) -> Result<(), String> {
         let Some(rows) = tables.rows(&self.kinds.table) else {
             return Err(format!(
@@ -318,6 +405,14 @@ impl ModelConventions {
                 self.kinds.table
             ));
         };
+        if let Some(import) = &self.kinds.import_column
+            && let Some((row, _)) = rows.iter().find(|(_, cells)| !cells.contains_key(import))
+        {
+            return Err(format!(
+                "kinds: import = \"{import}\": row `{row}` of the kinds table has no `{import}` \
+                 (write {import} = \"\" for a kind that needs none)"
+            ));
+        }
         match &self.tables {
             Some(conventions) => conventions.check_against(rows),
             None => Ok(()),
@@ -333,8 +428,13 @@ impl TableConventions {
             ("position", &self.kinds.position),
             ("variant", &self.kinds.variant),
             ("owner", &self.kinds.owner),
-        ];
-        if let Some((key, kind)) = added.iter().find(|(_, kind)| !rows.contains_key(*kind)) {
+        ]
+        .into_iter()
+        .chain(self.present.iter().map(|rule| ("presence", &rule.kind)));
+        if let Some((key, kind)) = added
+            .into_iter()
+            .find(|(_, kind)| !rows.contains_key(*kind))
+        {
             return Err(format!(
                 "[tables] kinds: {key} = \"{kind}\" is not a row of the kinds table"
             ));
@@ -348,6 +448,20 @@ impl TableConventions {
             )),
             None => Ok(()),
         }
+    }
+}
+
+/// `fields`, when the file has it: only `"public"` is taken.
+///
+/// Example: `fields = "private"` is refused with "fields = \"private\": write fields =
+/// \"public\", or leave fields out".
+fn fields_rule(table: &Table) -> Result<Option<FieldsRule>, String> {
+    match optional_text(table, "fields")?.as_deref() {
+        None => Ok(None),
+        Some("public") => Ok(Some(FieldsRule::Public)),
+        Some(other) => Err(format!(
+            "fields = \"{other}\": write fields = \"public\", or leave fields out"
+        )),
     }
 }
 
@@ -378,6 +492,7 @@ fn table_conventions(top: &Table) -> Result<Option<TableConventions>, String> {
         tag: template("tag")?,
         variant: template("variant")?,
         value: template("value")?,
+        present: presence_rule(table)?,
         shown: optional_text(table, "shown").map_err(|why| format!("[tables] {why}"))?,
         names: names_form(table)?,
         kinds: added_kinds(table)?,
@@ -400,6 +515,34 @@ fn table_conventions(top: &Table) -> Result<Option<TableConventions>, String> {
             None => return Err("[tables] ordered_lists is missing: write true or false".into()),
         },
     }))
+}
+
+/// The presence column's name and kind, when `present` and `kinds.presence` are both given;
+/// `None` when neither is, and refused when only one is.
+fn presence_rule(table: &Table) -> Result<Option<PresenceRule>, String> {
+    let kind = match table.get("kinds") {
+        Some(Value::Table(kinds)) => {
+            optional_text(kinds, "presence").map_err(|why| format!("[tables] kinds: {why}"))?
+        }
+        _ => None,
+    };
+    match (table.contains_key("present"), kind) {
+        (true, Some(kind)) => Ok(Some(PresenceRule {
+            name: name_template(table, "present")?,
+            kind,
+        })),
+        (false, None) => Ok(None),
+        (true, None) => Err(present_without_kind_text()),
+        (false, Some(_)) => Err(kind_without_present_text()),
+    }
+}
+
+fn present_without_kind_text() -> String {
+    "[tables] present needs its kind: write kinds = { …, presence = \"…\" }".into()
+}
+
+fn kind_without_present_text() -> String {
+    "[tables] kinds: presence needs the present rule: write present = \"…\"".into()
 }
 
 /// The filter a name the person gives must be in: required, and a filter that exists.
@@ -533,6 +676,7 @@ fn kind_columns(table: &Table) -> Result<KindColumns, String> {
         table: required_text(kinds, "table")?,
         type_column: required_text(kinds, "type")?,
         also_column: optional_text(kinds, "also")?,
+        import_column: optional_text(kinds, "import")?,
     })
 }
 

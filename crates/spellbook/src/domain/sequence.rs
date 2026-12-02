@@ -1,12 +1,19 @@
-//! A sequence: the steps a pack takes a root through, in order, each a generator with a test
-//! that says when it is done and, when the pack names one, a command that checks it. A file
-//! under `.sorcerer/spellbook/sequences/`, read strictly: every mistake is named with its key.
+//! A sequence: the steps a pack takes a root through, in order, each a generator (or, for a step
+//! done by hand, an id) with a test that says when it is done and, when the pack names one, a
+//! command that checks it. A file under `.sorcerer/spellbook/sequences/`, read strictly: every
+//! mistake is named with its key.
 //!
 //! ```toml
 //! name    = "Aggregate"
 //! summary = "From a domain model to pages"
 //! over    = "roots"     # only "roots" is known: the aggregates model.toml finds
 //! input   = "root"      # the input each step's generator takes the root by
+//! start   = "aggregate-root"   # optional: the generator that makes a new root
+//!
+//! [[steps]]
+//! name    = "Domain model"
+//! id      = "domain-model"   # no generator: the person does this step by hand
+//! done    = { exists = ["{= root_file =}"] }
 //!
 //! [[steps]]
 //! name      = "Persistence"
@@ -34,7 +41,8 @@ pub const SEQUENCES_DIR: &str = ".sorcerer/spellbook/sequences";
 pub const ROOT: &str = "root";
 
 /// A sequence, loaded only through [`Sequence::read`], so its steps name generators that exist
-/// and take the root, each generator once, and every template reads only the root's pairs.
+/// and take the root, each step's key (its generator or its id) once, and every template reads
+/// only the root's pairs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sequence {
     /// The file's name without `.toml`: what `spellbook steps <id>` takes.
@@ -45,6 +53,9 @@ pub struct Sequence {
     /// The input each step's generator takes the root by.
     pub input: String,
     pub steps: Vec<Step>,
+    /// The generator that makes a new one of the things the steps walk over (`start =
+    /// "aggregate-root"`); `None` when the sequence names none. It is not a step.
+    pub start: Option<String>,
 }
 
 /// What a sequence walks over. Only the roots are known now.
@@ -53,11 +64,19 @@ pub enum Over {
     Roots,
 }
 
-/// One step: a generator, how to tell it is done, and the command that checks it.
+/// One step: a generator (none for a step done by hand), how to tell it is done, and the command
+/// that checks it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     pub name: String,
-    pub generator: String,
+    /// What keys the step's check in the record (`[checks.<sequence>.<key>]`): its generator's
+    /// name, or the `id` of a step done by hand.
+    ///
+    /// Example: `persistence` for the step that runs `persistence`; `domain-model` for a step
+    /// with `id = "domain-model"` and no generator.
+    pub key: String,
+    /// `None` for a step done by hand: only its files and its check say where it stands.
+    pub generator: Option<String>,
     pub done: DoneTest,
     pub check: Option<Check>,
 }
@@ -161,7 +180,11 @@ impl Sequence {
                 step_of(step, &file.input, generators).map_err(|why| format!("{place}: {why}"))
             })
             .collect::<Result<Vec<Step>, String>>()?;
-        each_generator_once(&steps)?;
+        each_key_once(&steps)?;
+        let start = file
+            .start
+            .map(|start| start_of(start, generators))
+            .transpose()?;
         Ok(Sequence {
             id: id.to_string(),
             name: file.name,
@@ -169,6 +192,7 @@ impl Sequence {
             over,
             input: file.input,
             steps,
+            start,
         })
     }
 }
@@ -183,6 +207,8 @@ struct SequenceFile {
     over: String,
     input: String,
     #[serde(default)]
+    start: Option<String>,
+    #[serde(default)]
     steps: Vec<StepFile>,
 }
 
@@ -190,7 +216,10 @@ struct SequenceFile {
 #[serde(deny_unknown_fields)]
 struct StepFile {
     name: String,
-    generator: String,
+    #[serde(default)]
+    generator: Option<String>,
+    #[serde(default)]
+    id: Option<String>,
     done: DoneFile,
     #[serde(default)]
     check: Option<toml::Value>,
@@ -216,23 +245,81 @@ fn over_of(word: &str) -> Result<Over, String> {
     }
 }
 
-/// One step checked: its generator takes the input, its done test and check read only the
-/// root's pairs.
+/// One step checked: it names a generator or an id, not both; its generator takes the input;
+/// its done test and check read only the root's pairs.
 fn step_of(
     step: StepFile,
     input: &str,
     generators: &[Result<Generator, GeneratorProblem>],
 ) -> Result<Step, String> {
-    generator_takes(generators, &step.generator, input)?;
-    picks_is_an_input_of(generators, &step.generator, step.done.picks.as_deref())?;
+    let (key, generator) = match (step.generator, step.id) {
+        (Some(generator), None) => {
+            generator_takes(generators, &generator, input)?;
+            picks_is_an_input_of(generators, &generator, step.done.picks.as_deref())?;
+            (generator.clone(), Some(generator))
+        }
+        (None, Some(id)) => {
+            id_is_a_bare_key(&id)?;
+            no_picks_by_hand(step.done.picks.as_deref())?;
+            (id, None)
+        }
+        (None, None) => return Err(neither_generator_nor_id_text()),
+        (Some(_), Some(_)) => return Err(both_generator_and_id_text()),
+    };
     let done = done_of(step.done)?;
     let check = check_of(step.check, step.timeout)?;
     Ok(Step {
         name: step.name,
-        generator: step.generator,
+        key,
+        generator,
         done,
         check,
     })
+}
+
+/// An id is written as a key of the record (`[checks.aggregate.domain-model]`), so it is made
+/// only of letters, digits, `-` and `_`, as a generator's folder name is.
+fn id_is_a_bare_key(id: &str) -> Result<(), String> {
+    let bare = !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    match bare {
+        true => Ok(()),
+        false => Err(format!(
+            "id = \"{id}\": an id is letters, digits, - and _ only (it keys the record's [checks])"
+        )),
+    }
+}
+
+/// A step done by hand has no generator, so no picks input for `done.picks` to name.
+fn no_picks_by_hand(picks: Option<&str>) -> Result<(), String> {
+    match picks {
+        None => Ok(()),
+        Some(picks) => Err(format!(
+            "done.picks = \"{picks}\": a step done by hand has no generator whose picks it could name"
+        )),
+    }
+}
+
+/// `start` names a generator of the project that loads.
+fn start_of(
+    start: String,
+    generators: &[Result<Generator, GeneratorProblem>],
+) -> Result<String, String> {
+    let found = generators.iter().find(|loaded| match loaded {
+        Ok(generator) => generator.id == start,
+        Err(problem) => problem.generator == start,
+    });
+    match found {
+        None => Err(format!(
+            "start = \"{start}\": the project has no generator `{start}`"
+        )),
+        Some(Err(problem)) => Err(format!(
+            "start = \"{start}\": generator `{start}` does not load: {problem}"
+        )),
+        Some(Ok(_)) => Ok(start),
+    }
 }
 
 /// The generator exists, loads and has an input named `input`.
@@ -366,20 +453,14 @@ fn reads_only_root_pairs(template: &str) -> Result<(), String> {
     fill(template, &sample).map(|_| ())
 }
 
-/// One generator once: it keys the record's `[checks]`.
-fn each_generator_once(steps: &[Step]) -> Result<(), String> {
+/// Each key (a step's generator or id) once: it keys the record's `[checks]`.
+fn each_key_once(steps: &[Step]) -> Result<(), String> {
     for (index, step) in steps.iter().enumerate() {
         if let Some(earlier) = steps[..index]
             .iter()
-            .position(|other| other.generator == step.generator)
+            .position(|other| other.key == step.key)
         {
-            return Err(format!(
-                "{}: generator `{}` is already step {} (a generator is one step: it keys the \
-                 record's [checks])",
-                step_place(index + 1, &step.name),
-                step.generator,
-                earlier + 1
-            ));
+            return Err(key_twice_text(index + 1, step, earlier + 1));
         }
     }
     Ok(())
@@ -395,6 +476,24 @@ pub fn no_sequence_text(id: &str) -> String {
 /// `[[steps]] 2 (Persistence)`.
 fn step_place(number: usize, name: &str) -> String {
     format!("[[steps]] {number} ({name})")
+}
+
+/// `[[steps]] 2 (Peek): `peek` is already step 1 (…)`.
+fn key_twice_text(number: usize, step: &Step, earlier: usize) -> String {
+    format!(
+        "{}: `{}` is already step {earlier} (a step's generator, or the id of a step done by \
+         hand, is one step: it keys the record's [checks])",
+        step_place(number, &step.name),
+        step.key,
+    )
+}
+
+fn neither_generator_nor_id_text() -> String {
+    "a step names its generator, or, done by hand, its id (id = \"domain-model\")".into()
+}
+
+fn both_generator_and_id_text() -> String {
+    "a step names its generator or its id, not both (a generator's name is its key)".into()
 }
 
 fn unknown_pair_text(name: &str, template: &str, known: &[String]) -> String {

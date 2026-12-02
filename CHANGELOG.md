@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.12.0 — 2026-12-02
+
+Fixes from the 0.11 trial.
+
+- **A rule may skip matches inside annotated items.** A rule's `except_annotated = "<regex>"` drops
+  a finding inside an item whose annotation text matches (`#[cfg(test)]` in Rust, a decorator in
+  Python); `#[cfg(not(test))]` is not skipped. A regex that does not compile is refused when the
+  rules load. A language declares its annotations in `queries/annotations.scm` (`@annotation`,
+  `@annotated`), shipped for Rust and Python; a language without the file has none.
+- **A check names the files that changed.** `files changed since the check` now says which file,
+  and whether your open buffer differs from the file on disk, or the file changed on disk. A
+  check record keeps each covered file's own fingerprint as `each`, so an open buffer that
+  differs no longer keeps a step at partly done after the check ran. A 0.11 spellbook refuses a
+  record with `each`; older records still read.
+- **`spellbook trust`** lists each check by sequence file and step, with a template's parts
+  written `<name>`; settings that run code come under their own heading. Projects already trusted
+  stay trusted.
+- **Clearer stops in spellbook's tables.** An unknown field type says which types would work
+  (`the kinds' types are bool, time::Date, f64, i64 and String`), and a step that stops on
+  several fields the model cannot read names them all, one line each.
+- **lackey: a comment after code is its own region.** A line comment ended on the blank line
+  after it, so a comment beside code was joined to the block above (`use x; // why` was asked as
+  lines 1-7, not line 7). A comment beside code now joins no neighbour.
+- **lackey says when it answers.** An unanswered question shows `lackey: a question · I answer
+  it when you save`, a claim `lackey: I check this when you save`; the hint goes when the answer
+  starts running.
+- **conjure's no-change mark sits on the line asked**, not elsewhere.
+- **sorcerer.nvim 0.12.0:** the full review (`C-o`) opens over the form and `q` or Esc goes back
+  to it with everything typed; after a pick in a row, focus moves to the row's next tick box;
+  the form no longer says a typed value is missing while you type it; conjure says why it did
+  nothing (`conjure: nothing to do on this line`, `conjure: no change of conjure's on this
+  line`).
+
 ## 0.11.0 — 2026-12-01
 
 - **`spellbook init --update`** takes a newer revision of the pack `.sorcerer/pack.toml` records

@@ -112,10 +112,11 @@ The server is `lackey lsp`, one per project. It works on two clocks:
 
 - **Idle** (one and a half seconds after you stop typing): what you changed since its last look
   (for a file just opened, since you last saved it, so what you typed while the server was
-  starting counts) is cut into *regions* (a changed comment, a paragraph of prose, a
-  function whose body does nothing yet, or a bare hunk of code; prose is what the file's language
-  captures as `@prose` and `@heading`, such as Markdown's paragraphs and headings, or the whole of a
-  file no language covers or whose grammar would not load: see
+  starting counts) is cut into *regions* (a changed comment with the comments on the lines
+  next to it, or, for a comment after code such as `use a; // why?`, that line alone; a
+  paragraph of prose; a function whose body does nothing yet; or a bare hunk of code. Prose is
+  what the file's language captures as `@prose` and `@heading`, such as Markdown's paragraphs
+  and headings, or the whole of a file no language covers or whose grammar would not load: see
   [Adding a language](adding-a-language.md#what-lackey-reads)) and each new one is asked of
   Jev: is it a question, a claim, an instruction or an aside (the file's own content), and do
   you want it answered, checked or done now? Jev reads the region with its context, not alone:
@@ -145,7 +146,7 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   a call), and each claim is checked by the claim checker scry uses (haiku, Jev's guards, sonnet
   when they doubt). While a call runs its line says `⟳ lackey: researching…` (a claim:
   `checking…`) and the status line `researching: <the question>`, so you know something is
-  spending; saving again meanwhile does not ask the same question twice. A call that fails says
+  spending (the hint that it is answered at save goes while it runs); saving again meanwhile does not ask the same question twice. A call that fails says
   why on its line, `lackey: could not answer: <why> · save to ask again`, and the next save
   asks again.
 
@@ -153,8 +154,8 @@ What you see, in the margin (diagnostics of source `lackey`):
 
 | region | the mark | its code actions |
 |---|---|---|
-| a question | `lackey: <the answer>`, its cost and time; the cited code on hover. A long answer shows its first sentence and `<key> opens the whole answer`: it waits in a note until you open it, so no window opens while you type | *Show code*, *Open the answer* (a long one, beside your code), *Keep this answer* (written in below as a comment in the file's language, `<!-- … -->` around it all where comments close; as a paragraph for a question in prose or a file with no comments), *Dismiss* |
-| a claim | `lackey: holds`, `does not hold: <why>` or `cannot tell: <why>` | *Show code*, *Dismiss*; a claim that does not hold also offers the task |
+| a question | before you save, a faint hint, `lackey: a question · I answer it when you save`; then `lackey: <the answer>`, its cost and time; the cited code on hover. A long answer shows its first sentence and `<key> opens the whole answer`: it waits in a note until you open it, so no window opens while you type | *Show code*, *Open the answer* (a long one, beside your code), *Keep this answer* (written in below as a comment in the file's language, `<!-- … -->` around it all where comments close; as a paragraph for a question in prose or a file with no comments), *Dismiss* |
+| a claim | before you save, a faint hint, `lackey: I check this when you save`; then `lackey: holds`, `does not hold: <why>` or `cannot tell: <why>` | *Show code*, *Dismiss*; a claim that does not hold also offers the task |
 | an instruction | a faint hint, `lackey: I can do this · ~$0.50 · sonnet` | `lackey: do this · ~$0.50 · sonnet`, *Dismiss* |
 
 Nothing runs a task by itself: an instruction is only offered, with its price (the median of

@@ -1359,7 +1359,7 @@ fn progress_shows_while_conjuring() {
 }
 
 #[test]
-fn nothing_to_do_marks_no_change_on_the_units_first_line() {
+fn a_no_change_mark_sits_on_the_line_asked() {
     let dir = project();
     let s = served(
         dir.path(),
@@ -1370,13 +1370,14 @@ fn nothing_to_do_marks_no_change_on_the_units_first_line() {
     let marks = s.marks("src/a.py");
     assert_eq!(marks.len(), 1);
     assert_eq!(marks[0].message, "no change · total needs nothing");
-    assert_eq!(marks[0].range.start.line, 3);
+    // asked on line 5 (from 1), inside a unit that starts on line 4
+    assert_eq!(marks[0].range.start.line, 4);
     assert_eq!(
         marks[0].code,
         Some(NumberOrString::String("no-change".into()))
     );
     assert_eq!(
-        s.titles("src/a.py", 3, &marks),
+        s.titles("src/a.py", 4, &marks),
         ["conjure: Try harder", "conjure: Show why", "Conjure here"]
     );
     let records = s.records_reach(1);

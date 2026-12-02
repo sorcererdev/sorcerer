@@ -49,6 +49,18 @@ impl Schema {
         self.parts.iter().map(|(name, _)| *name).collect()
     }
 
+    /// The names of the parts that are text (a kind's key among them), in order: what a loop
+    /// may keep `distinct`.
+    ///
+    /// Example: for [`VARIANT`], `["name"]`.
+    pub fn text_part_names(&self) -> Vec<&'static str> {
+        self.parts
+            .iter()
+            .filter(|(_, part)| matches!(part, Part::Value | Part::KindKey))
+            .map(|(name, _)| *name)
+            .collect()
+    }
+
     /// The kind of record a list part holds, when the part is a list.
     ///
     /// Example: `ROOT.list_of("types")` is [`TYPE`]; `ROOT.list_of("name")` is `None`.
@@ -215,6 +227,12 @@ pub const PROBLEM: Schema = Schema {
     ],
 };
 
+/// A kind in use: a key of the kinds table (`{= kinds[k.kind].import =}`).
+pub const KIND_IN_USE: Schema = Schema {
+    called: "a kind used by",
+    parts: &[("kind", Part::KindKey)],
+};
+
 /// The model itself, as a root input binds it.
 pub const ROOT: Schema = Schema {
     called: "",
@@ -234,6 +252,7 @@ pub const ROOT: Schema = Schema {
         ("references", Part::List(&FIELD)),
         ("shared", Part::Flag),
         ("types", Part::List(&TYPE)),
+        ("used_kinds", Part::List(&KIND_IN_USE)),
         ("values", Part::List(&FIELD)),
     ],
 };

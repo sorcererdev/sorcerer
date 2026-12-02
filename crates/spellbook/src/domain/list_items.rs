@@ -262,6 +262,13 @@ impl ItemPattern {
             .collect()
     }
 
+    /// The pattern's parts alone, without its flags: the parts of an item that are text.
+    ///
+    /// Example: `{name}:{kind}` with the flag `unique` gives `["name", "kind"]`.
+    pub fn text_parts(&self) -> Vec<&str> {
+        self.parts.iter().map(|part| part.name.as_str()).collect()
+    }
+
     /// Reads a typed value into its items, each with its problem. Items are separated by `,`
     /// and trimmed; an empty value is no items.
     ///

@@ -177,6 +177,7 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>ma` | `ctrl+m a` | do this: lackey's offer on the line | lackey |
 | `<leader>mf` | `ctrl+m f` | fix this: the line's spellbook fix, else the line's preferred quick fix | spellbook (Neovim: any) |
 | `<leader>mg` | `ctrl+m g` | generate…: pick a generator and write its files | spellbook |
+| `<leader>mm` | | the status buffer: where each root's steps stand (Neovim only; VS Code: `spellbook status` in a terminal) | spellbook |
 | `<leader>mn` | `ctrl+m n` | conjure (do the next step): conjure writes one change here | conjure |
 | `<leader>mu` | `ctrl+m u` | undo the last change, whichever tool made it, and say which | conjure, lackey, spellbook |
 | `<leader>mw` | `ctrl+m w` | why is this flagged? scry's explanation of the finding | scry |
@@ -195,6 +196,7 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>mbk` | `ctrl+m b k` | check (Neovim: this file, into the quickfix list; VS Code: the project, into Problems, since an open file is checked as you type) | spellbook |
 | `<leader>mbs` | `ctrl+m b s` | sync regions | spellbook |
 | `<leader>mbh` | `ctrl+m b h` | list holes (Neovim: the quickfix list; VS Code: a picker) | spellbook |
+| `<leader>mbm` | | the status buffer, as `<leader>mm` (Neovim only) | spellbook |
 | `<leader>mla` | `ctrl+m l a` | do this | lackey |
 | `<leader>mlq` | `ctrl+m l q` | stop the task | lackey |
 | `<leader>mld` | `ctrl+m l d` | show the diff of the task in this file | lackey |
@@ -203,6 +205,13 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>mlo` | `ctrl+m l o` | open the answer: a long answer, beside your code | lackey |
 | `<leader>mlx` | `ctrl+m l x` | dismiss lackey's answer or verdict on the line | lackey |
 | `<leader>mll` | `ctrl+m l l` | label what you wrote: a question, a claim, an instruction, or nothing | lackey |
+
+**A key with nothing to run on the line says why.** In Neovim, `<leader>mn` and `<leader>mcn` on a
+line conjure cannot work on (a `use` line, say) say `conjure: nothing to do on this line ·
+conjure works inside a function, on a hole, or where the code does not parse`, and
+`<leader>mct`, `<leader>mcu` and `<leader>mcw` on a line with no change of conjure's say
+`conjure: no change of conjure's on this line`, where the editor would say only "No code actions
+available". Conjure's own no-change message is shown as a warning so it stays on screen.
 
 **Undo the last change** takes back the latest change conjure, lackey or spellbook made in the
 editor (each lands its change as an edit of your buffers): conjure's through its own **Undo** on

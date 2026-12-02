@@ -179,6 +179,35 @@ list_separator = ","
 The shipped `lists.scm`, `docstrings.scm`, `placeholders.scm` and Rust's `calls.scm` are
 sorcerer's own and short; start from them for a new language.
 
+### What rules read
+
+A rule's `except_annotated` (see the spellbook chapter, "Rules and check") reads the language's
+`annotations.scm`. Each match pairs an annotation with the item it marks:
+
+| capture | what it marks |
+|---|---|
+| `@annotation` | an attribute, decorator or annotation (`#[cfg(test)]`, `@pytest.fixture`); its text is what the rule's regex is matched against |
+| `@annotated` | the item that annotation marks: the function, module, class or field |
+
+Write one match for each annotation of an item, so that stacked annotations all count. Rust
+ships
+
+```scheme
+((attribute_item) @annotation
+  .
+  [(attribute_item) (line_comment) (block_comment)]*
+  .
+  (_) @annotated)
+```
+
+which pairs each attribute with the next sibling that is not an attribute or a comment (it
+also pairs it with the ones in between, which do no harm), and
+`(_ (inner_attribute_item) @annotation) @annotated`, which pairs an inner attribute
+(`#![cfg(test)]`) with the file, module or block it is written in. Python ships one pattern over
+`decorated_definition`: each `(decorator) @annotation` with its `definition: (_) @annotated`.
+A language without `annotations.scm` has no annotations: a rule's `except_annotated` skips
+nothing in its files.
+
 ### What the domain model reads
 
 Spellbook reads a hand-written aggregate (see [the domain model](spellbook.md#the-domain-model))
@@ -193,6 +222,7 @@ table; a language without them reads nothing, and `spellbook model` says so for 
 | `@shape.variants` | an enum's list of variants: what makes the type an enum, even with none |
 | `@shape.variant`, `@shape.variant.name`, `@shape.variant.data` | one variant, its name, and the fields it holds when it holds some |
 | `@field`, `@field.name`, `@field.type` | a field, its name (leave it out for a field by position: they are named `0`, `1`, …), its type |
+| `@field.public` | a field's visibility, only when written (`model.toml`'s `fields = "public"` checks it) |
 | `@method`, `@method.of`, `@method.name` | a method of a type's own impl (not a trait's), the type it is for, its name |
 | `@method.public`, `@method.receiver`, `@method.generics`, `@method.returns` | its visibility, receiver, generic parameters and return type, each only when written |
 | `@param`, `@param.name`, `@param.type` | a parameter (the receiver left out), its name (for `mut name`, capture the name alone) and type |
@@ -200,7 +230,8 @@ table; a language without them reads nothing, and `spellbook model` says so for 
 | `@shape.nested` | a part of the file that is not its top level (a module's body, a function's body): nothing inside it is read |
 
 A field belongs to the type around it, a parameter to the method around it, and a method to the
-type its impl names. Rust's file captures no trait impl and no impl that declares generics. A
+type its impl names. A field by position has no node of its own, so Rust captures its visibility
+as the sibling just before its type (`pub u32` in `struct Pair(pub u32, String)`). Rust's file captures no trait impl and no impl that declares generics. A
 receiver written with its type (`self: &mut Self`) is captured as `@method.receiver` and is then
 not a parameter.
 
@@ -218,7 +249,7 @@ path_separator = "::"                    # a type is matched by its last segment
 changes        = ["&mut self", "&'{} mut self", "self: &mut Self", "self: &'{} mut Self"]
 # a receiver that takes the value and gives one back
 consumes       = ["self", "mut self", "self: Self", "mut self: Self"]
-public         = ["pub"]                 # what makes a type or method public
+public         = ["pub"]                 # what makes a type, method or field public
 ```
 
 So `Option < Vec<a::Entry> >` reads as optional, many, `Entry`; `HashMap<String, Tag>` reads as

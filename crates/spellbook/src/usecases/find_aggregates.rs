@@ -2,6 +2,7 @@
 //! does) read as an aggregate, or the reason it is not one. Reading takes two passes: the first
 //! finds every file's root, so the second can resolve each reference against all of them.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use sorcerer_core::Result;
@@ -335,23 +336,38 @@ impl FoundAggregates {
     /// Every aggregate as a menu offers it, by feature then name. A name two features share is
     /// written with its feature.
     pub fn choices(&self) -> Vec<RootChoice> {
-        let mut aggregates = self.aggregates();
-        aggregates.sort_by(|a, b| (&a.feature, &a.name).cmp(&(&b.feature, &b.name)));
+        let mut named: Vec<(&Aggregate, String)> = self
+            .aggregates()
+            .into_iter()
+            .zip(self.menu_values())
+            .collect();
+        named.sort_by(|(a, _), (b, _)| (&a.feature, &a.name).cmp(&(&b.feature, &b.name)));
+        named
+            .into_iter()
+            .map(|(found, value)| RootChoice {
+                value,
+                label: format!("{} · {}", found.feature, found.name),
+            })
+            .collect()
+    }
+
+    /// The value a root input takes for each aggregate, in the order of [`Self::aggregates`]:
+    /// its name, or `feature::Name` when two features share the name. Worked out in one pass
+    /// over the aggregates, so a project of hundreds of roots names them all at once.
+    ///
+    /// Example: with `Exercise` in `catalog` and `exercises` and `Workout` in `workouts`:
+    /// `catalog::Exercise`, `exercises::Exercise`, `Workout`.
+    pub fn menu_values(&self) -> Vec<String> {
+        let aggregates = self.aggregates();
+        let mut features_by_name: HashMap<&str, usize> = HashMap::new();
+        for found in &aggregates {
+            *features_by_name.entry(found.name.as_str()).or_default() += 1;
+        }
         aggregates
             .iter()
-            .map(|found| {
-                let shared = aggregates
-                    .iter()
-                    .filter(|other| other.name == found.name)
-                    .count()
-                    > 1;
-                RootChoice {
-                    value: match shared {
-                        true => spelled_with_feature(found),
-                        false => found.name.clone(),
-                    },
-                    label: format!("{} · {}", found.feature, found.name),
-                }
+            .map(|found| match features_by_name[found.name.as_str()] > 1 {
+                true => spelled_with_feature(found),
+                false => found.name.clone(),
             })
             .collect()
     }

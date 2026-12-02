@@ -17,15 +17,18 @@ use sorcerer_core::adapters::platform::paths::canonical;
 use sorcerer_core::adapters::trust_list::TrustList;
 use sorcerer_lsp::uri_of;
 use spellbook::adapters::lsp::{ServerConfig, serve};
+use spellbook::domain::step_status::Trusted;
 use spellbook::ports::clock::Clock;
+use spellbook::ports::sequences::Sequences;
+use spellbook::usecases::sequence_status::sequence_status;
 use support::{
     CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_FILE,
-    PEEK_TOML, PEEK_TXT, PlanRig, ROWS_PATH, ROWS_RS, TEMPLATE_PATH, TWO_ROOTS_PATH, TWO_ROOTS_RS,
-    WORKOUT_RECORD, WORKOUT_RECORD_PATH, WORKOUT_RS, bistro_project, bistro_rs_project,
-    bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix, kept_project, model_project,
-    model_project_with_peek, model_project_with_stash, model_project_with_stow,
-    model_project_with_verbs, stash_checked_by, test_cache, use_corpus_rules, vendored_project,
-    workout_record_with, write_file, write_generator,
+    PEEK_TOML, PEEK_TXT, PlanRig, ROWS_PATH, ROWS_RS, STOW_FILE, TEMPLATE_PATH, TWO_ROOTS_PATH,
+    TWO_ROOTS_RS, WORKOUT_RECORD, WORKOUT_RECORD_PATH, WORKOUT_RS, bistro_project,
+    bistro_rs_project, bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix,
+    kept_project, model_project, model_project_with_peek, model_project_with_stash,
+    model_project_with_stow, model_project_with_verbs, stash_checked_by, test_cache,
+    use_corpus_rules, vendored_project, wired_at, workout_record_with, write_file, write_generator,
 };
 use tempfile::TempDir;
 
@@ -277,7 +280,7 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 9] = [
+const COMMANDS: [&str; 10] = [
     "spellbook.generators",
     "spellbook.choices",
     "spellbook.form",
@@ -287,10 +290,11 @@ const COMMANDS: [&str; 9] = [
     "spellbook.open",
     "spellbook.steps",
     "spellbook.check",
+    "spellbook.status",
 ];
 
 #[test]
-fn the_handshake_announces_the_nine_commands_code_actions_and_full_text_sync() {
+fn the_handshake_announces_the_ten_commands_code_actions_and_full_text_sync() {
     let dir = bistro_project();
     let s = served(dir.path());
     let caps = s.handshake.borrow()["capabilities"].clone();
@@ -574,6 +578,21 @@ fn apply_reply_lists_the_stops_in_order() {
     assert_eq!(reply["first"]["line"], first.start.line + 1);
     let shown = s.shown_document();
     assert_eq!(shown["selection"], stops[0]["range"]);
+    s.stop();
+}
+
+#[test]
+fn apply_asked_not_to_open_the_first_hole_shows_no_document() {
+    let dir = bistro_project();
+    let s = served(dir.path());
+    let id = planned(&s);
+    let reply = s.command("spellbook.apply", json!([id, { "open_first_hole": false }]));
+    assert_eq!(reply["first"]["file"], MAIN, "{reply}");
+    let shown = s
+        .all_within(Duration::ZERO)
+        .iter()
+        .any(|m| matches!(m, Message::Request(r) if r.method == "window/showDocument"));
+    assert!(!shown, "a document was shown");
     s.stop();
 }
 
@@ -3038,28 +3057,37 @@ fn failing_check() -> Vec<String> {
 }
 
 #[test]
-fn generators_list_includes_sequences() {
+fn generators_list_has_no_sequence_rows() {
     let dir = model_project_with_stash();
     let s = served(dir.path());
     let reply = s.command("spellbook.generators", json!([]));
-    let sequences: Vec<&Value> = reply
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["kind"] == "sequence")
-        .collect();
-    assert_eq!(sequences.len(), 1, "{reply}");
-    assert_eq!(sequences[0]["id"], "stash");
-    assert_eq!(sequences[0]["name"], "Stash");
-    assert_eq!(sequences[0]["summary"], "Peek at a root, then stow it");
-    // the generators are still there, without a kind
-    assert!(
-        reply
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["id"] == "peek")
-    );
+    let rows = reply.as_array().unwrap();
+    assert!(rows.iter().all(|row| row["kind"].is_null()), "{reply}");
+    assert!(rows.iter().all(|row| row["id"] != "stash"), "{reply}");
+    assert!(rows.iter().any(|row| row["id"] == "peek"));
+}
+
+#[test]
+fn lsp_status_reply() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let s = served(dir.path());
+    let file = s.path(STOW_FILE).display().to_string();
+    let reply = s.command("spellbook.status", json!([null, file]));
+    assert_eq!(reply["root"], "Workout", "{reply}");
+    assert_eq!(reply["headline"], "1 of 2 steps done");
+    assert_eq!(reply["trusted"], false);
+    assert_eq!(reply["flows"][0]["steps"][0]["status"], "done");
+    assert_eq!(reply["roots"].as_array().unwrap().len(), 2);
+
+    let reply = s.command("spellbook.status", json!(["Exercise", null]));
+    assert_eq!(reply["root"], "Exercise", "{reply}");
+    let reply = s.command("spellbook.status", json!([null, null]));
+    assert!(reply["root"].is_string(), "{reply}");
+    let reply = s.command("spellbook.status", json!([]));
+    assert!(reply["root"].is_string(), "{reply}");
+    let reply = s.command("spellbook.status", json!(["Nope", null]));
+    assert!(reply["stop"].as_str().unwrap().contains("Nope"), "{reply}");
 }
 
 #[test]
@@ -3125,6 +3153,120 @@ fn lsp_check_replies_when_done() {
     let reply = s.command("spellbook.check", json!(["stash", "Workout", 1]));
     assert_eq!(reply["problem"], "the step Peek names no check", "{reply}");
     assert_eq!(reply["steps"].as_array().unwrap().len(), 2);
+}
+
+/// The trial's stale check: a covered file open in the editor with text the disk does not hold.
+/// The check runs over the disk (the command reads the disk), so it keeps the disk's
+/// fingerprint; the checklist reads the buffer. Checking again cannot help, and the note says
+/// which file differs and that only the buffer does. The command line, over the same disk, says
+/// the check passed.
+#[test]
+fn an_open_buffer_that_differs_is_named() {
+    let dir = stash_checked_by(&passing_check(), 30);
+    let s = served(dir.path());
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    s.open(STOW_FILE);
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(STOW_FILE), "version": 2 },
+                "contentChanges": [{ "text": "workouts: id, name\n" }] }),
+    );
+    let buffer_note = vec![
+        "files changed since the check: workout.txt (your open buffer differs from the file on disk)",
+    ];
+
+    let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
+    assert_eq!(reply["steps"][1]["status"], "partial", "{reply}");
+    assert_eq!(reply["steps"][1]["notes"], json!(buffer_note));
+    let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
+    assert_eq!(
+        reply["steps"][1]["notes"],
+        json!(buffer_note),
+        "checking again"
+    );
+
+    assert_eq!(
+        step_on_disk(dir.path(), 2),
+        "done",
+        "the command line reads the disk"
+    );
+
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(STOW_FILE), "version": 3 },
+                "contentChanges": [{ "text": "workouts: id\n" }] }),
+    );
+    let reply = s.command("spellbook.steps", json!(["stash", "Workout"]));
+    assert_eq!(reply["steps"][1]["status"], "done", "{reply}");
+    s.stop();
+}
+
+/// A tool writes a covered file on disk while the editor holds the checked text and has not
+/// reloaded it. The command line reads the new disk, so the check does not count there, and it
+/// must not count in the editor either: the note says the disk changed and the buffer did not.
+#[test]
+fn a_file_changed_on_disk_under_an_old_buffer_is_not_passed() {
+    let dir = stash_checked_by(&passing_check(), 30);
+    let s = served(dir.path());
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    s.open(STOW_FILE);
+    let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
+    assert_eq!(reply["steps"][1]["status"], "done", "{reply}");
+
+    write_file(dir.path(), STOW_FILE, "workouts: id, name\n");
+    let reply = s.command("spellbook.steps", json!(["stash", "Workout"]));
+    assert_eq!(reply["steps"][1]["status"], "partial", "{reply}");
+    assert_eq!(
+        reply["steps"][1]["notes"],
+        json!([
+            "files changed since the check: workout.txt (changed on disk; your open buffer still has the checked text: reload it)"
+        ])
+    );
+    assert_eq!(step_on_disk(dir.path(), 2), "partial");
+    s.stop();
+}
+
+/// A record from before `each` was kept: while the disk is as checked, a buffer that differs is
+/// still named.
+#[test]
+fn an_old_record_names_the_open_buffer_that_differs() {
+    let dir = stash_checked_by(&passing_check(), 30);
+    let s = served(dir.path());
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    s.command("spellbook.check", json!(["stash", "Workout", 2]));
+    let record = std::fs::read_to_string(dir.path().join(WORKOUT_RECORD)).unwrap();
+    let old: String = record
+        .lines()
+        .filter(|line| !line.starts_with("each"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    write_file(dir.path(), WORKOUT_RECORD, &old);
+    s.open(STOW_FILE);
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(STOW_FILE), "version": 2 },
+                "contentChanges": [{ "text": "workouts: id, name\n" }] }),
+    );
+    let reply = s.command("spellbook.steps", json!(["stash", "Workout"]));
+    assert_eq!(
+        reply["steps"][1]["notes"],
+        json!([
+            "files changed since the check: workout.txt (your open buffer differs from the file on disk)"
+        ]),
+        "{reply}"
+    );
+    s.stop();
+}
+
+/// The status of step `number` of the stash sequence for Workout, as the command line reads it:
+/// over the disk.
+fn step_on_disk(dir: &Path, number: usize) -> &'static str {
+    let wired = wired_at(dir);
+    let sources = wired.input_sources();
+    let deps = wired.status_deps(&sources);
+    let sequence = wired.sequences.named("stash").unwrap().unwrap();
+    let checklist = sequence_status(&deps, &sequence, Some("Workout"), Trusted::Yes).unwrap();
+    checklist.steps[number - 1].status
 }
 
 #[test]

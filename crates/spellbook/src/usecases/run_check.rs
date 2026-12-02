@@ -1,6 +1,7 @@
 //! A step's check, run for one root: the project's own command over the step's files, its result
 //! kept in the root's record with the command and the fingerprint of the files it covered.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use crate::domain::aggregate::Aggregate;
 use crate::domain::aggregate_record::{
     AggregateRecord, CheckRun, record_path, record_problem_text,
 };
-use crate::domain::fingerprint_files::Fingerprint;
+use crate::domain::fingerprint_files::{FileRead, Fingerprint};
 use crate::domain::sequence::{Sequence, Step};
 use crate::ports::check_runner::CheckRunner;
 use crate::ports::clock::Clock;
@@ -69,7 +70,7 @@ struct StepCheck {
 /// hole holding it back, or the check waits (it would only fail on the placeholders); (3) the
 /// covered files read before and after the command runs in the project's root until its
 /// timeout, and nothing kept when they changed meanwhile (the result would be for neither
-/// text); (4) `[checks.<sequence>.<generator>]` put into the record as it is when the check
+/// text); (4) `[checks.<sequence>.<key>]` put into the record as it is when the check
 /// ends, so whatever was written to it meanwhile stays.
 ///
 /// Example: step 2 of `aggregate` for Workout with `workout_repo.rs` written runs its `check`
@@ -100,8 +101,9 @@ pub fn run_check(
         command: check.args,
         covers: Fingerprint::of(&after).text().to_string(),
         files: covered,
+        each: each_fingerprint(&after),
     };
-    keep_in_record(deps, here.aggregate, &sequence.id, &step.generator, &run)?;
+    keep_in_record(deps, here.aggregate, &sequence.id, &step.key, &run)?;
     Ok(ran)
 }
 
@@ -172,6 +174,17 @@ fn files_unchanged<T: PartialEq>(
     }
 }
 
+/// Each file's own fingerprint, by its path, as the record keeps it in `each`.
+fn each_fingerprint(reads: &[(String, FileRead)]) -> BTreeMap<String, String> {
+    reads
+        .iter()
+        .map(|(path, read)| {
+            let fingerprint = Fingerprint::of_one(path, read);
+            (path.clone(), fingerprint.text().to_string())
+        })
+        .collect()
+}
+
 /// The record as it is now with this check put in (a new record when there is none: the root,
 /// its feature, the model's shape), written over the very text it was read from. When another
 /// writer changed it in between, it is read and written again, at most [`RECORD_TRIES`] times.
@@ -179,12 +192,12 @@ fn keep_in_record(
     deps: &CheckDeps,
     aggregate: &Aggregate,
     sequence: &str,
-    generator: &str,
+    key: &str,
     run: &CheckRun,
 ) -> Result<(), CheckStop> {
     let path = record_path(&aggregate.feature, &aggregate.name);
     let written = (0..RECORD_TRIES)
-        .map(|_| write_record_once(deps, aggregate, &path, sequence, generator, run))
+        .map(|_| write_record_once(deps, aggregate, &path, sequence, key, run))
         .find(|written| !matches!(written, Err(KeepStop::Changed)))
         .unwrap_or(Err(KeepStop::Changed));
     written.map_err(|stop| match stop {
@@ -208,7 +221,7 @@ fn write_record_once(
     aggregate: &Aggregate,
     path: &str,
     sequence: &str,
-    generator: &str,
+    key: &str,
     run: &CheckRun,
 ) -> Result<(), KeepStop> {
     let before = deps.status.sources.view.text(Path::new(path)).ok();
@@ -219,7 +232,7 @@ fn write_record_once(
     };
     let after = AggregateRecord {
         shared: Some(aggregate.owner.is_none()),
-        ..record.with_check(sequence, generator, run.clone())
+        ..record.with_check(sequence, key, run.clone())
     }
     .written();
     let written = match &before {

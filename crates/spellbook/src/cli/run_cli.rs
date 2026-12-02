@@ -17,7 +17,8 @@ use super::arguments::{Cli, Cmd};
 use super::console::print_usage_or_error;
 use super::file_arguments::relative_to_root;
 use super::{
-    check, doctor, fix, holes, init, list, lsp, model, new, rules, show, steps, sync, tables, trust,
+    check, doctor, fix, holes, init, list, lsp, model, new, rules, show, status, steps, sync,
+    tables, trust,
 };
 
 /// The program's entry: runs the command in the current directory, with the real files,
@@ -153,6 +154,7 @@ fn run_command(
         Cmd::Sync(asked) => sync::sync(&wire(project)?, &sync::SyncRequest::of(asked)?, out, err),
         Cmd::Tables(asked) => tables::tables(&wire(project)?, &asked, out, err),
         Cmd::Steps(asked) => steps::steps(&wire(project)?, &asked, out, err),
+        Cmd::Status(asked) => status::status(&wire(project)?, &asked, out, err),
         Cmd::Model { aggregate, json } => {
             let asked = model::asked_for(&project, cwd, aggregate)?;
             model::model(&wire(project)?, &asked, json, out, err)

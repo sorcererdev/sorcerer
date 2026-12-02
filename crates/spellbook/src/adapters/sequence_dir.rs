@@ -7,7 +7,6 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 use sorcerer_core::adapters::trust_list::TrustList;
 use sorcerer_core::domain::project::Project;
-use sorcerer_core::domain::trust::TrustReason;
 
 use crate::adapters::generator_dir::generators_in;
 use crate::domain::generator::Generator;
@@ -82,20 +81,33 @@ fn load_sequence(
     Sequence::read(id, &text, generators).map_err(problem)
 }
 
-/// Each step's `check` in the project's sequences, as a setting that needs trust: the editor's
-/// server runs one only in a project on the user's trust list, trusted with these very
-/// commands. The files are read loosely (any `[[steps]]` with a `check` array counts, even in a
-/// sequence that does not load), so a broken sequence never hides a command.
+/// A step's `check` the user is asked to trust: where it is and what it runs.
 ///
-/// Example: `aggregate.toml`'s second step gives the key
-/// `.sorcerer/spellbook/sequences/aggregate.toml [[steps]] 2 (Persistence) check` and the value
-/// `make test-{= root_feature =}`.
-pub fn sequence_trust_reasons(root: &Path) -> Vec<TrustReason> {
+/// Example: the second step of `.sorcerer/spellbook/sequences/aggregate.toml`, named
+/// "Persistence", is `file` that path, `step` 2, `title` "Persistence", and `command` the
+/// check's arguments joined, such as `make test-{= root_feature =}` (a template part stays as
+/// written).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckToTrust {
+    pub file: String,
+    pub step: usize,
+    /// The step's name; empty when it has none.
+    pub title: String,
+    pub command: String,
+}
+
+/// Each step's `check` in the project's sequences: the editor's server runs one only in a
+/// project on the user's trust list, trusted with these very commands. The files are read
+/// loosely (any `[[steps]]` with a `check` array counts, even in a sequence that does not
+/// load), so a broken sequence never hides a command.
+pub fn sequence_trust_reasons(root: &Path) -> Vec<CheckToTrust> {
     checks_declared(root)
         .into_iter()
-        .map(|declared| TrustReason {
-            value: declared.args.join(" "),
-            key: declared.key,
+        .map(|declared| CheckToTrust {
+            command: declared.args.join(" "),
+            file: declared.file,
+            step: declared.step,
+            title: declared.title,
         })
         .collect()
 }
@@ -132,9 +144,13 @@ fn checks_digest(root: &Path) -> String {
     format!("sha256:{hex}")
 }
 
-/// A step's `check` as its file has it: where it is, and its arguments unfilled.
+/// A step's `check` as its file has it: where it is, and its arguments unfilled. The `key`
+/// is what the digest hashes; it stays as it is so that projects already trusted stay trusted.
 struct DeclaredCheck {
     key: String,
+    file: String,
+    step: usize,
+    title: String,
     args: Vec<String>,
 }
 
@@ -177,6 +193,9 @@ fn checks_in(id: &str, text: &str) -> Vec<DeclaredCheck> {
                     "{SEQUENCES_DIR}/{id}.toml [[steps]] {} ({name}) check",
                     index + 1
                 ),
+                file: format!("{SEQUENCES_DIR}/{id}.toml"),
+                step: index + 1,
+                title: name.to_string(),
                 args,
             })
         })

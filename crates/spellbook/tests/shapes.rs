@@ -379,3 +379,47 @@ fn a_language_without_shapes_reads_nothing() {
     assert!(read("src/app/workout.py", "class Workout:\n    pass\n").is_none());
     assert!(read("notes/readme.txt", "plain text\n").is_none());
 }
+
+fn field_visibility(found: &TypeShape) -> Vec<(String, Visibility)> {
+    match &found.form {
+        TypeForm::Struct(fields) => fields
+            .iter()
+            .map(|field| (field.name.clone(), field.public))
+            .collect(),
+        TypeForm::Enum(_) => panic!("{} is an enum", found.name),
+    }
+}
+
+#[test]
+fn field_visibility_is_read_rust() {
+    let shape = read_rust(
+        r#"pub struct Entry {
+    pub exercise: ExerciseId,
+    #[allow(dead_code)]
+    pub sets: Vec<Set>,
+    note: String,
+    pub(crate) order: u32,
+}
+
+pub struct Pair(pub u32, String, #[allow(dead_code)] pub(crate) i64, #[allow(dead_code)] pub bool);
+"#,
+    );
+    assert_eq!(
+        field_visibility(type_named(&shape, "Entry")),
+        [
+            ("exercise".to_string(), Visibility::Public),
+            ("sets".to_string(), Visibility::Public),
+            ("note".to_string(), Visibility::Private),
+            ("order".to_string(), Visibility::Private),
+        ]
+    );
+    assert_eq!(
+        field_visibility(type_named(&shape, "Pair")),
+        [
+            ("0".to_string(), Visibility::Public),
+            ("1".to_string(), Visibility::Private),
+            ("2".to_string(), Visibility::Private),
+            ("3".to_string(), Visibility::Public),
+        ]
+    );
+}

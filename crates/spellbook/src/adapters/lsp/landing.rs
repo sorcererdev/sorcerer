@@ -20,7 +20,7 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_lsp::{Reply, uri_of};
 
-use super::commands::stop;
+use super::commands::{FirstHole, stop};
 use super::plans::KeptPlan;
 use super::project_paths::project_relative;
 use super::server_state::Landing;
@@ -80,7 +80,13 @@ impl Server {
     /// version 3, sends an edit of `app.rs` only; the reply's `saved_to_disk` names the six. Had
     /// a formatter rewritten one `mod.rs` since the plan, the reply would be a stop naming it,
     /// and `app.rs` would be left as it was.
-    pub(super) fn land_generation(self: &Arc<Self>, wired: &Wired, kept: KeptPlan, reply: Reply) {
+    pub(super) fn land_generation(
+        self: &Arc<Self>,
+        wired: &Wired,
+        kept: KeptPlan,
+        opens: FirstHole,
+        reply: Reply,
+    ) {
         let split = self.split_landing(kept.plan.clone(), &kept.versions);
         if let Some(file) = split.left_stale.changed_files().first() {
             return reply.send(Ok(stop(&version_unknown_text(&file.path))));
@@ -92,7 +98,12 @@ impl Server {
             return reply.send(Ok(stop(&refused_on_disk_text(&refused))));
         }
         if split.in_editor.changed_files().is_empty() {
-            return reply.send(Ok(self.applied(wired, kept.plan, ChangesLanded::NotYet)));
+            return reply.send(Ok(self.applied(
+                wired,
+                kept.plan,
+                ChangesLanded::NotYet,
+                opens,
+            )));
         }
         let landed = ChangesLanded::ByTheEditorOnly(paths_the_editor_lands(&split));
         let whole = kept.plan;
@@ -100,7 +111,9 @@ impl Server {
             split.in_editor,
             kept.versions,
             move |server, sent, applied| {
-                reply.send(Ok(server.generation_landed(sent, applied, whole, landed)));
+                reply.send(Ok(
+                    server.generation_landed(sent, applied, whole, landed, opens)
+                ));
             },
         );
     }
@@ -114,12 +127,13 @@ impl Server {
         applied: bool,
         whole: Plan,
         landed: ChangesLanded,
+        opens: FirstHole,
     ) -> Value {
         if !applied {
             return stop(&changed_since_text(&sent));
         }
         match self.wired_for_commands() {
-            Ok(wired) => self.applied(&wired, whole, landed),
+            Ok(wired) => self.applied(&wired, whole, landed, opens),
             Err(sentence) => stop(&sentence),
         }
     }
@@ -128,13 +142,18 @@ impl Server {
     /// the apply when the editor answers: applied, the new files are written, the plan recorded,
     /// the marks published and the first hole opened; refused (the document moved on), nothing
     /// is written and the person is told to fix again.
-    pub(super) fn land_in_the_editor(self: &Arc<Self>, kept: KeptPlan, reply: Reply) {
+    pub(super) fn land_in_the_editor(
+        self: &Arc<Self>,
+        kept: KeptPlan,
+        opens: FirstHole,
+        reply: Reply,
+    ) {
         self.send_edit(kept.plan, kept.versions, move |server, plan, applied| {
             let said = if !applied {
                 stop(&changed_since_text(&plan))
             } else {
                 match server.wired_for_commands() {
-                    Ok(wired) => server.applied(&wired, plan, ChangesLanded::ByTheEditor),
+                    Ok(wired) => server.applied(&wired, plan, ChangesLanded::ByTheEditor, opens),
                     Err(sentence) => stop(&sentence),
                 }
             };

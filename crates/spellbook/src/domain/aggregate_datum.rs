@@ -18,10 +18,14 @@ impl Aggregate {
     /// `all_references` (each with `in` and `variant`, an enum variant's fields included),
     /// `methods` (each with its `error_variants`, and `edit` marking the edit method), `edit`
     /// (the edit method's name, or empty), `constructor` (one record, every part empty when the
-    /// root has none) and `problems`.
+    /// root has none), `problems`, and `used_kinds`: each kind a field of any type or variant
+    /// has, once, in the kinds table's import order (see [`KindOrder`]), as `{ kind }`.
     ///
     /// Example: `{= for t in root.types =}{= t.name =} {= end =}` over the design example writes
-    /// `Workout Entry Set Weight Unit `.
+    /// `Workout Entry Set Weight Unit `; its `used_kinds` are `date`, `float`, `int`, `text`
+    /// (its id, owner and references have no kind, so they are left out).
+    ///
+    /// [`KindOrder`]: crate::domain::model_conventions::KindOrder
     pub fn datum(&self) -> Datum {
         let root = type_datum(self.root());
         let root_part = |part: &str| match &root {
@@ -66,7 +70,29 @@ impl Aggregate {
                 "problems",
                 Datum::List(self.problems.iter().map(problem_datum).collect()),
             ),
+            (
+                "used_kinds",
+                used_kinds_datum(self.kind_order.used(self.field_kinds())),
+            ),
         ])
+    }
+
+    /// The kind of every field of every type, an enum's variants' fields included.
+    fn field_kinds(&self) -> impl Iterator<Item = &str> {
+        self.all_fields().map(|field| field.kind.as_str())
+    }
+
+    fn all_fields(&self) -> impl Iterator<Item = &ModelField> {
+        self.types.iter().flat_map(|found| {
+            let variants = match &found.form {
+                ModelForm::Enum(variants) => variants.as_slice(),
+                ModelForm::Struct => &[],
+            };
+            found
+                .fields
+                .iter()
+                .chain(variants.iter().flat_map(|variant| variant.fields.iter()))
+        })
     }
 
     /// The model as JSON, the same shape as [`Aggregate::datum`]: text is a string, a flag a
@@ -283,6 +309,16 @@ fn problem_datum(problem: &ModelProblem) -> Datum {
         ("field", text(&problem.field)),
         ("why", text(&problem.why)),
     ])
+}
+
+/// Kinds in use, each the record `{ kind }`: what `root.used_kinds` and `tables.used_kinds` hold.
+pub fn used_kinds_datum(kinds: Vec<String>) -> Datum {
+    Datum::List(
+        kinds
+            .iter()
+            .map(|kind| record([("kind", text(kind))]))
+            .collect(),
+    )
 }
 
 /// The word a role is written with in the datum and on the screen.

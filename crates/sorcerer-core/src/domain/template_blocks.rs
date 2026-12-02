@@ -9,6 +9,7 @@
 //! removed whole, its newline too, so a loop over three items writes exactly three lines.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use crate::domain::name_forms::apply_filter;
 pub use crate::domain::template_conditions::{Condition, Operand};
@@ -35,10 +36,12 @@ pub enum Node<'t> {
         line: usize,
     },
     /// `{= for item in list =} body {= end =}`, where the list is a name or a path to a list
-    /// (`root.types`, `t.fields`).
+    /// (`root.types`, `t.fields`). With `distinct part` after the list, the loop keeps only the
+    /// first item for each value of that part.
     For {
         item: &'t str,
         list: Path<'t>,
+        distinct: Option<&'t str>,
         line: usize,
         body: Vec<Node<'t>>,
     },
@@ -164,18 +167,37 @@ pub fn holes_in<'a, 't>(nodes: &'a [Node<'t>]) -> Vec<&'a Node<'t>> {
         .collect()
 }
 
-/// Every loop in a body, outer before inner: its item name and the path of its list, which
-/// carries the loop's line.
+/// One loop of a body as written: its item's name, the path of its list (which carries the
+/// loop's line) and the part it keeps distinct, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Loop<'a, 't> {
+    pub item: &'t str,
+    pub list: &'a Path<'t>,
+    pub distinct: Option<&'t str>,
+}
+
+/// Every loop in a body, outer before inner.
 ///
-/// Example: `{= for f in fields =}{= end =}` gives `[("f", fields)]`, the path `fields` on
-/// line 1.
-pub fn loops_in<'a, 't>(nodes: &'a [Node<'t>]) -> Vec<(&'t str, &'a Path<'t>)> {
+/// Example: `{= for f in fields distinct kind =}{= end =}` gives one loop: the item `f`, the
+/// path `fields` on line 1, and the distinct part `kind`.
+pub fn loops_in<'a, 't>(nodes: &'a [Node<'t>]) -> Vec<Loop<'a, 't>> {
     nodes
         .iter()
         .flat_map(|node| match node {
             Node::For {
-                item, list, body, ..
-            } => [vec![(*item, list)], loops_in(body)].concat(),
+                item,
+                list,
+                distinct,
+                body,
+                ..
+            } => {
+                let found = Loop {
+                    item,
+                    list,
+                    distinct: *distinct,
+                };
+                [vec![found], loops_in(body)].concat()
+            }
             Node::If {
                 branches,
                 otherwise,
@@ -214,6 +236,7 @@ enum Tag<'t> {
     For {
         item: &'t str,
         list: Path<'t>,
+        distinct: Option<&'t str>,
         line: usize,
     },
     If {
@@ -302,17 +325,35 @@ fn tag_of<'t>(part: &Raw<'t>, shown: &str) -> Result<Option<Tag<'t>>, String> {
 
 fn for_tag<'t>(inside: &str, rest: &'t str, line: usize) -> Result<Tag<'t>, String> {
     let words: Vec<&str> = rest.split_whitespace().collect();
-    match words[..] {
-        [item, "in", list] if is_a_plain_name(item) => match parse_path(list, line) {
-            Some(list) => Ok(Tag::For { item, list, line }),
-            None => Err(loop_form_text(inside, line)),
-        },
+    let (item, list, distinct) = match words[..] {
+        [item, "in", list] => (item, list, None),
+        [item, "in", list, "distinct", part] if is_a_plain_name(part) => (item, list, Some(part)),
+        _ => return Err(loop_form_text(inside, line)),
+    };
+    match (is_a_plain_name(item), parse_path(list, line)) {
+        (true, Some(list)) => Ok(Tag::For {
+            item,
+            list,
+            distinct,
+            line,
+        }),
         _ => Err(loop_form_text(inside, line)),
     }
 }
 
 fn loop_form_text(inside: &str, line: usize) -> String {
-    format!("`{{= {inside} =}}` (line {line}): write a loop as `{{= for item in list =}}`")
+    format!(
+        "`{{= {inside} =}}` (line {line}): write a loop as `{{= for item in list =}}`, or \
+         `{{= for item in list distinct part =}}` to keep one item for each value of a part"
+    )
+}
+
+/// The loop tag as written, for the sentences: `{= for f in fields distinct kind =}`.
+fn loop_tag_text(item: &str, list: &Path<'_>, distinct: Option<&str>) -> String {
+    match distinct {
+        Some(part) => format!("`{{= for {item} in {list} distinct {part} =}}`"),
+        None => format!("`{{= for {item} in {list} =}}`"),
+    }
 }
 
 fn is_a_plain_name(text: &str) -> bool {
@@ -393,6 +434,7 @@ enum Open<'t> {
     For {
         item: &'t str,
         list: Path<'t>,
+        distinct: Option<&'t str>,
         line: usize,
     },
     If {
@@ -444,7 +486,20 @@ fn place_tag<'t>(stack: &mut Vec<(Open<'t>, Vec<Node<'t>>)>, tag: Tag<'t>) -> Re
                 line,
             });
         }
-        Tag::For { item, list, line } => stack.push((Open::For { item, list, line }, Vec::new())),
+        Tag::For {
+            item,
+            list,
+            distinct,
+            line,
+        } => stack.push((
+            Open::For {
+                item,
+                list,
+                distinct,
+                line,
+            },
+            Vec::new(),
+        )),
         Tag::If { condition, line } => stack.push((
             Open::If {
                 branches: Vec::new(),
@@ -487,9 +542,15 @@ fn close_block<'t>(stack: &mut Vec<(Open<'t>, Vec<Node<'t>>)>, line: usize) -> R
     let (open, body) = stack.pop().expect("the top block is never closed");
     let node = match open {
         Open::Top => return Err(format!("`{{= end =}}` (line {line}) closes nothing")),
-        Open::For { item, list, line } => Node::For {
+        Open::For {
             item,
             list,
+            distinct,
+            line,
+        } => Node::For {
+            item,
+            list,
+            distinct,
             line,
             body,
         },
@@ -519,9 +580,15 @@ fn close_block<'t>(stack: &mut Vec<(Open<'t>, Vec<Node<'t>>)>, line: usize) -> R
 
 fn unclosed_text(open: &Open<'_>) -> String {
     match open {
-        Open::For { item, list, line } => {
-            format!("`{{= for {item} in {list} =}}` (line {line}) has no `{{= end =}}`")
-        }
+        Open::For {
+            item,
+            list,
+            distinct,
+            line,
+        } => format!(
+            "{} (line {line}) has no `{{= end =}}`",
+            loop_tag_text(item, list, *distinct)
+        ),
         Open::If { line, .. } => format!("the `{{= if =}}` on line {line} has no `{{= end =}}`"),
         Open::Top => unreachable!("the top block is closed by the end of the text"),
     }
@@ -566,10 +633,16 @@ fn expand_node<'t>(
         Node::For {
             item,
             list,
+            distinct,
             line,
             body,
         } => {
-            let items = loop_items(item, list, *line, lookup, shown)?;
+            let tag = format!("{} (line {line})", loop_tag_text(item, list, *distinct));
+            let items = loop_items(&tag, list, lookup, shown)?;
+            let items = match distinct {
+                Some(part) => first_of_each_value(items, part, &tag)?,
+                None => items,
+            };
             let count = items.len();
             items
                 .into_iter()
@@ -634,15 +707,14 @@ fn value_text(
         .map_err(|why| format!("`{path}` (line {line}): {why}"))
 }
 
-/// The items a loop walks: the list its path names, after any parts and lookups.
+/// The items a loop walks: the list its path names, after any parts and lookups. `tag` is the
+/// loop as the sentences quote it, with its line.
 fn loop_items(
-    item: &str,
+    tag: &str,
     list: &Path<'_>,
-    line: usize,
     lookup: &Lookup<'_>,
     shown: &str,
 ) -> Result<Vec<Datum>, String> {
-    let tag = format!("`{{= for {item} in {list} =}}` (line {line})");
     if lookup.named(list.root).is_none() {
         return Err(format!(
             "{tag}: `{}` is not a name a template may use (in `{shown}`)",
@@ -654,6 +726,42 @@ fn loop_items(
         Ok(_) => Err(format!("{tag}: `{list}` is not a list")),
         Err(why) => Err(format!("{tag}: {why}")),
     }
+}
+
+/// The items with only the first kept for each value of the part, in their order.
+///
+/// Example: items whose `kind` is text, int, text keep the first and the second.
+fn first_of_each_value(items: Vec<Datum>, part: &str, tag: &str) -> Result<Vec<Datum>, String> {
+    let values = items
+        .iter()
+        .map(|item| match item {
+            Datum::Record(entries) => entries
+                .get(part)
+                .cloned()
+                .ok_or_else(|| item_lacks_part_text(tag, part, entries)),
+            other => Err(format!(
+                "{tag}: an item is {}, it has no parts",
+                other.sort()
+            )),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(items
+        .into_iter()
+        .zip(values.iter())
+        .enumerate()
+        .filter(|(at, (_, value))| !values[..*at].contains(value))
+        .map(|(_, (item, _))| item)
+        .collect())
+}
+
+/// "`{= for f in fields distinct colour =}` (line 1): an item has no `colour` (it has kind,
+/// name, optional)".
+fn item_lacks_part_text(tag: &str, part: &str, entries: &BTreeMap<String, Datum>) -> String {
+    let known: Vec<&str> = entries.keys().map(String::as_str).collect();
+    format!(
+        "{tag}: an item has no `{part}` (it has {})",
+        known.join(", ")
+    )
 }
 
 fn taken_branch<'b, 't>(
@@ -985,7 +1093,7 @@ mod tests {
         assert_eq!(holes_in_loops(&nodes), [("check", 3)]);
         let loops: Vec<(&str, String)> = loops_in(&nodes)
             .into_iter()
-            .map(|(item, list)| (item, list.to_string()))
+            .map(|found| (found.item, found.list.to_string()))
             .collect();
         assert_eq!(loops, [("f", "fields".to_string())]);
     }
@@ -1054,6 +1162,84 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_keeps_the_first_item_of_each_value() {
+        assert_eq!(
+            rendered("{= for f in fields distinct kind =}{= f.name =} {= end =}"),
+            Ok("name price ".into())
+        );
+        assert_eq!(
+            rendered("{= for f in fields distinct kind =}{= loop.index =}{= end =}"),
+            Ok("12".into())
+        );
+        assert_eq!(
+            rendered("{= for f in fields distinct colour =}{= end =}").unwrap_err(),
+            "`{= for f in fields distinct colour =}` (line 1): an item has no `colour` (it has kind, name, optional)"
+        );
+        assert_eq!(
+            parse_body("{= for f in fields distinct =}{= end =}").unwrap_err(),
+            "`{= for f in fields distinct =}` (line 1): write a loop as `{= for item in list =}`, \
+             or `{= for item in list distinct part =}` to keep one item for each value of a part"
+        );
+    }
+
+    #[test]
+    fn the_walks_see_a_distinct_loop() {
+        let nodes = parse_body("{= for f in fields distinct kind =}{= f.name =}{= end =}").unwrap();
+        let loops: Vec<(&str, String, Option<&str>)> = loops_in(&nodes)
+            .into_iter()
+            .map(|found| (found.item, found.list.to_string(), found.distinct))
+            .collect();
+        assert_eq!(loops, [("f", "fields".to_string(), Some("kind"))]);
+        assert_eq!(
+            parse_body("{= for f in fields distinct kind =}x").unwrap_err(),
+            "`{= for f in fields distinct kind =}` (line 1) has no `{= end =}`"
+        );
+    }
+
+    #[test]
+    fn a_list_item_by_name() {
+        let with_key = bindings().with("wanted", text("price"));
+        assert_eq!(
+            rendered_with("{= fields[wanted].kind =}", &with_key),
+            Ok("int".into())
+        );
+        assert_eq!(
+            rendered_with(
+                "{= for f in fields =}{= fields[f.name].kind =} {= end =}",
+                &with_key
+            ),
+            Ok("text int text ".into())
+        );
+    }
+
+    #[test]
+    fn a_missing_name_stops_with_the_list_and_the_name() {
+        let with_key = bindings().with("wanted", text("colour"));
+        assert_eq!(
+            rendered_with("\n{= fields[wanted].kind =}", &with_key).unwrap_err(),
+            "`fields[colour]` (line 2): no item named colour (the items are name, price, notes)"
+        );
+    }
+
+    #[test]
+    fn if_on_an_empty_looked_up_value_is_false() {
+        let kinds = bindings().with(
+            "kinds",
+            record(&[
+                ("text", record(&[("import", text(""))])),
+                ("int", record(&[("import", text("use a::B;"))])),
+            ]),
+        );
+        assert_eq!(
+            rendered_with(
+                "{= for f in fields distinct kind =}{= if kinds[f.kind].import =}{= kinds[f.kind].import =}\n{= end =}{= end =}",
+                &kinds
+            ),
+            Ok("use a::B;\n".into())
+        );
+    }
+
+    #[test]
     fn bare_name_loops_unchanged() {
         assert_eq!(
             rendered("{= for f in fields =}{= f.name =} {= end =}"),
@@ -1065,7 +1251,8 @@ mod tests {
         );
         assert_eq!(
             parse_body("{= for f in a b =}{= end =}").unwrap_err(),
-            "`{= for f in a b =}` (line 1): write a loop as `{= for item in list =}`"
+            "`{= for f in a b =}` (line 1): write a loop as `{= for item in list =}`, or \
+             `{= for item in list distinct part =}` to keep one item for each value of a part"
         );
     }
 }

@@ -35,12 +35,16 @@
 //! command = ["cargo", "test", "--lib", "features::workouts::adapters"]
 //! covers  = "sha256:…"
 //! files   = ["src/features/workouts/domain/workout.rs", …]
+//! each    = { "src/features/workouts/domain/workout.rs" = "sha256:…", … }
 //! ```
 //!
 //! `shared` (written after `feature`) is copied from the model on every write. A check's result
 //! is kept by sequence and generator, with the command that ran and the fingerprint of the
 //! files it covered (`covers`): the status counts it only for that same command and while the
-//! files still give that fingerprint, so the record alone never makes a step done.
+//! files still give that fingerprint, so the record alone never makes a step done. `each` keeps
+//! every covered file's own fingerprint, so when `covers` no longer matches the checklist can
+//! name the file that changed. A record written before `each` existed has none, and still
+//! reads.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -101,7 +105,8 @@ pub struct AggregateRecord {
     /// from before has none.
     #[serde(default)]
     pub shared: Option<bool>,
-    /// Each step's last check, by its sequence, then its generator.
+    /// Each step's last check, by its sequence, then its key (its generator, or the id of a step
+    /// done by hand).
     #[serde(default)]
     pub checks: ChecksBySequence,
     /// The values remembered for inputs with `remember = true`, by input name.
@@ -120,13 +125,15 @@ pub struct Choice {
     pub left_out: Vec<String>,
 }
 
-/// The last check of each step, by the sequence's id, then the step's generator:
-/// `checks["aggregate"]["persistence"]`. Two sequences that share a generator keep a result
+/// The last check of each step, by the sequence's id, then the step's key (its generator, or the
+/// id of a step done by hand): `checks["aggregate"]["persistence"]`,
+/// `checks["aggregate"]["domain-model"]`. Two sequences that share a generator keep a result
 /// each.
 pub type ChecksBySequence = BTreeMap<String, BTreeMap<String, CheckRun>>;
 
 /// A step's last check: how it ended, when (RFC 3339), the command that ran (filled, one
-/// argument each), and the fingerprint of the files it covered then, with those files.
+/// argument each), and the fingerprint of the files it covered then, with those files and each
+/// one's own fingerprint.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckRun {
@@ -137,6 +144,10 @@ pub struct CheckRun {
     pub covers: String,
     #[serde(default)]
     pub files: Vec<String>,
+    /// Each covered file's own fingerprint, by its path: `"src/…/workout.rs" = "sha256:…"`.
+    /// Empty in a record written before it was kept.
+    #[serde(default)]
+    pub each: BTreeMap<String, String>,
 }
 
 /// How a check ended: its command exited with success, or not (a timeout is a failure).
@@ -322,19 +333,20 @@ impl AggregateRecord {
         }
     }
 
-    /// The last check of the step with this generator in this sequence, when it ran.
-    pub fn check_of(&self, sequence: &str, generator: &str) -> Option<&CheckRun> {
-        self.checks.get(sequence)?.get(generator)
+    /// The last check of the step with this key (its generator, or its id when done by hand)
+    /// in this sequence, when it ran.
+    pub fn check_of(&self, sequence: &str, key: &str) -> Option<&CheckRun> {
+        self.checks.get(sequence)?.get(key)
     }
 
-    /// The record with this check kept for the step with this generator in this sequence, in
-    /// place of the one before.
-    pub fn with_check(self, sequence: &str, generator: &str, run: CheckRun) -> AggregateRecord {
+    /// The record with this check kept for the step with this key (its generator, or its id
+    /// when done by hand) in this sequence, in place of the one before.
+    pub fn with_check(self, sequence: &str, key: &str, run: CheckRun) -> AggregateRecord {
         let mut checks = self.checks;
         checks
             .entry(sequence.to_string())
             .or_default()
-            .insert(generator.to_string(), run);
+            .insert(key.to_string(), run);
         AggregateRecord { checks, ..self }
     }
 
@@ -576,17 +588,31 @@ fn checks_text(checks: &ChecksBySequence) -> String {
             runs.iter().map(move |(generator, run)| {
                 format!(
                     "[checks.{sequence}.{generator}]\nresult  = {}\nat      = {}\n\
-                     command = {}covers  = {}\nfiles   = {}",
+                     command = {}covers  = {}\nfiles   = {}{}",
                     quoted(run.result.word()),
                     quoted(&run.at),
                     inline_list_text(&run.command),
                     quoted(&run.covers),
-                    list_text(&run.files)
+                    list_text(&run.files),
+                    each_text(&run.each)
                 )
             })
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `each    = { "a.rs" = "sha256:…", … }` on one line (TOML keeps an inline table on one
+/// line); nothing for a run with none, so an old record is written back as it was.
+fn each_text(each: &BTreeMap<String, String>) -> String {
+    if each.is_empty() {
+        return String::new();
+    }
+    let pairs: Vec<String> = each
+        .iter()
+        .map(|(path, fingerprint)| format!("{} = {}", quoted(path), quoted(fingerprint)))
+        .collect();
+    format!("each    = {{ {} }}\n", pairs.join(", "))
 }
 
 /// A list one item per line, each ending in a comma: `[\n  "a",\n]\n`; `[]` when empty.

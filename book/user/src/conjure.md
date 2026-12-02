@@ -162,8 +162,17 @@ a name; the lines are the ones changed). A step that changed nothing says `conju
 add a test case or a comment that says what comes next`. A file refused or dropped is a warning
 instead (below).
 
-**No change.** When the writer finds nothing to do, a mark on the function's first line says
-`no change · <goal>`, with Try harder and Show why. It goes at your next edit or save.
+**No change.** When the writer finds nothing to do, a mark on the line you asked on says
+`no change · <goal>`, with Try harder and Show why. It goes at your next edit or save. The step's
+message, `conjure: no change · <goal>`, is shown in Neovim as a warning, so it stays on screen
+and in `:messages` when the progress line ends a moment later.
+
+**A line conjure cannot work on.** Conjure offers itself inside a function, on a hole, or where
+the code does not parse; on a `use` line, say, there is nothing to offer. In Neovim the keys
+then say so instead of the editor's "No code actions available": `<leader>mn` and `<leader>mcn`
+say `conjure: nothing to do on this line · conjure works inside a function, on a hole, or where
+the code does not parse`; `<leader>mct`, `<leader>mcu` and `<leader>mcw` say `conjure: no change
+of conjure's on this line`.
 
 **Failure.** A model that does not answer (a timeout, say) is one message, `conjure: the model did
 not answer: <why>`, and no mark. A spent day says its sentence (below) and calls nothing.

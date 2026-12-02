@@ -1,4 +1,4 @@
-//! The nine commands the editor's pickers, its generator window, its "what I read" screen and
+//! The ten commands the editor's pickers, its generator window, its "what I read" screen and
 //! its step actions run, and the capabilities that announce them.
 //!
 //! - `spellbook.generators []`
@@ -10,7 +10,8 @@
 //!   version }`), the fix of that finding; a changed file comes with its `hunks`, `added` and
 //!   `removed` (and `region` when a region's block is what changes), and the plan with the
 //!   `fix` it is. The generator `sync` is the owned regions' refresh (`sync_on_save.rs`)
-//! - `spellbook.apply [plan id]`: replies with `changed`, `saved_to_disk` (the changed files the
+//! - `spellbook.apply [plan id, options?]`: with `{ "open_first_hole": false }` the first hole
+//!   is not opened (the status buffer keeps the focus); replies with `changed`, `saved_to_disk` (the changed files the
 //!   server wrote to disk; the rest of `changed` the editor landed, its buffers to save),
 //!   `written`, `skipped`, `refused`, `holes`, `first` (the first hole's file and line) and
 //!   `stops`, the holes this plan wrote in the order to walk them (each with the `generation`
@@ -23,6 +24,10 @@
 //! - `spellbook.steps [sequence, root]`: where the root stands in the sequence, the checklist
 //!   (`steps.rs`); `spellbook.check [sequence, root, step]` runs that step's check (from 1) on a
 //!   thread, only in a trusted project, and answers the same with `output_tail` or `problem`
+//! - `spellbook.status [root, file]`: the status of a root (`root_status.rs`), each argument a
+//!   string or null: the root by name, or the one `file` (absolute, or from the project's root)
+//!   belongs to, else the one worked on last. Its steps in every sequence with their holes and
+//!   what Enter does, and every root's progress (`steps.rs`)
 //! - `spellbook.open [generator, inputs, show?]`: the step a code action offers over a root.
 //!   sorcerer.nvim runs it itself (its window on the generator, the inputs given); the server
 //!   answers `{ message }`, the command line to run, and with `show` shows it, for VS Code
@@ -66,7 +71,7 @@ use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::choices_for::{InputSources, choices_for};
 use crate::usecases::describe_form::describe_form;
 use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates};
-use crate::usecases::list_generators::{list_generators, list_sequences};
+use crate::usecases::list_generators::list_generators;
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
 use crate::usecases::plan_generation::{PlanDeps, plan_generation};
 use crate::usecases::planned_view::PlannedView;
@@ -86,10 +91,12 @@ pub(super) const OPEN: &str = "spellbook.open";
 pub(super) const STEPS: &str = "spellbook.steps";
 /// Runs one step's check, then answers as `spellbook.steps` (`steps.rs`).
 pub(super) const CHECK: &str = "spellbook.check";
+/// The status of a root: its steps in every sequence, and every root's progress (`steps.rs`).
+pub(super) const STATUS: &str = "spellbook.status";
 
 /// Every command the server runs, as the capabilities announce them.
-const COMMANDS: [&str; 9] = [
-    GENERATORS, CHOICES, FORM, PLAN, APPLY, MODEL, OPEN, STEPS, CHECK,
+const COMMANDS: [&str; 10] = [
+    GENERATORS, CHOICES, FORM, PLAN, APPLY, MODEL, OPEN, STEPS, CHECK, STATUS,
 ];
 
 /// What a sync asked to set a region up without naming it is told.
@@ -99,7 +106,7 @@ const INIT_NAMES_NO_REGION: &str =
 /// What an apply of an unknown, expired or already applied plan is told.
 const PLAN_GONE: &str = "that plan is gone (plans last ten minutes); make it again";
 
-/// The nine commands, and code actions (a finding's fixes, and what was read in an aggregate).
+/// The ten commands, and code actions (a finding's fixes, and what was read in an aggregate).
 pub(super) fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
@@ -139,6 +146,7 @@ impl Server {
             OPEN => reply.send(self.open_step(arguments)),
             STEPS => reply.send(self.steps(&wired, arguments)),
             CHECK => self.check(&wired, arguments, reply),
+            STATUS => reply.send(self.status(&wired, arguments)),
             _ => self.apply(&wired, arguments, reply),
         }
     }
@@ -166,8 +174,8 @@ impl Server {
             .map_err(|e| format!("spellbook: {e:#}"))
     }
 
-    /// The generators for the picker, then the sequences (each with `kind = "sequence"`); a
-    /// broken one is left out and logged.
+    /// The generators for the picker; a broken one is left out and logged. Sequences are not
+    /// listed: the status shows them.
     fn generators(&self, wired: &Wired) -> Value {
         let mut summaries = Vec::new();
         for loaded in list_generators(&wired.generators, &wired.project.root) {
@@ -176,14 +184,6 @@ impl Server {
                 Err(problem) => self
                     .client
                     .log(&format!("spellbook: a generator was left out: {problem}")),
-            }
-        }
-        for loaded in list_sequences(&wired.sequences) {
-            match loaded {
-                Ok(summary) => summaries.push(json!(summary)),
-                Err(problem) => self
-                    .client
-                    .log(&format!("spellbook: a sequence was left out: {problem}")),
             }
         }
         json!(summaries)
@@ -374,30 +374,44 @@ impl Server {
     /// changed files land as one undoable edit, and a generation's or a sync's only those the
     /// editor has open (the others are written to disk); the rest waits for its answer. An
     /// editor that cannot apply edits has them written to disk, and the person is told so once.
+    ///
+    /// A second argument `{ "open_first_hole": false }` leaves the first hole's file closed: the
+    /// status buffer applies so, and keeps the focus.
     fn apply(self: &Arc<Self>, wired: &Wired, arguments: &[Value], reply: Reply) {
         let id = match text_argument(arguments, 0) {
             Ok(id) => id,
             Err(e) => return reply.send(Err(e)),
         };
+        let opens = FirstHole::asked(arguments.get(1));
         let taken = lock(&self.plans).take(&id, self.cfg.clock.now());
         let Some(kept) = taken else {
             return reply.send(Ok(stop(PLAN_GONE)));
         };
         if kept.plan.changed_files().is_empty() {
-            return reply.send(Ok(self.applied(wired, kept.plan, ChangesLanded::NotYet)));
+            return reply.send(Ok(self.applied(
+                wired,
+                kept.plan,
+                ChangesLanded::NotYet,
+                opens,
+            )));
         }
         if kept.plan.generator == SYNC_GENERATOR {
             return self.apply_sync(wired, kept, reply);
         }
         if self.client.can_apply_edits() && kept.plan.fix.is_some() {
-            return self.land_in_the_editor(kept, reply);
+            return self.land_in_the_editor(kept, opens, reply);
         }
         if self.client.can_apply_edits() {
-            return self.land_generation(wired, kept, reply);
+            return self.land_generation(wired, kept, opens, reply);
         }
         self.client
             .say_once("cannot-edit", MessageType::INFO, CANNOT_EDIT);
-        reply.send(Ok(self.applied(wired, kept.plan, ChangesLanded::NotYet)));
+        reply.send(Ok(self.applied(
+            wired,
+            kept.plan,
+            ChangesLanded::NotYet,
+            opens,
+        )));
     }
 
     /// A sync's apply, split as a save's sync is (`split_landing`): (1) the region files not open are
@@ -429,10 +443,16 @@ impl Server {
     }
 
     /// Applies the plan (its changed files already landed by the editor, or not yet), publishes
-    /// the marks of the changed and written files, opens the first hole this plan wrote, and
-    /// says what was done. The reply's stops are this plan's holes only: a fix in a file an
+    /// the marks of the changed and written files, opens the first hole this plan wrote (unless
+    /// the apply asked not to), and says what was done. The reply's stops are this plan's holes only: a fix in a file an
     /// older generation left holes in walks none of those (they stay marked).
-    pub(super) fn applied(&self, wired: &Wired, plan: Plan, landed: ChangesLanded) -> Value {
+    pub(super) fn applied(
+        &self,
+        wired: &Wired,
+        plan: Plan,
+        landed: ChangesLanded,
+        opens: FirstHole,
+    ) -> Value {
         let applied = match apply_plan(&wired.apply_deps(), plan, landed) {
             Ok(applied) => applied,
             Err(e) => return stop(&format!("spellbook: {e:#}")),
@@ -443,7 +463,7 @@ impl Server {
             return stop(&changed_since_text(&applied.plan));
         }
         let stops = holes_this_plan_wrote(self.mark_files(wired, &applied), &applied.plan);
-        if let Some(first) = stops.first() {
+        if let (Some(first), FirstHole::Opened) = (stops.first(), opens) {
             self.client.show_document(
                 &self.root.join(first["file"].as_str().unwrap_or_default()),
                 serde_json::from_value(first["range"].clone()).ok(),
@@ -464,6 +484,24 @@ impl Server {
             self.publish(file, diagnostics);
         }
         stops
+    }
+}
+
+/// Whether an apply opens the first hole it wrote in the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FirstHole {
+    Opened,
+    LeftClosed,
+}
+
+impl FirstHole {
+    /// What the apply's second argument asks: `{ "open_first_hole": false }` leaves it closed;
+    /// anything else (or nothing) opens it.
+    fn asked(options: Option<&Value>) -> FirstHole {
+        match options.and_then(|options| options.get("open_first_hole")) {
+            Some(Value::Bool(false)) => FirstHole::LeftClosed,
+            _ => FirstHole::Opened,
+        }
     }
 }
 

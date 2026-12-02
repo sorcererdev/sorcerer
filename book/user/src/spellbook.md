@@ -499,6 +499,7 @@ In a template body:
 
 ```
 {= for f in fields =} … {= end =}               f is one item; loop.first, loop.last, loop.index inside
+{= for f in fields distinct kind =} … {= end =}  the first item for each kind only
 {= if COND =} … {= elif COND =} … {= else =} … {= end =}
 {= f.name =}   {= f.name | pascal =}   {= kinds[f.kind].rust =}   {= loop.index =}
 ```
@@ -510,6 +511,14 @@ In a template body:
   on something that is not a list is refused: "`{= for f in t.name =}` (line 4): `t.name` is not
   a list". For now a generator's loop still walks a list input by its bare name; a path is for
   the domain model's values (see "The domain model").
+- `distinct part` after the list keeps only the first item for each value of that part, in the
+  list's order: over `a:text,b:int,c:text`, `{= for f in fields distinct kind =}{= f.name =}
+  {= end =}` writes `a b ` (`loop.last` and `loop.index` count the kept items). It writes each
+  kind's import once, however many fields have the kind. The part must be text: one of the
+  pattern's parts for a list input (not a flag), a text part for a list of the model. Anything
+  else is refused when the generator loads: ``{= for t in root.types distinct fields =}` (line
+  1): `distinct` keeps one item for each value of a text part, and a type of `root` has the text
+  parts depth, form, name, parent, parent_field``.
 - A condition is a value alone (a flag is itself; text and lists hold when not empty, so
   `{= if notes =}` tests an optional input) or `==` / `!=` between values and `"quoted text"`,
   joined by `not`, `and`, `or` (in that order of binding: `not a and b or c` is
@@ -518,6 +527,15 @@ In a template body:
 - `kinds[f.kind].rust` looks a row up by an item's part and reads a column. The part must be one
   `keys_of` names for that table, and every row must have the column, so every lookup a plan meets
   has a cell.
+- `[key]` after a list of the model picks the item whose `name` is the key:
+  `{= tables.tables[t.parent].type =}` is the type of `t`'s parent table (`Entry` for `sets`).
+  Only a list whose items have a `name` may be picked from; any other is refused when the
+  generator loads (``t.inlined[t.name]` (line 2): an inlined value of `tables` has no name to
+  pick it by; walk `t.inlined` with `{= for … in t.inlined =}``). A name no item has stops the
+  plan with the list and the names it has: ``tables.tables[Workout]` (line 2): no item named
+  Workout (the items are workouts, entries, sets)``.
+- `{= if kinds[k.kind].import =}` holds when the cell is not empty, as for any text: a kind
+  whose import cell is `""` writes nothing in the branch.
 - **A line holding only a control tag** (`for`, `if`, `elif`, `else`, `end`) and spaces is removed
   whole, its newline too: a loop over four fields writes four lines, no blank ones. Tags on a line
   with other text stay inline: `{= if not loop.last =}, {= end =}`.
@@ -623,8 +641,8 @@ exclude   = ["src/features/accounts/**", "**/mod.rs", "**/*_test.rs"]
 id        = "{= name =}Id"        # a root has a field of its own id type
 reference = "{= target =}Id"      # an id of a type defined in another file
 owner     = "UserId"              # a root with a field of this type is one person's
-kinds     = { table = "kinds", type = "rust", also = "accepts" }
-rebuild   = "from_parts"          # the function generated code rebuilds a type with
+kinds     = { table = "kinds", type = "rust", also = "accepts", import = "import" }
+fields    = "public"              # generated code reads and writes fields directly
 stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
 constructor = "new"               # the function that makes a new root
 edit        = "edit"              # the changing method that edits a root's own values
@@ -642,9 +660,20 @@ Key by key:
 - **`owner`** is the type that makes a root one person's. Leave it out and every root is shared.
 - **`kinds`** (required) names the table in `tables.toml` that lists the field kinds, the column
   holding each kind's type (`type`), and a column of other types it accepts, separated by spaces
-  (`also`). The table must exist.
+  (`also`). The table must exist. `import` (optional) names the column holding the line a file
+  brings the kind in with (`use time::Date;`, `""` for a kind that needs none); spellbook never
+  reads the line, it only sorts the kinds a root uses by it (`used_kinds`, in [A root as an
+  input](#a-root-as-an-input)). Every row must have the column: "kinds: import = \"import\": row
+  `bool` of the kinds table has no `import` (write import = \"\" for a kind that needs none)".
+- **`fields`** says what every field of a root and of its owned types must be. The one value
+  is `"public"`: the pack's generated code builds a value as a struct literal (`Set { reps,
+  weight }`) and reads `set.reps`, so each field must be written with one of the language's
+  `public` words (`pub reps: u32`). Any other value is refused: `fields = "private": write
+  fields = "public", or leave fields out`. Leave it out and nothing is checked.
 - **`rebuild`** is the function each type rebuilds itself with from stored values, without
-  re-running its rules. A type without it is flagged. Leave it out and nothing is checked.
+  re-running its rules (`rebuild = "from_parts"`), for a pack that keeps fields private and
+  rebuilds through a function instead. A type without it is flagged. Leave it out and nothing
+  is checked.
 - **`stored`** is where a root's repository lives, filled with `feature` and `name`. A reference
   to a root without one is shown "not generated yet".
 - **`constructor`** names the public function, with no receiver, that makes a new root. A root
@@ -722,8 +751,9 @@ function is never read, so test helpers in `mod tests` never become part of the 
   nor a part: generated code then checks it as one person's.
 
 A field that passes no test is **not understood**: it is listed among the problems, the file is
-still an aggregate, and a step that needs the field stops there. The cases with their own
-sentence:
+still an aggregate, and a step that needs the field stops there. When a step stops on several
+such fields it names them all at once, one line each under `the model has 2 fields it cannot
+read:`, so one edit of the file can mend them together. The cases with their own sentence:
 
 | written | why |
 |---|---|
@@ -732,12 +762,22 @@ sentence:
 | `Vec<ExerciseId>` | a list of references needs an owned type: Vec<Entry> with entry.exercise |
 | `HashMap<String, Tag>` | HashMap<String, Tag> has generic arguments that cannot be read |
 | `Vec<parts::Entry>`, `Entry` in `mod parts` | Entry is defined inside a module: move it to the top of the file |
-| a type the file does not define | Foo is not a kind, a type in this file or a reference (…Id) |
+| a type the file does not define | Foo is not a kind, a type in this file or a reference (…Id); the kinds' types are bool, time::Date, f64, i64 and String |
 | a method's `e: E` | the parameter e: E is not understood |
 | a method's `title: impl Into<String>` | the parameter title: impl Into<String> is not understood |
 
+The list at the end names the type cell of each row of the kinds table, as written (a
+`crate::…` path shows only its last segment), once each, and leaves out a row with no type (such
+as `ref`): it tells you which types would have been read.
+
 A parameter written `&str` is a kind only when the kinds table lists `&str` (the pack's `text`
 accepts it).
+
+With `fields = "public"`, each field of the root and its owned types that is not public is a
+problem of its own: "Entry.note is private: this project's generated code reads fields directly
+(write it pub)". The last words come from the language's first `public` word; `pub(crate)` is
+not one, so it counts as private. Every such field is named in one reading, so one pass over the
+file mends them all. An enum's variant fields are not checked: they are as visible as the enum.
 
 A type without `rebuild`'s function is flagged "Entry has no from_parts: generated code cannot
 rebuild it", and an owned type holding the type above it "Plan holds the type that holds it".
@@ -864,6 +904,7 @@ body** it is the model that was read, a record; write its name as `{= root.name 
 | `edit` | the edit method's name (`edit`), empty when the root has none |
 | `constructor` | one record: `name`, `params`, `returns`, `error`, `error_variants`, as a method's; every part empty when the root has no constructor, so test `{= if root.constructor.name =}` |
 | `problems` | what was not understood: `type`, `field`, `why` |
+| `used_kinds` | each kind a field of any type uses, an enum variant's fields included, once, each `{ kind }`; an id, an owned type and a reference have no kind and are left out. Ordered as a formatter orders import lines: by the text of the kinds table's `import` column (`model.toml`'s `kinds.import`), byte by byte, so a kind with an empty import comes first, then by key; by key alone when no import column is named |
 
 A parameter (of a method or the constructor) has `name`, `address` (`Workout.log_set(reps)`,
 `Workout.new(owner)`), `role`, `kind`, `type`, `core`, the flags `many` and `optional` read as a
@@ -881,6 +922,23 @@ type inside its wrappers), `target` and `target_feature` (for a reference), and 
 `target_part` (the reference names, bare, a type this file defines other than its root, such as
 `entry: EntryId` in `Workout`; no for an imported or path-qualified id, and when not known). A template checking that a reference is the
 person's own skips it only for a part or a shared root, so anything unknown is checked.
+
+A file writes each kind's import once with `used_kinds`. Over `Workout`, with `import` cells
+`use time::Date;` for `date` and `""` for the others, this writes the one line `use time::Date;`:
+
+```text
+{= for k in root.used_kinds =}
+{= if kinds[k.kind].import =}
+{= kinds[k.kind].import =}
+{= end =}
+{= end =}
+```
+
+`used_kinds` comes in import order so a formatter that sorts imports finds nothing to move: with
+`date`'s import `use time::Date;` and `float`'s `use crate::a::UserId;`, Workout's kinds come
+`int`, `text` (empty imports, by key), then `float`, then `date`. The order is the byte order of
+the text, so it differs from a formatter that sorts numbers by value (`a2` before `a10`) or puts
+some paths first (`self::`, `super::`); keep import lines clear of both.
 
 For Workout, `{= for p in root.constructor.params =}{= if p.kind =}{= p.name =}: {=
 kinds[p.kind].rust =} {= end =}{= end =}` writes `performed_on: time::Date notes: String `, and
@@ -1060,16 +1118,20 @@ inline   = "{= field =}_{= part =}"           # an inlined value's columns: weig
 tag      = "{= field|snake =}_kind"           # which variant an enum holds: load_kind
 variant  = "{= variant|snake =}_{= part =}"   # a variant's column: Added.kg → added_kg
 value    = "value"                            # the one column of a list of plain values
+present  = "{= field =}_present"              # an optional value kept inline is there: spare_present
 names    = "snake"                            # the filter a name you give must already be in
 shown    = "sqlite"                           # the kinds column the screen shows (the kind's key without it)
-kinds    = { id = "ref", position = "int", variant = "text", owner = "user" }
+kinds    = { id = "ref", position = "int", variant = "text", owner = "user", presence = "bool" }
 judgement     = "inline"      # what a judgement point takes until someone chooses: inline or table
 owner_on      = "root"        # which tables get the owner column: root or every
 child_key     = "surrogate"   # the key of a type with no id of its own (the only one so far)
 ordered_lists = true          # whether a list's table keeps each row's position
 ```
 
-Every key is required but `shown`; spellbook holds no default of its own. Each name is a one-line
+Every key is required but `shown`, `present` and `kinds.presence`; spellbook holds no default
+of its own. `present` and `kinds.presence` go together: one without the other is refused
+(`[tables] present needs its kind: write kinds = { …, presence = "…" }`), and a pack with
+neither gets no presence column. Each name is a one-line
 template over a fixed list of names, checked when `model.toml` is read: `[tables] table = "{=
 colour =}": `colour` is not a name here; table may use name`. `tag` is given the holder's field for
 an enum kept in its holder's table (`load`) and the enum type's own name for an enum in its own
@@ -1099,7 +1161,14 @@ its words is refused with them: `[tables] owner_on = "all": write root or every`
 whose variants hold data are either inlined into the holder's table or given a table of their
 own. Until someone chooses, a point takes the pack's `judgement` and is marked `default · not
 reviewed`, with the other choice shown. Inlined, a value's fields are columns named by `inline`
-(`weight_value`, `weight_unit`), all nullable when the value is optional; an enum with data gets
+(`weight_value`, `weight_unit`), all nullable when the value is optional. An optional struct
+value kept inline (`spare: Option<Weight>`) also gets, first, a column named by `present` (from
+`field`, the holder's field: `spare_present`) of the `presence` kind, role `presence`, which the
+code sets whenever the value is there, so a value whose fields are all empty still reads back.
+It is not nullable unless something holding the value may be absent (`extra_backup_present`
+inside an optional `extra`), is renamed at `<value>#presence`
+(`Workout.entries.sets.spare#presence=has_spare`), and is kept in the record like any column.
+An enum needs none: its tag says whether one is there. An enum with data gets
 its `tag` column and every variant's fields, all nullable (`load_added_kg`). In its own table a
 value gets a key and a parent column, and no position.
 
@@ -1214,6 +1283,9 @@ is shared as `<input>_shared` (`true` or `false`): `create =
 | `tables` | each table, the root's first (below) |
 | `root_table` | the root table's name (`workouts`) |
 | `shared` | a flag, set when the root has no owner |
+| `has_parts` | a flag, set when there is more than the root's table (`Workout`: yes; a `Tag` with only values: no) |
+| `has_lists` | a flag, set when a table holds a list (its `many` is set) |
+| `used_kinds` | each column's kind once, each `{ kind }`, in the order of the root's `used_kinds` (by the kinds table's `import` text, then by key). The columns the rules add bring theirs: Workout's are `date`, `float`, `int` (reps, and a position), `ref` (the ids and parent columns), `text` and `user` (the owner's) |
 
 A table has `name`, `address`, `type` (the model type a row holds, empty for a list of plain
 values), `parent` and `parent_column` (empty for the root's), `position` (the name of its position
@@ -1221,9 +1293,14 @@ column, empty when it has none), the flag `many` (it holds a list), `depth` (`"0
 `path` (the tables from the root down to its parent, each `name`, `parent_column` and `position`,
 so a template can join a grandchild to the root and order it by its parents' places without
 recursion). `parent_column` and `position` are the columns' names as they stand, renamed or not,
-`columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`). A
+`columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`, and
+`within`, `variant`, `part` and `nullable`, below), and
+`key`: its key column, a column like those in `columns` (`{= t.key.name =}` is `id`), every part
+empty when the table has none. A table also says which field of its parent's type it holds:
+`field` (that field's path, `entries`, `weight`, `tags`; empty for the root's), with `within`,
+`variant`, `part` and `optional` as a column has them. A
 column has `name`, `address`, `kind` (a key of the kinds table), the flag `nullable`, `role` (`id`,
-`surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant` or `tag`), `field` (its
+`surrogate`, `parent`, `position`, `owner`, `value`, `reference`, `variant`, `tag` or `presence`), `field` (its
 path inside the table's type: `reps`, `weight.value`; empty for a column the rules add),
 `target` (the table a parent, reference or owner column points at), `target_column` (the key
 column of that table, as renamed: the parent table's key for a parent column, the key the other
@@ -1232,7 +1309,35 @@ convention's name, which is also what an owner column gets when no record lays o
 table; empty for a column that points at no table), `core` (the type of the field
 it holds as the code writes it, `ExerciseId` or `u32`; empty for a column the rules add) and
 `refers_to` (the root a reference or owner column refers to, `Exercise`; empty for any other), so
-a template can type a reference wherever it sits, an enum variant's included.
+a template can type a reference wherever it sits, an enum variant's included. The `value` column
+of a list of plain values has the list's item type as its `core` (`String`, `Unit`, `u32`).
+
+A column also says where its field sits, so a mapping between a root and its rows can match
+columns to fields without taking `field` apart:
+
+| part | what it is |
+|---|---|
+| `within` | the `field` of the innermost inlined value holding it, written as `t.inlined` writes it (`weight`, `load`, `extra.inner`); a tag or presence column has its value's. Empty for the table's own columns |
+| `variant` | the enum variant its field is in (`Added`), for an inlined enum and for an enum in its own table; empty otherwise |
+| `part` | the field's own name in its struct or variant (`reps`, `value`, `kg`); empty for a tag, a presence column, a list's `value` and a column the rules add (a type's own id and the root's owner keep theirs) |
+| `optional` | a flag: the field itself is written optional. Unlike `nullable`, it does not count what holds the field |
+
+An inlined value says the same of itself: `within` (the value around it: `extra` for
+`extra.inner`; empty at the top), `variant`, `part` (its own name, `inner`) and the flag
+`nullable` (all its columns may be empty, because it, a value around it, or the variant holding
+it may be absent).
+
+With a set holding `load: Load`, where `Load` is `Added { kg: f64 }` or
+`Assisted { by: f64, note: Option<String> }`, the column `load_assisted_note` has `within` `load`,
+`variant` `Assisted`, `part` `note`, and is `nullable` and `optional`; `load_added_kg` is
+`nullable` (it is empty when the load is not `Added`) but not `optional`. A template walks the
+columns of an inlined value by matching `within` to its `field`:
+
+```text
+{= for p in t.inlined =}{= p.field =}:{= for c in t.columns =}{= if c.within == p.field =} {= c.part =}{= end =}{= end =}{= end =}
+```
+
+writes `weight: value unit` for Workout's sets.
 
 A migration-like loop:
 
@@ -1244,7 +1349,7 @@ A migration-like loop:
 ```
 
 A path the tables do not have is refused when the generator loads: ``t.colour` (line 2): a table
-of `tables` has address, columns, depth, inlined, many, name, parent, parent_column, path, position, type``,
+of `tables` has address, columns, depth, field, inlined, key, many, name, optional, parent, parent_column, part, path, position, type, variant, within``,
 and only `kind` is a key of the kinds table (``c.name` is not a kind``).
 
 **`spellbook tables`.** The same tables on the command line, as the first generator with a
@@ -1390,11 +1495,14 @@ name    = "Aggregate"
 summary = "From a domain model to pages: storage, use cases, routes"
 over    = "roots"     # what it walks over: the aggregates model.toml finds
 input   = "root"      # the input each step's generator takes the root by
+start   = "aggregate-root"   # the generator that makes a new root (not a step)
 
 [[steps]]
-name      = "Domain model"
-generator = "aggregate"
-done      = { exists = ["{= root_file =}"] }
+name    = "Domain model"
+id      = "domain-model"     # no generator: you do this step by hand
+done    = { exists = ["{= root_file =}", "src/features/{= root_feature =}/domain/{= root|snake =}_test.rs"] }
+check   = ["cargo", "test", "--lib", "features::{= root_feature =}::domain::{= root|snake =}::"]
+timeout = 600
 
 [[steps]]
 name      = "Persistence"
@@ -1404,11 +1512,13 @@ done      = { exists = ["src/features/{= root_feature =}/ports/{= root|snake =}_
 
 | key | what it is |
 |---|---|
-| `name`, `summary` | what the checklist and the editor's picker show |
+| `name`, `summary` | what the checklist and `spellbook steps` show |
 | `over` | only `"roots"` is known: the aggregates `spellbook model` lists |
 | `input` | the input every step's generator takes the root by; a generator without it is refused |
+| `start` | optional: the generator that makes a new root. The status offers it (`n` in Neovim); it is not a step |
 | `[[steps]] name` | the step's name in the checklist |
 | `[[steps]] generator` | the generator that takes the step; one generator is one step only |
+| `[[steps]] id` | instead of `generator`: a step **done by hand** (letters, digits, `-` and `_`). spellbook looks only at its `done.exists` files and runs its `check`; its id keys the check in the record. A sequence needs at least one step with a generator: it reads `model.toml` through it |
 | `[[steps]] done.exists` | the files the step makes, at least one; templates over the root's pairs |
 | `[[steps]] done.holes` | `"none"`: a hole open in the step's files keeps it from done (the only value) |
 | `[[steps]] done.picks` | a picks input of the step's generator (see [Inputs over a root's lists](#inputs-over-a-roots-lists)): each of its items that is new (offered, neither made nor left out) keeps the step from done |
@@ -1425,7 +1535,10 @@ strictly when it is used, and each mistake is named with the file and the key:
 | `over = "tables"` | `over = "tables": only "roots" is known` |
 | a generator the project lacks | `[[steps]] 2 (Persistence): the project has no generator `persistance`` |
 | a generator without the input | `[[steps]] 1 (Domain model): generator `aggregate` has no input `root` (the sequence's input)` |
-| the same generator twice | `[[steps]] 3 (…): generator `aggregate` is already step 1 (a generator is one step: it keys the record's [checks])` |
+| a step with neither `generator` nor `id` | `[[steps]] 1 (Domain model): a step names its generator, or, done by hand, its id (id = "domain-model")` |
+| a step with both | `[[steps]] 1 (…): a step names its generator or its id, not both (a generator's name is its key)` |
+| the same generator (or id) twice | `[[steps]] 3 (…): `persistence` is already step 2 (a step's generator, or the id of a step done by hand, is one step: it keys the record's [checks])` |
+| `start` naming a generator the project lacks | `start = "aggregate-rot": the project has no generator `aggregate-rot`` |
 | another name in a template | `[[steps]] 1 (…): done.exists: `dir` in `{= dir =}/x.rs` is not a name a sequence's template may use (they are: root, root_feature, root_file, root_shared, root_has_constructor, root_has_edit)` |
 | `exists = ["../x.rs"]` or an absolute path | `done.exists: `../x.rs` leads out of the project: write a path from the project's root` |
 | `holes = "some"` | `done.holes = "some": the only value is "none"` |
@@ -1444,7 +1557,7 @@ strictly when it is used, and each mistake is named with the file and the key:
   hole, and the generations say for which root; a hole whose generation is not known counts);
   with `done.picks`, `<item> new` for each item of that input that is neither made nor left out
   (`log_set new`), worked out as the form works out its tick boxes; and, for a step with a check, `check not run`, `check failed <at>` or `files changed since the
-  check`;
+  check: <file> (…)`;
 - otherwise it is **done**. A step with no `check` is done without one.
 
 **A check** is the pack's own command for a step (`make test-workouts`), run in the project's root
@@ -1453,25 +1566,56 @@ open in the files it covers (it would only fail on the placeholders): otherwise 
 (`check waits: 2 holes open in …`). It is stopped at its `timeout`, with every program it started,
 and that counts as a failure (`stopped after 600 s`). When it ends, any program it left running
 (a database or a server its tests started) is stopped too, and so is every check still running
-when the editor quits. Its result goes into the root's record (`[checks.<sequence>.<generator>]`,
-below) with the command that ran and a fingerprint of the files it covered; a record that does
+when the editor quits. Its result goes into the root's record (`[checks.<sequence>.<key>]`, the
+key being the step's generator or, for a step done by hand, its id; below) with the command that ran and a fingerprint of the files it covered; a record that does
 not read stops the check and is left as it is. Whatever was written to the record while the
 check ran (a step applied meanwhile) stays: the check puts its result into the record as it is
 when it ends. When a covered file changes while the check runs (a formatter, a save), nothing is
 kept: `files changed while the check ran (…): run it again`.
 
 The checklist counts a result only for the same command in the same sequence, and only while
-the covered files are unchanged: edit one and the step reads `files changed since the check`;
-change the step's `check` (or update the pack) and it reads `check not run`. Only the covered
+the covered files are unchanged: edit one and the step names it, and says where it differs.
+Several files are separated by `; `, each by its name, or its path when two share a name:
+
+- `files changed since the check: workout_test.rs (changed on disk)`: the file was saved (or
+  written by a tool) since the check. Run the check again.
+- `files changed since the check: workout.rs (your open buffer differs from the file on disk)`:
+  only the editor's text differs; the disk still holds what the check ran over, and `spellbook
+  steps` on the command line says the check passed. A check runs over the disk, so running it
+  before you save does not help: save the file and run the check again.
+- `files changed since the check: workout.rs (changed on disk; your open buffer still has the
+  checked text: reload it)`: a tool wrote the file and the editor did not reload it. The check
+  does not count, in the editor or on the command line: reload the file and run the check again.
+- `… workout_repo.rs (new since the check)` and `… sqlite_workout_repo.rs (no longer covered by
+  the check)`: the step's files changed (its generator ran again and wrote other files). Run
+  the check again.
+- `files changed since the check (run the check again to see which)`: spellbook cannot say which
+  file; a record from before it kept each file's fingerprint (0.11) reads so.
+
+A check counts only while both the editor's text and the disk are as it saw them.
+
+Change the step's `check` (or update the pack) and it reads `check not run`. Only the covered
 files are watched: a change elsewhere that the check also depends on (`Cargo.toml`, shared code,
 another step's migrations) leaves a passed check standing, so run the checks again after such a
 change.
 
 A check runs the project's code, so the editor's server runs one only in a project on your
 trust list, trusted with its check commands as they are now: `spellbook trust` lists each step's
-`check` among what needs trust (`.sorcerer/spellbook/sequences/aggregate.toml [[steps]] 2
-(Persistence) check = make test-{= root_feature =}`) and remembers a digest of them beside the
-root. A `git pull` or a pack update that changes a check command makes the editor ask again
+`check` by sequence file and step, with each template part written `<name>` (it is filled in for
+the root you check), and remembers a digest of the commands beside the root:
+
+```text
+trusted: /home/me/sisyphus
+the editor may now run these checks (each <name> is filled in for the root you check):
+  .sorcerer/spellbook/sequences/aggregate.toml
+    step 1 (Aggregate)    cargo test --lib features::<root_feature>::domain::<root>::
+    step 2 (Persistence)  make test-<root_feature>
+```
+
+A step with no name shows as `step 2`. Settings of the config that run code (a provider's
+`runner` or `url`, a grammar) come first, as `key = value` lines under `settings that run code:`.
+
+A `git pull` or a pack update that changes a check command makes the editor ask again
 (`check not run: trust this project …`), and `spellbook doctor` says `the check commands changed
 since "spellbook trust"`. The command line always may: typing the command is the consent.
 
@@ -1489,8 +1633,50 @@ lines of each check that failed (`step 2 (Persistence) failed; its last lines:`)
 prints what the editor's server replies (`spellbook.steps`). The exit code is 0 when printed, 1
 when a check ran and failed (or its result could not be kept), 2 for an unknown sequence or root.
 
-**In the editor**, the generator picker lists the sequences too. The server's
-`spellbook.steps` gives the checklist, every line of text built on the server; its `trusted`
+**The status** is where you see your steps. `spellbook status [ROOT] [--json]` prints the
+status of one root: its steps in every sequence (a sequence is one flow of steps; with one
+sequence only its steps show), the holes that hold each step back listed under it, and then
+every other root with its progress:
+
+```
+workouts · Workout   2 of 4 steps done
+
+  ✔ 1  Domain model      workout.rs · workout_test.rs
+  ✔ 2  Persistence       workout_repo.rs · workout_rows.rs
+  ◐ 3  Use cases         find_workout.rs · list_workouts.rs
+         check not run
+         refuse_log_set  log_set_workout_test.rs:219
+  ○ 4  Routes and pages
+         waits for step 3
+
+◐ workouts · Routine  0 of 4 · step 1: check not run
+✔ workouts · Exercise  done
+```
+
+With no root named it shows the root you worked on last (the latest time among its record's
+steps and checks), else the first root not done. When every step is done the head line says so:
+`All 4 steps are done and checked: nothing left to do for Exercise.` A step that lays out the
+root's tables (its generator has a tables input) reads `the model changed since its tables were
+approved (Set gained rpe): run Persistence again` while the model has changed since you approved
+them: storage follows the approved tables until you run that step again. With no root at all it
+says so (`the project has no aggregates yet: …`). `--json` prints what the editor's server
+replies (`spellbook.status`, below). When something about the root as a whole is wrong (its
+record does not read, a sequence does not load) a line `problem: …` follows the head. Asking
+writes nothing. The exit code is 0 when printed, 1 when printed with a problem, 2 for an unknown
+root.
+
+**In the editor**, the server's `spellbook.status [root, file]` (each a string or null) answers
+the status: the root named, else the root `file` belongs to (its own file, a file its record
+says a step wrote, or a step's `exists` file for it; of several, the one worked on last), else
+the root worked on last. Each step
+carries its `key`, its `generator` (null for a step done by hand), its notes (without the `holes
+open` lines: the holes are listed one by one, each with its file, line, columns and a line to
+draw) and what Enter does on it: open the generator's form with the root given, open the
+first file of a step done by hand, or only say a sentence (a done step, one that waits). `roots`
+lists every root (not done and worked on first, latest first; then not done; then done), and
+`start` the generator that makes a new one. The generator picker no longer lists sequences.
+An apply asked with `{ "open_first_hole": false }` after the plan's id opens no file, so the
+status keeps the focus. The server's `spellbook.steps` gives one sequence's checklist, every line of text built on the server; its `trusted`
 says whether the editor may run checks, and its `roots` (`[{name, feature}]`, in the order
 `model.toml` finds them) feed the window's root picker. Asked with no root, it answers for the
 first. `spellbook.check` runs one step's check on a thread, only in a project on your trust
@@ -1762,6 +1948,8 @@ spellbook doctor                   the config, the generators, the rules, the re
                                    whether conjure is installed, trust, holes.json, report.json, generations.jsonl
 spellbook steps [SEQUENCE [--set root=NAME] [--check] [--json]]
                                    the sequences, or where a root stands in one (see Sequences)
+spellbook status [ROOT] [--json]   where a root stands in every sequence, its holes, and every root's progress
+                                   (see Sequences)
 spellbook trust [--revoke]         let the editor's server run here although the project's config runs code,
                                    and run a sequence's checks as they are now
 spellbook lsp                      the editor's language server (the editor starts it; see below)
@@ -1801,7 +1989,31 @@ This rule names no severity, so it is an error.
 | `severity` | `hint`, `warn` or `error` (the default: a rule that names no severity is an error) |
 | `since`, `why` | free text for people: when the convention began and why it holds |
 | `except_written_for` | `"shared"`: the rule leaves alone every file an aggregate's record lists (`[steps.*] files`) when that record says `shared = true` **and** the model read now reads that root, in that feature, as shared. When they disagree (an owner was added since, the root is gone) or the model cannot be read, the record skips nothing and a `record-stale` warning on it says why. A pack's `user-scoped-sql` uses it: a shared aggregate's SQL has no owner to scope by, so its adapters need no allow comment. A record that cannot be read skips nothing (its files are checked) and is reported as a `record-unreadable` warning on the record, naming the rules that now check every file. Any other value is refused when the rules load |
+| `except_annotated` | a regular expression over an annotation's text, exactly as written (spaces included): a finding inside an item that an annotation it matches marks is dropped. The language's `annotations.scm` says what an annotation is and which item it marks (Rust: an attribute and the item after it, other attributes and comments between them allowed, and an inner attribute such as `#![cfg(test)]` and the file, module or block it is written in; Python: a decorator and its function or class). Every annotation of a stacked item counts. A language without `annotations.scm` has no annotations, so the key skips nothing there. A regex that does not compile is refused when the rules load |
 | `fix`, `[[rules.ID.fixes]]` | the generators that repair a finding: see [Fixes](#fixes) |
+
+A rule that leaves test-only Rust code alone:
+
+```toml
+[rules.no-panic]
+files            = "src/**/*.rs"
+match            = { kind = "call_expression", regex = "\\.(unwrap|expect)\\(" }
+message          = "Return an error instead of panicking"
+except_annotated = '^#!?\[cfg\(test\)\]$'
+```
+
+An `.expect(…)` inside `#[cfg(test)] mod tests { … }` or a `#[cfg(test)] fn sample()` is not a
+finding, also with `#[allow(dead_code)]` or a comment between the attribute and the item, and
+neither is one in a file or module that starts `#![cfg(test)]` (the `!?` lets the regex match
+that inner attribute too). One under `#[cfg(not(test))]` still is, since that text does not
+match. The regex reads the attribute exactly as written: `#[cfg( test )]` (other spacing) does
+not match `cfg\(test\)`, and `#[cfg(all(test, feature = "x"))]` needs its own alternative in the
+regex. Write the regex in single quotes (a TOML literal string), so its backslashes stay as
+written.
+
+`#[cfg(test)] mod tests;`, with the tests in another file (`tests.rs`), marks only that line: the
+key does not reach the other file. Leave that file out with the rule's `exclude`
+(`exclude = ["**/tests.rs"]`), unless it starts with `#![cfg(test)]` itself.
 
 `missing` (a rule that says what to add) arrives in milestone 2b: a rules file that has it says so
 and stops.
@@ -2752,11 +2964,35 @@ not read as an aggregate, the reason takes their place on the form's Problem lin
 "holds two roots, Plan and Routine: keep one aggregate per file"), and the plan waits until you
 pick another root.
 
-### A sequence's checklist
+### The status buffer
 
-A sequence, such as the pack's `aggregate`, appears in the generator list of `:Spellbook new` with the others. Enter on it opens its checklist instead of a form: one line per step with its mark (done, partly done, waiting), the step's name and what exists, and under it, dimmed, the notes that say why it is not done ("log_set new", "check not run", "waits for step 3"). The root the checklist is about is on its top line. The checklist opens on the aggregate the file you are in declares, else on the project's first aggregate; `o` lists the project's aggregates (by feature and name) to pick another. A step whose check is already running, or whose files changed while it ran, says so under the step.
+`:Spellbook status [Root]`, or `<leader>mm` (also `<leader>mbm`), opens one read-only buffer, `spellbook://status`, in a split along the bottom of the editor, 15 lines high. It shows where the steps of a root stand. From a file of a root it shows that root; from anywhere else it shows the root you worked on last. If a window already shows it, the command moves there.
 
-A step that is done (✔: made, holes filled, check passed) is not opened or checked again: Enter or `r` on it only says so, until an edit to its files reopens it. When every step is done the checklist says so under the steps (`All 4 steps are done and checked: nothing left to do for Exercise.`) and its key line keeps only `R`, `o` and Esc. Keys: Enter on a step opens that step's generator window with the root already filled in (a step that waits says what it waits for and does not open); `r` on a step first rechecks, in order, each earlier step whose check has not run or whose files changed since (an edit of the root file leaves them all so), skipping any with a hole still open, then the step itself; it stops at the first check that fails and shows the last lines of its output in a split, and each answer redraws the checklist, so steps that waited are freed as the ones before them pass; `R` asks again; `o` (other aggregate) picks another aggregate; Esc closes. Running a check runs your project's own command (such as `cargo test …`), so the editor does it only in a trusted project; in an untrusted one the line says how to trust it (`spellbook trust`). After you apply a step from the checklist, a trusted project checks that step by itself, unless the apply left holes to fill, and the checklist comes back with the new marks.
+```
+workouts · Workout                                      2 of 4 steps done
+
+  ✔ 1  Domain model   workout.rs · workout_test.rs
+  ✔ 2  Persistence    workout_repo.rs · workout_rows.rs
+  ◐ 3  Use cases      find_workout.rs · list_workouts.rs
+         check not run
+         refuse_log_set    log_set_workout_test.rs:219
+  ○ 4  Routes and pages
+         waits for step 3
+
+  ⏎ open   r check   s switch   n new Aggregate root   R refresh   q close
+```
+
+Every sentence in it comes from spellbook (`spellbook.status`); the plugin only draws it. A hole that holds a step back is listed under the step, with its file and line. The keys work in this buffer only:
+
+- `<CR>` on a step does what that step needs: opens its generator's form with the root filled in, opens the step's file (a step you do by hand), or says why there is nothing to do (a step that waits, or is done). On a hole line it opens the hole's file at the placeholder, in the window you came from, and starts the hole session.
+- `r` checks the step under the cursor (a hole line counts as its step). Earlier steps whose check has not run, or whose files changed, are checked first, skipping any with a hole still open; the run stops at the first failure. The step says `checking…` until the answer. A failed check's last lines (at most 40) are shown dimmed under the step until you check it again. Running a check runs your project's own command (such as `cargo test …`), so the editor does it only in a trusted project; in an untrusted one the step says how to trust it (`spellbook trust`).
+- `s` lists every root with its mark, label and progress; pick one to show it.
+- `n` opens the form that makes a new root. It is shown only when the project's sequence names a start.
+- `R` asks again. `q` closes the window and keeps the buffer.
+
+The buffer stays on its root while you save files of other roots; run the command from another root's file, or press `s`, to change root. It draws again after a save in the project, after any apply, after a check answers, and when the cursor enters it, and keeps the cursor on the same step. When every step is done the first line says so (`All 4 steps are done and checked: nothing left to do for Exercise.`), and `<CR>` on a step shows its finished sentence; `s`, `n`, `R` and `q` still work. A later edit to a file a step covers makes it partial again.
+
+After an apply started here (`<CR>` or `n`), no file is opened and no hole session starts by itself: the cursor goes to the step that was applied, or to its first hole. In a trusted project a step that left no hole is checked at once. `:Spellbook new` no longer lists a sequence. The setting `spellbook.status = { position = "bottom" | "right" | "tab", size = 15 }` moves or resizes the window (`size` is lines for the bottom, columns for the right).
 
 ### Without the window
 
@@ -2859,8 +3095,9 @@ It starts one `spellbook lsp` per workspace folder; the server's log is the Outp
 in the folder of the file you are in (with no file open and several folders, it asks which):
 
 1. **Pick the generator** in a quick pick, its summary beside it. A sequence is not in the pick:
-   VS Code has no checklist yet, so a sequence's steps are run from Neovim or the command line
-   (`spellbook steps`).
+   VS Code does not draw the status yet (the server answers `spellbook.status`, but nothing in
+   VS Code shows it), so see where a root stands with `spellbook status` in a terminal, and run
+   the checks with `spellbook steps --check`.
 2. **Answer its inputs**, in order: an enum in a quick pick (one choice taken without asking, an
    optional one offers `(skip)`), an `ident`, `text` or `list` input in an input box (a list as one
    line, `name:text,price:int`, its prompt giving the item syntax; a bad item is asked once more; an
@@ -3036,6 +3273,7 @@ files   = [
   "src/features/workouts/domain/workout.rs",
   …
 ]
+each    = { "src/features/workouts/domain/workout.rs" = "sha256:…", … }
 ```
 
 - `[shape]` is the model as one sorted line per field and per enum variant, readable in a diff:
@@ -3056,11 +3294,15 @@ files   = [
 - `shared` (after `feature`) is copied from the model on every write: `true` for a root with no
   owner field in any wrapper. A rule's `except_written_for = "shared"` reads it, confirmed
   against the model read now; a record from before it has none.
-- `[checks.<sequence>.<generator>]` is a step's last check in that sequence (see "Sequences"):
+- `[checks.<sequence>.<key>]` is a step's last check in that sequence (see "Sequences"), keyed
+  by the step's generator, or by its `id` for a step done by hand (`[checks.aggregate.domain-model]`):
   `result` (`passed` or `failed`), `at`, the `command` that ran (filled, one argument each),
   `covers` (`sha256:` over the covered files' paths and what each read as: its text, missing, or
-  not text) and those `files`. A check writes it, making the record when there is none; a step
-  keeps it. The output is never kept.
+  not text), those `files`, and `each`, every covered file's own fingerprint, so the checklist
+  can name the file that changed. A check writes it, making the record when there is none; a
+  step keeps it. The output is never kept. A record without `each` (written by 0.11) still
+  reads; a spellbook older than 0.12 refuses a record that has one (its keys are strict), so
+  update the program before you commit the records.
 
 The record never says what is done: the project does. It only seeds the next proposal, and
 only while its shape is the model's now. When the shape has changed the record is ignored and the

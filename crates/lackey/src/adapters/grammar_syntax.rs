@@ -11,9 +11,10 @@ use sorcerer_core::adapters::grammar::GrammarCache;
 use sorcerer_core::domain::captures::{COMMENT, Captures, HEADING, PROSE};
 use sorcerer_core::domain::facts::facts_of;
 use sorcerer_core::domain::language::{CommentMarks, Languages, Loaded};
-use sorcerer_core::domain::unit::{Span, units_of};
+use sorcerer_core::domain::unit::{Span, lines_of, units_of};
+use tree_sitter::Node;
 
-use crate::domain::cutting::{Shape, ShapeUnit};
+use crate::domain::cutting::{CommentLines, CommentPlace, Shape, ShapeUnit};
 use crate::ports::syntax::Syntax;
 
 pub struct GrammarSyntax {
@@ -39,9 +40,9 @@ impl Syntax for GrammarSyntax {
         };
         let captures = Captures::of(&loaded, &tree, text);
         Shape {
-            comments: lines_of(&captures, COMMENT),
-            prose: lines_of(&captures, PROSE),
-            headings: lines_of(&captures, HEADING),
+            comments: comments_of(&captures, text),
+            prose: lines_captured_as(&captures, PROSE),
+            headings: lines_captured_as(&captures, HEADING),
             units: units_with_stubs(&loaded, text),
             has_language: true,
         }
@@ -52,16 +53,59 @@ impl Syntax for GrammarSyntax {
     }
 }
 
-/// The lines of each node captured under the name.
-fn lines_of(captures: &Captures, name: &str) -> Vec<Span> {
+/// Each comment the language captures, with its lines, whether it shares a line with code,
+/// and the column it starts at.
+fn comments_of(captures: &Captures, text: &str) -> Vec<CommentLines> {
     captures
-        .nodes(&[name])
+        .nodes(&[COMMENT])
         .iter()
-        .map(|node| Span {
-            start: node.start_position().row as u32 + 1,
-            end: node.end_position().row as u32 + 1,
-        })
+        .map(|node| comment_lines(node, text))
         .collect()
+}
+
+/// One comment of the shape. It is beside code when its first line holds text before it, or
+/// its last line holds text after it; else it is on lines of its own. Only whitespace does not
+/// count, so an indented comment, and a line ending `\r\n`, are still on their own lines. Its
+/// column counts the characters before it on its first line.
+///
+/// Example: `use a; // why?` is beside code at column 7; `    // why?` alone is on its own
+/// lines at column 4.
+fn comment_lines(node: &Node, text: &str) -> CommentLines {
+    let before = text_before_on_first_line(node, text);
+    let after = text_after_on_last_line(node, text);
+    let place = if before.trim().is_empty() && after.trim().is_empty() {
+        CommentPlace::OwnLines
+    } else {
+        CommentPlace::BesideCode
+    };
+    CommentLines {
+        lines: lines_of(node),
+        place,
+        column: before.chars().count() as u32,
+    }
+}
+
+/// The text before a node on its first line. A byte-order mark at the start of the file is
+/// not text: `str::trim` keeps it, and a file's first comment would read as beside code.
+fn text_before_on_first_line<'t>(node: &Node, text: &'t str) -> &'t str {
+    let start_of_line = node.start_byte() - node.start_position().column;
+    text[start_of_line..node.start_byte()].trim_start_matches('\u{feff}')
+}
+
+/// The text after a node up to the end of its last line. A node that takes in its newline (it
+/// ends at column 0 of the next line) has nothing after it.
+fn text_after_on_last_line<'t>(node: &Node, text: &'t str) -> &'t str {
+    let (start, end) = (node.start_position(), node.end_position());
+    if end.column == 0 && end.row > start.row {
+        return "";
+    }
+    let rest = &text[node.end_byte()..];
+    rest.split('\n').next().unwrap_or_default()
+}
+
+/// The lines of each node captured under the name.
+fn lines_captured_as(captures: &Captures, name: &str) -> Vec<Span> {
+    captures.nodes(&[name]).iter().map(lines_of).collect()
 }
 
 fn units_with_stubs(loaded: &Loaded, text: &str) -> Vec<ShapeUnit> {

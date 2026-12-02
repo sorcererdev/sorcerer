@@ -69,6 +69,15 @@ pub struct Rule {
     /// Files the rule leaves alone because a step wrote them for an aggregate of this sort
     /// (`except_written_for = "shared"`); `None` checks every file it applies to.
     pub except_written_for: Option<WrittenFor>,
+    /// Items the rule leaves alone because an annotation whose text, exactly as written,
+    /// matches this marks them; `None` checks every item. The language's `annotations.scm`
+    /// says what an annotation is and which item it marks.
+    ///
+    /// Example: `except_annotated = '^#!?\[cfg\(test\)\]$'` skips Rust's `#[cfg(test)]`
+    /// functions and modules and what a `#![cfg(test)]` covers, but not `#[cfg( test )]`
+    /// (other spacing). A `#[cfg(test)] mod tests;` whose tests are in another file marks only
+    /// that line: leave the file out with the rule's `exclude` (`["**/tests.rs"]`).
+    pub except_annotated: Option<Regex>,
 }
 
 /// The aggregates whose files a rule may leave alone: the files a record's steps list.
@@ -102,6 +111,7 @@ const RULE_KEYS: &[&str] = &[
     "fix",
     "fixes",
     "except_written_for",
+    "except_annotated",
 ];
 const MATCH_KEYS: &[&str] = &["kind", "regex", "not", "any"];
 const FIX_KEYS: &[&str] = &["generator", "label", "with", "replace"];
@@ -165,6 +175,7 @@ fn parse_rule(id: &str, value: &toml::Value) -> Result<Rule, String> {
         why: string_of(table, "why")?,
         fixes,
         except_written_for: written_for_of(table)?,
+        except_annotated: annotation_regex_of(table)?,
     })
 }
 
@@ -178,6 +189,13 @@ fn written_for_of(table: &toml::Table) -> Result<Option<WrittenFor>, String> {
              shared aggregate)"
         )),
     }
+}
+
+/// `except_annotated = "<regex>"`: the annotations whose items the rule leaves alone.
+fn annotation_regex_of(table: &toml::Table) -> Result<Option<Regex>, String> {
+    string_of(table, "except_annotated")?
+        .map(|text| compiled_regex(&text).map_err(|why| format!("except_annotated: {why}")))
+        .transpose()
 }
 
 /// A key the table has that a rule does not: a later milestone's, or a slip.
@@ -370,9 +388,14 @@ fn match_form(value: &toml::Value) -> Result<MatchForm, String> {
 /// The expression, when it compiles (the query uses the same engine).
 fn checked_regex(text: Option<String>) -> Result<Option<String>, String> {
     if let Some(text) = &text {
-        Regex::new(text).map_err(|e| format!("the regex `{text}` does not compile ({e})"))?;
+        compiled_regex(text)?;
     }
     Ok(text)
+}
+
+/// The expression compiled, or the sentence saying why it does not compile.
+fn compiled_regex(text: &str) -> Result<Regex, String> {
+    Regex::new(text).map_err(|e| format!("the regex `{text}` does not compile ({e})"))
 }
 
 #[cfg(test)]

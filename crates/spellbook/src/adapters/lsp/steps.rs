@@ -1,15 +1,20 @@
-//! A sequence in the editor: `spellbook.steps` answers a root's checklist, and `spellbook.check`
-//! runs one step's check on a thread of its own (only in a project on the user's trust list,
-//! trusted with its check commands as they are now, and one check per root at a time), then
-//! answers the checklist again.
+//! A sequence in the editor: `spellbook.status` answers a root's status (its steps in every
+//! sequence, and every root's progress), `spellbook.steps` a root's checklist in one sequence,
+//! and `spellbook.check` runs one step's check on a thread of its own (only in a project on the
+//! user's trust list, trusted with its check commands as they are now, and one check per root at
+//! a time), then answers the checklist again.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use lsp_server::ResponseError;
 use serde_json::{Value, json};
+use sorcerer_core::domain::paths::forward_slashes;
+use sorcerer_core::domain::project::Project;
 use sorcerer_lsp::Reply;
 
 use super::commands::{invalid, stop, text_argument};
+use super::project_paths::project_relative;
 use super::{NOT_TRUSTED, Server, lock};
 use crate::adapters::process_check_runner::ProcessCheckRunner;
 use crate::adapters::sequence_dir::checks_trusted;
@@ -19,6 +24,7 @@ use crate::domain::sequence::{Sequence, no_sequence_text};
 use crate::domain::step_status::{Checklist, Trusted};
 use crate::ports::sequences::Sequences;
 use crate::usecases::choices_for::InputSources;
+use crate::usecases::root_status::{StatusAsked, root_status};
 use crate::usecases::run_check::{CheckDeps, CheckRan, CheckStop, check_stop_text, run_check};
 use crate::usecases::sequence_status::sequence_status;
 
@@ -39,6 +45,33 @@ impl Server {
             },
             Err(sentence) => stop(&sentence),
         })
+    }
+
+    /// `[root, file]`, each a string or null (or left out): the status of the root named, else
+    /// of the root the file (absolute, or from the project's root) belongs to, else of the root
+    /// worked on last; from the files and records as the editor has them. Asking writes
+    /// nothing.
+    pub(super) fn status(
+        &self,
+        wired: &Wired,
+        arguments: &[Value],
+    ) -> Result<Value, ResponseError> {
+        let asked = StatusAsked {
+            root: optional_text_argument(arguments, 0)?,
+            file: optional_text_argument(arguments, 1)?
+                .map(|file| from_the_project_root(&wired.project, &file)),
+        };
+        let view = self.view_as_edited(wired);
+        let records = self.records_as_edited(wired);
+        let sources = InputSources::new(&view, &wired.shapes, &records);
+        let deps = wired.status_deps(&sources);
+        let sequences = wired.sequences.all();
+        Ok(
+            match root_status(&deps, &sequences, &asked, self.checks_trusted(wired)) {
+                Ok(status) => json!(status),
+                Err(sentence) => stop(&sentence),
+            },
+        )
     }
 
     /// `[sequence, root, step]`: runs the step's check (its number from 1) on a thread, then
@@ -131,6 +164,35 @@ fn check_asked(arguments: &[Value]) -> Result<CheckAsked, ResponseError> {
         root: text_argument(arguments, 1)?,
         step,
     })
+}
+
+/// The argument at `index` as a text; `None` when it is null or left out.
+fn optional_text_argument(
+    arguments: &[Value],
+    index: usize,
+) -> Result<Option<String>, ResponseError> {
+    match arguments.get(index) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => text_argument(arguments, index).map(Some),
+    }
+}
+
+/// A file the editor names, as a path from the project's root with `/`: an absolute path is
+/// made relative to the root (through its canonical path when it is on disk, else as written;
+/// a file outside the project keeps its path, which no root covers); any other path is taken
+/// as already from the root.
+///
+/// Example: `/home/me/sisyphus/src/main.rs` in the project `/home/me/sisyphus` is
+/// `src/main.rs`.
+fn from_the_project_root(project: &Project, file: &str) -> String {
+    let path = Path::new(file);
+    match path.is_absolute() {
+        true => project_relative(project, path)
+            .or_else(|| path.strip_prefix(&project.root).ok().map(Path::to_path_buf))
+            .map(|relative| forward_slashes(&relative))
+            .unwrap_or_else(|| file.to_string()),
+        false => forward_slashes(path),
+    }
 }
 
 fn sequence_named(wired: &Wired, id: &str) -> Result<Sequence, String> {

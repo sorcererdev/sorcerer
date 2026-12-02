@@ -91,15 +91,19 @@ connections answered at once; past that a connection is closed unanswered.
   once `layout_free` takes out whitespace, brackets, commas, semicolons and quote marks, a line
   of layout only; a deletion is the line after it unless every deleted line is still in the
   file), `regions_of` (comment
-  blocks touching a change; then `prose_and_code` splits each run into its prose lines
+  blocks touching a change (`comment_blocks`: a comment whose `CommentPlace` is `OwnLines` joins
+  the one on the line before; one that is `BesideCode`, as in `use a; // why?`, joins nothing
+  above it, so a question typed after code is that line alone and never takes in a doc comment
+  above it; only a comment on the next line that starts at its `column` carries it on); then `prose_and_code` splits each run into its prose lines
   (`Shape::is_prose`: every line of a file no language read, else the lines inside the
   language's `@prose` and `@heading` captures, comment blocks left out) and its code lines; prose
   paragraphs touching a change, less one made only of headings when the run touches another
   (`without_lone_headings`, with `Shape::is_heading`: a `@heading` line, or
   `triage_context::is_heading` in a file no language read), so a new note's `# Questions` over a
   question is not a second region answered twice; over the code lines, stubs, and the rest as hunks
-  of at most 40 lines with a letter in them). `Shape` holds `comments`, `units`, `prose`,
-  `headings` and `has_language` (a language covers the file and its grammar parsed it).
+  of at most 40 lines with a letter in them). `Shape` holds `comments` (each a `CommentLines`: its
+  lines, its `CommentPlace` and its `column`), `units`, `prose`, `headings` and `has_language` (a language
+  covers the file and its grammar parsed it).
 - `triage.rs`: `Kind`, `Triaged`, `KIND_CUT` (0.25: the kinds other than aside together) and
   `ADDRESSED_CUT` (0.12: "do you want it answered, checked or done now"), `free_kind` (a stub
   is an instruction), `questions_for` (the four questions, sharing the region's `text`,
@@ -147,7 +151,10 @@ state directory, only when no link stands on its way (`is_inside_as_spelled`), w
 is one more method naming its file), `disk_editor.rs` (`DiskEditor`, the command line's
 editor; its `writes_land` is `OnTheDisk`, which `start_task` turns into the agent's rules with
 `agent_rules`; the `Editor` trait's default is `InTheEditor`), `grammar_syntax.rs` (`GrammarSyntax`: comments, prose and headings from core's `Captures`
-(`COMMENT`, `PROSE`, `HEADING`, read by `lines_of`), units from `units_of`, stubs from `facts_of`'s
+(`COMMENT`, `PROSE`, `HEADING`, their lines read by core's `unit::lines_of`, so a line comment
+that takes in its newline ends on its own line, not the next; `comment_lines` makes a comment
+`BesideCode` when text other than whitespace shares its first line before it or its last line
+after it, a leading byte-order mark not counted), units from `units_of`, stubs from `facts_of`'s
 `body_empty`; a file whose grammar does not load or parse is `Shape::default()`, prose throughout), `git_session.rs`
 (`GitSession`: the merge base with `origin/HEAD`, `main` or `master` through core's
 `CodebaseView`, `changed_since` less what the `Fences` refuse, each file's `diff`, a file git
@@ -371,7 +378,9 @@ the first changed line, and `task_finished` ends it.
 `relatedInformation`, else in the message, a long answer its first sentence and how to open the
 rest, by the editor's key from `initializationOptions.keys.openAnswer` (`Client::key_for`,
 `open_answer_hint`); a failed one a Warning saying why and `save to ask again` (`failed_text`);
-an instruction a Hint with the offer's price; an
+an instruction a Hint with the offer's price; a question or claim not yet answered a Hint saying it is
+answered or checked at save (`question_at_save_text`, `claim_at_save_text`), unless its answer is running
+(`answer_is_running`: the key is in `working`; `LineWatch::begins` publishes so the hint goes at once); an
 offer inside a larger offering region, a comment inside a stub, is not drawn:
 `inside_another_offer`), the
 finished tasks' (`task_marks`, code `task`, `data.task`; the file whose relative path is the

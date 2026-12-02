@@ -8,13 +8,14 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use regex::Regex;
 use sorcerer_core::adapters::platform::dirs::NO_CONFIG_DIR;
 use sorcerer_core::adapters::trust_list::TrustList;
 use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::trust::{TrustReason, needs_trust};
 use sorcerer_core::ports::env::Env;
 
-use crate::adapters::sequence_dir::{sequence_trust_reasons, trust_checks};
+use crate::adapters::sequence_dir::{CheckToTrust, sequence_trust_reasons, trust_checks};
 
 /// Trusts the project's root (always, also when nothing needs trust today) with its check
 /// commands as they are now, and prints what in its config needed it (a sequence's checks among
@@ -34,28 +35,82 @@ pub(super) fn trust(
         write!(out, "{}", revoked_text(root, was_there))?;
     } else {
         trust_checks(&list, root)?;
-        let reasons: Vec<TrustReason> = needs_trust(project)
-            .into_iter()
-            .chain(sequence_trust_reasons(root))
-            .collect();
-        write!(out, "{}", trusted_text(root, &reasons))?;
+        let settings = needs_trust(project);
+        let checks = sequence_trust_reasons(root);
+        write!(out, "{}", trusted_text(root, &settings, &checks))?;
     }
     Ok(0)
 }
 
 // The command's text.
 
-/// `trusted: <root>`, then each setting that needs trust, or a line saying none does.
-fn trusted_text(root: &Path, reasons: &[TrustReason]) -> String {
-    let settings: String = if reasons.is_empty() {
+/// `trusted: <root>`, then the settings that run code and the checks the editor may now run,
+/// or a line saying nothing needs trust.
+fn trusted_text(root: &Path, settings: &[TrustReason], checks: &[CheckToTrust]) -> String {
+    let details = if settings.is_empty() && checks.is_empty() {
         "(nothing in its config needs trust today)\n".to_string()
     } else {
-        reasons
-            .iter()
-            .map(|r| format!("{} = {}\n", r.key, r.value))
-            .collect()
+        settings_text(settings) + &checks_text(checks)
     };
-    format!("trusted: {}\n{settings}", root.display())
+    format!("trusted: {}\n{details}", root.display())
+}
+
+/// Each setting as `key = value`, under a heading; nothing when there are none.
+fn settings_text(settings: &[TrustReason]) -> String {
+    if settings.is_empty() {
+        return String::new();
+    }
+    let lines: String = settings
+        .iter()
+        .map(|setting| format!("  {} = {}\n", setting.key, setting.value))
+        .collect();
+    format!("settings that run code:\n{lines}")
+}
+
+/// The checks grouped by sequence file, one line per step: its number, its name when it has
+/// one, and its command with each template part written `<name>`. Nothing when there are none.
+///
+/// Example: step 2, "Persistence", running `make test-{= root_feature =}`, prints as
+/// `step 2 (Persistence)  make test-<root_feature>`.
+fn checks_text(checks: &[CheckToTrust]) -> String {
+    if checks.is_empty() {
+        return String::new();
+    }
+    let width = checks
+        .iter()
+        .map(|check| step_label(check).len())
+        .max()
+        .unwrap_or(0);
+    let mut text = String::from(
+        "the editor may now run these checks (each <name> is filled in for the root you check):\n",
+    );
+    let mut file = "";
+    for check in checks {
+        if check.file != file {
+            file = &check.file;
+            text.push_str(&format!("  {file}\n"));
+        }
+        text.push_str(&format!(
+            "    {:width$}  {}\n",
+            step_label(check),
+            command_with_named_parts(&check.command)
+        ));
+    }
+    text
+}
+
+/// `step 2 (Persistence)`, or `step 2` for a step with no name.
+fn step_label(check: &CheckToTrust) -> String {
+    match check.title.as_str() {
+        "" => format!("step {}", check.step),
+        title => format!("step {} ({title})", check.step),
+    }
+}
+
+/// The command with each `{= name =}` or `{= name|filter =}` written `<name>`.
+fn command_with_named_parts(command: &str) -> String {
+    let part = Regex::new(r"\{=\s*(\w+)[^=]*=\}").expect("a fixed pattern");
+    part.replace_all(command, "<$1>").into_owned()
 }
 
 fn revoked_text(root: &Path, was_there: bool) -> String {

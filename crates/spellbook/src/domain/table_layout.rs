@@ -16,13 +16,13 @@
 //! address is the path of fields from the root (`Workout.entries.sets`), a column's its field's
 //! path (`Workout.entries.sets.reps`, `Workout.entries.sets.weight.value`), and a column the
 //! rules add is its table's address with `#id`, `#parent`, `#position`, `#owner`, `#value` or
-//! `#tag` (`Workout.entries#parent`).
+//! `#tag` or `#presence` (`Workout.entries#parent`).
 
 use std::collections::BTreeMap;
 
 use crate::domain::aggregate::{Aggregate, Held, Presence};
 use crate::domain::inputs::LayoutFix;
-use crate::domain::model_conventions::TableConventions;
+use crate::domain::model_conventions::{KindOrder, TableConventions};
 use crate::domain::table_changes::{ChangeOrigin, TableChanges};
 use crate::domain::table_rules::tables_by_rule;
 use crate::domain::tables::Rows;
@@ -42,6 +42,8 @@ pub struct TableLayout {
     /// The name the rules gave each table and column, by address, before any rename: what an
     /// editor puts back when a rename is undone.
     pub proposed: BTreeMap<String, String>,
+    /// The order the kinds table gives its kinds in: the aggregate's (see [`KindOrder`]).
+    pub kind_order: KindOrder,
 }
 
 /// Whether the root is one person's (it has an owner column) or shared by everyone.
@@ -65,6 +67,11 @@ pub struct LaidTable {
     pub held: Held,
     /// 0 for the root's table, 1 for its children's, and so on.
     pub depth: usize,
+    /// The path of the field of the parent table's type that this table holds (`entries`,
+    /// `weight`, `extra.tags`); empty for the root's table.
+    pub field: String,
+    /// Where that field sits in the parent table's type; empty for the root's table.
+    pub spot: FieldSpot,
     pub columns: Vec<Column>,
     pub status: RowStatus,
 }
@@ -92,10 +99,15 @@ impl TableLayout {
 impl LaidTable {
     /// The name of the table's key column: the type's own id or a surrogate.
     pub fn key_column(&self) -> &str {
+        self.key().map_or("", |column| column.name.as_str())
+    }
+
+    /// The column a row is found by: the type's own id, or the key the rules add to a child
+    /// with none; `None` when the table has neither.
+    pub fn key(&self) -> Option<&Column> {
         self.columns
             .iter()
             .find(|column| matches!(column.role, ColumnRole::Id | ColumnRole::Surrogate))
-            .map_or("", |column| column.name.as_str())
     }
 
     /// The name of the column that says which parent row a row belongs to; empty for the
@@ -158,9 +170,45 @@ pub struct Column {
     /// record's, else the `id` convention's); empty otherwise. A column pointing at a table of
     /// this layout reads that table's key as renamed ([`TableLayout::target_column_of`]).
     pub target_key: String,
-    /// The judgement point that inlined this column, by address; `None` for the table's own.
-    pub inlined_by: Option<String>,
+    /// Where the column's field sits in the table's type: the inlined value and the variant
+    /// around it, and its own name.
+    pub spot: FieldSpot,
     pub status: RowStatus,
+}
+
+/// Where a model field sits in the type of the table that holds it, beyond its path: the
+/// innermost inlined value around it, the enum variant it is in, its own name, and whether it
+/// is itself written optional. A mapping between a value and its rows matches columns to
+/// fields by these, with no path to take apart.
+///
+/// Example: in `sets`, the column of `load.Assisted.note` (`note: Option<String>` in the
+/// variant `Assisted` of the inlined enum `load`) is inlined by `Workout.entries.sets.load`, in
+/// the variant `Assisted`, with the part `note`, optional. Its column is nullable for two
+/// reasons (the variant and the field), and only the second is the field's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldSpot {
+    /// The judgement point of the innermost inlined value holding the field, by address;
+    /// `None` for a field of the table's own type.
+    pub inlined_by: Option<String>,
+    /// The enum variant holding the field (`Added`); empty when it is in none.
+    pub variant: String,
+    /// The field's own name in its struct or variant (`kg`); empty for what holds no field of
+    /// its own (a column the rules add, a tag, a list's value).
+    pub part: String,
+    /// `Optional` when the field itself is written optional, whatever holds it.
+    pub presence: Presence,
+}
+
+impl FieldSpot {
+    /// The spot of what holds no field of its own: no inlined value, no variant, no part.
+    pub fn none() -> FieldSpot {
+        FieldSpot {
+            inlined_by: None,
+            variant: String::new(),
+            part: String::new(),
+            presence: Presence::Always,
+        }
+    }
 }
 
 /// What a column is for.
@@ -179,6 +227,8 @@ pub enum ColumnRole {
     Variant,
     /// Which variant an enum with data holds.
     Tag,
+    /// Whether an optional value kept inline is there.
+    Presence,
 }
 
 impl ColumnRole {
@@ -194,6 +244,7 @@ impl ColumnRole {
             ColumnRole::Reference => "reference",
             ColumnRole::Variant => "variant",
             ColumnRole::Tag => "tag",
+            ColumnRole::Presence => "presence",
         }
     }
 }
@@ -207,7 +258,13 @@ pub struct JudgementPoint {
     /// The field's path inside the holder table's type (`weight`).
     pub field: String,
     pub type_name: String,
-    pub presence: Presence,
+    /// Where the field sits in the holder's type; its `inlined_by` is the point of the value
+    /// around it (`Workout.entries.sets.extra` for `extra.inner`), and its `presence` says
+    /// whether the field is written optional.
+    pub spot: FieldSpot,
+    /// `Optional` when the value's columns may all be empty: it, a value around it, or the
+    /// variant holding it may be absent.
+    pub columns_presence: Presence,
     /// The address of the table that holds the field.
     pub holder: String,
     pub choice: Judgement,
@@ -339,8 +396,9 @@ pub enum LayoutStop {
     NotStored { address: String, target: String },
     /// A reference to a root no file holds.
     NotWritten { address: String, target: String },
-    /// A field the model did not understand, or a reference it could not settle.
-    NotUnderstood { address: String, why: String },
+    /// The fields the model did not understand, or a reference it could not settle: each with
+    /// its address and why, in field order. All are named at once so one run shows every fix.
+    NotUnderstood { fields: Vec<(String, String)> },
     /// A shape the rules do not lay out.
     NotLaidOut { address: String, why: String },
     /// A `[tables]` template that could not be filled.
@@ -390,6 +448,28 @@ pub struct TakenElsewhere {
 }
 
 impl LayoutStop {
+    /// A field the model did not understand: the stop for one field.
+    pub fn not_understood(address: String, why: String) -> LayoutStop {
+        LayoutStop::NotUnderstood {
+            fields: vec![(address, why)],
+        }
+    }
+
+    /// This stop with a later one beside it. Two fields not understood become one stop naming
+    /// both; any other pair keeps the earlier stop.
+    pub fn and_also(self, later: LayoutStop) -> LayoutStop {
+        match (self, later) {
+            (
+                LayoutStop::NotUnderstood { mut fields },
+                LayoutStop::NotUnderstood { fields: more },
+            ) => {
+                fields.extend(more);
+                LayoutStop::NotUnderstood { fields }
+            }
+            (earlier, _) => earlier,
+        }
+    }
+
     /// Who can mend this stop: another set of changes, or only the project's code or
     /// conventions.
     pub fn fix(&self) -> LayoutFix {
@@ -480,7 +560,7 @@ impl TableLayout {
         for table in &self.tables {
             rows.push(table.address.clone());
             for column in &table.columns {
-                if let Some(point) = &column.inlined_by
+                if let Some(point) = &column.spot.inlined_by
                     && !rows.contains(point)
                 {
                     rows.push(point.clone());

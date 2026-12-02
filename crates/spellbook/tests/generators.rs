@@ -1161,3 +1161,35 @@ fn an_instruction_with_a_dollar_or_a_comment_end_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_loop_keeps_the_first_item_of_each_value() {
+    let dir = bistro_with_listing();
+    let template = "# {= for f in fields distinct kind =}{= f.name =} {= end =}\n";
+    write_generator(
+        dir.path(),
+        "listing",
+        LISTING_TOML,
+        &[("listing.py.dt", template)],
+    );
+    let plan = PlanRig::new(dir.path())
+        .plan(
+            "listing",
+            &[("model", "set"), ("fields", "a:text,b:int,c:text")],
+        )
+        .unwrap();
+    assert_eq!(plan.files[0].text, "# a b \n");
+}
+
+#[test]
+fn distinct_over_a_list_input_names_a_part_of_its_items() {
+    let why = listing_template_problem("{= for f in fields distinct optional =}{= end =}\n");
+    assert!(
+        why.contains(
+            "`{= for f in fields distinct optional =}` (line 1): `distinct` keeps one item for \
+             each value of a text part, and an item of `fields` has the text parts name, kind, \
+             target"
+        ),
+        "{why}"
+    );
+}

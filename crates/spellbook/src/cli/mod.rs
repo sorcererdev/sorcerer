@@ -19,6 +19,7 @@ mod new;
 mod rules;
 mod run_cli;
 mod show;
+mod status;
 mod steps;
 mod sync;
 mod tables;
