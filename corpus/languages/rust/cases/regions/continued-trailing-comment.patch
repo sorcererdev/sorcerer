@@ -1,0 +1,12 @@
+--- a/src/booking/models.rs
++++ b/src/booking/models.rs
+@@ -1,7 +1,8 @@
+ //! A booking and the table it holds.
+ 
+ pub struct Booking {
+-    pub table: u32,
++    pub table: u32, // why is this one
++                    // number and not two?
+ }
+ 
+ impl Booking {

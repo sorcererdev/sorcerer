@@ -1,0 +1,3 @@
+# A question typed after the code on a line and carried on below it, lined up under the first part: one region.
+file  = "src/booking/models.rs"
+patch = "continued-trailing-comment.patch"

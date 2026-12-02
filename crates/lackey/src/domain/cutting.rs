@@ -18,7 +18,7 @@ pub const HUNK_LINES: u32 = 40;
 /// language read it at all.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shape {
-    pub comments: Vec<Span>,
+    pub comments: Vec<CommentLines>,
     pub units: Vec<ShapeUnit>,
     /// The paragraphs (and other runs of prose) the language's queries capture as `@prose`.
     pub prose: Vec<Span>,
@@ -50,6 +50,30 @@ impl Shape {
             is_heading(text)
         }
     }
+}
+
+/// One comment of a file's shape: its lines, whether it has them to itself, and the column it
+/// starts at.
+///
+/// Example: in `let x = 1; // why one?`, the comment's lines are that one line, its place is
+/// [`CommentPlace::BesideCode`] and its column is 11.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommentLines {
+    pub lines: Span,
+    pub place: CommentPlace,
+    /// The characters before the comment on its first line (0 for one at the start of a line).
+    pub column: u32,
+}
+
+/// Whether a comment has its lines to itself, or shares one with code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommentPlace {
+    /// Nothing but the comment is on its lines: it joins the comments on neighbouring lines.
+    OwnLines,
+    /// Code is on its first line before it, or on its last line after it
+    /// (`x(); // why?`, `/* why? */ x();`): the comment and that code are a region of their
+    /// own, joined to no comment above, and only to comments below that line up under it.
+    BesideCode,
 }
 
 /// One unit of a file's shape.
@@ -258,19 +282,53 @@ pub fn regions_of(file: &str, text: &str, changed: &[Span], shape: &Shape) -> Ve
     regions
 }
 
-/// Comments on neighbouring lines, joined into blocks.
-fn comment_blocks(comments: &[Span]) -> Vec<Span> {
+/// The comments joined into blocks, in file order. A comment that has its lines to itself joins
+/// the block on the line before, unless that block starts beside code: then it joins only when
+/// it starts at the same column, carrying on the comment above. A comment that shares a line
+/// with code joins nothing above it.
+///
+/// Example: a doc comment on lines 1 and 2, a blank line 3, and `use a; // why?` on line 4
+/// make blocks 1–2 and 4–4. A comment on line 5 lined up under `// why?` makes the second
+/// block 4–5; one at the start of line 5 is a block of its own.
+fn comment_blocks(comments: &[CommentLines]) -> Vec<Span> {
     let mut sorted = comments.to_vec();
-    sorted.sort();
+    sorted.sort_by_key(|comment| comment.lines);
     sorted
         .into_iter()
-        .fold(Vec::new(), |mut blocks: Vec<Span>, comment| {
+        .fold(Vec::new(), |mut blocks: Vec<CommentBlock>, comment| {
             match blocks.last_mut() {
-                Some(last) if comment.start <= last.end + 1 => last.end = last.end.max(comment.end),
-                _ => blocks.push(comment),
+                Some(last) if comment.joins(last) => {
+                    last.lines.end = last.lines.end.max(comment.lines.end);
+                }
+                _ => blocks.push(CommentBlock {
+                    lines: comment.lines,
+                    first: comment,
+                }),
             }
             blocks
         })
+        .into_iter()
+        .map(|block| block.lines)
+        .collect()
+}
+
+/// Comments joined so far: their lines, and the first of them, which says how others join.
+struct CommentBlock {
+    lines: Span,
+    first: CommentLines,
+}
+
+impl CommentLines {
+    /// Whether this comment joins the block before it: it has its lines to itself, it starts
+    /// on or right after the block's last line, and the block is on lines of its own too or
+    /// starts beside code at this comment's column.
+    fn joins(&self, block: &CommentBlock) -> bool {
+        let lines_up = match block.first.place {
+            CommentPlace::OwnLines => true,
+            CommentPlace::BesideCode => self.column == block.first.column,
+        };
+        self.place == CommentPlace::OwnLines && self.lines.start <= block.lines.end + 1 && lines_up
+    }
 }
 
 fn overlaps(a: &Span, b: &Span) -> bool {
@@ -379,6 +437,30 @@ mod tests {
         Span { start, end }
     }
 
+    fn own_lines(start: u32, end: u32) -> CommentLines {
+        own_lines_at(start, end, 0)
+    }
+
+    fn own_lines_at(start: u32, end: u32, column: u32) -> CommentLines {
+        CommentLines {
+            lines: span(start, end),
+            place: CommentPlace::OwnLines,
+            column,
+        }
+    }
+
+    fn beside_code(start: u32, end: u32) -> CommentLines {
+        beside_code_at(start, end, 7)
+    }
+
+    fn beside_code_at(start: u32, end: u32, column: u32) -> CommentLines {
+        CommentLines {
+            lines: span(start, end),
+            place: CommentPlace::BesideCode,
+            column,
+        }
+    }
+
     fn unit(name: &str, lines: Span, is_stub: bool) -> ShapeUnit {
         ShapeUnit {
             name: name.into(),
@@ -444,7 +526,7 @@ mod tests {
     fn a_changed_comment_is_its_whole_block_and_code_beside_it_a_hunk() {
         let text = "f():\n  // why is this\n  // slow?\n  call()\n";
         let shape = Shape {
-            comments: vec![span(2, 2), span(3, 3)],
+            comments: vec![own_lines(2, 2), own_lines(3, 3)],
             units: vec![unit("f", span(1, 4), false)],
             has_language: true,
             ..Shape::default()
@@ -461,6 +543,50 @@ mod tests {
             (regions[1].place, regions[1].lines),
             (RegionPlace::Hunk, span(4, 4))
         );
+    }
+
+    #[test]
+    fn a_comment_after_code_is_its_own_region_not_joined_to_the_block_above() {
+        let text = "// one\n// two\n// three\n// four\n// five\n\nuse a; // why not?\n";
+        let doc_block = (1..=5).map(|line| own_lines(line, line));
+        let shape = Shape {
+            comments: doc_block.chain([beside_code(7, 7)]).collect(),
+            has_language: true,
+            ..Shape::default()
+        };
+        let regions = regions_of("a.txt", text, &[span(7, 7)], &shape);
+        assert_eq!(regions.len(), 1);
+        assert_eq!(
+            (regions[0].place, regions[0].lines),
+            (RegionPlace::Comment, span(7, 7))
+        );
+        assert_eq!(regions[0].text, "use a; // why not?\n");
+    }
+
+    #[test]
+    fn a_comment_beside_code_joins_nothing_above_or_out_of_line() {
+        let comments = [own_lines(1, 1), beside_code(2, 2), own_lines(3, 3)];
+        assert_eq!(
+            comment_blocks(&comments),
+            [span(1, 1), span(2, 2), span(3, 3)]
+        );
+    }
+
+    #[test]
+    fn a_comment_lined_up_under_a_comment_beside_code_carries_it_on() {
+        let comments = [
+            beside_code_at(1, 1, 11),
+            own_lines_at(2, 2, 11),
+            own_lines_at(3, 3, 11),
+            own_lines_at(4, 4, 0),
+        ];
+        assert_eq!(comment_blocks(&comments), [span(1, 3), span(4, 4)]);
+    }
+
+    #[test]
+    fn comment_blocks_apart_by_a_blank_line_stay_apart() {
+        let comments = [own_lines(1, 1), own_lines(2, 2), own_lines(4, 5)];
+        assert_eq!(comment_blocks(&comments), [span(1, 2), span(4, 5)]);
     }
 
     #[test]

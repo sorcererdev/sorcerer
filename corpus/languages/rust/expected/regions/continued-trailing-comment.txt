@@ -1,0 +1,3 @@
+comment 4-5 in Booking
+  |     pub table: u32, // why is this one
+  |                     // number and not two?

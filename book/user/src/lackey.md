@@ -112,10 +112,11 @@ The server is `lackey lsp`, one per project. It works on two clocks:
 
 - **Idle** (one and a half seconds after you stop typing): what you changed since its last look
   (for a file just opened, since you last saved it, so what you typed while the server was
-  starting counts) is cut into *regions* (a changed comment, a paragraph of prose, a
-  function whose body does nothing yet, or a bare hunk of code; prose is what the file's language
-  captures as `@prose` and `@heading`, such as Markdown's paragraphs and headings, or the whole of a
-  file no language covers or whose grammar would not load: see
+  starting counts) is cut into *regions* (a changed comment with the comments on the lines
+  next to it, or, for a comment after code such as `use a; // why?`, that line alone; a
+  paragraph of prose; a function whose body does nothing yet; or a bare hunk of code. Prose is
+  what the file's language captures as `@prose` and `@heading`, such as Markdown's paragraphs
+  and headings, or the whole of a file no language covers or whose grammar would not load: see
   [Adding a language](adding-a-language.md#what-lackey-reads)) and each new one is asked of
   Jev: is it a question, a claim, an instruction or an aside (the file's own content), and do
   you want it answered, checked or done now? Jev reads the region with its context, not alone:
