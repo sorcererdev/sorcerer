@@ -363,14 +363,15 @@ impl Rules<'_> {
     }
 
     /// Each field in written order. The table's own id and the root's owner are already its
-    /// key and owner column.
+    /// key and owner column. Every field is tried, so the fields the model did not understand
+    /// are all named in one stop.
     fn fields(&self, fields: &[ModelField], place: &FieldsPlace) -> Result<FieldsLaid, LayoutStop> {
         fields
             .iter()
             .filter(|field| !self.is_already_a_column(field, place))
-            .try_fold(FieldsLaid::default(), |laid, field| {
-                Ok(laid.then(self.field(field, place)?))
-            })
+            .map(|field| self.field(field, place))
+            .reduce(both_laid_or_all_stops)
+            .unwrap_or_else(|| Ok(FieldsLaid::default()))
     }
 
     fn is_already_a_column(&self, field: &ModelField, place: &FieldsPlace) -> bool {
@@ -397,10 +398,7 @@ impl Rules<'_> {
                 address,
                 why: own_id_inlined_text(&place.table.type_name),
             }),
-            (Role::Unknown, _) => Err(LayoutStop::NotUnderstood {
-                why: self.problem_of(field),
-                address,
-            }),
+            (Role::Unknown, _) => Err(LayoutStop::not_understood(address, self.problem_of(field))),
         }
     }
 
@@ -472,10 +470,10 @@ impl Rules<'_> {
 
     fn reference_target(&self, field: &ModelField, address: &str) -> Result<TableRef, LayoutStop> {
         let Some(target) = &field.target else {
-            return Err(LayoutStop::NotUnderstood {
-                address: address.to_string(),
-                why: self.problem_of(field),
-            });
+            return Err(LayoutStop::not_understood(
+                address.to_string(),
+                self.problem_of(field),
+            ));
         };
         let stop_with = |stop: fn(String, String) -> LayoutStop| {
             Err(stop(address.to_string(), target.name.clone()))
@@ -502,10 +500,10 @@ impl Rules<'_> {
             (TargetFound::NotWritten, _) => {
                 stop_with(|address, target| LayoutStop::NotWritten { address, target })
             }
-            (TargetFound::InSeveral(_), _) => Err(LayoutStop::NotUnderstood {
-                address: address.to_string(),
-                why: self.problem_of(field),
-            }),
+            (TargetFound::InSeveral(_), _) => Err(LayoutStop::not_understood(
+                address.to_string(),
+                self.problem_of(field),
+            )),
             (TargetFound::In(_), Stored::NotYet) => {
                 stop_with(|address, target| LayoutStop::NotStored { address, target })
             }
@@ -522,10 +520,10 @@ impl Rules<'_> {
         place: &FieldsPlace,
     ) -> Result<Column, LayoutStop> {
         let Some(owner) = &self.aggregate.owner else {
-            return Err(LayoutStop::NotUnderstood {
-                address: place.address_of(&field.name),
-                why: self.problem_of(field),
-            });
+            return Err(LayoutStop::not_understood(
+                place.address_of(&field.name),
+                self.problem_of(field),
+            ));
         };
         let kind = &self.conventions.kinds.owner;
         Ok(Column {
@@ -854,6 +852,19 @@ impl Rules<'_> {
             || format!("{} is not understood", field.type_text.written),
             |problem| problem.why.clone(),
         )
+    }
+}
+
+/// Two fields' results as one: both laid out, or the stop, which names the fields the model did
+/// not understand from both.
+fn both_laid_or_all_stops(
+    earlier: Result<FieldsLaid, LayoutStop>,
+    later: Result<FieldsLaid, LayoutStop>,
+) -> Result<FieldsLaid, LayoutStop> {
+    match (earlier, later) {
+        (Ok(laid), Ok(more)) => Ok(laid.then(more)),
+        (Ok(_), Err(stop)) | (Err(stop), Ok(_)) => Err(stop),
+        (Err(first), Err(second)) => Err(first.and_also(second)),
     }
 }
 

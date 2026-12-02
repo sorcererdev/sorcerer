@@ -867,7 +867,11 @@ impl<'r> Reader<'r> {
         }
         let why = match self.shape.nested.iter().any(|nested| nested == core) {
             true => inside_a_module_text(core),
-            false => not_understood_text(core, &conventions.reference.written("…")),
+            false => not_understood_text(
+                core,
+                self.kinds.types_shown(),
+                &conventions.reference.written("…"),
+            ),
         };
         unknown(held, presence, why)
     }
@@ -1251,17 +1255,20 @@ fn is_changing(method: &MethodShape) -> bool {
 ///
 /// Example: `int = { rust = "i64", accepts = "i32 u32" }` maps `i64`, `i32` and `u32` to `int`;
 /// `date = { rust = "time::Date" }` maps `Date` to `date`.
-struct KindIndex(BTreeMap<String, String>);
+struct KindIndex {
+    kind_of_type: BTreeMap<String, String>,
+    types_shown: Vec<String>,
+}
 
 impl KindIndex {
     fn of(rows: &Rows, conventions: &ModelConventions, words: &ShapeWords) -> KindIndex {
         let columns = &conventions.kinds;
         let mut index = BTreeMap::new();
         for (key, cells) in rows {
-            let written = cells
+            let cell = cells
                 .get(&columns.type_column)
-                .filter(|cell| !cell.trim().is_empty())
-                .map(|cell| TypeText::read(cell, words).core);
+                .filter(|cell| !cell.trim().is_empty());
+            let written = cell.map(|cell| TypeText::read(cell, words).core);
             let also: Vec<String> = columns
                 .also_column
                 .as_ref()
@@ -1272,12 +1279,40 @@ impl KindIndex {
                 index.entry(core).or_insert_with(|| key.clone());
             }
         }
-        KindIndex(index)
+        KindIndex {
+            kind_of_type: index,
+            types_shown: types_shown(rows, &columns.type_column),
+        }
     }
 
     fn kind_of(&self, core: &str) -> Option<&str> {
-        self.0.get(core).map(String::as_str)
+        self.kind_of_type.get(core).map(String::as_str)
     }
+
+    /// The kinds' types as the kinds table writes them, to tell a person what would have worked.
+    ///
+    /// Example: `bool, time::Date, f64, i64 and String` for the kinds `bool`, `date`, `float`,
+    /// `int` and `text`; a kind with no type (`ref`) adds nothing.
+    fn types_shown(&self) -> &[String] {
+        &self.types_shown
+    }
+}
+
+/// The type cells of the kinds table in its row order: empty cells left out, a repeated type
+/// once, and a path from `crate::` as its last segment only.
+fn types_shown(rows: &Rows, type_column: &str) -> Vec<String> {
+    let mut shown: Vec<String> = Vec::new();
+    for cell in rows.values().filter_map(|cells| cells.get(type_column)) {
+        let cell = cell.trim();
+        let text = match cell.starts_with("crate::") {
+            true => cell.rsplit("::").next().unwrap_or(cell),
+            false => cell,
+        };
+        if !text.is_empty() && !shown.iter().any(|already| already == text) {
+            shown.push(text.to_string());
+        }
+    }
+    shown
 }
 
 fn generic_arguments_text(written: &str) -> String {
@@ -1308,8 +1343,16 @@ fn inside_a_module_text(core: &str) -> String {
     format!("{core} is defined inside a module: move it to the top of the file")
 }
 
-fn not_understood_text(core: &str, reference_example: &str) -> String {
-    format!("{core} is not a kind, a type in this file or a reference ({reference_example})")
+/// Example: `NaiveDate is not a kind, a type in this file or a reference (ExerciseId); the
+/// kinds' types are String, i64 and time::Date`. With no kinds' types the sentence stops at the
+/// closing bracket.
+fn not_understood_text(core: &str, kinds: &[String], reference_example: &str) -> String {
+    let first =
+        format!("{core} is not a kind, a type in this file or a reference ({reference_example})");
+    match kinds.is_empty() {
+        true => first,
+        false => format!("{first}; the kinds' types are {}", joined(kinds, "and")),
+    }
 }
 
 fn unknown_parameter_text(name: &str, written: &str) -> String {

@@ -1145,7 +1145,8 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   read as `Role::Owner` (`Owner.presence`), and `aggregate_text.rs::owner_text` adds its note. Inside,
   `Reader::type_reading` classifies one type: `wrapping` first (the generic-argument, optional
   list and two-wrapper sentences), then own id, owner, kind (`KindIndex`, the kinds table read
-  backwards by the `type` cell's core and the `also` words, first key wins), owned (unless
+  backwards by the `type` cell's core and the `also` words, first key wins; it also keeps
+  `types_shown`, the type cells as written, which `not_understood_text` lists), owned (unless
   `is_id_of_a_type_here`: an id newtype written in the file is never walked), reference
   (`reference_reading`, `target_found`: a type in this file is in this feature; a name in several
   features is settled by a segment of `path_of`, the path as written or the import ending in the
