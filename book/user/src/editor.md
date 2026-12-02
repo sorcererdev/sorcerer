@@ -204,6 +204,13 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>mlx` | `ctrl+m l x` | dismiss lackey's answer or verdict on the line | lackey |
 | `<leader>mll` | `ctrl+m l l` | label what you wrote: a question, a claim, an instruction, or nothing | lackey |
 
+**A key with nothing to run on the line says why.** In Neovim, `<leader>mn` and `<leader>mcn` on a
+line conjure cannot work on (a `use` line, say) say `conjure: nothing to do on this line ·
+conjure works inside a function, on a hole, or where the code does not parse`, and
+`<leader>mct`, `<leader>mcu` and `<leader>mcw` on a line with no change of conjure's say
+`conjure: no change of conjure's on this line`, where the editor would say only "No code actions
+available". Conjure's own no-change message is shown as a warning so it stays on screen.
+
 **Undo the last change** takes back the latest change conjure, lackey or spellbook made in the
 editor (each lands its change as an edit of your buffers): conjure's through its own **Undo** on
 the change's mark, a lackey task through **Undo this task** on the task's mark, spellbook's with

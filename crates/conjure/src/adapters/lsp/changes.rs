@@ -118,8 +118,6 @@ pub(crate) struct LandedChange {
     pub model: String,
     pub cost: Option<f64>,
     pub seconds: f64,
-    /// The unit's first line, from 1.
-    pub unit_line: u32,
     /// The file it was asked in, relative to the root.
     pub asked: PathBuf,
     /// The same file as the editor names it.
@@ -924,7 +922,6 @@ fn landed_change(conjured: Conjured, not_created: &[PathBuf]) -> LandedChange {
         model,
         cost: change.errand.cost_usd,
         seconds: change.errand.seconds,
-        unit_line: change.unit_lines.start,
         asked: record.file.clone().into(),
         asked_path: ask.path.clone(),
         files,

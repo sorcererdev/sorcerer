@@ -21,7 +21,7 @@ Conjure is in five layers (see [Architecture](architecture.md)).
 **Use cases** (`src/usecases/`):
 
 - `conjure_change/request_and_result.rs`: `ChangeRequest`, `ChangeDeps`,
-  `ConjuredChange` (with `unit_lines`, where a change of no files is marked), `ChangedFile`,
+  `ConjuredChange` (with `unit_lines`, the unit's span), `ChangedFile`,
   `ChangeRefused` (with the pinned sentences in its `text`; `NotAnswered` carries the unit and
   its facts so the server can record a call that failed).
 - `conjure_change/run_conjure.rs`: `conjure_change(request, deps)` and `refuse_a_spent_day`. Its
@@ -283,7 +283,7 @@ the mark's *Show `<file>`* titles use too (`other_files` in `commands.rs`),
    files. On a refusal the person is told and it is recorded `dropped`. `ended` ends
    the progress line and lets `running` go.
 4. **Marked.** `marks.rs`: `marks_of` (the main mark on the asked file, else the first changed
-   file; an `Other` mark per other file; a `NoChange` mark on the unit's first line) and
+   file; an `Other` mark per other file; a `NoChange` mark on the line asked, `LandedChange.ask.line`, not the unit's first line) and
    `mark_diagnostic` (source `conjure`, Information, code `change` or `no-change`, `data` the
    change id, the whole line; the words in `main_text`, which opens with `done_text` (`conjured: ` and the goal with its first letter lowered by `lowered_first_letter`), `other_text`, `no_change_text`).
 5. **Ended**, once, by `record` through `end_with` (an `Undoing` change records its undo's
