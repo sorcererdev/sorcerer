@@ -14,7 +14,7 @@ use sorcerer_core::domain::templates::fill;
 use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::anchor::{Anchor, Resolution, resolution_text};
-use crate::domain::change::{TextChange, apply_changes, change_at};
+use crate::domain::change::{TextChange, apply_changes, change_at, with_line_ending};
 use crate::domain::generator::{Edit, EditBody, Generator, OnExists, OnMissing, Use, UseOrder};
 use crate::domain::hole_values::holes_stood_in;
 use crate::domain::holes::{Hole, HoleAt, HoleBook, HolePlace};
@@ -920,6 +920,7 @@ fn draft_owned_file(
                     generator: generator.id.clone(),
                 });
             }
+            let text = with_line_ending(&text, &before);
             PlannedFile::changed(path, before, text)
         }
     };

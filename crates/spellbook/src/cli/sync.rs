@@ -53,7 +53,7 @@ impl SyncRequest {
 /// nothing to write; (3) under `--plan` prints the rows and each file's hunks; (4) else writes
 /// it. The exit code is 0 when they are up to date or were brought up to date, 1 when the plan
 /// stopped (broken markers, a refused write) or `--check` found work, 2 when it could not run (a
-/// `regions.toml` that does not load, no region by that name).
+/// `regions.toml` or `owned.toml` that does not load, no region by that name).
 pub(super) fn sync(
     wired: &Wired,
     request: &SyncRequest,
@@ -90,7 +90,9 @@ fn print_stop(
         writeln!(out, "{}", json!({ "stop": plan_stop_text(stop) }))?;
     }
     Ok(match stop {
-        PlanStop::RegionsDoNotLoad(_) | PlanStop::RegionNotThere { .. } => 2,
+        PlanStop::RegionsDoNotLoad(_)
+        | PlanStop::RegionNotThere { .. }
+        | PlanStop::OwnedFilesUnreadable(_) => 2,
         _ => 1,
     })
 }
@@ -159,14 +161,26 @@ fn up_to_date_text(planned: &SyncPlan) -> String {
             count(planned.blocks, "region", "regions")
         )
     });
-    let owned = (planned.owned > 0).then(|| {
-        format!(
-            "owned files up to date ({})",
-            count(planned.owned, "file", "files")
-        )
-    });
+    let owned = (planned.owned > 0).then(|| owned_up_to_date_text(planned));
     let parts: Vec<String> = regions.into_iter().chain(owned).collect();
     format!("{}\n", parts.join("; "))
+}
+
+/// `owned files up to date (2 files)`, or with some left (said in the notes below), `owned
+/// files up to date (1 of 2; 1 left)`.
+fn owned_up_to_date_text(planned: &SyncPlan) -> String {
+    let left = planned.left.len();
+    match left {
+        0 => format!(
+            "owned files up to date ({})",
+            count(planned.owned, "file", "files")
+        ),
+        _ => format!(
+            "owned files up to date ({} of {}; {left} left)",
+            planned.owned - left,
+            planned.owned
+        ),
+    }
 }
 
 fn print_planned(plan: &Plan, as_json: bool, out: &mut dyn Write) -> Result<()> {

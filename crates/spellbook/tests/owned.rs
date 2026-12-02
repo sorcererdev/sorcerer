@@ -500,3 +500,64 @@ fn doctor_counts_the_owned_files() {
         "{out}"
     );
 }
+
+#[test]
+fn a_crlf_owned_file_is_up_to_date_and_written_again_in_crlf() {
+    let dir = kept_project();
+    let crlf = read(dir.path(), ROWS_PATH).replace('\n', "\r\n");
+    write_file(dir.path(), ROWS_PATH, &crlf);
+    assert_eq!(
+        sync_check(dir.path()),
+        (0, "owned files up to date (1 file)\n".into())
+    );
+    write_file(dir.path(), TEMPLATE_PATH, &ROWS_RS.replace("one", "each"));
+    let (code, _, err) = run(dir.path(), &["sync"]);
+    assert_eq!(code, 0, "{err}");
+    let written = read(dir.path(), ROWS_PATH);
+    assert!(written.contains("each workout.\r\n"), "{written:?}");
+    assert!(!written.replace("\r\n", "").contains('\n'), "{written:?}");
+    assert_eq!(sync_check(dir.path()).0, 0);
+}
+
+#[test]
+fn an_owned_edit_that_uses_the_timestamp_is_refused_at_load() {
+    let dir = keep_project();
+    write_file(
+        dir.path(),
+        TEMPLATE_PATH,
+        "// made at {= timestamp =}\npub fn f() {}\n",
+    );
+    let (code, _, err) = run(dir.path(), &["new", "keep", "--set", "root=Workout"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains("[[edits]] 1: owned = true goes without the built-in timestamp"),
+        "{err}"
+    );
+}
+
+#[test]
+fn sync_says_how_many_owned_files_it_left() {
+    let dir = kept_project();
+    write_file(
+        dir.path(),
+        "src/features/workouts/domain/workout.rs",
+        "pub struct Workout {\n    id: WorkoutId,\n    owner:",
+    );
+    let (code, out, _) = run(dir.path(), &["sync"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.starts_with("owned files up to date (0 of 1; 1 left)\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_broken_owned_list_stops_sync_with_exit_2_and_names_the_file_once() {
+    let dir = kept_project();
+    write_file(dir.path(), OWNED_TOML, "[\"a.rs\"\ngenerator = 1\n");
+    let (code, _, err) = run(dir.path(), &["sync"]);
+    assert_eq!(code, 2, "{err}");
+    let (code, _, err) = run(dir.path(), &["check"]);
+    assert_eq!(code, 2, "{err}");
+    assert_eq!(err.matches(OWNED_TOML).count(), 2, "{err}");
+}

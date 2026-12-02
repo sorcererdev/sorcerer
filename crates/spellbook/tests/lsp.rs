@@ -3173,7 +3173,7 @@ fn saving_an_owned_file_writes_it_again_in_the_buffer() {
     s.reply(asked.id, json!({ "applied": true }));
     assert_eq!(
         next_said(&s),
-        "spellbook: workout_rows.rs is spellbook's: written again. Change Workout or the template instead."
+        "spellbook: workout_rows.rs is spellbook's: written again. Change Workout (then run keep again) or the template instead."
     );
     // the buffer is the person's to save: the disk still has the hand edit
     assert_eq!(on_disk(dir.path(), ROWS_PATH), by_hand);
@@ -3227,5 +3227,45 @@ fn a_broken_root_is_said_once() {
     s.save(WORKOUT_PATH);
     assert!(said_within(&s, QUIET).is_empty());
     assert_eq!(on_disk(dir.path(), ROWS_PATH), rows);
+    s.stop();
+}
+
+#[test]
+fn an_owned_buffer_with_unsaved_changes_is_left_and_said() {
+    let dir = kept_project();
+    let written = on_disk(dir.path(), ROWS_PATH);
+    let s = served_editing(dir.path());
+    s.open(ROWS_PATH);
+    let typing = written.replace("RepoError::Corrupt", "RepoError::Missing");
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(ROWS_PATH), "version": 2 },
+                "contentChanges": [{ "text": typing }] }),
+    );
+    s.open(WORKOUT_PATH);
+    s.save(WORKOUT_PATH);
+    let messages = s.all_within(Duration::from_secs(2));
+    assert!(
+        !messages
+            .iter()
+            .any(|m| matches!(m, Message::Request(r) if r.method == "workspace/applyEdit")),
+        "the unsaved buffer must not be written over"
+    );
+    let said: Vec<&str> = messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::Notification(n) if n.method == "window/showMessage" => {
+                n.params["message"].as_str()
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "spellbook: workout_rows.rs has unsaved changes; spellbook did not write it again (save or undo them, then save)"
+        ]
+    );
+    assert_eq!(on_disk(dir.path(), ROWS_PATH), written);
     s.stop();
 }

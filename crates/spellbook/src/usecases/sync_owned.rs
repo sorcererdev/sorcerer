@@ -14,6 +14,7 @@ use std::path::Path;
 use sorcerer_core::domain::token_fingerprint::same_tokens;
 
 use crate::domain::aggregate_record::{RecordAge, record_problem_text};
+use crate::domain::change::with_line_ending;
 use crate::domain::finding::{Finding, OWNED_BROKEN, OWNED_STALE, OWNED_WAITS, fingerprint};
 use crate::domain::generator::{Edit, Generator, InputKind};
 use crate::domain::inputs::{Given, Values, input_stop_text};
@@ -184,7 +185,10 @@ fn compared(deps: &PlanDeps, entry: &OwnedEntry, text: String, owned: OwnedMark)
     let language = deps.grammars.for_path(path).ok().flatten();
     match same_tokens(language.as_deref(), &before, &text) {
         Ok(true) => OwnedState::Fresh,
-        _ => OwnedState::Stale(mark(PlannedFile::changed(entry.path.clone(), before, text))),
+        _ => {
+            let text = with_line_ending(&text, &before);
+            OwnedState::Stale(mark(PlannedFile::changed(entry.path.clone(), before, text)))
+        }
     }
 }
 
@@ -355,6 +359,7 @@ fn taken_over(
                 .view
                 .text(Path::new(path))
                 .map_err(|e| PlanStop::Template(format!("{path}: {e}")))?;
+            let text = with_line_ending(&text, &before);
             PlannedFile::changed(path.into(), before, text)
         }
     };

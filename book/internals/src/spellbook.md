@@ -652,7 +652,8 @@ a language: the owned line is written in the file's language's comment marks
    read from `owned` (a `CREATE_ONLY` key); `Keys::refuse_keys_beside_owned` refuses `on_exists`,
    `copy` and `each` beside it, and `domain/generator_checks.rs::owned_files_have_no_hole_to_fill`
    refuses a template with a hole the inputs do not fill (`first_hole_someone_fills`: any hole
-   whose `[holes.X]` is not `source = "derived"`). `Edit::is_owned` asks.
+   whose `[holes.X]` is not `source = "derived"`), and `owned_files_use_no_timestamp` an owned
+   path or template naming the built-in `timestamp` (a sync issues none). `Edit::is_owned` asks.
 2. **The list and the line.** `domain/owned_files.rs`: `OWNED_FILES`
    (`.sorcerer/spellbook/owned.toml`), `OwnedFiles` (by path; `read` strict, `with_entry`, `text`
    with the comment at its top), `OwnedEntry { path, generator, inputs }`, `header_line(generator,
@@ -681,7 +682,9 @@ a language: the owned line is written in the file's language's comment marks
    that fails is `LeftBecause::DoesNotBind` with the stop's sentence. `compared` then plans a
    missing file new, leaves a file without its owned line (`TakenBack`), and compares by tokens
    (`sorcerer_core::domain::token_fingerprint::same_tokens`, the file's grammar, or the text when
-   it has none): the same tokens are `Fresh`, anything else the whole file changed. The left
+   it has none): the same tokens are `Fresh`, anything else the whole file changed, written in
+   the file's own line endings (`domain/change.rs::with_line_ending`, also in `draft_owned_file`
+   and `taken_over`). The left
    files' sentences (`OwnedLeft::text`) are the plan's notes and `SyncPlan.left`.
 5. **Taking over.** `plan_take_over(deps, generator, given)` binds the given inputs as a sync does,
    plans every owned create of the generator whole in place of what is there (`taken_over`), and
@@ -1046,7 +1049,10 @@ fresh). `sync_on_save` (`adapters/lsp/sync_on_save.rs`) reads as its steps:
 3. A `PlanStop` (broken markers, a `regions.toml` or `owned.toml` that does not load) is
    `say_once` with `plan_stop_text`; each owned file the sync leaves (`EditorSync.left`) is
    `say_once` keyed by its path and sentence (`say_owned_left`), so a root half typed is said at
-   the first save and not at the next; an empty plan says nothing more.
+   the first save and not at the next; an empty plan says nothing more. After the `sync_on_save`
+   check, `without_unsaved_owned_files` takes out each owned file whose buffer is not the disk's
+   text (the person's unsaved typing), said once per buffer text (`say_unsaved`), so a save of
+   another file never writes over it.
 4. `[spellbook] sync_on_save = false` (`spellbook_config`): `say_once` `spellbook: N region(s) out of
    date; run spellbook sync`, and the blocks are left for their findings, which the republishing of
    step 6 shows on open region files.

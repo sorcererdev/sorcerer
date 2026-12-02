@@ -300,9 +300,15 @@ pub(super) fn owned_out_of_step(
         view: deps.view,
         ..owned
     };
-    owned_findings(&over_this_view, files).map_err(|stop| Error::Config {
-        file: PathBuf::from(OWNED_FILES),
-        why: plan_stop_text(&stop),
+    owned_findings(&over_this_view, files).map_err(|stop| {
+        let sentence = plan_stop_text(&stop);
+        Error::Config {
+            file: PathBuf::from(OWNED_FILES),
+            // the sentence names the file already; the error names it once
+            why: sentence
+                .strip_prefix(&format!("{OWNED_FILES}: "))
+                .map_or(sentence.clone(), str::to_string),
+        }
     })
 }
 

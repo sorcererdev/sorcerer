@@ -302,9 +302,12 @@ starting on its lines, joined by one space, a `,` just before `)`, `]` or `}` le
 when the parser gives up there are none. Spaces and line breaks between tokens never count; a
 space inside a string or a comment does.
 
-`same_tokens(language, one, other)` asks the same of two whole texts of one file: both parsed,
-`tokens_of` each, a `,` before a closing bracket left out (`without_trailing_commas`, which
-`fingerprint_of_tokens` shares), and the two lists of token texts compared. With no language
+`same_tokens(language, one, other)` asks the same of two whole texts of one file: both read
+with `\r\n` as `\n`, parsed, the two trees' `to_sexp()` compared (the named nodes and how they
+nest, so a line moved out of an indented block, or `(1,)` against `(1)`, is a difference while a
+reflow is not), then `tokens_of` each, a `,` before a closing bracket left out
+(`without_trailing_commas`, which `fingerprint_of_tokens` shares), and the two lists of token
+texts compared. With no language
 (`None`), or a text the parser gives up on, the texts are compared line by line, so `\r\n` and
 `\n` are the same. Spellbook's owned files are kept by it: `cargo fmt` reflowing a file spellbook
 wrote is not a difference, so the two never trade edits.

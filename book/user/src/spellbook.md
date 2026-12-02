@@ -2456,11 +2456,14 @@ $ spellbook sync
 owned files up to date (1 file)
 ```
 
-- **A formatter is not a difference.** The two texts are compared by their tokens, as the
-  language's parser reads them: spaces, line breaks and a comma before a closing bracket do not
-  count; every other token, comment and string does. `cargo fmt` reflowing the file leaves it up to
+- **A formatter is not a difference.** The two texts are compared by their tokens and their
+  parse tree, as the language's parser reads them: spaces, line breaks, line endings (`\r\n` or
+  `\n`) and a comma before a closing bracket do not count; every other token, comment and string
+  does, and so does what the layout means (a line moved out of its block in a language where
+  indentation nests code; `(1,)` against `(1)`). `cargo fmt` reflowing the file leaves it up to
   date, so sync and the formatter never trade edits. (A file of a language with no grammar is
-  compared as text, line endings aside.) A template should still come out formatted.
+  compared as text, line endings aside.) A file written again keeps the line endings it had. A
+  template should still come out formatted.
 - **The tables are the approved ones.** A tables input is bound to the tables the root's record
   approved, not the layout the model would give now: the rows file changes together with the
   repository and the migration, when the step that approves tables runs again. While the model has
@@ -2477,6 +2480,11 @@ owned files up to date (1 file)
 - **A hand edit is written again.** The file differs from what the template gives, so the next sync
   replaces it; the owned line is the warning. On the command line git has your text. Change the
   model or the template instead.
+
+A sync that leaves some says so in its count, `owned files up to date (1 of 2; 1 left)`, then
+each one's sentence. An `owned.toml` that does not read stops `sync` and `check` with exit 2.
+An owned edit may not use the built-in `timestamp` (a sync issues none): the generator does not
+load.
 
 `spellbook sync --check` lists `src/…/workout_rows.rs is out of date (+1 −1)  (run spellbook sync:
 spellbook owns it)` (or `… is missing`) and the files it leaves, and exits 1; `--plan` shows each
@@ -2508,14 +2516,21 @@ To take a file back, remove its entry from `owned.toml` and the file's first lin
   `owned-waits` (a warning: a field added to a stored root does not fail the check until the
   tables are approved again) and `owned-broken` (a warning: the inputs do not bind, or the owned
   line is gone).
-- **On save.** A save that makes an owned file differ (the root changed, the template changed)
-  writes it again, as a save syncs a region: an open file changes in its buffer as one edit tied
-  to its version (labelled `spellbook: write workout_rows.rs again`; one `u` takes it back), a
-  file not open is written to disk, each said as `spellbook: wrote workout_rows.rs again (+12
+- **On save.** A save that makes an owned file differ (the template changed, or the model it reads
+  changed while no record holds its tables; a file whose tables a record approved waits instead,
+  above) writes it again, as a save syncs a region: an open file changes in its buffer as one edit
+  tied to its version (labelled `spellbook: write workout_rows.rs again`; one `u` takes it back),
+  a file not open is written to disk, each said as `spellbook: wrote workout_rows.rs again (+12
   −3)`. Saving the owned file itself after an edit puts the template's text back in the buffer,
-  and says why: `spellbook: workout_rows.rs is spellbook's: written again. Change Workout or the
-  template instead.` A file sync leaves (the root half typed, a stale record) is said once, not at
-  every save. `sync_on_save = false` leaves them to their findings.
+  and says why: `spellbook: workout_rows.rs is spellbook's: written again. Change Workout (then run
+  persistence again) or the template instead.` (a file whose tables a record approved follows the
+  model only once the step that approves tables runs again; without tables it says `Change
+  Workout or …`). An owned file open with unsaved changes is never written
+  over when another file is saved: it is left, and said once, `spellbook: workout_rows.rs has
+  unsaved changes; spellbook did not write it again (save or undo them, then save)`. A file sync
+  leaves (the root half typed, a stale record) is said once, not at every save. `sync_on_save =
+  false` leaves them to their findings (`spellbook: 1 owned file out of date; run spellbook
+  sync`).
 - Conjure and the lackey are told that a file whose first line says `spellbook:owned` is written
   whole by spellbook, so they do not edit it.
 - `spellbook doctor` has an `owned files` row: `1 file (src/…/workout_rows.rs); spellbook sync

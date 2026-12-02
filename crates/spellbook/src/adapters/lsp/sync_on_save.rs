@@ -12,14 +12,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lsp_types::MessageType;
+use sorcerer_core::domain::fnv::fnv64_hex;
 use sorcerer_core::domain::paths::forward_slashes;
+use sorcerer_core::ports::view::CodebaseView;
 
 use super::landing::file_name;
 use super::project_paths::project_relative;
 use super::{Server, lock};
 use crate::adapters::wiring::Wired;
 use crate::domain::config::spellbook_config;
-use crate::domain::plan::{Plan, PlanStop, PlannedFile, plan_stop_text};
+use crate::domain::plan::{FileStatus, Plan, PlanStop, PlannedFile, plan_stop_text};
 use crate::ports::workspace::write_refused_text;
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::plan_generation::PlanDeps;
@@ -47,7 +49,8 @@ impl Server {
     /// said once; (5) with `sync_on_save` off, the files out of date are said once and left for
     /// their findings; (6) otherwise each file the editor has open lands as an edit tied to its
     /// version, each other one is written to disk, and an open one whose version is not known
-    /// is left for its finding. The saved file itself, when spellbook owns it, is said as
+    /// is left for its finding. An owned file whose buffer has unsaved changes is never written
+    /// over: it is left, and said. The saved file itself, when spellbook owns it, is said as
     /// written again, with what to change instead.
     ///
     /// Example: saving a new `commands/close_table.rs` in bistro-rs, with `commands/mod.rs` not
@@ -66,10 +69,15 @@ impl Server {
             return;
         }
         if !sync_on_save_wanted(&wired) {
-            return self.say_out_of_date(sync.plan.files.len());
+            return self.say_out_of_date(&sync.plan);
+        }
+        let (plan, unsaved) = without_unsaved_owned_files(&wired, sync.plan);
+        self.say_unsaved(&unsaved);
+        if plan.files.is_empty() {
+            return;
         }
         let saved = project_relative(&wired.project, saved).map(|file| forward_slashes(&file));
-        let split = self.split_landing(sync.plan, &sync.versions);
+        let split = self.split_landing(plan, &sync.versions);
         self.say_left_stale(&split.left_stale);
         self.say_written(self.write_region_files(&wired, split.on_disk), &saved);
         self.land_in_open_files(split.in_editor, sync.versions, saved);
@@ -242,12 +250,28 @@ impl Server {
         }
     }
 
-    fn say_out_of_date(&self, blocks: usize) {
+    fn say_out_of_date(&self, plan: &Plan) {
         self.client.say_once(
             "regions-out-of-date",
             MessageType::INFO,
-            &out_of_date_text(blocks),
+            &out_of_date_text(plan),
         );
+    }
+
+    /// Says each owned file left because its buffer has unsaved changes, once for each text the
+    /// buffer holds.
+    fn say_unsaved(&self, unsaved: &[PlannedFile]) {
+        for file in unsaved {
+            self.client.say_once(
+                &format!(
+                    "owned-unsaved {} {}",
+                    file.path,
+                    fnv64_hex(file.before.as_bytes())
+                ),
+                MessageType::WARNING,
+                &unsaved_text(file),
+            );
+        }
     }
 
     fn say_line(&self, text: &str) {
@@ -263,8 +287,8 @@ fn sync_on_save_wanted(wired: &Wired) -> bool {
 
 /// `spellbook: synced region modules in src/booking/commands/mod.rs (+1 −0)`; for an owned
 /// file, `spellbook: wrote workout_rows.rs again (+12 −3)`, or, when it is the file just saved,
-/// `spellbook: workout_rows.rs is spellbook's: written again. Change Workout or the template
-/// instead.`
+/// `spellbook: workout_rows.rs is spellbook's: written again. Change Workout (then run
+/// persistence again) or the template instead.`
 fn synced_text(file: &PlannedFile, saved: &Option<String>) -> String {
     let Some(owned) = &file.owned else {
         return format!(
@@ -305,10 +329,62 @@ fn not_synced_text(file: &PlannedFile, why: &str) -> String {
     }
 }
 
-/// `spellbook: 1 region out of date; run spellbook sync`.
-fn out_of_date_text(blocks: usize) -> String {
-    let noun = if blocks == 1 { "region" } else { "regions" };
-    format!("spellbook: {blocks} {noun} out of date; run spellbook sync")
+/// The plan without the owned files whose buffer holds unsaved changes (the text the plan read
+/// is not the disk's), and those files: spellbook never writes over a person's unsaved typing.
+fn without_unsaved_owned_files(wired: &Wired, plan: Plan) -> (Plan, Vec<PlannedFile>) {
+    let has_unsaved_changes = |file: &PlannedFile| {
+        file.owned.is_some()
+            && file.status == FileStatus::Changed
+            && wired
+                .view
+                .text(Path::new(&file.path))
+                .is_ok_and(|on_disk| on_disk != file.before)
+    };
+    let (unsaved, kept): (Vec<PlannedFile>, Vec<PlannedFile>) =
+        plan.files.iter().cloned().partition(has_unsaved_changes);
+    (
+        Plan {
+            files: kept,
+            ..plan
+        },
+        unsaved,
+    )
+}
+
+/// `spellbook: workout_rows.rs has unsaved changes; spellbook did not write it again (save or
+/// undo them, then save)`.
+fn unsaved_text(file: &PlannedFile) -> String {
+    format!(
+        "spellbook: {} has unsaved changes; spellbook did not write it again (save or undo them, \
+         then save)",
+        file_name(&file.path)
+    )
+}
+
+/// `spellbook: 1 region out of date; run spellbook sync`, `spellbook: 1 owned file out of
+/// date; …`, or both joined by `and`.
+fn out_of_date_text(plan: &Plan) -> String {
+    let owned = plan
+        .files
+        .iter()
+        .filter(|file| file.owned.is_some())
+        .count();
+    let regions = plan.files.len() - owned;
+    let parts: Vec<String> = [
+        (regions > 0).then(|| count_text(regions, "region", "regions")),
+        (owned > 0).then(|| count_text(owned, "owned file", "owned files")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    format!(
+        "spellbook: {} out of date; run spellbook sync",
+        parts.join(" and ")
+    )
+}
+
+fn count_text(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
 }
 
 /// The region (or regions, `a, b`) a file of a sync rewrites.

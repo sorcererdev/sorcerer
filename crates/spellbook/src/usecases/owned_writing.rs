@@ -103,10 +103,11 @@ pub fn is_spellbooks(owned: &OwnedFiles, path: &str, text: &str, comment: &Comme
 }
 
 /// What a person changes instead of an owned file: the root the generator's first root input
-/// names, or, when it reads none, the inputs in `owned.toml`.
+/// names, or, when it reads none, the inputs in `owned.toml`. A file whose tables a record
+/// approves follows the model only once the generator runs again, so it says so.
 ///
-/// Example: `persistence` over `root = Workout` gives `{ generator: "persistence", made_from:
-/// "Workout" }`.
+/// Example: `persistence` over `root = Workout` with a tables input gives `{ generator:
+/// "persistence", made_from: "Workout (then run persistence again)" }`.
 pub fn owned_mark(generator: &Generator, values: &Values) -> OwnedMark {
     let root = generator
         .inputs
@@ -114,9 +115,18 @@ pub fn owned_mark(generator: &Generator, values: &Values) -> OwnedMark {
         .find(|(_, input)| input.is_root())
         .and_then(|(name, _)| values.get(name))
         .filter(|value| !value.is_empty());
+    let lays_out_tables = generator
+        .inputs
+        .iter()
+        .any(|(_, input)| input.lays_out_tables());
+    let made_from = match (root, lays_out_tables) {
+        (Some(root), true) => format!("{root} (then run {} again)", generator.id),
+        (Some(root), false) => root.to_string(),
+        (None, _) => format!("its inputs in {OWNED_FILES}"),
+    };
     OwnedMark {
         generator: generator.id.clone(),
-        made_from: root.map_or_else(|| format!("its inputs in {OWNED_FILES}"), str::to_string),
+        made_from,
     }
 }
 

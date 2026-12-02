@@ -104,6 +104,24 @@ const WHOLE_FILE_FORMATTED: &str = "// spellbook:owned by stow.\nuse crate::a::B
 fn a_whole_file_reflowed_has_the_same_tokens() {
     let rust = loaded("rust");
     assert!(same_tokens(Some(&rust), WHOLE_FILE, WHOLE_FILE_FORMATTED).unwrap());
+    let crlf = WHOLE_FILE_FORMATTED.replace('\n', "\r\n");
+    assert!(same_tokens(Some(&rust), WHOLE_FILE, &crlf).unwrap());
+    let python = loaded("python");
+    let flat = "# made\ndef f(a, b):\n    return g(a, b)\n";
+    let spread = "# made\r\ndef f(\r\n    a,\r\n    b,\r\n):\r\n    return g(\r\n        a,\r\n        b,\r\n    )\r\n";
+    assert!(same_tokens(Some(&python), flat, spread).unwrap());
+}
+
+#[test]
+fn what_layout_means_is_a_difference() {
+    let python = loaded("python");
+    let nested = "if x:\n    a()\n    b()\n";
+    let moved_out = "if x:\n    a()\nb()\n";
+    assert!(!same_tokens(Some(&python), nested, moved_out).unwrap());
+    let rust = loaded("rust");
+    let tuple = "fn f() -> (u8,) {\n    (1,)\n}\n";
+    let not_a_tuple = "fn f() -> (u8) {\n    (1)\n}\n";
+    assert!(!same_tokens(Some(&rust), tuple, not_a_tuple).unwrap());
 }
 
 #[test]

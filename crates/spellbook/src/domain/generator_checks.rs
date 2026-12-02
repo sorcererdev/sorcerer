@@ -56,6 +56,7 @@ pub fn check_generator(generator: &Generator, languages: &Languages) -> Result<(
     tables_are_not_named_like_inputs(generator)?;
     templates_are_well_formed(generator)?;
     owned_files_have_no_hole_to_fill(generator)?;
+    in_generator_file(owned_files_use_no_timestamp(generator))?;
     holes_agree(generator, languages)
 }
 
@@ -86,6 +87,42 @@ fn owned_files_have_no_hole_to_fill(generator: &Generator) -> Result<(), CheckPr
         });
     }
     Ok(())
+}
+
+/// An owned file is written again at every sync from the inputs `owned.toml` keeps, and the
+/// built-in `timestamp` is not one of them (a sync is not a generation and issues none), so its
+/// path and template may not use it, unless the generator declares an input of that name.
+///
+/// Example: an owned create at `migrations/{= timestamp =}_rows.sql` is refused with
+/// `[[edits]] 1: owned = true goes without the built-in timestamp: …`.
+fn owned_files_use_no_timestamp(generator: &Generator) -> Result<(), String> {
+    if generator.inputs.iter().any(|(name, _)| name == TIMESTAMP) {
+        return Ok(());
+    }
+    let uses_timestamp = |text: &str| {
+        Regex::new(r"\{=(?:[^=]|=[^}])*\btimestamp\b").is_ok_and(|tag| tag.is_match(text))
+    };
+    for (at, edit) in generator.edits.iter().enumerate() {
+        if !edit.is_owned() {
+            continue;
+        }
+        let template = match edit.body() {
+            EditBody::Template(name) => generator.templates.get(name).map(String::as_str),
+            EditBody::Text(text) => Some(text.as_str()),
+            EditBody::Copy(_) => None,
+        };
+        if uses_timestamp(edit.path()) || template.is_some_and(uses_timestamp) {
+            return Err(owned_timestamp_text(at + 1));
+        }
+    }
+    Ok(())
+}
+
+fn owned_timestamp_text(edit: usize) -> String {
+    format!(
+        "[[edits]] {edit}: owned = true goes without the built-in timestamp: spellbook sync writes \
+         an owned file again from the inputs owned.toml keeps, and a sync issues no timestamp"
+    )
 }
 
 /// The first hole of a template that the inputs do not fill, by its name as written.

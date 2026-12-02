@@ -55,8 +55,12 @@ impl TokenFingerprints {
 
 /// Whether two texts of one file are the same code, formatting aside: the same tokens in the
 /// same order, where spaces, line breaks and a comma just before a closing bracket do not
-/// count, and every other token, comment and string does. A file of no language, or a text the
-/// parser gives up on, is compared as text with its line endings (`\r\n` or `\n`) set aside.
+/// count, and every other token, comment and string does; and the same parse tree, node kind by
+/// node kind, so what the layout itself means is not set aside with it: in a language where
+/// indentation nests code, a line moved out of its block is a difference, and so is `(1,)`
+/// against `(1)` where those are two kinds of node. Line endings never count (both texts are
+/// read with `\r\n` as `\n`). A file of no language, or a text the parser gives up on, is
+/// compared as text with its line endings set aside.
 ///
 /// Example: a rendered `Row { form, errors }` and the formatter's `Row {`, `form,`,
 /// `errors,`, `}` on four lines are the same; `"a b"` and `"a  b"` in a string are not.
@@ -64,12 +68,13 @@ pub fn same_tokens(lang: Option<&Loaded>, one: &str, other: &str) -> Result<bool
     let Some(lang) = lang else {
         return Ok(same_text_but_line_endings(one, other));
     };
-    match (lang.parse(one)?, lang.parse(other)?) {
-        (Some(one_tree), Some(other_tree)) => {
-            Ok(token_texts(&tokens_of(&one_tree, one))
-                == token_texts(&tokens_of(&other_tree, other)))
-        }
-        _ => Ok(same_text_but_line_endings(one, other)),
+    let (one, other) = (one.replace("\r\n", "\n"), other.replace("\r\n", "\n"));
+    match (lang.parse(&one)?, lang.parse(&other)?) {
+        (Some(one_tree), Some(other_tree)) => Ok(one_tree.root_node().to_sexp()
+            == other_tree.root_node().to_sexp()
+            && token_texts(&tokens_of(&one_tree, &one))
+                == token_texts(&tokens_of(&other_tree, &other))),
+        _ => Ok(same_text_but_line_endings(&one, &other)),
     }
 }
 
