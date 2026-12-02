@@ -371,7 +371,9 @@ the first changed line, and `task_finished` ends it.
 `relatedInformation`, else in the message, a long answer its first sentence and how to open the
 rest, by the editor's key from `initializationOptions.keys.openAnswer` (`Client::key_for`,
 `open_answer_hint`); a failed one a Warning saying why and `save to ask again` (`failed_text`);
-an instruction a Hint with the offer's price; an
+an instruction a Hint with the offer's price; a question or claim not yet answered a Hint saying it is
+answered or checked at save (`question_at_save_text`, `claim_at_save_text`), unless its answer is running
+(`answer_is_running`: the key is in `working`; `LineWatch::begins` publishes so the hint goes at once); an
 offer inside a larger offering region, a comment inside a stub, is not drawn:
 `inside_another_offer`), the
 finished tasks' (`task_marks`, code `task`, `data.task`; the file whose relative path is the

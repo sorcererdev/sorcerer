@@ -555,6 +555,65 @@ fn a_question_is_answered_on_save_and_its_answer_kept_as_a_comment() {
     s.stop();
 }
 
+/// 2026-11-30: a question sat on its line with no mark, and nothing said it is answered when
+/// the file is saved.
+#[test]
+fn an_unanswered_question_says_it_is_answered_at_save() {
+    let project = TempProject::with(&[("src/cart.py", CART)]);
+    let (s, _) = question_served(&project, StubResearcher::replying("Tax is added."));
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", ASKED);
+    let marks = s.marks_until("src/cart.py", |marks| !marks.is_empty());
+    assert_eq!(marks.len(), 1);
+    assert_eq!(
+        marks[0].message,
+        "lackey: a question \u{b7} I answer it when you save"
+    );
+    assert_eq!(marks[0].severity, Some(lsp_types::DiagnosticSeverity::HINT));
+    s.stop();
+}
+
+#[test]
+fn the_answer_replaces_the_at_save_mark() {
+    let project = TempProject::with(&[("src/cart.py", CART)]);
+    let (s, _) = question_served(&project, StubResearcher::replying("Tax is added."));
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", ASKED);
+    s.marks_until("src/cart.py", |marks| !marks.is_empty());
+    s.save("src/cart.py");
+    let marks = s.marks_until("src/cart.py", |marks| {
+        marks
+            .iter()
+            .any(|mark| mark.message.starts_with("lackey: Tax is added"))
+    });
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    s.stop();
+}
+
+/// The answer is running: its line says `researching…`, not also that it is answered at save.
+#[test]
+fn a_question_whose_answer_is_running_does_not_also_say_at_save() {
+    let project = TempProject::with(&[("src/cart.py", CART)]);
+    let (s, _) = question_served(
+        &project,
+        StubResearcher::replying("Tax is added.").taking(Duration::from_millis(600)),
+    );
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", ASKED);
+    s.marks_until("src/cart.py", |marks| !marks.is_empty());
+    s.save("src/cart.py");
+    s.marks_until("src/cart.py", |marks| marks.is_empty());
+    let marks = s.marks_until("src/cart.py", |marks| !marks.is_empty());
+    assert!(
+        marks[0].message.starts_with("lackey: Tax is added"),
+        "{marks:?}"
+    );
+    s.stop();
+}
+
 #[test]
 fn a_dismissed_region_goes_and_a_label_is_a_line_of_the_corpus() {
     let project = TempProject::with(&[(FILE, BEFORE)]);

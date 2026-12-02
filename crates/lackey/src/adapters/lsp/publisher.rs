@@ -62,6 +62,12 @@ impl Server {
                 format!("lackey: I can do this · {}", self.offer_price()),
                 DiagnosticSeverity::HINT,
             ),
+            (None, Kind::Question) if !self.answer_is_running(record) => {
+                (question_at_save_text(), DiagnosticSeverity::HINT)
+            }
+            (None, Kind::Claim) if !self.answer_is_running(record) => {
+                (claim_at_save_text(), DiagnosticSeverity::HINT)
+            }
             (None, _) => return None,
         };
         let related = record.reply.as_ref().map(|reply| {
@@ -91,6 +97,12 @@ impl Server {
             data: Some(json!({ "region": record.region.id })),
             ..Diagnostic::default()
         })
+    }
+
+    /// Whether the question or claim is being answered now: its line already says so
+    /// (`researching…`), so it does not also say it is answered at save.
+    fn answer_is_running(&self, record: &RegionRecord) -> bool {
+        lock(&self.working).contains_key(&record.region.id)
     }
 
     /// An editor that shows no related information gets the citations in the message.
@@ -260,4 +272,14 @@ fn inside_another_offer(found: &[(RegionRecord, u32, u32)], index: usize) -> boo
                 let larger = outer_end - outer_start > end - start || other < index;
                 other != index && outer.offers_a_task() && holds && larger
             })
+}
+
+/// What an unanswered question says: `lackey: a question · I answer it when you save`.
+fn question_at_save_text() -> String {
+    "lackey: a question \u{b7} I answer it when you save".into()
+}
+
+/// What an unchecked claim says: `lackey: I check this when you save`.
+fn claim_at_save_text() -> String {
+    "lackey: I check this when you save".into()
 }

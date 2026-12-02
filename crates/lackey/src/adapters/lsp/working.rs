@@ -122,8 +122,13 @@ impl ReplyWatch for LineWatch {
             _ => (RESEARCHING, "researching"),
         };
         let status = format!("{doing}: {}", short(&record.region.text));
-        self.server
-            .work_begins(&record.region.id, &self.path, line, inline, Some(&status))
+        let began = self
+            .server
+            .work_begins(&record.region.id, &self.path, line, inline, Some(&status));
+        if began {
+            self.server.publish(&self.path);
+        }
+        began
     }
 
     fn ends(&self, record: &RegionRecord) {
