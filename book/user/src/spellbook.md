@@ -1444,7 +1444,7 @@ strictly when it is used, and each mistake is named with the file and the key:
   hole, and the generations say for which root; a hole whose generation is not known counts);
   with `done.picks`, `<item> new` for each item of that input that is neither made nor left out
   (`log_set new`), worked out as the form works out its tick boxes; and, for a step with a check, `check not run`, `check failed <at>` or `files changed since the
-  check`;
+  check: <file> (…)`;
 - otherwise it is **done**. A step with no `check` is done without one.
 
 **A check** is the pack's own command for a step (`make test-workouts`), run in the project's root
@@ -1461,8 +1461,27 @@ when it ends. When a covered file changes while the check runs (a formatter, a s
 kept: `files changed while the check ran (…): run it again`.
 
 The checklist counts a result only for the same command in the same sequence, and only while
-the covered files are unchanged: edit one and the step reads `files changed since the check`;
-change the step's `check` (or update the pack) and it reads `check not run`. Only the covered
+the covered files are unchanged: edit one and the step names it, and says where it differs.
+Several files are separated by `; `, each by its name, or its path when two share a name:
+
+- `files changed since the check: workout_test.rs (changed on disk)`: the file was saved (or
+  written by a tool) since the check. Run the check again.
+- `files changed since the check: workout.rs (your open buffer differs from the file on disk)`:
+  only the editor's text differs; the disk still holds what the check ran over, and `spellbook
+  steps` on the command line says the check passed. A check runs over the disk, so running it
+  before you save does not help: save the file and run the check again.
+- `files changed since the check: workout.rs (changed on disk; your open buffer still has the
+  checked text: reload it)`: a tool wrote the file and the editor did not reload it. The check
+  does not count, in the editor or on the command line: reload the file and run the check again.
+- `… workout_repo.rs (new since the check)` and `… sqlite_workout_repo.rs (no longer covered by
+  the check)`: the step's files changed (its generator ran again and wrote other files). Run
+  the check again.
+- `files changed since the check (run the check again to see which)`: spellbook cannot say which
+  file; a record from before it kept each file's fingerprint (0.11) reads so.
+
+A check counts only while both the editor's text and the disk are as it saw them.
+
+Change the step's `check` (or update the pack) and it reads `check not run`. Only the covered
 files are watched: a change elsewhere that the check also depends on (`Cargo.toml`, shared code,
 another step's migrations) leaves a passed check standing, so run the checks again after such a
 change.
@@ -2879,6 +2898,7 @@ files   = [
   "src/features/workouts/domain/workout.rs",
   …
 ]
+each    = { "src/features/workouts/domain/workout.rs" = "sha256:…", … }
 ```
 
 - `[shape]` is the model as one sorted line per field and per enum variant, readable in a diff:
@@ -2902,8 +2922,11 @@ files   = [
 - `[checks.<sequence>.<generator>]` is a step's last check in that sequence (see "Sequences"):
   `result` (`passed` or `failed`), `at`, the `command` that ran (filled, one argument each),
   `covers` (`sha256:` over the covered files' paths and what each read as: its text, missing, or
-  not text) and those `files`. A check writes it, making the record when there is none; a step
-  keeps it. The output is never kept.
+  not text), those `files`, and `each`, every covered file's own fingerprint, so the checklist
+  can name the file that changed. A check writes it, making the record when there is none; a
+  step keeps it. The output is never kept. A record without `each` (written by 0.11) still
+  reads; a spellbook older than 0.12 refuses a record that has one (its keys are strict), so
+  update the program before you commit the records.
 
 The record never says what is done: the project does. It only seeds the next proposal, and
 only while its shape is the model's now. When the shape has changed the record is ignored and the

@@ -35,12 +35,16 @@
 //! command = ["cargo", "test", "--lib", "features::workouts::adapters"]
 //! covers  = "sha256:…"
 //! files   = ["src/features/workouts/domain/workout.rs", …]
+//! each    = { "src/features/workouts/domain/workout.rs" = "sha256:…", … }
 //! ```
 //!
 //! `shared` (written after `feature`) is copied from the model on every write. A check's result
 //! is kept by sequence and generator, with the command that ran and the fingerprint of the
 //! files it covered (`covers`): the status counts it only for that same command and while the
-//! files still give that fingerprint, so the record alone never makes a step done.
+//! files still give that fingerprint, so the record alone never makes a step done. `each` keeps
+//! every covered file's own fingerprint, so when `covers` no longer matches the checklist can
+//! name the file that changed. A record written before `each` existed has none, and still
+//! reads.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -126,7 +130,8 @@ pub struct Choice {
 pub type ChecksBySequence = BTreeMap<String, BTreeMap<String, CheckRun>>;
 
 /// A step's last check: how it ended, when (RFC 3339), the command that ran (filled, one
-/// argument each), and the fingerprint of the files it covered then, with those files.
+/// argument each), and the fingerprint of the files it covered then, with those files and each
+/// one's own fingerprint.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckRun {
@@ -137,6 +142,10 @@ pub struct CheckRun {
     pub covers: String,
     #[serde(default)]
     pub files: Vec<String>,
+    /// Each covered file's own fingerprint, by its path: `"src/…/workout.rs" = "sha256:…"`.
+    /// Empty in a record written before it was kept.
+    #[serde(default)]
+    pub each: BTreeMap<String, String>,
 }
 
 /// How a check ended: its command exited with success, or not (a timeout is a failure).
@@ -576,17 +585,31 @@ fn checks_text(checks: &ChecksBySequence) -> String {
             runs.iter().map(move |(generator, run)| {
                 format!(
                     "[checks.{sequence}.{generator}]\nresult  = {}\nat      = {}\n\
-                     command = {}covers  = {}\nfiles   = {}",
+                     command = {}covers  = {}\nfiles   = {}{}",
                     quoted(run.result.word()),
                     quoted(&run.at),
                     inline_list_text(&run.command),
                     quoted(&run.covers),
-                    list_text(&run.files)
+                    list_text(&run.files),
+                    each_text(&run.each)
                 )
             })
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `each    = { "a.rs" = "sha256:…", … }` on one line (TOML keeps an inline table on one
+/// line); nothing for a run with none, so an old record is written back as it was.
+fn each_text(each: &BTreeMap<String, String>) -> String {
+    if each.is_empty() {
+        return String::new();
+    }
+    let pairs: Vec<String> = each
+        .iter()
+        .map(|(path, fingerprint)| format!("{} = {}", quoted(path), quoted(fingerprint)))
+        .collect();
+    format!("each    = {{ {} }}\n", pairs.join(", "))
 }
 
 /// A list one item per line, each ending in a comma: `[\n  "a",\n]\n`; `[]` when empty.

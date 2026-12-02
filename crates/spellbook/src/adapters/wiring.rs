@@ -149,9 +149,11 @@ impl Wired {
 
     /// What working out a checklist reads, over these sources (one per request): the holes are
     /// looked for in the same files as everything else, so in the editor both read its buffers.
+    /// A check's files are also read from the disk, which is what its command runs over.
     pub fn status_deps<'a>(&'a self, sources: &'a InputSources<'a>) -> StatusDeps<'a> {
         StatusDeps {
             sources,
+            on_disk: &self.view,
             generators: &self.generators,
             holes: HolesDeps {
                 view: sources.view,
