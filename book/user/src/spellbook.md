@@ -722,8 +722,9 @@ function is never read, so test helpers in `mod tests` never become part of the 
   nor a part: generated code then checks it as one person's.
 
 A field that passes no test is **not understood**: it is listed among the problems, the file is
-still an aggregate, and a step that needs the field stops there. The cases with their own
-sentence:
+still an aggregate, and a step that needs the field stops there. When a step stops on several
+such fields it names them all at once, one line each under `the model has 2 fields it cannot
+read:`, so one edit of the file can mend them together. The cases with their own sentence:
 
 | written | why |
 |---|---|
@@ -732,9 +733,13 @@ sentence:
 | `Vec<ExerciseId>` | a list of references needs an owned type: Vec<Entry> with entry.exercise |
 | `HashMap<String, Tag>` | HashMap<String, Tag> has generic arguments that cannot be read |
 | `Vec<parts::Entry>`, `Entry` in `mod parts` | Entry is defined inside a module: move it to the top of the file |
-| a type the file does not define | Foo is not a kind, a type in this file or a reference (…Id) |
+| a type the file does not define | Foo is not a kind, a type in this file or a reference (…Id); the kinds' types are bool, time::Date, f64, i64 and String |
 | a method's `e: E` | the parameter e: E is not understood |
 | a method's `title: impl Into<String>` | the parameter title: impl Into<String> is not understood |
+
+The list at the end names the type cell of each row of the kinds table, as written (a
+`crate::…` path shows only its last segment), once each, and leaves out a row with no type (such
+as `ref`): it tells you which types would have been read.
 
 A parameter written `&str` is a kind only when the kinds table lists `&str` (the pack's `text`
 accepts it).

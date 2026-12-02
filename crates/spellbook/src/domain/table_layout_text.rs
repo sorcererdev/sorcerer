@@ -164,9 +164,8 @@ pub fn layout_stop_text(stop: &LayoutStop, step: &str) -> String {
         LayoutStop::NotWritten { address, target } => {
             format!("{address} refers to {target}, which is not written yet: write {target} first")
         }
-        LayoutStop::NotUnderstood { address, why } | LayoutStop::NotLaidOut { address, why } => {
-            format!("{address}: {why}")
-        }
+        LayoutStop::NotUnderstood { fields } => not_understood_fields_text(fields),
+        LayoutStop::NotLaidOut { address, why } => format!("{address}: {why}"),
         LayoutStop::Convention { why } => why.clone(),
         LayoutStop::UnknownAddress { address, rows } => format!(
             "{address}: no row has this address; the rows are {}",
@@ -223,5 +222,26 @@ pub fn layout_stop_text(stop: &LayoutStop, step: &str) -> String {
                 taken.address, taken.name, taken.root, taken.record, taken.address
             ),
         },
+    }
+}
+
+/// The fields the model could not read: one line for one field, else a count and a line each.
+///
+/// Example: `the model has 2 fields it cannot read:` then `  Workout.a: NaiveDate is not a
+/// kind, …` and `  Workout.b: …`.
+fn not_understood_fields_text(fields: &[(String, String)]) -> String {
+    match fields {
+        [(address, why)] => format!("{address}: {why}"),
+        _ => {
+            let lines: Vec<String> = fields
+                .iter()
+                .map(|(address, why)| format!("  {address}: {why}"))
+                .collect();
+            format!(
+                "the model has {} fields it cannot read:\n{}",
+                fields.len(),
+                lines.join("\n")
+            )
+        }
     }
 }

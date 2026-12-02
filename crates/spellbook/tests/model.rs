@@ -1579,3 +1579,56 @@ fn the_edit_method_is_listed_once() {
         "the edit method is marked once, by what it is for: {screen:#?}"
     );
 }
+
+const KINDS_TYPES: &str = "the kinds' types are bool, time::Date, f64, i64 and String";
+
+#[test]
+fn an_unknown_type_lists_the_kinds_types() {
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        "pub struct Plan { id: PlanId, performed_on: NaiveDate }\n\nimpl Plan { pub fn from_parts() -> Self { todo!() } }\n",
+        "Plan",
+    );
+    assert_eq!(
+        problems(&model),
+        [format!(
+            "Plan.performed_on: NaiveDate is not a kind, a type in this file or a reference \
+             (…Id); {KINDS_TYPES}"
+        )]
+    );
+}
+
+#[test]
+fn a_kind_with_an_empty_type_cell_is_not_listed() {
+    // `user` and `ref` have an empty type cell: no `, ,` and no empty entry.
+    let model = read_with(
+        "src/features/plans/domain/plan.rs",
+        "pub struct Plan { id: PlanId, performed_on: NaiveDate }\n\nimpl Plan { pub fn from_parts() -> Self { todo!() } }\n",
+        "Plan",
+    );
+    let why = problems(&model).remove(0);
+    assert!(!why.contains(", ,") && !why.contains(", and"), "{why}");
+    assert!(why.ends_with(KINDS_TYPES), "{why}");
+}
+
+#[test]
+fn two_kinds_naming_one_type_list_it_once_and_crate_paths_are_shortened() {
+    let dir = model_project();
+    let kinds = format!(
+        "{KINDS_TOML}\n[kinds.day]\nsuffix = \"\"\nsqlite = \"TEXT\"\nrust = \"time::Date\"\n\
+         accepts = \"\"\nsample = \"\"\n\n[kinds.status]\nsuffix = \"\"\nsqlite = \"TEXT\"\n\
+         rust = \"crate::features::plans::Status\"\naccepts = \"\"\nsample = \"\"\n"
+    );
+    write_file(dir.path(), ".sorcerer/spellbook/tables.toml", &kinds);
+    write_file(
+        dir.path(),
+        "src/features/plans/domain/plan.rs",
+        "pub struct Plan { id: PlanId, performed_on: NaiveDate }\n\nimpl Plan { pub fn from_parts() -> Self { todo!() } }\n",
+    );
+    let model = found_in(dir.path()).named("Plan").unwrap().json();
+    let why = problems(&model).remove(0);
+    assert!(
+        why.ends_with("the kinds' types are bool, time::Date, f64, i64, Status and String"),
+        "{why}"
+    );
+}
