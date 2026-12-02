@@ -4,6 +4,7 @@
 //! written.
 
 use std::cmp::Reverse;
+use std::ops::Range;
 use std::path::Path;
 
 use chrono::{DateTime, FixedOffset};
@@ -16,14 +17,14 @@ use crate::domain::record::OpenHole;
 use crate::domain::sequence::{SEQUENCES_DIR, Sequence, SequenceProblem, Step};
 use crate::domain::step_status::{
     Enter, FlowShown, HoleNotes, HoleShown, PlaceholderPlace, RootProgress, RootStatus,
-    RootSummary, StartOffered, StepLine, StepShown, StepStatus, StepWithHoles, Trusted,
-    done_step_text, waits_step_text,
+    RootSummary, StartOffered, StepLine, StepStatus, StepWithHoles, Trusted, done_step_text,
+    waits_step_text,
 };
 use crate::usecases::find_aggregates::FoundAggregates;
 use crate::usecases::open_holes::holes_still_open;
 use crate::usecases::sequence_status::{
-    RootInSequence, StatusDeps, aggregates_of, covered_files, holes_of_step, no_roots_text,
-    root_in_sequence, step_lines,
+    GenerationsForRoots, RootInSequence, StatusDeps, aggregates_of, covered_files, holes_of_step,
+    no_roots_text, root_label, step_lines,
 };
 
 /// What the status is asked for: a root by name (`Workout`, or `workouts::Workout`), and the
@@ -64,11 +65,10 @@ pub fn root_status(
     }
     let holes =
         holes_still_open(&deps.holes, None).map_err(|e| format!("the open holes: {e:#}"))?;
-    let roots = every_root(deps, found, &flows.loaded, &holes)?;
+    let roots = every_root(deps, found, &flows.loaded, &holes);
     let shown = root_shown(found, &roots, asked)?;
     let root = &roots[shown];
-    let steps = root.progress(trusted);
-    let progress = RootProgress::of(steps.iter().collect());
+    let progress = root.progress(trusted);
     Ok(RootStatus {
         root: Some(root.named.clone()),
         feature: Some(root.aggregate.feature.clone()),
@@ -77,7 +77,11 @@ pub fn root_status(
         done: progress.all_done(),
         trusted,
         problem: problem_of(deps, found, root.aggregate, asked).or(flows.problem.clone()),
-        flows: flows_shown(deps, root, &holes, trusted),
+        flows: root
+            .in_flows
+            .iter()
+            .map(|in_flow| in_flow.shown(deps, &holes, trusted))
+            .collect(),
         roots: roots_summarised(&roots, shown, trusted),
         start,
     })
@@ -154,13 +158,48 @@ struct RootInFlow<'s> {
     lines: Vec<StepLine>,
 }
 
-impl RootWorkedOut<'_> {
-    /// Every step of every flow, as the checklist shows it.
-    fn progress(&self, trusted: Trusted) -> Vec<StepShown> {
-        self.in_flows
+impl<'s> RootWorkedOut<'s> {
+    /// The aggregate, named as a root input takes it, worked out in every flow (each with the
+    /// generations read once for that flow's input).
+    fn of(
+        deps: &StatusDeps,
+        aggregate: &'s Aggregate,
+        named: String,
+        flows: &[FlowWithGenerations<'s>],
+        holes: &[OpenHole],
+    ) -> RootWorkedOut<'s> {
+        let in_flows: Vec<RootInFlow<'s>> = flows
             .iter()
-            .flat_map(|in_flow| in_flow.lines.iter().map(|line| line.shown(trusted)))
-            .collect()
+            .map(|with| {
+                let here = RootInSequence::of(deps, aggregate, named.clone(), &with.generations);
+                let lines = step_lines(deps, with.flow, &here, holes);
+                RootInFlow {
+                    flow: with.flow,
+                    here,
+                    lines,
+                }
+            })
+            .collect();
+        let last_worked_on = in_flows
+            .first()
+            .and_then(|in_flow| in_flow.here.record.as_ref())
+            .and_then(last_worked_on);
+        RootWorkedOut {
+            named,
+            aggregate,
+            in_flows,
+            last_worked_on,
+        }
+    }
+
+    /// How far the root is through every step of every flow.
+    fn progress(&self, trusted: Trusted) -> RootProgress<'_> {
+        let lines = self
+            .in_flows
+            .iter()
+            .flat_map(|in_flow| &in_flow.lines)
+            .collect();
+        RootProgress::of(lines, trusted)
     }
 
     /// Whether the file (a path from the project's root) is one a step of this root covers:
@@ -177,60 +216,77 @@ impl RootWorkedOut<'_> {
     }
 
     fn all_done(&self) -> bool {
-        self.in_flows
-            .iter()
-            .flat_map(|in_flow| &in_flow.lines)
-            .all(|line| line.status == StepStatus::Done)
+        self.progress(Trusted::Yes).all_done()
     }
 }
 
-/// Every root, in the order `model.toml` finds them, with its steps in every flow.
+impl RootInFlow<'_> {
+    /// The root's steps in this flow, each with the holes that hold it back and what Enter does
+    /// on it.
+    fn shown(&self, deps: &StatusDeps, holes: &[OpenHole], trusted: Trusted) -> FlowShown {
+        let steps = self
+            .flow
+            .steps
+            .iter()
+            .zip(&self.lines)
+            .map(|(step, line)| self.step_shown(deps, step, line, holes, trusted))
+            .collect();
+        FlowShown {
+            id: self.flow.id.clone(),
+            name: self.flow.name.clone(),
+            input: self.flow.input.clone(),
+            steps,
+        }
+    }
+
+    fn step_shown(
+        &self,
+        deps: &StatusDeps,
+        step: &Step,
+        line: &StepLine,
+        holes: &[OpenHole],
+        trusted: Trusted,
+    ) -> StepWithHoles {
+        let held_back_by = holes_of_step(step, &self.here, holes)
+            .into_iter()
+            .map(|hole| hole_shown(deps, hole, holes))
+            .collect();
+        StepWithHoles::of(
+            line.shown_with(trusted, HoleNotes::ListedApart),
+            held_back_by,
+            enter_of(step, line, self),
+        )
+    }
+}
+
+/// A flow, with the generations its root input names, read once for every root.
+struct FlowWithGenerations<'s> {
+    flow: &'s Sequence,
+    generations: GenerationsForRoots<'s>,
+}
+
+/// Every root, in the order `model.toml` finds them, with its steps in every flow. The menu
+/// names and the generations are worked out once, so the work grows with the number of roots,
+/// not with its square.
 fn every_root<'s>(
     deps: &StatusDeps,
     found: &'s FoundAggregates,
     flows: &[&'s Sequence],
     holes: &[OpenHole],
-) -> Result<Vec<RootWorkedOut<'s>>, String> {
+) -> Vec<RootWorkedOut<'s>> {
+    let flows: Vec<FlowWithGenerations<'s>> = flows
+        .iter()
+        .map(|flow| FlowWithGenerations {
+            flow,
+            generations: GenerationsForRoots::read(deps, found, &flow.input),
+        })
+        .collect();
     found
         .aggregates()
         .into_iter()
-        .map(|aggregate| {
-            let named = name_in_menu(found, aggregate);
-            let in_flows = flows
-                .iter()
-                .map(|flow| {
-                    let here = root_in_sequence(deps, found, flow, Some(&named))?;
-                    let lines = step_lines(deps, flow, &here, holes);
-                    Ok(RootInFlow { flow, here, lines })
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            let last_worked_on = in_flows
-                .first()
-                .and_then(|in_flow| in_flow.here.record.as_ref())
-                .and_then(last_worked_on);
-            Ok(RootWorkedOut {
-                named,
-                aggregate,
-                in_flows,
-                last_worked_on,
-            })
-        })
+        .zip(found.menu_values())
+        .map(|(aggregate, named)| RootWorkedOut::of(deps, aggregate, named, &flows, holes))
         .collect()
-}
-
-/// The aggregate's name as the root menu offers it: with its feature when two features share
-/// the name.
-fn name_in_menu(found: &FoundAggregates, aggregate: &Aggregate) -> String {
-    found
-        .choices()
-        .into_iter()
-        .map(|choice| choice.value)
-        .find(|value| {
-            found
-                .named(value)
-                .is_ok_and(|one| std::ptr::eq(one, aggregate))
-        })
-        .unwrap_or_else(|| aggregate.name.clone())
 }
 
 /// The latest of the times a record holds for its steps and its checks. Times are compared as
@@ -265,23 +321,30 @@ fn root_shown(
             .position(|root| std::ptr::eq(root.aggregate, aggregate))
             .unwrap_or(0));
     }
-    let of_the_file = asked
-        .file
-        .as_deref()
-        .and_then(|file| roots.iter().position(|root| root.covers(file)));
-    let worked_on_last = || {
-        roots
+    let of_the_file = asked.file.as_deref().and_then(|file| {
+        let covering = roots
             .iter()
             .enumerate()
-            .filter_map(|(place, root)| root.last_worked_on.map(|at| (at, Reverse(place))))
-            .max()
-            .map(|(_, Reverse(place))| place)
-    };
+            .filter(|(_, root)| root.covers(file));
+        worked_on_last(covering.clone()).or_else(|| covering.map(|(place, _)| place).next())
+    });
+    let worked_on_last = || worked_on_last(roots.iter().enumerate());
     let first_not_done = || roots.iter().position(|root| !root.all_done());
     Ok(of_the_file
         .or_else(worked_on_last)
         .or_else(first_not_done)
         .unwrap_or(0))
+}
+
+/// Among these roots (each with its place), the place of the one whose record holds the latest
+/// time; `None` when none has a time. Two at the same time: the first.
+fn worked_on_last<'r, 's: 'r>(
+    roots: impl Iterator<Item = (usize, &'r RootWorkedOut<'s>)>,
+) -> Option<usize> {
+    roots
+        .filter_map(|(place, root)| root.last_worked_on.map(|at| (at, Reverse(place))))
+        .max()
+        .map(|(_, Reverse(place))| place)
 }
 
 /// What the person must read about the root as a whole: its record does not read, or the file
@@ -308,45 +371,20 @@ fn problem_of(
     record.or(file)
 }
 
-/// The shown root's steps in each flow, each with the holes that hold it back and what Enter
-/// does on it.
-fn flows_shown(
-    deps: &StatusDeps,
-    root: &RootWorkedOut,
-    holes: &[OpenHole],
-    trusted: Trusted,
-) -> Vec<FlowShown> {
-    root.in_flows
+/// The hole where its placeholder stands now, its columns counted in characters from 1. Holes
+/// with the same placeholder on one line (`fn f(a: (), b: ())`) take its matches in turn, in
+/// the order `holes` lists them. When the line cannot be read or no longer holds the
+/// placeholder, it is said to start the line and run as long as the placeholder.
+fn hole_shown(deps: &StatusDeps, hole: &OpenHole, holes: &[OpenHole]) -> HoleShown {
+    let earlier_on_the_row = holes
         .iter()
-        .map(|in_flow| FlowShown {
-            id: in_flow.flow.id.clone(),
-            name: in_flow.flow.name.clone(),
-            input: in_flow.flow.input.clone(),
-            steps: in_flow
-                .flow
-                .steps
-                .iter()
-                .zip(&in_flow.lines)
-                .map(|(step, line)| {
-                    let held_back_by = holes_of_step(step, &in_flow.here, holes);
-                    StepWithHoles::of(
-                        line.shown_with(trusted, HoleNotes::ListedApart),
-                        held_back_by
-                            .into_iter()
-                            .map(|hole| hole_shown(deps, hole))
-                            .collect(),
-                        enter_of(step, line, in_flow),
-                    )
-                })
-                .collect(),
+        .take_while(|other| !std::ptr::eq(*other, hole))
+        .filter(|other| {
+            other.file == hole.file
+                && other.line == hole.line
+                && other.placeholder == hole.placeholder
         })
-        .collect()
-}
-
-/// The hole where its placeholder stands now, its columns counted in characters from 1. When the
-/// line cannot be read or no longer holds the placeholder, it is said to start the line and run
-/// as long as the placeholder.
-fn hole_shown(deps: &StatusDeps, hole: &OpenHole) -> HoleShown {
+        .count();
     let row = deps
         .sources
         .view
@@ -359,7 +397,7 @@ fn hole_shown(deps: &StatusDeps, hole: &OpenHole) -> HoleShown {
     let (column, end_column) = row
         .as_deref()
         .and_then(|row| {
-            let span = placeholder_span(hole, row)?;
+            let span = nth_placeholder_span(hole, row, earlier_on_the_row)?;
             let column = row[..span.start].chars().count() + 1;
             Some((column, column + row[span].chars().count()))
         })
@@ -370,6 +408,15 @@ fn hole_shown(deps: &StatusDeps, hole: &OpenHole) -> HoleShown {
         end_column,
     };
     HoleShown::at(&hole.name, &hole.kind, &hole.file, place)
+}
+
+/// Where the placeholder stands on the row the `nth` time (from 0), each match looked for after
+/// the one before.
+fn nth_placeholder_span(hole: &OpenHole, row: &str, nth: usize) -> Option<Range<usize>> {
+    (0..nth).try_fold(placeholder_span(hole, row)?, |before, _| {
+        let after = placeholder_span(hole, &row[before.end..])?;
+        Some(after.start + before.end..after.end + before.end)
+    })
 }
 
 /// What Enter does on a step: a done step and a waiting one only say so; a step done by hand
@@ -440,8 +487,7 @@ enum ListedGroup {
 }
 
 fn root_summary(root: &RootWorkedOut, shown: bool, trusted: Trusted) -> RootSummary {
-    let steps = root.progress(trusted);
-    let progress = RootProgress::of(steps.iter().collect());
+    let progress = root.progress(trusted);
     RootSummary {
         name: root.named.clone(),
         feature: root.aggregate.feature.clone(),
@@ -453,11 +499,6 @@ fn root_summary(root: &RootWorkedOut, shown: bool, trusted: Trusted) -> RootSumm
 }
 
 // The status's text.
-
-/// `workouts · Workout`.
-fn root_label(aggregate: &Aggregate) -> String {
-    format!("{} · {}", aggregate.feature, aggregate.name)
-}
 
 fn no_sequences_text() -> String {
     format!("the project has no sequence that loads: a pack keeps its steps under {SEQUENCES_DIR}/")

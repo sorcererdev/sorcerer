@@ -130,59 +130,84 @@ pub fn root_in_sequence<'s>(
         ),
         None => first_root(found)?,
     };
-    let record = deps
-        .sources
-        .records
-        .read(&aggregate.feature, &aggregate.name)
-        .ok()
-        .flatten();
-    Ok(RootInSequence {
-        aggregate,
-        named,
-        pairs: RootPairs::of(&aggregate.datum()),
-        record,
-        generations_elsewhere: generations_elsewhere(deps, found, aggregate, &sequence.input),
-    })
+    let generations = GenerationsForRoots::read(deps, found, &sequence.input);
+    Ok(RootInSequence::of(deps, aggregate, named, &generations))
+}
+
+impl<'s> RootInSequence<'s> {
+    /// The aggregate, named `named` (as a root input takes it), with its pairs, its record (one
+    /// that does not read counts as none) and the generations made for other roots.
+    pub fn of(
+        deps: &StatusDeps,
+        aggregate: &'s Aggregate,
+        named: String,
+        generations: &GenerationsForRoots,
+    ) -> RootInSequence<'s> {
+        let record = deps
+            .sources
+            .records
+            .read(&aggregate.feature, &aggregate.name)
+            .ok()
+            .flatten();
+        RootInSequence {
+            aggregate,
+            named,
+            pairs: RootPairs::of(&aggregate.datum()),
+            record,
+            generations_elsewhere: generations.elsewhere(aggregate),
+        }
+    }
 }
 
 /// The first root in the order `model.toml` finds them, named as the root menu names it (with
 /// its feature when two features share the name).
 fn first_root(found: &FoundAggregates) -> Result<(&Aggregate, String), String> {
-    let first = found
+    found
         .aggregates()
         .into_iter()
+        .zip(found.menu_values())
         .next()
-        .ok_or_else(no_roots_text)?;
-    let named = found
-        .choices()
-        .into_iter()
-        .map(|choice| choice.value)
-        .find(|value| found.named(value).is_ok_and(|one| std::ptr::eq(one, first)))
-        .unwrap_or_else(|| first.name.clone());
-    Ok((first, named))
+        .ok_or_else(no_roots_text)
 }
 
-/// The ids of the generations whose `input` names an aggregate other than this one. A
-/// generation that names no aggregate the project has now, or a store that cannot be read,
-/// gives none: when it is not sure, a hole counts.
-fn generations_elsewhere(
-    deps: &StatusDeps,
-    found: &FoundAggregates,
-    aggregate: &Aggregate,
-    input: &str,
-) -> BTreeSet<String> {
-    let generations = deps.generations.all().unwrap_or_default();
-    generations
-        .into_iter()
-        .filter(|generation| {
-            generation
-                .inputs
-                .get(input)
-                .and_then(|named| found.named(named).ok())
-                .is_some_and(|other| !std::ptr::eq(other, aggregate))
-        })
-        .map(|generation| generation.id)
-        .collect()
+/// Each generation the store holds, with the aggregate its root input names (read once per
+/// request, so working out many roots reads the store once).
+pub struct GenerationsForRoots<'s> {
+    roots: Vec<(String, Option<&'s Aggregate>)>,
+}
+
+impl<'s> GenerationsForRoots<'s> {
+    /// Every generation and the aggregate its `input` names; a generation that names no
+    /// aggregate the project has now names none. A store that cannot be read gives none.
+    pub fn read(
+        deps: &StatusDeps,
+        found: &'s FoundAggregates,
+        input: &str,
+    ) -> GenerationsForRoots<'s> {
+        let generations = deps.generations.all().unwrap_or_default();
+        GenerationsForRoots {
+            roots: generations
+                .into_iter()
+                .map(|generation| {
+                    let root = generation
+                        .inputs
+                        .get(input)
+                        .and_then(|named| found.named(named).ok());
+                    (generation.id, root)
+                })
+                .collect(),
+        }
+    }
+
+    /// The ids of the generations whose root input names an aggregate other than this one. A
+    /// generation that names no aggregate is not among them: when it is not sure, a hole counts.
+    fn elsewhere(&self, aggregate: &Aggregate) -> BTreeSet<String> {
+        self.roots
+            .iter()
+            .filter(|(_, root)| root.is_some_and(|other| !std::ptr::eq(other, aggregate)))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
 }
 
 /// Each step's line, in order, each after the status of the one before.
@@ -546,7 +571,7 @@ fn roots_offered(found: &FoundAggregates) -> Vec<RootOffered> {
 // The status's text.
 
 /// `workouts · Workout`.
-fn root_label(aggregate: &Aggregate) -> String {
+pub fn root_label(aggregate: &Aggregate) -> String {
     format!("{} · {}", aggregate.feature, aggregate.name)
 }
 

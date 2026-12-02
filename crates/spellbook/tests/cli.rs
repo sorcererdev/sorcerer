@@ -1628,3 +1628,21 @@ fn spellbook_status_json_is_the_payload() {
     assert_eq!(reply["flows"][0]["steps"][0]["key"], "peek");
     assert_eq!(reply["roots"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn spellbook_status_with_a_problem_prints_it_and_exits_1() {
+    let dir = model_project_with_stash();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/records/workouts.workout.toml",
+        "root = 1\n",
+    );
+    let (code, out, err) = run(dir.path(), &["status", "Workout"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        out.lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with("problem: ")),
+        "{out}"
+    );
+}

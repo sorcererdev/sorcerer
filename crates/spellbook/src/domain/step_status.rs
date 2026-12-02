@@ -525,56 +525,61 @@ pub struct RootSummary {
     pub shown: bool,
 }
 
-/// How far a root is through its steps, in every flow.
+/// How far a root is through its steps, in every flow: the one place that says whether a root
+/// is done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootProgress<'a> {
-    steps: Vec<&'a StepShown>,
+    steps: Vec<&'a StepLine>,
+    trusted: Trusted,
 }
 
 impl<'a> RootProgress<'a> {
-    /// The steps of every flow, in order.
-    pub fn of(steps: Vec<&'a StepShown>) -> RootProgress<'a> {
-        RootProgress { steps }
+    /// The steps of every flow, in order; `trusted` words a check not run as the editor would.
+    pub fn of(steps: Vec<&'a StepLine>, trusted: Trusted) -> RootProgress<'a> {
+        RootProgress { steps, trusted }
     }
 
     /// Whether every step is done (a root with no steps is not).
     pub fn all_done(&self) -> bool {
-        !self.steps.is_empty() && self.steps.iter().all(|step| step.status == "done")
+        !self.steps.is_empty() && self.first_not_done().is_none()
     }
 
     fn done_count(&self) -> usize {
         self.steps
             .iter()
-            .filter(|step| step.status == "done")
+            .filter(|step| step.status == StepStatus::Done)
             .count()
     }
 
     /// `✔` when every step is done, else the mark of the first step not done.
     pub fn mark(&self) -> &'static str {
         match self.first_not_done() {
-            None => "✔",
-            Some(step) => step.mark,
+            None => StepStatus::Done.mark(),
+            Some(step) => step.status.mark(),
         }
     }
 
-    fn first_not_done(&self) -> Option<&'a StepShown> {
+    fn first_not_done(&self) -> Option<&'a StepLine> {
         self.steps
             .iter()
             .copied()
-            .find(|step| step.status != "done")
+            .find(|step| step.status != StepStatus::Done)
     }
 
     /// `2 of 4 · step 3: check not run`, or `done`.
     pub fn progress_text(&self) -> String {
         match self.first_not_done() {
             None => "done".into(),
-            Some(step) => format!(
-                "{} of {} · step {}: {}",
-                self.done_count(),
-                self.steps.len(),
-                step.number,
-                step.notes.first().map_or(step.status, String::as_str)
-            ),
+            Some(step) => {
+                let shown = step.shown(self.trusted);
+                format!(
+                    "{} of {} · step {}: {}",
+                    self.done_count(),
+                    self.steps.len(),
+                    step.number,
+                    shown.notes.first().map_or(shown.status, String::as_str)
+                )
+            }
         }
     }
 
@@ -596,7 +601,7 @@ pub struct StartOffered {
 }
 
 /// The status drawn as lines, as the editor's buffer draws it (without its key line): the root
-/// and the headline, each flow's steps with their notes and holes under them, then each other
+/// and the headline, the problem when there is one, each flow's steps with their notes and holes under them, then each other
 /// root with its progress.
 ///
 /// Example:
@@ -612,7 +617,10 @@ pub struct StartOffered {
 /// ◐ workouts · Routine  0 of 4 · step 1: check not run
 /// ```
 pub fn status_text(status: &RootStatus) -> Vec<String> {
-    let head = [head_text(status), String::new()];
+    let problem = status.problem.iter().map(|problem| problem_text(problem));
+    let head = std::iter::once(head_text(status))
+        .chain(problem)
+        .chain([String::new()]);
     let several_flows = status.flows.len() > 1;
     let steps = status.flows.iter().flat_map(|flow| {
         let name = several_flows.then(|| flow.name.clone());
@@ -638,6 +646,11 @@ fn head_text(status: &RootStatus) -> String {
         true => status.headline.clone(),
         false => format!("{}   {}", status.label, status.headline),
     }
+}
+
+/// `problem: .sorcerer/spellbook/records/workouts.workout.toml: …`.
+fn problem_text(problem: &str) -> String {
+    format!("problem: {problem}")
 }
 
 /// One flow's steps: a line each, then its notes and its holes under it.

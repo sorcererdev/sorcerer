@@ -400,3 +400,107 @@ fn the_status_drawn_as_lines() {
         ]
     );
 }
+
+#[test]
+fn a_file_two_roots_cover_shows_the_one_worked_on_last() {
+    let dir = model_project_with_stash();
+    let record = |root: &str, feature: &str, at: &str| {
+        format!(
+            "root    = \"{root}\"\nfeature = \"{feature}\"\n\n[shape]\nlines = []\n\n\
+             [steps.peek]\nat    = \"{at}\"\nfiles = [\"peek/shared.txt\"]\n"
+        )
+    };
+    write_file(dir.path(), "peek/shared.txt", "both\n");
+    write_file(
+        dir.path(),
+        EXERCISE_RECORD_PATH,
+        &record("Exercise", "exercises", "2026-12-01T09:00:00+00:00"),
+    );
+    write_file(
+        dir.path(),
+        WORKOUT_RECORD,
+        &record("Workout", "workouts", "2026-12-01T10:00:00+00:00"),
+    );
+    let wired = wired_at(dir.path());
+    assert_eq!(
+        status_of(&wired, Some("Exercise"), None)["root"],
+        "Exercise"
+    );
+    assert_eq!(
+        status_of(&wired, None, Some("peek/shared.txt"))["root"],
+        "Workout"
+    );
+}
+
+#[test]
+fn two_holes_with_one_placeholder_on_a_line_each_have_their_columns() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    write_file(dir.path(), STOW_FILE, "fn f(a: (), b: ())\n");
+    let wired = wired_at(dir.path());
+    let hole = |name: &str| OpenHole {
+        generation: "g1".into(),
+        generator: "stow".into(),
+        file: STOW_FILE.into(),
+        line: 1,
+        name: name.into(),
+        kind: "type".into(),
+        instruction: "fill it".into(),
+        guide: None,
+        placeholder: "()".into(),
+        edges: String::new(),
+        frame: Vec::new(),
+    };
+    wired.holes.replace(vec![hole("a"), hole("b")]).unwrap();
+    let status = status_of(&wired, Some("Workout"), None);
+    let columns: Vec<(Value, Value)> = steps(&status)[1]["holes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hole| (hole["column"].clone(), hole["end_column"].clone()))
+        .collect();
+    assert_eq!(columns, [(json!(9), json!(11)), (json!(16), json!(18))]);
+}
+
+#[test]
+fn a_project_of_hundreds_of_roots_is_answered_quickly() {
+    let dir = model_project_with_stash();
+    for number in 0..300 {
+        write_file(
+            dir.path(),
+            &format!("src/features/f{number}/domain/thing{number}.rs"),
+            &format!("pub struct Thing{number} {{\n    id: Thing{number}Id,\n}}\n"),
+        );
+    }
+    let wired = wired_at(dir.path());
+    let started = std::time::Instant::now();
+    let status = status_of(&wired, None, Some("src/features/f299/domain/thing299.rs"));
+    let took = started.elapsed();
+    assert_eq!(status["root"], "Thing299", "{status}");
+    assert_eq!(status["roots"].as_array().unwrap().len(), 302);
+    // Naming each root by a search over every root made this cubic: 2.2 s at 240 roots in a
+    // release build, some 40 s at 300 in a debug one. It grows with the number of roots now:
+    // about 0.33 s at 300 and 0.66 s at 600 in a release build, under 4 s at 300 in a debug one.
+    assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
+}
+
+#[test]
+fn the_status_drawn_says_its_problem() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), WORKOUT_RECORD, "root = 1\n");
+    let wired = wired_at(dir.path());
+    let sources = wired.input_sources();
+    let deps = wired.status_deps(&sources);
+    let asked = StatusAsked {
+        root: Some("Workout".into()),
+        file: None,
+    };
+    let status = root_status(&deps, &wired.sequences.all(), &asked, Trusted::Yes).unwrap();
+    let lines = status_text(&status);
+    assert_eq!(lines[0], "workouts · Workout   0 of 2 steps done");
+    assert!(
+        lines[1].starts_with("problem: .sorcerer/spellbook/records/workouts.workout.toml: "),
+        "{lines:?}"
+    );
+    assert_eq!(lines[2], "");
+}

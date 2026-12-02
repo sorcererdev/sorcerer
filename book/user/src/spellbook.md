@@ -1543,12 +1543,15 @@ root's tables (its generator has a tables input) reads `the model changed since 
 approved (Set gained rpe): run Persistence again` while the model has changed since you approved
 them: storage follows the approved tables until you run that step again. With no root at all it
 says so (`the project has no aggregates yet: …`). `--json` prints what the editor's server
-replies (`spellbook.status`, below). Asking writes nothing. The exit code is 0 when printed, 2
-for an unknown root.
+replies (`spellbook.status`, below). When something about the root as a whole is wrong (its
+record does not read, a sequence does not load) a line `problem: …` follows the head. Asking
+writes nothing. The exit code is 0 when printed, 1 when printed with a problem, 2 for an unknown
+root.
 
 **In the editor**, the server's `spellbook.status [root, file]` (each a string or null) answers
 the status: the root named, else the root `file` belongs to (its own file, a file its record
-says a step wrote, or a step's `exists` file for it), else the root worked on last. Each step
+says a step wrote, or a step's `exists` file for it; of several, the one worked on last), else
+the root worked on last. Each step
 carries its `key`, its `generator` (null for a step done by hand), its notes (without the `holes
 open` lines: the holes are listed one by one, each with its file, line, columns and a line to
 draw) and what Enter does on it: open the generator's form with the root given, open the

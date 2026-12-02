@@ -1312,9 +1312,10 @@ while it is: a checklist is a question. `sequence_status(deps, sequence, root: O
 trusted)`: (1) `aggregates_of` reads the aggregates with the `model.toml` of the first step that has a
 generator (a sequence whose every step is done by hand is told so) (`choices_for::aggregates_for`, the same cache a root input uses) and
 `root_in_sequence` finds the root (`first_root` when none is given: the first of
-`FoundAggregates::aggregates`, path order), its `RootPairs`, its record (a record that does not
-read counts as none) and `generations_elsewhere` (the ids of the generations whose root input
-names another aggregate, from `StatusDeps::generations`); (2) `open_holes::holes_still_open`
+`FoundAggregates::aggregates`, path order) and builds its `RootInSequence::of`: its `RootPairs`,
+its record (a record that does not read counts as none) and `generations_elsewhere` (the ids of
+the generations whose root input names another aggregate: `GenerationsForRoots::read` resolves
+each generation of `StatusDeps::generations` once, `elsewhere` filters them per root); (2) `open_holes::holes_still_open`
 once, which looks each saved hole up again and writes nothing (`open_holes`, which forgets the
 filled ones under the store's lock through `HolesStore::change`, is for `spellbook holes`, the
 marks and apply); (3) `step_lines` folds over the steps: `step_found` gathers a `StepFound`
@@ -1410,20 +1411,27 @@ changed command asks for trust again.
 `LoadedFlows::of` keeps the sequences that load (the first problem becomes `problem`) and
 `start_offered` the first `start`; `aggregates_of` finds the roots (with none, or no sequence,
 `nothing_to_show` answers `root = null` and the reason as `headline`); `holes_still_open` once;
-`every_root` works out each root in each flow once (`root_in_sequence`, then `step_lines`, now
-public in `sequence_status.rs`) into a `RootWorkedOut { named, aggregate, in_flows,
-last_worked_on }`, the last from the record's `[steps.*].at` and `[checks.*.*].at` parsed as times
-(`last_worked_on`); `root_shown` picks the root asked for by name, else the one whose
-`covered_files` hold the file (`RootWorkedOut::covers`), else the latest worked on, else the
-first not done, else the first; `flows_shown` builds each `StepWithHoles` from
+`every_root` works out each root in each flow once (`RootWorkedOut::of`: `RootInSequence::of`,
+then `step_lines`, public in `sequence_status.rs`) into a `RootWorkedOut { named, aggregate,
+in_flows, last_worked_on }`. The names come from `FoundAggregates::menu_values` (one pass,
+the same rule as `choices`) and each flow's generations from `GenerationsForRoots::read`, once
+per request, so the work grows with the number of roots, not faster. `last_worked_on` parses
+the record's `[steps.*].at` and `[checks.*.*].at` as times. `root_shown` picks the root asked
+for by name, else among the roots whose `covered_files` hold the file
+(`RootWorkedOut::covers`) the one worked on last (else the first), else the latest worked on,
+else the first not done, else the first. `RootInFlow::shown` builds each `StepWithHoles` from
 `StepLine::shown_with(trusted, HoleNotes::ListedApart)` (the hole-count notes left out),
 `holes_of_step` (each placed by `hole_shown` through `open_hole_places::placeholder_span`, its
-columns in characters) and `enter_of`; `roots_summarised` sorts by `ListedOrder` (group, latest
-first, model order) and summarises each with `RootProgress` (`mark`, `progress_text`,
-`headline_text`, `all_done`). The sentences (`done_step_text`, `waits_step_text`, `hole_text`,
-the done headline) live in `domain/step_status.rs`, which also draws the lines (`status_text`).
-Every root is worked out on each request; on sisyphus (two roots, one sequence of four steps)
-`spellbook status --json` takes about 0.2 s, the whole program included.
+columns in characters; holes sharing a placeholder on one line take its matches in turn,
+`nth_placeholder_span`) and `enter_of`. `roots_summarised` sorts by `ListedOrder` (group, latest
+first, model order) and summarises each with `RootProgress` (over the `StepLine`s: `mark`,
+`progress_text`, `headline_text`, `all_done`, the one rule for a root being done). The sentences
+(`done_step_text`, `waits_step_text`, `hole_text`, the done headline, `problem_text`) live in
+`domain/step_status.rs`, which also draws the lines (`status_text`, with the problem under the
+head; `spellbook status` then exits 1). Every root is worked out on each request: on sisyphus
+(two roots, one sequence of four steps) `spellbook status --json` takes about 0.2 s, the whole
+program included; the status itself takes about 0.33 s at 300 roots and 0.66 s at 600 (release
+build, `a_project_of_hundreds_of_roots_is_answered_quickly`).
 
 ### The checklist in Neovim
 
