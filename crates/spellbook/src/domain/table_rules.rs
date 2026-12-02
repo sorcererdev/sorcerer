@@ -11,12 +11,12 @@ use crate::domain::aggregate::{
 };
 use crate::domain::file_shape::VariantData;
 use crate::domain::model_conventions::{
-    ChildKey, ListOrder, NameTemplate, OwnerOn, TableConventions,
+    ChildKey, ListOrder, NameTemplate, OwnerOn, PresenceRule, TableConventions,
 };
 use crate::domain::table_changes::TableChanges;
 use crate::domain::table_layout::{
-    Column, ColumnRole, Judgement, JudgementPoint, LaidTable, LayoutStop, OtherTables, RowStatus,
-    Sharing, TableLayout, TableRef, judged_table_address,
+    Column, ColumnRole, FieldSpot, Judgement, JudgementPoint, LaidTable, LayoutStop, OtherTables,
+    RowStatus, Sharing, TableLayout, TableRef, judged_table_address,
 };
 use crate::domain::tables::Rows;
 
@@ -44,6 +44,7 @@ pub(crate) fn tables_by_rule(
         held: Held::One,
         depth: 0,
         parent: None,
+        held_as: HeldAs::root(),
     })?;
     Ok(TableLayout {
         root: aggregate.name.clone(),
@@ -96,6 +97,23 @@ struct TablePlace<'p> {
     held: Held,
     depth: usize,
     parent: Option<HolderTable>,
+    held_as: HeldAs,
+}
+
+/// The field of the parent table's type that a table holds: its path and its spot. Both are
+/// empty for the root's table.
+struct HeldAs {
+    field: String,
+    spot: FieldSpot,
+}
+
+impl HeldAs {
+    fn root() -> HeldAs {
+        HeldAs {
+            field: String::new(),
+            spot: FieldSpot::none(),
+        }
+    }
 }
 
 /// A table fields land in, as the tables below it need it.
@@ -117,6 +135,8 @@ struct FieldsPlace {
     field_path: String,
     presence: Presence,
     inlined_by: Option<String>,
+    /// The enum variant the fields are in; empty when they are in none.
+    variant: String,
 }
 
 /// Tables in order and the judgement points met.
@@ -160,6 +180,7 @@ impl FieldsPlace {
             field_path: String::new(),
             presence: Presence::Always,
             inlined_by: None,
+            variant: String::new(),
         }
     }
 
@@ -184,6 +205,25 @@ impl FieldsPlace {
             field_path: format!("{}.", self.path_of(field)),
             presence: either_optional(self.presence, presence),
             inlined_by: Some(point.to_string()),
+            variant: String::new(),
+        }
+    }
+
+    /// Where a field laid out here sits: in this place's inlined value and variant.
+    fn spot_of(&self, field: &ModelField) -> FieldSpot {
+        FieldSpot {
+            inlined_by: self.inlined_by.clone(),
+            variant: self.variant.clone(),
+            part: field.name.clone(),
+            presence: field.presence,
+        }
+    }
+
+    /// What a table holding this field holds, as the table reads it.
+    fn held_as(&self, field: &ModelField) -> HeldAs {
+        HeldAs {
+            field: self.path_of(&field.name),
+            spot: self.spot_of(field),
         }
     }
 
@@ -228,6 +268,8 @@ impl Rules<'_> {
             parent: self.parent_link(place),
             held: place.held,
             depth: place.depth,
+            field: place.held_as.field.clone(),
+            spot: place.held_as.spot.clone(),
             columns: [added, fields.columns].concat(),
             status: RowStatus::Rule,
         };
@@ -256,12 +298,23 @@ impl Rules<'_> {
             .fields
             .iter()
             .find(|field| field.role == Role::Id);
-        let (role, field) = match (own, self.conventions.child_key) {
-            (Some(own), _) => (ColumnRole::Id, own.name.clone()),
-            (None, ChildKey::Surrogate) => (ColumnRole::Surrogate, String::new()),
+        let (role, field, spot) = match (own, self.conventions.child_key) {
+            (Some(own), _) => (
+                ColumnRole::Id,
+                own.name.clone(),
+                FieldSpot {
+                    part: own.name.clone(),
+                    presence: own.presence,
+                    ..FieldSpot::none()
+                },
+            ),
+            (None, ChildKey::Surrogate) => {
+                (ColumnRole::Surrogate, String::new(), FieldSpot::none())
+            }
         };
         Ok(Column {
             field,
+            spot,
             ..self.added_column(
                 &place.address,
                 "id",
@@ -328,6 +381,10 @@ impl Rules<'_> {
             _ => String::new(),
         };
         Ok(Some(Column {
+            spot: FieldSpot {
+                part: field.clone(),
+                ..FieldSpot::none()
+            },
             field,
             refers_to: owner.refers_to.clone(),
             target_key: self.root_key_of(&owner.refers_to, None)?,
@@ -358,7 +415,7 @@ impl Rules<'_> {
             core: String::new(),
             refers_to: String::new(),
             target_key: String::new(),
-            inlined_by: None,
+            spot: FieldSpot::none(),
             status: RowStatus::Rule,
         }
     }
@@ -429,7 +486,7 @@ impl Rules<'_> {
             core: field.type_text.core.clone(),
             refers_to: String::new(),
             target_key: String::new(),
-            inlined_by: place.inlined_by.clone(),
+            spot: place.spot_of(field),
             status: RowStatus::Rule,
         })
     }
@@ -589,6 +646,7 @@ impl Rules<'_> {
                     held: Held::Many,
                     depth: place.table.depth + 1,
                     parent: Some(place.table.clone()),
+                    held_as: place.held_as(field),
                 })?;
                 Ok(FieldsLaid {
                     columns: Vec::new(),
@@ -644,13 +702,16 @@ impl Rules<'_> {
                 )
             }),
             self.position_column(&address, Held::Many)?,
-            Some(self.added_column(
-                &address,
-                "value",
-                self.named(&self.conventions.value, &[])?,
-                kind,
-                role,
-            )),
+            Some(Column {
+                core: field.type_text.core.clone(),
+                ..self.added_column(
+                    &address,
+                    "value",
+                    self.named(&self.conventions.value, &[])?,
+                    kind,
+                    role,
+                )
+            }),
         ]
         .into_iter()
         .flatten()
@@ -662,6 +723,8 @@ impl Rules<'_> {
             parent: Some(parent),
             held: Held::Many,
             depth: holder.depth + 1,
+            field: place.path_of(&field.name),
+            spot: place.spot_of(field),
             columns,
             status: RowStatus::Rule,
         };
@@ -691,7 +754,8 @@ impl Rules<'_> {
             address: address.clone(),
             field: place.path_of(&field.name),
             type_name: model.name.clone(),
-            presence: field.presence,
+            spot: place.spot_of(field),
+            columns_presence: place.presence_of(field.presence),
             holder: place.table.address.clone(),
             choice,
             status: RowStatus::Rule,
@@ -707,6 +771,7 @@ impl Rules<'_> {
                     held: Held::One,
                     depth: place.table.depth + 1,
                     parent: Some(place.table.clone()),
+                    held_as: place.held_as(field),
                 })?,
             },
         };
@@ -721,7 +786,8 @@ impl Rules<'_> {
     }
 
     /// A value's columns in its holder's table, each named by `inline` from the field and the
-    /// name it would have in a table of its own.
+    /// name it would have in a table of its own; an optional struct's first column says
+    /// whether it is there, when the pack names one.
     fn inlined(
         &self,
         field: &ModelField,
@@ -748,9 +814,10 @@ impl Rules<'_> {
                             ..column
                         })
                     })
-                    .collect::<Result<_, LayoutStop>>()?;
+                    .collect::<Result<Vec<Column>, LayoutStop>>()?;
+                let presence = self.presence_column(field, place, point)?;
                 Ok(FieldsLaid {
-                    columns,
+                    columns: [presence.into_iter().collect(), columns].concat(),
                     below: laid.below,
                 })
             }
@@ -759,6 +826,37 @@ impl Rules<'_> {
                 self.enum_columns(model, &inside, &tag, &part_name)
             }
         }
+    }
+
+    /// The column saying an optional value kept inline is there, at `<value>#presence`: none
+    /// for a value always there or when the pack has no `present` rule. It may be empty only
+    /// when what holds the value may be absent.
+    fn presence_column(
+        &self,
+        field: &ModelField,
+        place: &FieldsPlace,
+        point: &str,
+    ) -> Result<Option<Column>, LayoutStop> {
+        let (Presence::Optional, Some(PresenceRule { name, kind })) =
+            (field.presence, &self.conventions.present)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Column {
+            presence: place.presence,
+            field: place.path_of(&field.name),
+            spot: FieldSpot {
+                inlined_by: Some(point.to_string()),
+                ..FieldSpot::none()
+            },
+            ..self.added_column(
+                point,
+                "presence",
+                self.named(name, &[("field", &field.name)])?,
+                kind,
+                ColumnRole::Presence,
+            )
+        }))
     }
 
     /// An enum with data as columns: the tag naming the variant, then each variant's fields,
@@ -785,7 +883,10 @@ impl Rules<'_> {
             core: String::new(),
             refers_to: String::new(),
             target_key: String::new(),
-            inlined_by: place.inlined_by.clone(),
+            spot: FieldSpot {
+                inlined_by: place.inlined_by.clone(),
+                ..FieldSpot::none()
+            },
             status: RowStatus::Rule,
         };
         let mut with_data = variants
@@ -796,6 +897,7 @@ impl Rules<'_> {
                 address: place.address_of(&variant.name),
                 field_path: format!("{}.", place.path_of(&variant.name)),
                 presence: Presence::Optional,
+                variant: variant.name.clone(),
                 ..place.clone()
             };
             let fields = self.fields(&variant.fields, &inside)?;

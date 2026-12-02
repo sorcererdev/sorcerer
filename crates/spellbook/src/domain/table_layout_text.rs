@@ -68,7 +68,7 @@ fn table_lines(layout: &TableLayout, table: &LaidTable, width: usize) -> Vec<Str
 fn column_groups(table: &LaidTable) -> Vec<(Option<&str>, Vec<&Column>)> {
     let mut groups: Vec<(Option<&str>, Vec<&Column>)> = vec![(None, Vec::new())];
     for column in &table.columns {
-        let point = column.inlined_by.as_deref();
+        let point = column.spot.inlined_by.as_deref();
         match groups.iter_mut().find(|(known, _)| *known == point) {
             Some((_, columns)) => columns.push(column),
             None => groups.push((point, vec![column])),

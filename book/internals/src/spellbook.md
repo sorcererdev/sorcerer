@@ -1263,8 +1263,15 @@ template never sees tables that broke the rules. Its story:
    while its columns and the tables below it are addressed from the path (`FieldsPlace::of_table`
    takes it apart), so a choice and the table's name never share an address;
    `TableLayout::judgement_giving` finds the point that gave a table. A `FieldsPlace` carries the
-   holder table, the address and field path so far, whether the fields may be empty, and the
-   judgement point that inlined them; nothing is named twice.
+   holder table, the address and field path so far, whether the fields may be empty, the
+   judgement point that inlined them and the enum variant they are in (`enum_columns` sets it;
+   `inside` clears it); nothing is named twice. `FieldsPlace::spot_of` gives each field's
+   `FieldSpot` (`table_layout.rs`: `inlined_by`, `variant`, `part`, the field's own `presence`),
+   which a `Column` (`spot`), a `JudgementPoint` (`spot`, beside `columns_presence`, whether all
+   its columns may be empty) and a `LaidTable` (`field` and `spot`, from `TablePlace::held_as`, a
+   `HeldAs`; `HeldAs::root` for the root's) keep. A tag, a list's value and a column the rules add
+   hold `FieldSpot::none()` (a tag keeps its `inlined_by`); a list's value column has the list's
+   item type as its `core`.
 2. **Apply the judgements** — `every_change_has_its_row`: a choice names a `JudgementPoint`, a
    name a table or a column (`UnknownAddress`, `BadChoice`, `NotAJudgement`).
 3. **Apply the names** — `named`: `proposed_names` (kept for the form), `renamed` rows, then
@@ -1276,14 +1283,20 @@ template never sees tables that broke the rules. Its story:
 5. **Give each row its status** — `with_statuses`, from the changes and their `ChangeOrigin`.
 
 `model_conventions.rs` reads `[tables]` into `TableConventions` (each name a `NameTemplate` checked
-by `name_template` against `TABLE_TEMPLATES`, `variant` among them; `names_form`, the filter a
+by `name_template` against `TABLE_TEMPLATES`, `variant` among them; `present`, optional, read
+with the `presence` kind by `presence_rule` into a `PresenceRule` (both or neither;
+`check_against` checks its kind too), which `Rules::presence_column` turns into the first column,
+role `ColumnRole::Presence` at `<value>#presence`, of an optional struct kept inline (`inlined`),
+nullable as the holder's place, its `FieldSpot` only `inlined_by`; `names_form`, the filter a
 given name must be in, which `TableLayout::names_are_in_the_form` applies (`is_in_form`);
 `suffix_column`, required when `column` uses `suffix`; every added kind, `owner` too, required; the rule choices `Judgement`, `OwnerOn`, `ChildKey`,
 `ListOrder` by `one_of`; `AddedKinds`; `check_against` the kinds table). `table_changes.rs` holds
 `TableChanges` (`read`, `of_pairs`, `from_the_record`, `over`, `written`). The variants' fields an
 enum with data needs come from `query_shapes.rs` (`Variant::fields`) through `aggregate.rs`
 (`ModelVariant`). `table_layout_datum.rs` gives `datum()` and `json()` (each table's `path` up to
-the root, `inlined`; each column's `core` and `refers_to`, set by `field_column`,
+the root, `inlined`; a column's and a table's `FieldSpot` as `within`, `variant`, `part` and
+`optional` by `spot_parts`, `within` being the inlined point's `field` (`inlined_field`); each
+column's `core` and `refers_to`, set by `field_column`,
 `reference_column` and `owner_column`, and `target_column`, from `TableLayout::target_column_of`:
 the key (`LaidTable::key_column`) of the table of this layout it points at, as renamed, or the
 other root's `Column::target_key`, which `root_key_of` takes from that root's record

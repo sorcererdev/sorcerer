@@ -14,20 +14,30 @@ pub const COLUMN: Schema = Schema {
         ("kind", Part::KindKey),
         ("name", Part::Value),
         ("nullable", Part::Flag),
+        ("optional", Part::Flag),
+        ("part", Part::Value),
         ("refers_to", Part::Value),
         ("role", Part::Value),
         ("target", Part::Value),
         ("target_column", Part::Value),
+        ("variant", Part::Value),
+        ("within", Part::Value),
     ],
 };
 
-/// A value inlined into a table: the field, the value's type, and whether it may be absent.
+/// A value inlined into a table: the field, the value's type, whether the field is written
+/// optional, its own name (`part`), the value around it (`within`) and the variant it is in,
+/// and whether all its columns may be empty (`nullable`).
 pub const INLINED: Schema = Schema {
     called: "an inlined value of",
     parts: &[
         ("field", Part::Value),
+        ("nullable", Part::Flag),
         ("optional", Part::Flag),
+        ("part", Part::Value),
         ("type", Part::Value),
+        ("variant", Part::Value),
+        ("within", Part::Value),
     ],
 };
 
@@ -48,15 +58,20 @@ pub const TABLE: Schema = Schema {
         ("address", Part::Value),
         ("columns", Part::List(&COLUMN)),
         ("depth", Part::Value),
+        ("field", Part::Value),
         ("inlined", Part::List(&INLINED)),
         ("key", Part::Record(&COLUMN)),
         ("many", Part::Flag),
         ("name", Part::Value),
+        ("optional", Part::Flag),
         ("parent", Part::Value),
         ("parent_column", Part::Value),
+        ("part", Part::Value),
         ("path", Part::List(&PATH_STEP)),
         ("position", Part::Value),
         ("type", Part::Value),
+        ("variant", Part::Value),
+        ("within", Part::Value),
     ],
 };
 
