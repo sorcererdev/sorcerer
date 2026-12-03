@@ -24,10 +24,12 @@ use sorcerer_core::Cancel;
 use sorcerer_core::adapters::files_view::FilesView;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project::Project;
+use sorcerer_core::domain::versioned::Snapshot;
 use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_lsp::WorkDone;
 
 use super::{Publish, Server, lock, project_file};
+use crate::adapters::json_finding_store::JsonFindingStore;
 use crate::adapters::markdown_run_log::{RESULT, runs_dir, write_run};
 use crate::adapters::scry_toml::ScryToml;
 use crate::adapters::wiring::Wiring;
@@ -36,6 +38,7 @@ use crate::domain::config::ScryConfig;
 use crate::domain::generated_units::GeneratedUnits;
 use crate::domain::log_text::{count, section, usd};
 use crate::domain::scope::ScopeRequest;
+use crate::ports::finding_store::FindingStore;
 use crate::ports::settings::Settings;
 use crate::usecases::review_change::scope::scope_of;
 use crate::usecases::review_change::{
@@ -164,7 +167,7 @@ impl<W: Wiring + 'static> Server<W> {
         if let Some(why) = &failure {
             self.log_error(why);
         }
-        self.end_line(&pass, failure.is_some().then_some(REVIEW_FAILED));
+        self.end_line(&pass, failure.is_some().then(|| REVIEW_FAILED.to_string()));
         self.finish(&pass);
     }
 
@@ -281,7 +284,7 @@ impl<W: Wiring + 'static> Server<W> {
                 return Err(e.into());
             }
         };
-        self.after_review(pass, &config, &report);
+        self.after_review(pass, &project, &config, &report);
         if pass.made_a_call() || !report.failures.is_empty() {
             let overtaken = pass.overtaken.load(Ordering::SeqCst);
             let text = run_text(&files, &lock(&run_log), &report, overtaken);
@@ -340,17 +343,30 @@ impl<W: Wiring + 'static> Server<W> {
         self.client.show_working(REVIEWING_INLINE, &places);
     }
 
-    /// After the review: what it changed is published, the progress line ends (saying the
-    /// review failed, unless a save cancelled it on purpose), and the day's message is said
-    /// when the day's cap held something back.
-    fn after_review(&self, pass: &RunningPass, config: &ScryConfig, report: &ReviewReport) {
+    /// After the review: what it changed is published, the progress line ends (saying what
+    /// the pass found, or that the review failed; nothing when a save cancelled it on
+    /// purpose), and the day's message is said when the day's cap held something back.
+    fn after_review(
+        &self,
+        pass: &RunningPass,
+        project: &Project,
+        config: &ScryConfig,
+        report: &ReviewReport,
+    ) {
         // a pass that made a call published when it stored; one that only resolved a unit
         // put back publishes now
         if !pass.made_a_call() && !report.touched.is_empty() {
             self.publish_open();
         }
-        let failed = !report.failures.is_empty() && !pass.overtaken.load(Ordering::SeqCst);
-        self.end_line(pass, failed.then_some(REVIEW_FAILED));
+        self.end_line(
+            pass,
+            last_message(
+                project,
+                config,
+                report,
+                pass.overtaken.load(Ordering::SeqCst),
+            ),
+        );
         // `looked_at` counts units in calls that answered: a pass whose cap is below one
         // call's estimate, or whose calls fail, sends nothing that answers and is not repeated
         let continues = report.capped > 0 && !report.day_spent && report.looked_at > 0;
@@ -386,7 +402,7 @@ impl<W: Wiring + 'static> Server<W> {
         self.client.log(&said);
         if pass.made_a_call() {
             self.keep_run_log(project, now, run_log);
-            self.end_line(pass, Some(PASS_SKIPPED));
+            self.end_line(pass, Some(PASS_SKIPPED.to_string()));
             self.client.say(MessageType::WARNING, &said);
         }
     }
@@ -454,11 +470,11 @@ impl<W: Wiring + 'static> Server<W> {
 
     /// Ends the pass's progress line if it began, once what the pass asked to publish is
     /// published, with `message` when the pass did not end well (`REVIEW_FAILED`).
-    fn end_line(&self, pass: &RunningPass, message: Option<&'static str>) {
+    fn end_line(&self, pass: &RunningPass, message: Option<String>) {
         if let Some(line) = lock(&pass.line).take() {
             self.client.clear_working();
             self.publish(Publish::After(Box::new(move || {
-                line.end(message);
+                line.end(message.as_deref());
             })));
         }
     }
@@ -520,6 +536,103 @@ const PASS_SKIPPED: &str = "skipped, see \"scry log\"";
 
 /// What the editor writes after a unit's first line while it is reviewed.
 const REVIEWING_INLINE: &str = "\u{27f3} scry: reviewing\u{2026}";
+
+/// What the progress line says as a reviewed pass ends: nothing when a newer save overtook
+/// the pass, that the review failed when a call failed, else what the pass found.
+fn last_message(
+    project: &Project,
+    config: &ScryConfig,
+    report: &ReviewReport,
+    overtaken: bool,
+) -> Option<String> {
+    if overtaken {
+        return None;
+    }
+    if !report.failures.is_empty() {
+        return Some(REVIEW_FAILED.to_string());
+    }
+    Some(found_text(&shown_findings_of_the_pass(
+        project, config, report,
+    )))
+}
+
+/// The type and the file of each finding this pass added that the editor shows: open, and
+/// of an issue type the project shows. One the pass judged a nitpick (withheld), one it
+/// refuted, and one from an earlier pass are not news. A store that cannot be read gives none.
+fn shown_findings_of_the_pass(
+    project: &Project,
+    config: &ScryConfig,
+    report: &ReviewReport,
+) -> Vec<(String, PathBuf)> {
+    let store = JsonFindingStore::at(project.state.join("scry/findings.json"));
+    let Ok(Snapshot::Current(stored)) = store.read() else {
+        return Vec::new();
+    };
+    stored
+        .shown_among(&report.new, config)
+        .into_iter()
+        .map(|f| (f.issue_type.clone(), f.place.file.clone()))
+        .collect()
+}
+
+/// What a pass found, as the progress line's last words. `(type, file)` is one finding.
+///
+/// Example: `no new findings`, `1 finding (convention) in create_exercise.rs`,
+/// `3 findings (2 bugs, 1 convention) in create_exercise.rs, routes.rs`.
+fn found_text(found: &[(String, PathBuf)]) -> String {
+    if found.is_empty() {
+        return "no new findings".to_string();
+    }
+    format!(
+        "{} ({}) in {}",
+        count(found.len(), "finding"),
+        types_text(found),
+        files_text(found)
+    )
+}
+
+/// The types of the findings, the most frequent first: `2 bugs, 1 convention`. A single
+/// finding is just its type: `convention`.
+fn types_text(found: &[(String, PathBuf)]) -> String {
+    if let [(only, _)] = found {
+        return only.clone();
+    }
+    let counts = found
+        .iter()
+        .fold(Vec::<(&str, usize)>::new(), |mut counts, (t, _)| {
+            match counts.iter_mut().find(|(seen, _)| seen == t) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((t, 1)),
+            }
+            counts
+        });
+    let mut most_first = counts;
+    most_first.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    let texts: Vec<String> = most_first.iter().map(|&(t, n)| count(n, t)).collect();
+    texts.join(", ")
+}
+
+/// The files of the findings by file name, each once, three at most:
+/// `a.rs, b.rs, c.rs and 2 more`.
+fn files_text(found: &[(String, PathBuf)]) -> String {
+    let names = found
+        .iter()
+        .fold(Vec::<String>::new(), |mut names, (_, file)| {
+            let name = file.file_name().map_or_else(
+                || forward_slashes(file),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            if !names.contains(&name) {
+                names.push(name);
+            }
+            names
+        });
+    let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    match names.len().saturating_sub(3) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
 
 /// `reviewing 1 unit`, `reviewing 2 units`.
 fn reviewing_text(units: usize) -> String {

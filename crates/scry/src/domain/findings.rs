@@ -134,6 +134,16 @@ impl Findings {
         most_confident_first(open_in_scope.collect())
     }
 
+    /// Which of the findings with these ids are shown: the open ones of the issue types the
+    /// project shows, in the order of `ids`. A withheld or refuted finding, or one of an issue
+    /// type the project hides, is left out.
+    pub fn shown_among(&self, ids: &[FindingId], cfg: &ScryConfig) -> Vec<&Finding> {
+        ids.iter()
+            .filter_map(|id| self.get(&id.0))
+            .filter(|f| is_open_of(f, &cfg.issue_types))
+            .collect()
+    }
+
     /// The findings shown in one file: its open findings of the issue types
     /// the project shows, the most confident first, at most 3.
     pub fn shown_in(&self, cfg: &ScryConfig, file: &Path) -> Vec<&Finding> {

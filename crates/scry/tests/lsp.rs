@@ -858,7 +858,59 @@ fn progress_begins_with_the_units_and_ends() {
     };
     assert_eq!(first.method, "textDocument/publishDiagnostics", "{first:?}");
     let end = s.progress("end", WAIT).unwrap();
-    assert!(end.get("message").is_none(), "{end}");
+    assert_eq!(end["message"], "1 finding (bug) in orders.py", "{end}");
+    s.stop();
+}
+
+#[test]
+fn a_pass_that_finds_nothing_ends_saying_so() {
+    let dir = changed_project();
+    let reviewer = StubReviewer::new().reply(&["orders.py"], &reply_with(&[]));
+    let s = served_with(dir.path(), reviewer, with_progress());
+    s.open(&orders(&dir));
+    s.save(&orders(&dir));
+    s.progress("begin", WAIT).unwrap();
+    let end = s.progress("end", WAIT).unwrap();
+    assert_eq!(end["message"], "no new findings", "{end}");
+    s.stop();
+}
+
+#[test]
+fn a_pass_whose_only_finding_is_withheld_ends_saying_no_new_findings() {
+    let dir = changed_project();
+    let setup = Setup {
+        decider: Some(StubDecider::new().on("nitpick", |_| true, StubDecider::p_yes(0.95))),
+        ..with_progress()
+    };
+    let s = served_with(dir.path(), bug_reviewer(), setup);
+    s.open(&orders(&dir));
+    s.save(&orders(&dir));
+    s.progress("begin", WAIT).unwrap();
+    let end = s.progress("end", WAIT).unwrap();
+    assert_eq!(end["message"], "no new findings", "{end}");
+    s.stop();
+}
+
+#[test]
+fn a_pass_that_finds_several_types_counts_each() {
+    let dir = changed_project();
+    let reviewer = StubReviewer::new().reply(
+        &["orders.py"],
+        &reply_with(&[
+            ("bug", "cancel ignores now"),
+            ("convention", "cancel is named badly"),
+            ("bug", "cancel never returns"),
+        ]),
+    );
+    let s = served_with(dir.path(), reviewer, with_progress());
+    s.open(&orders(&dir));
+    s.save(&orders(&dir));
+    s.progress("begin", WAIT).unwrap();
+    let end = s.progress("end", WAIT).unwrap();
+    assert_eq!(
+        end["message"], "3 findings (2 bugs, 1 convention) in orders.py",
+        "{end}"
+    );
     s.stop();
 }
 
