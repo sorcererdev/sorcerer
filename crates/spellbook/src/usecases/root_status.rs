@@ -421,9 +421,8 @@ fn nth_placeholder_span(hole: &OpenHole, row: &str, nth: usize) -> Option<Range<
 
 /// What Enter does on a step: a done step and a waiting one only say so, except a waiting step
 /// whose tables are stale, which opens its generator's form (running it again is the way out);
-/// a step done by hand
-/// opens its first file that is there (else the first it names); any other step opens its
-/// generator's form with the root given.
+/// a step done by hand opens its first file that is there (else the first it names); any other
+/// step opens its generator's form with the root given.
 fn enter_of(step: &Step, line: &StepLine, in_flow: &RootInFlow) -> Enter {
     match (&line.status, &step.generator) {
         (StepStatus::Done, _) => Enter::Say(done_step_text(line.number, &line.name)),

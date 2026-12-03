@@ -744,8 +744,12 @@ function is never read, so test helpers in `mod tests` never become part of the 
   5. its type follows `reference`: a **reference** to that root (`Option<ExerciseId>` is an
      optional one). An id of a type in the same file refers to that type, in this feature.
 - **Owned types** are found by walking from the root's fields, depth first, so a type in the
-  file that no field reaches (an error enum) is not owned. An owned enum is shown with its
-  variants (`unit: one of Kg, Lb`); a variant that holds fields is marked `(…)`. Each root owns
+  file that no field reaches (an error enum) is not owned. The fields an enum's variants hold are
+  walked after every plain field, so a type that a plain field and a variant both hold takes its
+  holder, its `optional` and its depth from the plain field (`spare: Option<Weight>` beside
+  `Load::Added { weight: Weight }` makes `Weight` an optional part held by `spare`). An owned enum
+  is shown with its variants (`unit: one of Kg, Lb`); a variant that holds fields is marked `(…)`,
+  and the types its fields own are drawn under the enum. Each root owns
   the types in its own file: an `Entry` in `workout.rs` and another in `routine.rs` are two types.
 - **A reference** resolves against every root in the project, a root in a file that is not
   read included. One whose root is not written yet is still a reference, shown "(not written
@@ -1245,7 +1249,6 @@ Some shapes are not laid out yet, and stop the layout with a sentence naming the
 holding it`):
 
 - a list of an enum with data;
-- an owned type reached only from an enum variant;
 - a value with its own id inlined into its holder (`weight: Weight` where `Weight` has an id):
   give it its own table with `…=table`;
 - a reference to a type of the same aggregate that is not its root (a reference to the aggregate's
@@ -1696,7 +1699,8 @@ steps and checks), else the first root not done. When every step is done the hea
 `All 4 steps are done and checked: nothing left to do for Exercise.` A step that lays out the
 root's tables (its generator has a tables input) reads `the model changed since its tables were
 approved (Set gained rpe): run Persistence again` while the model has changed since you approved
-them: storage follows the approved tables until you run that step again. With no root at all it
+them: storage follows the approved tables until you run that step again. (In 0.14 that run stops
+on a stored root; see [the status buffer](#the-status-buffer).) With no root at all it
 says so (`the project has no aggregates yet: …`). `--json` prints what the editor's server
 replies (`spellbook.status`, below). When something about the root as a whole is wrong (its
 record does not read, a sequence does not load) a line `problem: …` follows the head. Asking
@@ -3036,10 +3040,17 @@ check then fails, and the storage step waits for it. The storage step still says
 ```
   ○ 2  Persistence    workout_repo.rs · workout_rows.rs
          waits for step 1
-         the model changed since its tables were approved (Set gained rpe): run Persistence again (if the code does not build after the root changed, the files it owns are written for the old model)
+         the model changed since its tables were approved (Set gained rpe): the files Persistence owns are written for the old model, which may be why step 1 no longer passes; run Persistence again (it stops on a file it creates that is already there: the pack's notes say what to do then)
 ```
 
 The rows file's header and its `from_rows` say the same. `spellbook status` prints these lines too.
+
+**In 0.14 running Persistence again on a stored root stops.** `<CR>` opens its form, but the plan
+stops on the first file it creates that is already there, `ports/<root>_repo.rs` (`… is there
+already; nothing was written`). Even past that file, its migration would be a second
+create-tables migration. Until the pack writes the repository as an owned file, with a migration
+for only what changed, bring the rows file, the migration and the repository's SQL up to date by
+hand (the pack's README, "Known limits of the rows file", says which lines).
 
 The buffer stays on its root while you save files of other roots; run the command from another root's file, or press `s`, to change root. It draws again after a save in the project, after any apply, after a check answers, and when the cursor enters it, and keeps the cursor on the same step. When every step is done the first line says so (`All 4 steps are done and checked: nothing left to do for Exercise.`), and `<CR>` on a step shows its finished sentence; `s`, `n`, `R` and `q` still work. A later edit to a file a step covers makes it partial again.
 

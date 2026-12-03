@@ -315,8 +315,9 @@ fn a_waiting_storage_step_still_says_to_run_it_again_when_the_record_is_stale() 
     assert!(
         note.starts_with("the model changed since its tables were approved (")
             && note.ends_with(
-                "): run Stow again (if the code does not build after the root changed, the \
-                 files it owns are written for the old model)"
+                "): the files Stow owns are written for the old model, which may be why step \
+                 1 no longer passes; run Stow again (it stops on a file it creates that is \
+                 already there: the pack's notes say what to do then)"
             ),
         "{note}"
     );

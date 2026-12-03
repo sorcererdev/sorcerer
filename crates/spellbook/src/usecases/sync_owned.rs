@@ -19,7 +19,9 @@ use crate::domain::finding::{Finding, OWNED_BROKEN, OWNED_STALE, OWNED_WAITS, fi
 use crate::domain::generator::{Edit, Generator, InputKind};
 use crate::domain::inputs::{Given, Values, input_stop_text};
 use crate::domain::owned_files::{OWNED_FILES, OwnedEntry, has_owned_header};
-use crate::domain::plan::{FileStatus, OwnedMark, PlanStop, PlannedFile, plan_stop_text};
+use crate::domain::plan::{
+    FileStatus, OwnedMark, PlanStop, PlannedFile, plan_stop_text, sentence_lines,
+};
 use crate::domain::rule::Severity;
 use crate::usecases::choices_for::{Resolved, resolve_inputs};
 use crate::usecases::owned_writing::{
@@ -218,7 +220,7 @@ impl WrittenNow {
             Resolved::Stop(stop) => return Err(LeftBecause::DoesNotBind(input_stop_text(&stop))),
         };
         refuse_what_it_does_not_write(&generator, &values)
-            .map_err(|stop| LeftBecause::DoesNotBind(plan_stop_text(&stop)))?;
+            .map_err(|stop| LeftBecause::DoesNotBind(refused_in_sync_text(&stop)))?;
         Ok(WrittenNow { generator, values })
     }
 
@@ -305,6 +307,25 @@ fn bound_inputs(
 
 fn no_generator_text(generator: &str) -> String {
     format!("the project has no generator {generator}")
+}
+
+/// Why a generator's `[[refuse]]` keeps sync from writing a file: the generator, then each
+/// sentence on its own line. Nothing is written by a sync that leaves a file, so unlike a plan's
+/// stop it does not say so.
+///
+/// Example: `Keep does not write this shape of the root:` and below it `- Workout.sets.load is
+/// two deep: …`.
+fn refused_in_sync_text(stop: &PlanStop) -> String {
+    match stop {
+        PlanStop::Refused {
+            generator,
+            sentences,
+        } => format!(
+            "{generator} does not write this shape of the root:{}",
+            sentence_lines(sentences)
+        ),
+        other => plan_stop_text(other),
+    }
 }
 
 /// "keep has no owned create that writes src/x.rs now".

@@ -178,7 +178,7 @@ pub fn refuse_what_it_does_not_write(
         .iter()
         .map(|refusal| {
             render(&refusal.template(), values, &generator.holes, &|_, _, _| {
-                Err(String::new())
+                Err(hole_in_a_refusal_text())
             })
             .map(|rendered| rendered.text)
             .map_err(|why| PlanStop::Template(format!("{}: {why}", generator.id)))
@@ -191,6 +191,11 @@ pub fn refuse_what_it_does_not_write(
             sentences,
         }),
     }
+}
+
+/// Never said in practice: a refusal with a hole is refused when the generator loads.
+fn hole_in_a_refusal_text() -> String {
+    "a refusal has a hole, and a refusal is said, not filled".to_string()
 }
 
 /// The generator's own edits and its `[[uses]]`, in order: (1) the uses with `first = true`, so

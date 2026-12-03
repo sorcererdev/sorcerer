@@ -663,6 +663,72 @@ impl Step { pub fn from_parts() -> Self { todo!() } }
     );
 }
 
+/// A plan whose `Weight` is held both by a plain field (`spare`) and inside a variant
+/// (`Load::Added`), the variant written first.
+const PLAN_WITH_A_WEIGHT_TWICE: &str = r#"pub struct Plan { id: PlanId, load: Load, spare: Option<Weight> }
+
+pub enum Load { Bodyweight, Added { weight: Weight } }
+
+pub struct Weight { kg: f64 }
+
+impl Plan { pub fn from_parts() -> Self { todo!() } }
+impl Weight { pub fn from_parts() -> Self { todo!() } }
+"#;
+
+#[test]
+fn a_plain_field_reaches_a_type_before_a_variant_does() {
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/plans/domain/plan.rs",
+        PLAN_WITH_A_WEIGHT_TWICE,
+    );
+    let found = found_in(dir.path());
+    let plan = found.named("Plan").unwrap();
+    let model = plan.json();
+    let weight = type_of(&model, "Weight");
+    assert_eq!(weight["parent"], "Plan");
+    assert_eq!(weight["parent_field"], "spare");
+    assert_eq!(weight["optional"], true);
+    assert_eq!(weight["depth"], "1");
+    assert_eq!(
+        read_back_text(plan)[4..],
+        [
+            "  owns      load: one of Bodyweight, Added(…)",
+            "              owns   weight: Weight",
+            "  owns      spare: optional Weight",
+            "              fields kg: f64",
+            "  methods   (none)",
+        ]
+    );
+}
+
+#[test]
+fn a_type_reached_only_from_a_variant_is_drawn_under_it() {
+    let only_in_the_variant = PLAN_WITH_A_WEIGHT_TWICE.replace(", spare: Option<Weight>", "");
+    let dir = model_project();
+    write_file(
+        dir.path(),
+        "src/features/plans/domain/plan.rs",
+        &only_in_the_variant,
+    );
+    let found = found_in(dir.path());
+    let plan = found.named("Plan").unwrap();
+    let weight = type_of(&plan.json(), "Weight").clone();
+    assert_eq!(weight["parent"], "Load");
+    assert_eq!(weight["parent_field"], "weight");
+    assert_eq!(weight["depth"], "2");
+    assert_eq!(
+        read_back_text(plan)[4..],
+        [
+            "  owns      load: one of Bodyweight, Added(…)",
+            "              owns   weight: Weight",
+            "                fields kg: f64",
+            "  methods   (none)",
+        ]
+    );
+}
+
 #[test]
 fn the_datum_drives_a_template_loop() {
     use sorcerer_core::domain::template_blocks::{Bindings, Expanded, expand, parse_body};

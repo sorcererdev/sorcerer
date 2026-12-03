@@ -1382,8 +1382,12 @@ given name must be in, which `TableLayout::names_are_in_the_form` applies (`is_i
 `ListOrder` by `one_of`; `AddedKinds`; `check_against` the kinds table). `table_changes.rs` holds
 `TableChanges` (`read`, `of_pairs`, `from_the_record`, `over`, `written`). The variants' fields an
 enum with data needs come from `query_shapes.rs` (`Variant::fields`) through `aggregate.rs`
-(`ModelVariant`); the model walk (`Reader::visit`) follows the owned fields of a variant too
-(`ModelType::fields_and_variant_fields`), so `Load::Added { weight: Weight }` reaches `Weight`,
+(`ModelVariant`); the model walk (`Reader::walk_owned`) follows the owned fields of a variant
+too, in a second pass after the plain fields (`Reader::reach_through_variants`, over
+`ModelType::variant_fields`, the walk's order of types growing as it goes), so a type a plain
+field holds takes its parent, wrapping and depth from that field, and `Load::Added { weight:
+Weight }` reaches `Weight`; the model screen draws a variant's owned fields too (`held_lines`
+in `aggregate_text.rs`, over `ModelType::fields_and_variant_fields`),
 and `Rules::enum_columns` lays its field out as any other: a judgement point at
 `…load.Added.weight` whose `FieldSpot` has the variant, its columns inside it with
 `inlined_by` that point. `table_layout_datum.rs` gives `datum()` and `json()` (each table's `path` up to

@@ -276,14 +276,14 @@ impl StepLine {
             step: &self.name,
         };
         let notes = match &self.status {
-            StepStatus::Waits { on, tables_stale } => [waits_text(*on)]
-                .into_iter()
-                .chain(
-                    tables_stale
-                        .iter()
-                        .map(|what_changed| waiting_tables_stale_text(what_changed, &self.name)),
-                )
-                .collect(),
+            StepStatus::Waits { on, tables_stale } => {
+                [waits_text(*on)]
+                    .into_iter()
+                    .chain(tables_stale.iter().map(|what_changed| {
+                        waiting_tables_stale_text(what_changed, &self.name, *on)
+                    }))
+                    .collect()
+            }
             StepStatus::Partial(reasons) => reasons
                 .iter()
                 .filter(|reason| {
@@ -749,17 +749,21 @@ fn not_yet_text(reason: &NotYet, told: &NoteTold) -> String {
     }
 }
 
-/// The same, for a step that waits: the files it owns follow the tables approved before, so
-/// they may be what keeps the step before from passing.
+/// What to say of a waiting step whose tables are stale: the files it owns follow the tables
+/// approved before, so they may be what keeps the step it waits for from passing. Running it
+/// again is the way out, but its plan stops like any other on a file it creates that is
+/// already there, and the pack says what to do then; the note does not promise more.
 ///
-/// Example: `the model changed since its tables were approved (Set gained rpe): run Persistence
-/// again (if the code does not build after the root changed, the files it owns are written for
-/// the old model)`.
-fn waiting_tables_stale_text(what_changed: &str, step: &str) -> String {
+/// Example: `the model changed since its tables were approved (Set gained rpe): the files
+/// Persistence owns are written for the old model, which may be why step 1 no longer passes;
+/// run Persistence again (it stops on a file it creates that is already there: the pack's notes
+/// say what to do then)`.
+fn waiting_tables_stale_text(what_changed: &str, step: &str, waits_on: usize) -> String {
     format!(
-        "{} (if the code does not build after the root changed, the files it owns are written \
-         for the old model)",
-        tables_stale_text(what_changed, step)
+        "the model changed since its tables were approved ({what_changed}): the files {step} \
+         owns are written for the old model, which may be why step {waits_on} no longer passes; \
+         run {step} again (it stops on a file it creates that is already there: the pack's notes \
+         say what to do then)"
     )
 }
 

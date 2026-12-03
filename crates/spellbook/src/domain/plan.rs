@@ -470,11 +470,19 @@ pub fn plan_stop_text(stop: &PlanStop) -> String {
 /// Workout.sets.load.Added.tags is a table under an enum's variant: move the list out of the
 /// enum`.
 fn refused_text(generator: &str, sentences: &[String]) -> String {
-    let lines: String = sentences
+    format!(
+        "{generator} does not write this, so nothing was written:{}",
+        sentence_lines(sentences)
+    )
+}
+
+/// Each of a refusal's sentences on a line of its own, under the line that leads them:
+/// `\n  - Workout.sets.load.Added.tags is a table under an enum's variant: …`.
+pub fn sentence_lines(sentences: &[String]) -> String {
+    sentences
         .iter()
         .map(|sentence| format!("\n  - {sentence}"))
-        .collect();
-    format!("{generator} does not write this, so nothing was written:{lines}")
+        .collect()
 }
 
 /// "src/x_rows.rs is there, and spellbook does not own it; nothing was written (to have

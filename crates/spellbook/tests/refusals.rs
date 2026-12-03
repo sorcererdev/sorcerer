@@ -115,7 +115,74 @@ fn sync_leaves_an_owned_file_whose_values_are_refused_and_says_why() {
     keep_refusing(dir.path(), TWO_DEEP);
     let (_, out, _) = run(dir.path(), &["check"]);
     assert!(
-        out.contains("workout_rows.rs is not kept current: Keep does not write this"),
+        out.contains(
+            "workout_rows.rs is not kept current: Keep does not write this shape of the root:"
+        ),
         "{out}"
+    );
+}
+
+#[test]
+fn every_sentence_is_said_once_in_the_order_given() {
+    use spellbook::domain::refusals::sentences_of;
+    let rendered = [
+        "Workout.sets is two deep\nWorkout.notes is optional\n".to_string(),
+        "\nWorkout.sets is two deep\n".to_string(),
+    ];
+    assert_eq!(
+        sentences_of(&rendered),
+        ["Workout.sets is two deep", "Workout.notes is optional"]
+    );
+}
+
+#[test]
+fn two_refusals_with_the_same_sentence_say_it_once() {
+    let dir = keep_project();
+    keep_refusing(dir.path(), &format!("{TWO_DEEP}{TWO_DEEP}"));
+    let (code, _, err) = new_keep(dir.path());
+    assert_ne!(code, 0, "{err}");
+    assert_eq!(
+        err.matches("Workout.entries.sets is a list in a list")
+            .count(),
+        1,
+        "{err}"
+    );
+}
+
+#[test]
+fn a_refused_generator_planned_through_uses_stops_the_one_that_uses_it() {
+    let dir = keep_project();
+    keep_refusing(dir.path(), TWO_DEEP);
+    let outer = r#"name     = "Outer"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+
+[[uses]]
+generator = "keep"
+with      = { root = "{= root =}", tables = "" }
+"#;
+    write_generator(dir.path(), "outer", outer, &[]);
+    let (code, _, err) = run(dir.path(), &["new", "outer", "--set", "root=Workout"]);
+    assert_ne!(code, 0, "{err}");
+    assert!(
+        err.contains("Keep does not write this, so nothing was written:\n  - Workout.entries.sets"),
+        "{err}"
+    );
+    assert!(!dir.path().join(ROWS_PATH).exists());
+}
+
+#[test]
+fn refuse_written_as_one_table_is_refused_at_load() {
+    let dir = keep_project();
+    keep_refusing(dir.path(), &TWO_DEEP.replace("[[refuse]]", "[refuse]"));
+    let (code, _, err) = new_keep(dir.path());
+    assert_eq!(code, 2, "{err}");
+    assert!(
+        err.contains("refuse must be written as [[refuse]] tables"),
+        "{err}"
     );
 }
