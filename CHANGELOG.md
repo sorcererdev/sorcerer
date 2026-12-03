@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.13.0 — 2026-12-02
+
+Generators that write whole files, and a status for every root.
+
+- **`spellbook status [ROOT] [--json]`** and the LSP command `spellbook.status` give a root's steps
+  in every sequence, the holes holding each back, and every root's progress (worked on, not worked
+  on, done). A sequence step may give `id` instead of `generator` for a step done by hand (only its
+  `done.exists` files and its `check` count), and a sequence may name `start`, the generator that
+  makes a new root. A step whose tables were approved before the model changed says so. Asking
+  writes nothing. `spellbook.generators` no longer lists sequences.
+- **Owned files.** An edit written `[[edits]] create = …, template = …, owned = true` writes the
+  file whole, under a first line saying who owns it, and `.sorcerer/spellbook/owned.toml` records
+  it. `spellbook sync` keeps owned files current (a formatter's reflow is not a difference) and
+  overwrites only a path listed there while its owned line is still on top. New findings
+  `owned-stale`, `owned-waits` and `owned-broken`, a doctor row, and
+  `spellbook sync --own <generator> --set …` to take over a file that already exists. conjure and
+  lackey are told not to edit an owned file.
+- **`fields = "public"` in `model.toml`** reports every private field of a root and its owned
+  types as a model problem (`Entry.note is private: …`). Rust's shape queries capture field
+  visibility (`@field.public`).
+- **Template helpers.** `{= for f in fields distinct kind =}` keeps the first item for each value;
+  `{= tables.tables[t.parent].type =}` picks a list item by its `name` (a name no item has stops
+  the plan); `model.toml` kinds may carry an `import` column; `root.used_kinds` and
+  `tables.used_kinds` list the kinds a root uses, ordered by import; `tables.has_parts`,
+  `tables.has_lists` and each table's `key` are new.
+- **Rows data.** Every column, table and inlined value says where its field sits: `within`,
+  `variant`, `part`, `optional` (a table also `field`; an inlined value also `nullable`), enough to
+  write a full mapping between a root and its rows. A pack may name a presence column
+  (`present = "{= field =}_present"`, `kinds.presence`) so an optional value kept inline whose
+  fields are all empty reads back as present.
+- **sorcerer.nvim 0.13.0:** a status buffer replaces the checklist float, driven by
+  `spellbook status`; an apply started from it opens no hole file.
+
 ## 0.12.0 — 2026-12-02
 
 Fixes from the 0.11 trial.
