@@ -264,6 +264,8 @@ pub struct ShapeWords {
     pub changes: Vec<String>,
     pub consumes: Vec<String>,
     pub public: Vec<String>,
+    /// The type of a place in a list (`usize` in Rust); empty when the language names none.
+    pub position: String,
 }
 
 impl ShapeWords {
@@ -300,6 +302,7 @@ impl ShapeWords {
             changes: texts("changes"),
             consumes: texts("consumes"),
             public: texts("public"),
+            position: text("position"),
         })
     }
 
@@ -445,6 +448,7 @@ mod tests {
             changes: vec!["inout".into()],
             consumes: vec!["owned".into()],
             public: vec!["open".into()],
+            position: "Index".into(),
         }
     }
 

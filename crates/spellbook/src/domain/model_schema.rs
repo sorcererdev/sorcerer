@@ -144,6 +144,12 @@ pub const VARIANT: Schema = Schema {
     parts: &[("name", Part::Value), ("with_data", Part::Flag)],
 };
 
+/// A part named in a path down the aggregate (a type's `id_path`).
+pub const PART_NAME: Schema = Schema {
+    called: "a part above",
+    parts: &[("name", Part::Value)],
+};
+
 /// One type of the aggregate: the root or an owned type, with the type and field that hold it.
 pub const TYPE: Schema = Schema {
     called: "a type of",
@@ -151,6 +157,7 @@ pub const TYPE: Schema = Schema {
         ("depth", Part::Value),
         ("fields", Part::List(&FIELD)),
         ("form", Part::Value),
+        ("id_path", Part::List(&PART_NAME)),
         ("many", Part::Flag),
         ("name", Part::Value),
         ("optional", Part::Flag),
@@ -164,7 +171,8 @@ pub const TYPE: Schema = Schema {
 };
 
 /// A parameter of a changing method or of the constructor. A reference has its `target`, the
-/// target's feature and whether it is shared; the three are empty (or no) otherwise.
+/// target's feature and whether it is shared; the three are empty (or no) otherwise. `part` is
+/// the part of this aggregate whose id it is, empty otherwise.
 pub const PARAM: Schema = Schema {
     called: "a parameter of",
     parts: &[
@@ -174,6 +182,7 @@ pub const PARAM: Schema = Schema {
         ("many", Part::Flag),
         ("name", Part::Value),
         ("optional", Part::Flag),
+        ("part", Part::Value),
         ("role", Part::Value),
         ("target", Part::Value),
         ("target_feature", Part::Value),
@@ -190,14 +199,19 @@ pub const ERROR_VARIANT: Schema = Schema {
 };
 
 /// A public method of the root that changes it; `edit` is whether it is the edit method
-/// (`model.toml`'s `edit`).
+/// (`model.toml`'s `edit`). `acts_on` is the part it acts on (empty: the root), `counts` the
+/// list its one position counts in (empty: none, or not clear) and `one_path` whether its ids
+/// and position can all be read where that part is shown (see `aggregate_paths`).
 pub const METHOD: Schema = Schema {
     called: "a method of",
     parts: &[
+        ("acts_on", Part::Value),
+        ("counts", Part::Value),
         ("edit", Part::Flag),
         ("error", Part::Value),
         ("error_variants", Part::List(&ERROR_VARIANT)),
         ("name", Part::Value),
+        ("one_path", Part::Flag),
         ("params", Part::List(&PARAM)),
         ("receiver", Part::Value),
         ("returns", Part::Value),

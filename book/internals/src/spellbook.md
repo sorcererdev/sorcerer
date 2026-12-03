@@ -1244,7 +1244,11 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   worded by `private_field_text` with the first of `ShapeWords.public`. Enum variant fields are
   not checked. `changing_methods` keeps public methods
   whose receiver changes, or consumes and returns `itself`; `params` reads each parameter as a
-  field (a `ModelParam` has its `target`, `held` and `presence`, given as `many` and `optional`), `error_of` takes the result's error core and
+  field (a `ModelParam` has its `target`, `held` and `presence`, given as `many` and `optional`),
+  except that one whose bare type is the language's `ShapeWords.position` (`is_position`, from
+  `[shape] position`) is `Role::Position` (`position_reading`; only parameters, so `table_rules`
+  treats a field of that role as not understood). `model_method` gives each method its
+  `MethodReach` from the walked types (`changing_methods` takes them, so `read` walks first), `error_of` takes the result's error core and
   `error_variants` reads that enum's variants when the file defines it (`ErrorVariant { name,
   data }`). `constructor` gives `ConstructorRead::{NotLookedFor, Missing { name }, Found(ModelConstructor)}`:
   a public, receiver-less function of `constructor`'s name that `makes_the_root` (itself or the
@@ -1252,12 +1256,23 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
   method has it. A field or parameter problem (`param_problems`, for methods and the
   constructor) is a `ModelProblem`; it never makes the file "not an aggregate", and neither does a
   missing constructor.
+- `domain/aggregate_paths.rs`: paths down an aggregate, facts a template places things by.
+  `MethodReach::of(params, types)` gives `acts_on` (the deepest part whose id a parameter takes,
+  `deepest`, by `ModelType.depth`, the last on a tie), `counts` (the list its one position counts
+  in: `list_counted` matches the parameter's name to a list of the acted-on part, or the root, by
+  name, plural or item type, else takes the only list) and `path` (`MethodPath::{OnOnePath,
+  Scattered}`, `path_of`: every part id is the acted-on part or one holding it (`holders_of`, by
+  each type's first `parent`), none twice, at most one position, its list clear). `id_path(name,
+  types)` is a type's holders with an id field (`has_its_own_id`), outermost first, the root left
+  out. Neither decides where a form goes: the pack's template does.
 - `domain/aggregate_datum.rs`: `Aggregate::datum()` is the model as templates read it (a `Datum` record: `name`, `feature`,
   `file`, `id`, `owner`, `shared`, `types[]` root first with `parent`, `parent_field`, `many`,
   `optional`, `depth`, `form`, `variants[]`, `fields[]`, `values[]`, `owns[]`, `references[]`; the
   root's own `fields`, `values`, `owns`, `references`; `all_references[]` with `in` and `variant` (`Aggregate::all_references` gives `HeldReference
   { holder, variant, field }`, a type's own fields then its variants', `address()` by type); `methods[]`
-  with `params[]`, `returns`, `error`, `error_variants[]` and the flag `edit`; `edit`; one
+  with `params[]`, `returns`, `error`, `error_variants[]`, the flag `edit`, and from its
+  `MethodReach` `acts_on`, `counts` and the flag `one_path`; each type gets `id_path[]` (`{ name }`
+  records, `id_path_datum`); a parameter also has `part` (its target when that is a part); `edit`; one
   `constructor` record (`constructor_datum`, every part empty without one); `problems[]`).
   `target_parts` gives a field's and a parameter's `target`, `target_feature`,
   `target_shared` and `target_part`; `params_datum` and `error_variants_datum` serve methods and the constructor. Templates cannot recurse, so the nested
@@ -1285,7 +1300,8 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 
 - `domain/model_schema.rs`: the datum's parts as constant tables, `Schema { called, parts }` with
   `Part::{Value, Flag, List(&Schema), Record(&Schema), KindKey}`: `ROOT`, `TYPE`, `FIELD`,
-  `REFERENCE`, `VARIANT`, `METHOD`, `PARAM`, `ERROR_VARIANT`, `CONSTRUCTOR` (`ROOT.constructor`
+  `REFERENCE`, `VARIANT`, `METHOD`, `PARAM`, `ERROR_VARIANT`, `PART_NAME` (an item of
+  `TYPE.id_path`), `CONSTRUCTOR` (`ROOT.constructor`
   is the one `Record` part; `record_of` and `list_of` name what a part holds), `PROBLEM`.
   `KindKey` marks text that is a key of `model.toml`'s kinds table (`FIELD.kind`, `PARAM.kind`,
   so `root.constructor.params[].kind` too), so a template may look it up. A test (`the_model_schema_has_every_part_of_the_datum`) walks a real datum

@@ -900,7 +900,7 @@ body** it is the model that was read, a record; write its name as `{= root.name 
 | `types` | the root and every owned type, root first, each a type (below) |
 | `fields`, `values`, `owns`, `references` | the root's own fields: all, its kinds' values, its owned types, its references |
 | `all_references` | every reference at any depth, each a field with `in`, the type that holds it, and `variant`, the enum variant it is in (empty for a type's own field): a reference in `enum Load { Assisted { by: ExerciseId } }` is listed with `in` `Load`, `variant` `Assisted` and `address` `Load.Assisted.by` |
-| `methods` | the changing methods: `name`, `receiver` (`changes` or `consumes`), `params` (each a parameter, below), `returns`, `error`, `error_variants` (each `name` and the flag `has_data`; none when the error is not an enum in this file) and the flag `edit` (it is the edit method) |
+| `methods` | the changing methods: `name`, `receiver` (`changes` or `consumes`), `params` (each a parameter, below), `returns`, `error`, `error_variants` (each `name` and the flag `has_data`; none when the error is not an enum in this file), the flag `edit` (it is the edit method), and where it acts: `acts_on`, `counts` and the flag `one_path` (see [Where a method acts](#where-a-method-acts)) |
 | `edit` | the edit method's name (`edit`), empty when the root has none |
 | `constructor` | one record: `name`, `params`, `returns`, `error`, `error_variants`, as a method's; every part empty when the root has no constructor, so test `{= if root.constructor.name =}` |
 | `problems` | what was not understood: `type`, `field`, `why` |
@@ -909,12 +909,17 @@ body** it is the model that was read, a record; write its name as `{= root.name 
 A parameter (of a method or the constructor) has `name`, `address` (`Workout.log_set(reps)`,
 `Workout.new(owner)`), `role`, `kind`, `type`, `core`, the flags `many` and `optional` read as a
 field's are (`due_on: Option<time::Date>` is optional, core `Date`, kind `date`), and for a reference `target`,
-`target_feature` and the flags `target_shared` and `target_part`.
+`target_feature` and the flags `target_shared` and `target_part`. Its `part` is the part of this
+aggregate whose id it is (`Entry` for `entry: EntryId` in `Workout`), empty otherwise. A
+parameter of the language's position type (its `[shape]` `position`, `usize` in Rust) has the
+role `position`: a place in a list, counted from 0. A field of that type is read as any other.
 
 A type has `name`, `parent` and `parent_field` (the type and field that hold it, empty for the
 root), `many` and `optional` (flags: how its holder holds it), `depth` (`0` for the root), `form`
-(`struct` or `enum`), `variants` (each `name` and the flag `with_data`), and its `fields`, `values`,
-`owns` and `references`. A field has `name`, `address` (its type and name, `Set.reps`), `role` (`id`, `owner`, `value`, `owned`, `reference`
+(`struct` or `enum`), `variants` (each `name` and the flag `with_data`), its `fields`, `values`,
+`owns` and `references`, and `id_path`: the parts with an id of their own that hold it, outermost
+first, each `{ name }` (the root and the type itself left out; `Set` in an `Entry` with an id
+gives `Entry`). A field has `name`, `address` (its type and name, `Set.reps`), `role` (`id`, `owner`, `value`, `owned`, `reference`
 or `unknown`), `kind` (a row of the kinds table, for a value), `type` (as written), `core` (the
 type inside its wrappers), `target` and `target_feature` (for a reference), and the flags `many`,
 `optional`, `written` (the target is written), `stored` (its repository exists) and
@@ -922,6 +927,32 @@ type inside its wrappers), `target` and `target_feature` (for a reference), and 
 `target_part` (the reference names, bare, a type this file defines other than its root, such as
 `entry: EntryId` in `Workout`; no for an imported or path-qualified id, and when not known). A template checking that a reference is the
 person's own skips it only for a part or a shared root, so anything unknown is checked.
+
+#### Where a method acts
+
+Three facts on each method say where a template can put something for it, such as its form, read
+from its parameters and the aggregate's types. Spellbook only reads them; the pack's template
+decides the place.
+
+| part | what it is | over the tracker's `Workout` |
+|---|---|---|
+| `acts_on` | the part whose id it takes, the deepest when it takes several (the last on a tie); empty when it takes none: it acts on the root | `log_set(entry: EntryId, reps)` is `Entry`; `remove_set(entry: EntryId, set: SetId)` is `Set`; `add_entry(exercise)` is empty |
+| `counts` | the list its one position counts in, a field of `acts_on` (or of the root): the list named for the parameter (`set` or `sets` counts in `sets`, as does a parameter named after the list's item type), else that part's only list; empty when it takes no position, two, or the list is not clear | `move_up(entry: usize)` is `entries`; `drop_set(entry: EntryId, set: usize)` is `sets` |
+| `one_path` | a flag: its other part ids are of parts that hold the one it acts on, no part comes twice, and it takes at most one position, whose list is clear. A method that takes no id and no position is on one path too | yes for all of the above; no for `swap_sets(first: SetId, second: SetId)` and `swap_entries(first: usize, second: usize)` |
+
+A template places a form with them and each type's `id_path`. This line writes, for each type,
+the methods whose form goes inside it:
+
+```text
+{= for t in root.types =}{= t.name =}:{= for m in root.methods =}{= if m.one_path and m.acts_on == t.name =} {= m.name =}{= end =}{= end =}
+{= end =}
+```
+
+Over the tracker that writes `Workout:`, `Entry: log_set drop_set` and `Set: remove_set`. The
+language file names the position type and spellbook reads the rest from the model's own
+conventions, so a pack for another language uses the same facts with no change to spellbook. A
+language whose file names no position type has no position parameter; its methods still have
+`acts_on` and `one_path`.
 
 A file writes each kind's import once with `used_kinds`. Over `Workout`, with `import` cells
 `use time::Date;` for `date` and `""` for the others, this writes the one line `use time::Date;`:

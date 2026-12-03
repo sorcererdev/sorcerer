@@ -136,7 +136,11 @@ fn reads_the_design_example() {
     let log_set = &model["methods"][1];
     assert_eq!(log_set["receiver"], "changes");
     assert_eq!(names(&log_set["params"]), ["entry", "reps", "weight"]);
-    assert_eq!(log_set["params"][0]["kind"], "int");
+    assert_eq!(
+        log_set["params"][0]["role"], "position",
+        "usize is Rust's position"
+    );
+    assert_eq!(log_set["params"][0]["kind"], "");
     assert_eq!(log_set["params"][2]["role"], "owned");
     assert_eq!(log_set["error"], "WorkoutError");
     assert!(problems(&model).is_empty(), "{:?}", problems(&model));
@@ -763,7 +767,7 @@ fn template_path_outside_the_schema_is_refused_at_load() {
     write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
     assert_eq!(
         load_problem(dir.path()),
-        "templates/peek.txt.dt: `t.colour` (line 3): a type of `root` has depth, fields, form, \
+        "templates/peek.txt.dt: `t.colour` (line 3): a type of `root` has depth, fields, form, id_path, \
          many, name, optional, owns, parent, parent_field, references, values, variants"
     );
 
@@ -1173,7 +1177,7 @@ fn kinds_lookup_over_a_model_field() {
     let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
     assert_eq!(
         plan.files[0].text,
-        "entry: i64 reps: i64 performed_on: time::Date notes: String "
+        "reps: i64 performed_on: time::Date notes: String "
     );
 }
 
@@ -1836,5 +1840,135 @@ fn distinct_must_name_a_value_part() {
         "templates/peek.txt.dt: `{= for t in root.types distinct fields =}` (line 1): \
          `distinct` keeps one item for each value of a text part, and a type of `root` has the \
          text parts depth, form, name, parent, parent_field"
+    );
+}
+
+// ---- where a method acts: the part whose id it takes, a place in a list, one path down ----
+
+/// A tracker's workout: entries with ids, each with sets with ids and notes, and a method for
+/// each way a method can find what it acts on.
+const TRACKER_RS: &str = r#"use crate::features::accounts::domain::user::UserId;
+use crate::features::exercises::domain::exercise::ExerciseId;
+
+crate::id_newtype!(WorkoutId);
+
+pub struct Workout {
+    id: WorkoutId,
+    owner: UserId,
+    entries: Vec<Entry>,
+}
+
+pub struct Entry {
+    id: EntryId,
+    exercise: ExerciseId,
+    sets: Vec<Set>,
+    notes: Vec<String>,
+}
+
+pub struct Set {
+    id: SetId,
+    reps: u32,
+    weight: Weight,
+}
+
+pub struct Weight {
+    value: f64,
+}
+
+impl Workout {
+    pub fn add_entry(&mut self, exercise: ExerciseId) {}
+    pub fn log_set(&mut self, entry: EntryId, reps: u32) {}
+    pub fn remove_set(&mut self, entry: EntryId, set: SetId) {}
+    pub fn drop_set(&mut self, entry: EntryId, set: usize) {}
+    pub fn drop_note(&mut self, entry: EntryId, place: usize) {}
+    pub fn swap_sets(&mut self, first: SetId, second: SetId) {}
+    pub fn move_entry(&mut self, from: usize, to: usize) {}
+    pub fn remove_entry(&mut self, position: usize) {}
+}
+"#;
+
+fn method_named<'v>(model: &'v Value, name: &str) -> &'v Value {
+    model["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|method| method["name"] == name)
+        .unwrap_or_else(|| panic!("no method {name}"))
+}
+
+#[test]
+fn a_method_acts_on_the_deepest_part_whose_id_it_takes() {
+    let model = read_with(WORKOUT_PATH, TRACKER_RS, "Workout");
+    let acts_on = |name: &str| method_named(&model, name)["acts_on"].clone();
+    assert_eq!(acts_on("add_entry"), "", "no part's id: the root");
+    assert_eq!(acts_on("log_set"), "Entry");
+    assert_eq!(acts_on("remove_set"), "Set", "the set, inside its entry");
+    assert_eq!(acts_on("drop_set"), "Entry");
+    let remove_set = &method_named(&model, "remove_set")["params"];
+    assert_eq!(remove_set[0]["part"], "Entry");
+    assert_eq!(remove_set[1]["part"], "Set");
+    let add_entry = &method_named(&model, "add_entry")["params"];
+    assert_eq!(add_entry[0]["part"], "", "another root is not a part");
+}
+
+#[test]
+fn a_position_counts_in_the_list_named_for_it_or_the_only_one() {
+    let model = read_with(WORKOUT_PATH, TRACKER_RS, "Workout");
+    let counts = |name: &str| method_named(&model, name)["counts"].clone();
+    assert_eq!(
+        method_named(&model, "drop_set")["params"][1]["role"],
+        "position"
+    );
+    assert_eq!(counts("drop_set"), "sets", "named for its list");
+    assert_eq!(counts("log_set"), "", "no position");
+    assert_eq!(counts("drop_note"), "", "two lists, no name to choose");
+    assert_eq!(counts("move_entry"), "", "two positions");
+    assert_eq!(counts("remove_entry"), "entries", "the root's only list");
+}
+
+#[test]
+fn a_method_is_on_one_path_when_its_ids_and_place_lead_to_one_part() {
+    let model = read_with(WORKOUT_PATH, TRACKER_RS, "Workout");
+    let one_path = |name: &str| method_named(&model, name)["one_path"].clone();
+    for name in [
+        "add_entry",
+        "log_set",
+        "remove_set",
+        "drop_set",
+        "remove_entry",
+    ] {
+        assert_eq!(one_path(name), true, "{name}");
+    }
+    assert_eq!(one_path("drop_note"), false, "its list is not clear");
+    assert_eq!(one_path("swap_sets"), false, "two ids of one part");
+    assert_eq!(one_path("move_entry"), false, "two places");
+}
+
+#[test]
+fn a_type_names_the_parts_with_ids_that_hold_it() {
+    let model = read_with(WORKOUT_PATH, TRACKER_RS, "Workout");
+    assert!(names(&type_of(&model, "Workout")["id_path"]).is_empty());
+    assert!(names(&type_of(&model, "Entry")["id_path"]).is_empty());
+    assert_eq!(names(&type_of(&model, "Set")["id_path"]), ["Entry"]);
+    assert_eq!(
+        names(&type_of(&model, "Weight")["id_path"]),
+        ["Entry", "Set"]
+    );
+}
+
+#[test]
+fn a_template_places_each_form_by_the_part_it_acts_on() {
+    let dir = model_project();
+    write_file(dir.path(), WORKOUT_PATH, TRACKER_RS);
+    let template = "{= for t in root.types =}\n\
+        {= t.name =}({= for a in t.id_path =}{= a.name|snake =} {= end =}):\
+        {= for m in root.methods =}{= if m.one_path and m.acts_on == t.name =} {= m.name =}{= end =}{= end =}\n\
+        {= end =}";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(
+        plan.files[0].text,
+        "Workout():\nEntry(): log_set drop_set\nSet(entry ): remove_set\nWeight(entry set ):\n"
     );
 }

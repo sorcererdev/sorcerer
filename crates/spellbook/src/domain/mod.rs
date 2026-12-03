@@ -3,6 +3,7 @@
 // spellbook:region domain-modules (from crates/spellbook/src/domain/*.rs; edit .sorcerer/spellbook/regions.toml, not this block)
 pub mod aggregate;
 pub mod aggregate_datum;
+pub mod aggregate_paths;
 pub mod aggregate_record;
 pub mod aggregate_text;
 pub mod allow;
