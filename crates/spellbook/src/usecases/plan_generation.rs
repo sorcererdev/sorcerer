@@ -23,6 +23,7 @@ use crate::domain::inputs::{Given, ITEM, TIMESTAMP, Values};
 use crate::domain::plan::{
     Applied, FileStatus, Plan, PlanStop, PlannedFile, line_count, plan_id, relative_path,
 };
+use crate::domain::refusals::sentences_of;
 use crate::domain::region::DeclaredRegions;
 use crate::domain::template::{Rendered, render};
 use crate::domain::timestamp::Timestamp;
@@ -134,6 +135,7 @@ pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Resu
         Resolved::Ready(values) => values,
         Resolved::Stop(stop) => return Err(PlanStop::Input(stop)),
     };
+    refuse_what_it_does_not_write(generator, &values)?;
     let planned = with_uses(deps, generator, &values)?;
     let nothing_new = planned
         .files
@@ -160,6 +162,40 @@ pub fn plan_edits(deps: &PlanDeps, generator: &Generator, given: &Given) -> Resu
         notes: planned.notes,
         issued_timestamp,
     })
+}
+
+/// Each of the generator's `[[refuse]]`s rendered over the values; when any holds, the plan
+/// stops with every sentence said, before anything is planned.
+///
+/// Example: Persistence over a Workout whose `Load::Added` holds a list stops with the pack's
+/// sentence for a table under an enum's variant.
+pub fn refuse_what_it_does_not_write(
+    generator: &Generator,
+    values: &Values,
+) -> Result<(), PlanStop> {
+    let rendered = generator
+        .refusals
+        .iter()
+        .map(|refusal| {
+            render(&refusal.template(), values, &generator.holes, &|_, _, _| {
+                Err(hole_in_a_refusal_text())
+            })
+            .map(|rendered| rendered.text)
+            .map_err(|why| PlanStop::Template(format!("{}: {why}", generator.id)))
+        })
+        .collect::<Result<Vec<String>, PlanStop>>()?;
+    match sentences_of(&rendered) {
+        sentences if sentences.is_empty() => Ok(()),
+        sentences => Err(PlanStop::Refused {
+            generator: generator.name.clone(),
+            sentences,
+        }),
+    }
+}
+
+/// Never said in practice: a refusal with a hole is refused when the generator loads.
+fn hole_in_a_refusal_text() -> String {
+    "a refusal has a hole, and a refusal is said, not filled".to_string()
 }
 
 /// The generator's own edits and its `[[uses]]`, in order: (1) the uses with `first = true`, so

@@ -155,14 +155,14 @@ fn owned_value_inline_is_not_reviewed() {
         &json!({
             "name": "weight_value", "address": "Workout.entries.sets.weight.value",
             "kind": "float", "nullable": false, "role": "value", "field": "weight.value",
-            "target": "", "target_column": "", "core": "f64", "refers_to": "",
+            "target": "", "target_column": "", "core": "f64", "refers_to": "", "under_variant": false,
             "within": "weight", "variant": "", "part": "value", "optional": false
         })
     );
     assert_eq!(column(sets, "weight_unit")["role"], "variant");
     assert_eq!(
         sets["inlined"],
-        json!([{ "field": "weight", "type": "Weight", "optional": false, "part": "weight",
+        json!([{ "address": "Workout.entries.sets.weight", "field": "weight", "type": "Weight", "optional": false, "part": "weight",
                   "within": "", "variant": "", "nullable": false }])
     );
 }
@@ -206,6 +206,38 @@ fn optional_owned_value_inline_is_nullable() {
     );
     let datum = found.json();
     assert_eq!(table(&datum, "sets")["inlined"][0]["optional"], true);
+}
+
+#[test]
+fn a_value_reached_only_from_a_variant_is_inlined_into_it() {
+    let dir = with_workout_changed(
+        "    weight: Weight,\n}\n",
+        "    weight: Weight,\n    load: Load,\n}\n\npub enum Load {\n    Bodyweight,\n    Added { plate: Plate },\n}\n\npub struct Plate {\n    kg: f64,\n    unit: Unit,\n}\n",
+    );
+    let found = layout(dir.path(), "Workout", "");
+    let shown = screen(&found);
+    assert!(
+        shown.contains("load_added_plate_kg float optional, load_added_plate_unit text optional"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("load.Added.plate: inline columns · default · not reviewed"),
+        "{shown}"
+    );
+    let datum = found.json();
+    let sets = table(&datum, "sets");
+    assert_eq!(
+        sets["inlined"][2],
+        json!({ "address": "Workout.entries.sets.load.Added.plate", "field": "load.Added.plate",
+            "type": "Plate", "optional": false, "part": "plate", "within": "load",
+            "variant": "Added", "nullable": true })
+    );
+    assert_eq!(
+        column(sets, "load_added_plate_kg")["within"],
+        "load.Added.plate"
+    );
+    assert_eq!(column(sets, "load_added_plate_kg")["under_variant"], true);
+    assert_eq!(column(sets, "weight_value")["under_variant"], false);
 }
 
 #[test]
@@ -677,7 +709,7 @@ fn datum_lists_parents_first_with_paths() {
         &json!({
             "name": "entry_id", "address": "Workout.entries.sets#parent", "kind": "ref",
             "nullable": false, "role": "parent", "field": "", "target": "entries",
-            "target_column": "id", "core": "", "refers_to": "", "within": "", "variant": "",
+            "target_column": "id", "core": "", "refers_to": "", "under_variant": false, "within": "", "variant": "",
             "part": "", "optional": false
         })
     );
@@ -1561,7 +1593,7 @@ fn a_column_of_an_inlined_value_says_which_value_holds_it() {
     );
     assert_eq!(
         inlined_at(sets, "spare"),
-        &json!({ "field": "spare", "type": "Weight", "optional": true, "part": "spare",
+        &json!({ "address": "Workout.entries.sets.spare", "field": "spare", "type": "Weight", "optional": true, "part": "spare",
                  "within": "", "variant": "", "nullable": true })
     );
     assert_eq!(inlined_at(sets, "weight")["nullable"], false);
@@ -1606,7 +1638,7 @@ fn a_nested_inlined_value_says_the_value_around_it() {
     let sets = table(&datum, "sets");
     assert_eq!(
         inlined_at(sets, "extra.inner"),
-        &json!({ "field": "extra.inner", "type": "Weight", "optional": false, "part": "inner",
+        &json!({ "address": "Workout.entries.sets.extra.inner", "field": "extra.inner", "type": "Weight", "optional": false, "part": "inner",
                  "within": "extra", "variant": "", "nullable": true })
     );
     assert_eq!(inlined_at(sets, "extra")["within"], "");

@@ -4,7 +4,8 @@
 
 use crate::domain::model_schema::{KIND_IN_USE, Part, Schema};
 
-/// A column of a table. Its `kind` is a key of the kinds table (`{= kinds[c.kind].sqlite =}`).
+/// A column of a table. Its `kind` is a key of the kinds table (`{= kinds[c.kind].sqlite =}`);
+/// `under_variant` says its field sits in an enum's variant, itself or through a value around it.
 pub const COLUMN: Schema = Schema {
     called: "a column of",
     parts: &[
@@ -20,17 +21,20 @@ pub const COLUMN: Schema = Schema {
         ("role", Part::Value),
         ("target", Part::Value),
         ("target_column", Part::Value),
+        ("under_variant", Part::Flag),
         ("variant", Part::Value),
         ("within", Part::Value),
     ],
 };
 
-/// A value inlined into a table: the field, the value's type, whether the field is written
-/// optional, its own name (`part`), the value around it (`within`) and the variant it is in,
-/// and whether all its columns may be empty (`nullable`).
+/// A value inlined into a table: the field, its address (what a change to how it is kept
+/// names), the value's type, whether the field is written optional, its own name (`part`), the
+/// value around it (`within`) and the variant it is in, and whether all its columns may be empty
+/// (`nullable`).
 pub const INLINED: Schema = Schema {
     called: "an inlined value of",
     parts: &[
+        ("address", Part::Value),
         ("field", Part::Value),
         ("nullable", Part::Flag),
         ("optional", Part::Flag),

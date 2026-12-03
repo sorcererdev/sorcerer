@@ -982,8 +982,10 @@ fn inner_reference_text(target: &str) -> String {
     format!("a reference to {target}, inside this aggregate, is not laid out yet")
 }
 
+/// The model walk reaches every owned type, an enum's variants' fields included, so this is
+/// said only of a type the walk left out for another reason (one that holds its own holder).
 fn unreached_type_text(core: &str) -> String {
-    format!("{core} is reached only from an enum's variant, which is not laid out yet")
+    format!("{core} is not among the types the model reached from the root, so it is not laid out")
 }
 
 fn list_of_enums_text(name: &str) -> String {

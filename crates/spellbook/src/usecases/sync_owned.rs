@@ -19,13 +19,15 @@ use crate::domain::finding::{Finding, OWNED_BROKEN, OWNED_STALE, OWNED_WAITS, fi
 use crate::domain::generator::{Edit, Generator, InputKind};
 use crate::domain::inputs::{Given, Values, input_stop_text};
 use crate::domain::owned_files::{OWNED_FILES, OwnedEntry, has_owned_header};
-use crate::domain::plan::{FileStatus, OwnedMark, PlanStop, PlannedFile, plan_stop_text};
+use crate::domain::plan::{
+    FileStatus, OwnedMark, PlanStop, PlannedFile, plan_stop_text, sentence_lines,
+};
 use crate::domain::rule::Severity;
 use crate::usecases::choices_for::{Resolved, resolve_inputs};
 use crate::usecases::owned_writing::{
     comment_marks_of, owned_files_in, owned_files_planned, owned_mark, owned_text,
 };
-use crate::usecases::plan_generation::{PlanDeps, kept_path};
+use crate::usecases::plan_generation::{PlanDeps, kept_path, refuse_what_it_does_not_write};
 use crate::usecases::propose_tables::{TablesAsked, aggregate_of};
 
 /// The owned files a sync writes again (or new, when one was deleted), the ones it leaves and
@@ -200,8 +202,8 @@ struct WrittenNow {
 }
 
 impl WrittenNow {
-    /// The generator loaded and these inputs bound (see [`bound_inputs`]) and resolved; why not,
-    /// when it cannot be.
+    /// The generator loaded and these inputs bound (see [`bound_inputs`]) and resolved, and no
+    /// `[[refuse]]` of it holding for them; why not, when it cannot be.
     fn bind(
         deps: &PlanDeps,
         generator: &str,
@@ -213,10 +215,13 @@ impl WrittenNow {
             None => return Err(LeftBecause::DoesNotBind(no_generator_text(generator))),
         };
         let given = bound_inputs(deps, &generator, inputs)?.with_project_folder(deps.project_root);
-        match resolve_inputs(&deps.input_sources(), &generator, &given) {
-            Resolved::Ready(values) => Ok(WrittenNow { generator, values }),
-            Resolved::Stop(stop) => Err(LeftBecause::DoesNotBind(input_stop_text(&stop))),
-        }
+        let values = match resolve_inputs(&deps.input_sources(), &generator, &given) {
+            Resolved::Ready(values) => values,
+            Resolved::Stop(stop) => return Err(LeftBecause::DoesNotBind(input_stop_text(&stop))),
+        };
+        refuse_what_it_does_not_write(&generator, &values)
+            .map_err(|stop| LeftBecause::DoesNotBind(refused_in_sync_text(&stop)))?;
+        Ok(WrittenNow { generator, values })
     }
 
     /// The text of the owned file at this path: the owned create whose path fills to it,
@@ -302,6 +307,25 @@ fn bound_inputs(
 
 fn no_generator_text(generator: &str) -> String {
     format!("the project has no generator {generator}")
+}
+
+/// Why a generator's `[[refuse]]` keeps sync from writing a file: the generator, then each
+/// sentence on its own line. Nothing is written by a sync that leaves a file, so unlike a plan's
+/// stop it does not say so.
+///
+/// Example: `Keep does not write this shape of the root:` and below it `- Workout.sets.load is
+/// two deep: …`.
+fn refused_in_sync_text(stop: &PlanStop) -> String {
+    match stop {
+        PlanStop::Refused {
+            generator,
+            sentences,
+        } => format!(
+            "{generator} does not write this shape of the root:{}",
+            sentence_lines(sentences)
+        ),
+        other => plan_stop_text(other),
+    }
 }
 
 /// "keep has no owned create that writes src/x.rs now".
