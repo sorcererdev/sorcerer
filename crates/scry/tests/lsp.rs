@@ -871,7 +871,23 @@ fn a_pass_that_finds_nothing_ends_saying_so() {
     s.save(&orders(&dir));
     s.progress("begin", WAIT).unwrap();
     let end = s.progress("end", WAIT).unwrap();
-    assert_eq!(end["message"], "no findings", "{end}");
+    assert_eq!(end["message"], "no new findings", "{end}");
+    s.stop();
+}
+
+#[test]
+fn a_pass_whose_only_finding_is_withheld_ends_saying_no_new_findings() {
+    let dir = changed_project();
+    let setup = Setup {
+        decider: Some(StubDecider::new().on("nitpick", |_| true, StubDecider::p_yes(0.95))),
+        ..with_progress()
+    };
+    let s = served_with(dir.path(), bug_reviewer(), setup);
+    s.open(&orders(&dir));
+    s.save(&orders(&dir));
+    s.progress("begin", WAIT).unwrap();
+    let end = s.progress("end", WAIT).unwrap();
+    assert_eq!(end["message"], "no new findings", "{end}");
     s.stop();
 }
 

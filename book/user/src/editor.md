@@ -10,7 +10,7 @@ You edit `cancel.rs` and save.
 
 - **A status line**: `scry: reviewing 2 units` appears a couple of seconds after the save and
   says what the review found when it ends (`scry: 1 finding (convention) in cancel.rs`,
-  `scry: 3 findings (2 bugs, 1 convention) in cancel.rs, routes.rs`, or `scry: no findings`),
+  `scry: 3 findings (2 bugs, 1 convention) in cancel.rs, routes.rs`, or `scry: no new findings`),
   then clears. It counts only what this review added, not findings still open from before; a
   review that failed says so, and one a newer save overtook ends quietly. It appears only when
   scry actually sends something to a model, so a save with nothing new to review shows nothing.

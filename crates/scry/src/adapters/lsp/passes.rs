@@ -360,7 +360,12 @@ impl<W: Wiring + 'static> Server<W> {
         }
         self.end_line(
             pass,
-            last_message(project, report, pass.overtaken.load(Ordering::SeqCst)),
+            last_message(
+                project,
+                config,
+                report,
+                pass.overtaken.load(Ordering::SeqCst),
+            ),
         );
         // `looked_at` counts units in calls that answered: a pass whose cap is below one
         // call's estimate, or whose calls fail, sends nothing that answers and is not repeated
@@ -534,75 +539,99 @@ const REVIEWING_INLINE: &str = "\u{27f3} scry: reviewing\u{2026}";
 
 /// What the progress line says as a reviewed pass ends: nothing when a newer save overtook
 /// the pass, that the review failed when a call failed, else what the pass found.
-fn last_message(project: &Project, report: &ReviewReport, overtaken: bool) -> Option<String> {
+fn last_message(
+    project: &Project,
+    config: &ScryConfig,
+    report: &ReviewReport,
+    overtaken: bool,
+) -> Option<String> {
     if overtaken {
         return None;
     }
     if !report.failures.is_empty() {
         return Some(REVIEW_FAILED.to_string());
     }
-    Some(found_text(&findings_of_the_pass(project, report)))
+    Some(found_text(&shown_findings_of_the_pass(
+        project, config, report,
+    )))
 }
 
-/// The type and the file of each finding this pass added to the store (not every open
-/// finding: one from an earlier pass is not news). A store that cannot be read gives none.
-fn findings_of_the_pass(project: &Project, report: &ReviewReport) -> Vec<(String, PathBuf)> {
+/// The type and the file of each finding this pass added that the editor shows: open, and
+/// of an issue type the project shows. One the pass judged a nitpick (withheld), one it
+/// refuted, and one from an earlier pass are not news. A store that cannot be read gives none.
+fn shown_findings_of_the_pass(
+    project: &Project,
+    config: &ScryConfig,
+    report: &ReviewReport,
+) -> Vec<(String, PathBuf)> {
     let store = JsonFindingStore::at(project.state.join("scry/findings.json"));
     let Ok(Snapshot::Current(stored)) = store.read() else {
         return Vec::new();
     };
-    report
-        .new
-        .iter()
-        .filter_map(|id| stored.get(&id.0))
+    stored
+        .shown_among(&report.new, config)
+        .into_iter()
         .map(|f| (f.issue_type.clone(), f.place.file.clone()))
         .collect()
 }
 
 /// What a pass found, as the progress line's last words. `(type, file)` is one finding.
-/// Types are counted most first, files are named by their file name, three at most.
 ///
-/// Example: `no findings`, `1 finding (convention) in create_exercise.rs`,
+/// Example: `no new findings`, `1 finding (convention) in create_exercise.rs`,
 /// `3 findings (2 bugs, 1 convention) in create_exercise.rs, routes.rs`.
 fn found_text(found: &[(String, PathBuf)]) -> String {
     if found.is_empty() {
-        return "no findings".to_string();
+        return "no new findings".to_string();
     }
-    let mut by_type: Vec<(&str, usize)> = Vec::new();
-    for (issue_type, _) in found {
-        match by_type.iter_mut().find(|(seen, _)| seen == issue_type) {
-            Some((_, n)) => *n += 1,
-            None => by_type.push((issue_type, 1)),
-        }
-    }
-    by_type.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
-    let types: Vec<String> = match found {
-        [(only, _)] => vec![only.clone()],
-        _ => by_type.iter().map(|&(t, n)| count(n, t)).collect(),
-    };
-    let mut files: Vec<String> = Vec::new();
-    for (_, file) in found {
-        let name = file.file_name().map_or_else(
-            || forward_slashes(file),
-            |n| n.to_string_lossy().into_owned(),
-        );
-        if !files.contains(&name) {
-            files.push(name);
-        }
-    }
-    let more = files.len().saturating_sub(3);
-    files.truncate(3);
-    let more_text = if more > 0 {
-        format!(" and {more} more")
-    } else {
-        String::new()
-    };
     format!(
-        "{} ({}) in {}{more_text}",
+        "{} ({}) in {}",
         count(found.len(), "finding"),
-        types.join(", "),
-        files.join(", ")
+        types_text(found),
+        files_text(found)
     )
+}
+
+/// The types of the findings, the most frequent first: `2 bugs, 1 convention`. A single
+/// finding is just its type: `convention`.
+fn types_text(found: &[(String, PathBuf)]) -> String {
+    if let [(only, _)] = found {
+        return only.clone();
+    }
+    let counts = found
+        .iter()
+        .fold(Vec::<(&str, usize)>::new(), |mut counts, (t, _)| {
+            match counts.iter_mut().find(|(seen, _)| seen == t) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((t, 1)),
+            }
+            counts
+        });
+    let mut most_first = counts;
+    most_first.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    let texts: Vec<String> = most_first.iter().map(|&(t, n)| count(n, t)).collect();
+    texts.join(", ")
+}
+
+/// The files of the findings by file name, each once, three at most:
+/// `a.rs, b.rs, c.rs and 2 more`.
+fn files_text(found: &[(String, PathBuf)]) -> String {
+    let names = found
+        .iter()
+        .fold(Vec::<String>::new(), |mut names, (_, file)| {
+            let name = file.file_name().map_or_else(
+                || forward_slashes(file),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            if !names.contains(&name) {
+                names.push(name);
+            }
+            names
+        });
+    let shown = names.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+    match names.len().saturating_sub(3) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
 }
 
 /// `reviewing 1 unit`, `reviewing 2 units`.
