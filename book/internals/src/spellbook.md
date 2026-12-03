@@ -1271,12 +1271,14 @@ The capture names are constants in `sorcerer_core::domain::captures` (`SHAPE_TYP
 - `domain/aggregate_paths.rs`: paths down an aggregate, facts a template places things by.
   `MethodReach::of(params, types)` gives `acts_on` (the deepest part whose id a parameter takes,
   `deepest`, by `ModelType.depth`, the last on a tie), `counts` (the list its one position counts
-  in: `list_counted` matches the parameter's name to a list of the acted-on part, or the root, by
-  name, plural or item type, else takes the only list) and `path` (`MethodPath::{OnOnePath,
-  Scattered}`, `path_of`: every part id is the acted-on part or one holding it (`holders_of`, by
-  each type's first `parent`), none twice, at most one position, its list clear). `id_path(name,
-  types)` is a type's holders with an id field (`has_its_own_id`), outermost first, the root left
-  out. Neither decides where a form goes: the pack's template does.
+  in: `positions_counted` gives each position's; `list_counted` matches the parameter's name to
+  a list of the acted-on part, or the root, by name, plural or item type (`names_the_list`, over
+  `lists_of`, which reads a variant's fields too), and only for the root, when the name names no
+  list anywhere, takes its only list) and `path` (`MethodPath::{OnOnePath, Scattered}`,
+  `path_of`: every part id is the acted-on part or one holding it (`holders_of`, by each type's
+  first `parent`), none twice, the part not inside a variant (`is_inside_a_variant`), at most one
+  position, its list clear). `id_path(name, types)` is a type's holders with an id field
+  (`has_its_own_id`, a variant's fields included), outermost first, the root left out. Neither decides where a form goes: the pack's template does.
 - `domain/aggregate_datum.rs`: `Aggregate::datum()` is the model as templates read it (a `Datum` record: `name`, `feature`,
   `file`, `id`, `owner`, `shared`, `types[]` root first with `parent`, `parent_field`, `many`,
   `optional`, `depth`, `form`, `variants[]`, `fields[]`, `values[]`, `owns[]`, `references[]`; the

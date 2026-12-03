@@ -2038,3 +2038,125 @@ fn a_template_places_each_form_by_the_part_it_acts_on() {
         "Workout():\nEntry(): log_set drop_set\nSet(entry ): remove_set\nWeight(entry set ):\n"
     );
 }
+
+/// The tracker with more methods written into `Workout`'s impl.
+fn tracker_with(methods: &str) -> String {
+    TRACKER_RS.replacen(
+        "impl Workout {\n",
+        &format!("impl Workout {{\n{methods}"),
+        1,
+    )
+}
+
+#[test]
+fn a_position_of_a_part_whose_name_names_none_of_its_lists_is_scattered() {
+    let one_list =
+        tracker_with("    pub fn move_entry_to(&mut self, entry: EntryId, to: usize) {}\n")
+            .replacen("    notes: Vec<String>,\n", "", 1);
+    let model = read_with(WORKOUT_PATH, &one_list, "Workout");
+    let move_entry_to = method_named(&model, "move_entry_to");
+    assert_eq!(move_entry_to["acts_on"], "Entry");
+    assert_eq!(move_entry_to["counts"], "", "not the entry's only list");
+    assert_eq!(move_entry_to["one_path"], false);
+}
+
+#[test]
+fn a_position_of_the_root_naming_a_list_elsewhere_is_not_the_roots_only_list() {
+    let model = read_with(
+        WORKOUT_PATH,
+        &tracker_with("    pub fn drop_any_set(&mut self, set: usize) {}\n"),
+        "Workout",
+    );
+    let drop_any_set = method_named(&model, "drop_any_set");
+    assert_eq!(drop_any_set["counts"], "", "set names Entry.sets");
+    assert_eq!(drop_any_set["one_path"], false);
+}
+
+#[test]
+fn a_position_counts_in_the_list_of_its_item_type() {
+    let rounds = tracker_with("    pub fn drop_round(&mut self, entry: EntryId, set: usize) {}\n")
+        .replacen("    sets: Vec<Set>,\n", "    rounds: Vec<Set>,\n", 1);
+    let model = read_with(WORKOUT_PATH, &rounds, "Workout");
+    assert_eq!(method_named(&model, "drop_round")["counts"], "rounds");
+}
+
+#[test]
+fn an_optional_position_type_is_not_a_position() {
+    let model = read_with(
+        WORKOUT_PATH,
+        &tracker_with("    pub fn pick(&mut self, entry: EntryId, at: Option<usize>) {}\n"),
+        "Workout",
+    );
+    let at = &method_named(&model, "pick")["params"][1];
+    assert_ne!(at["role"], "position", "{at}");
+    assert_eq!(method_named(&model, "pick")["counts"], "");
+}
+
+#[test]
+fn of_two_parts_as_deep_the_method_acts_on_the_last() {
+    let two_lists = tracker_with("    pub fn pair(&mut self, entry: EntryId, plan: PlanId) {}\n")
+        .replacen(
+            "    entries: Vec<Entry>,\n}",
+            "    entries: Vec<Entry>,\n    plans: Vec<Plan>,\n}\n\npub struct Plan {\n    id: PlanId,\n}",
+            1,
+        );
+    let model = read_with(WORKOUT_PATH, &two_lists, "Workout");
+    assert_eq!(method_named(&model, "pair")["acts_on"], "Plan");
+}
+
+#[test]
+fn a_part_held_inside_an_enums_variant_is_scattered() {
+    let plates = tracker_with(
+        "    pub fn remove_plate(&mut self, plate: PlateId) {}\n    pub fn drop_plate(&mut self, plate: usize) {}\n",
+    )
+    .replacen(
+        "    entries: Vec<Entry>,\n}",
+        "    entries: Vec<Entry>,\n    load: Load,\n}\n\npub enum Load {\n    Bodyweight,\n    Added { plates: Vec<Plate> },\n}\n\npub struct Plate {\n    id: PlateId,\n    kg: f64,\n}",
+        1,
+    );
+    let model = read_with(WORKOUT_PATH, &plates, "Workout");
+    let remove_plate = method_named(&model, "remove_plate");
+    assert_eq!(remove_plate["acts_on"], "Plate");
+    assert_eq!(
+        remove_plate["one_path"], false,
+        "no page draws a part of a variant"
+    );
+    let drop_plate = method_named(&model, "drop_plate");
+    assert_eq!(drop_plate["counts"], "", "plate names Load.Added.plates");
+    assert_eq!(drop_plate["one_path"], false);
+}
+
+/// Reads shapes as the project does, with the language's position type left out, as a
+/// language whose `[shape]` names none.
+struct ShapesWithoutPosition<'s>(&'s dyn spellbook::ports::shapes::Shapes);
+
+impl spellbook::ports::shapes::Shapes for ShapesWithoutPosition<'_> {
+    fn read(
+        &self,
+        file: &Path,
+        text: &str,
+    ) -> sorcerer_core::Result<Option<spellbook::domain::file_shape::FileShape>> {
+        let shape = self.0.read(file, text)?;
+        Ok(shape.map(|mut shape| {
+            shape.words.position = String::new();
+            shape
+        }))
+    }
+}
+
+#[test]
+fn a_language_naming_no_position_type_has_no_positions() {
+    let dir = model_project();
+    write_file(dir.path(), WORKOUT_PATH, TRACKER_RS);
+    let wired = wired_at(dir.path());
+    let conventions = project_model_conventions(dir.path()).unwrap().unwrap();
+    let tables = project_tables(dir.path()).unwrap();
+    let shapes = ShapesWithoutPosition(&wired.shapes);
+    let found = find_aggregates(&wired.view, &shapes, &conventions, &tables).unwrap();
+    let model = found.named("Workout").unwrap().json();
+    let drop_set = method_named(&model, "drop_set");
+    assert_ne!(drop_set["params"][1]["role"], "position");
+    assert_eq!(drop_set["counts"], "");
+    assert_eq!(method_named(&model, "log_set")["acts_on"], "Entry");
+    assert_eq!(method_named(&model, "log_set")["one_path"], true);
+}

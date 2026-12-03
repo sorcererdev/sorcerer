@@ -735,8 +735,9 @@ function is never read, so test helpers in `mod tests` never become part of the 
   1. its type is the type's own id;
   2. its type is the owner type (so `UserId` is the owner, not a reference);
   3. its type is a kind: the last path segment (`time::Date` is `Date`) matches the core of a
-     kind's `type` cell or a word of its `also` cell (`usize` is `int` when `int`'s `accepts`
-     lists it). When two kinds name a type, the first by key wins;
+     kind's `type` cell or a word of its `also` cell (a field's `usize` is `int` when `int`'s
+     `accepts` lists it; a method's parameter of the language's position type is a position,
+     never a kind). When two kinds name a type, the first by key wins;
   4. its type is defined in the same file: an **owned** type. In the language's `many` wrapper
      (`Vec<Entry>`) it is many and ordered; plain or in `optional` (`Option<Entry>`) it is one.
      An id type written in the file (`pub struct WorkoutId(Uuid);`) is never owned: held by
@@ -966,11 +967,15 @@ Three facts on each method say where a template can put something for it, such a
 from its parameters and the aggregate's types. Spellbook only reads them; the pack's template
 decides the place.
 
-| part | what it is | over the tracker's `Workout` |
+The examples are over a `Workout` whose entries and sets have ids of their own
+(`Entry { id: EntryId, sets: Vec<Set>, … }`, `Set { id: SetId, … }`), unlike design §6.1's, whose
+`log_set(entry: usize, …)` takes a position in `entries`.
+
+| part | what it is | over that `Workout` |
 |---|---|---|
 | `acts_on` | the part whose id it takes, the deepest when it takes several (the last on a tie); empty when it takes none: it acts on the root | `log_set(entry: EntryId, reps)` is `Entry`; `remove_set(entry: EntryId, set: SetId)` is `Set`; `add_entry(exercise)` is empty |
-| `counts` | the list its one position counts in, a field of `acts_on` (or of the root): the list named for the parameter (`set` or `sets` counts in `sets`, as does a parameter named after the list's item type), else that part's only list; empty when it takes no position, two, or the list is not clear | `move_up(entry: usize)` is `entries`; `drop_set(entry: EntryId, set: usize)` is `sets` |
-| `one_path` | a flag: its other part ids are of parts that hold the one it acts on, no part comes twice, and it takes at most one position, whose list is clear. A method that takes no id and no position is on one path too | yes for all of the above; no for `swap_sets(first: SetId, second: SetId)` and `swap_entries(first: usize, second: usize)` |
+| `counts` | the list its one position counts in, a field of `acts_on` (or of the root): the list named for the parameter (`set` or `sets` counts in `sets`, as does a parameter named after the list's item type); for a position of the root whose name names no list anywhere in the aggregate, the root's only list. Empty when it takes no position, two, or the list is not clear: a name that names none of the part's lists is not clear, so its form asks for the number | `move_up(position: usize)` is `entries`; `drop_set(entry: EntryId, set: usize)` is `sets`; `move_entry(entry: EntryId, to: usize)` is empty |
+| `one_path` | a flag: its other part ids are of parts that hold the one it acts on, no part comes twice, the part is not held inside an enum's variant (a page draws a variant by its name only), and it takes at most one position, whose list is clear. A method that takes no id and no position is on one path too | yes for the first two rows' methods but `move_entry`; no for `swap_sets(first: SetId, second: SetId)`, `swap_entries(first: usize, second: usize)` and `remove_plate(plate: PlateId)` with `Plate` in `Load::Added { plates: Vec<Plate> }` |
 
 A template places a form with them and each type's `id_path`. This line writes, for each type,
 the methods whose form goes inside it:
@@ -980,7 +985,7 @@ the methods whose form goes inside it:
 {= end =}
 ```
 
-Over the tracker that writes `Workout:`, `Entry: log_set drop_set` and `Set: remove_set`. The
+Over that `Workout` it writes `Workout:`, `Entry: log_set drop_set` and `Set: remove_set`. The
 language file names the position type and spellbook reads the rest from the model's own
 conventions, so a pack for another language uses the same facts with no change to spellbook. A
 language whose file names no position type has no position parameter; its methods still have

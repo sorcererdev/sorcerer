@@ -10,7 +10,7 @@
 
 use sorcerer_core::domain::name_forms::apply_filter;
 
-use crate::domain::aggregate::{Held, ModelParam, ModelType, Role, TargetIs};
+use crate::domain::aggregate::{Held, ModelField, ModelParam, ModelType, Role, TargetIs};
 
 /// How a changing method finds what it acts on, read from its parameters and the aggregate's
 /// types.
@@ -22,18 +22,19 @@ pub struct MethodReach {
     /// The list its position counts in, a field of the part it acts on (or of the root), when
     /// it takes one position and that list is clear; `None` otherwise.
     pub counts: Option<String>,
+    /// Whether what it takes can all be read where the part it acts on is shown.
     pub path: MethodPath,
 }
 
 /// Whether everything a method takes to find its part can be read where that part is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MethodPath {
-    /// Its other part ids are of parts that hold the one it acts on, no part comes twice, and
-    /// it takes at most one position, in a list that is clear. A method that takes no id and no
-    /// position is on one path too.
+    /// Its other part ids are of parts that hold the one it acts on, no part comes twice, the
+    /// part is not held inside an enum's variant, and it takes at most one position, in a list
+    /// that is clear. A method that takes no id and no position is on one path too.
     OnOnePath,
-    /// Anything else: two ids of one part, ids of parts side by side, two positions, or a
-    /// position whose list is not clear.
+    /// Anything else: two ids of one part, ids of parts side by side, a part inside an enum's
+    /// variant, two positions, or a position whose list is not clear.
     Scattered,
 }
 
@@ -42,23 +43,18 @@ impl MethodReach {
     ///
     /// A position's list is the list of the part it acts on (or of the root) named for it
     /// (`set` or `sets` counts in `sets`, as does a parameter named after the list's item
-    /// type), else that part's only list. With two lists and no name to tell them apart it is
-    /// not clear, and the method is scattered.
+    /// type). A position of the root whose name names no list anywhere in the aggregate counts
+    /// in the root's only list. Any other position's list is not clear, and the method is
+    /// scattered: its form asks for the number.
     ///
     /// Example: `log_set(entry: EntryId, reps: u32)` acts on `Entry`, counts nothing and is on
-    /// one path; `move_set(from: EntryId, to: EntryId)` acts on `Entry` and is scattered.
+    /// one path; `move_set(from: EntryId, to: EntryId)` acts on `Entry` and is scattered;
+    /// `move_entry(entry: EntryId, to: usize)` is scattered too, since `to` names no list of
+    /// `Entry`.
     pub fn of(params: &[ModelParam], types: &[ModelType]) -> MethodReach {
         let parts = parts_by_id(params);
         let acts_on = deepest(&parts, types);
-        let holder = acts_on
-            .as_deref()
-            .and_then(|name| type_named(types, name))
-            .or(types.first());
-        let lists: Vec<Option<String>> = params
-            .iter()
-            .filter(|param| param.role == Role::Position)
-            .map(|param| holder.and_then(|holder| list_counted(&param.name, holder)))
-            .collect();
+        let lists = positions_counted(params, acts_on.as_deref(), types);
         let path = path_of(&parts, acts_on.as_deref(), &lists, types);
         let counts = match lists.as_slice() {
             [only] => only.clone(),
@@ -105,29 +101,61 @@ fn deepest(parts: &[&str], types: &[ModelType]) -> Option<String> {
         .map(|name| name.to_string())
 }
 
-/// The list of `holder` a position parameter named `param` counts in, or `None` when it is
-/// not clear.
-fn list_counted(param: &str, holder: &ModelType) -> Option<String> {
-    let lists: Vec<&str> = holder
-        .fields
+/// For each position parameter, in order, the list it counts in, a list of the part acted on
+/// (of the root when it acts on no part); `None` where that is not clear.
+fn positions_counted(
+    params: &[ModelParam],
+    acts_on: Option<&str>,
+    types: &[ModelType],
+) -> Vec<Option<String>> {
+    let holder = acts_on
+        .and_then(|name| type_named(types, name))
+        .or(types.first());
+    params
         .iter()
-        .filter(|field| field.held == Held::Many)
-        .map(|field| field.name.as_str())
-        .collect();
-    let item_of = |list: &str| {
-        let field = holder.fields.iter().find(|field| field.name == list);
-        field.map_or("", |field| field.type_text.core.as_str())
+        .filter(|param| param.role == Role::Position)
+        .map(|param| holder.and_then(|holder| list_counted(&param.name, holder, types)))
+        .collect()
+}
+
+/// The list of `holder` a position parameter named `param` counts in: the one its name names,
+/// else, for the root, its only list when the name names no list anywhere in the aggregate (an
+/// enum's variants included); `None` when it is not clear.
+///
+/// Example: with `Workout { entries: Vec<Entry> }` and `Entry { id, sets: Vec<Set> }`,
+/// `position` of the root counts in `entries`, `set` of the root in nothing (it names
+/// `Entry.sets`), and `to` of `Entry` in nothing.
+fn list_counted(param: &str, holder: &ModelType, types: &[ModelType]) -> Option<String> {
+    let lists = lists_of(holder);
+    let named = lists.iter().find(|list| names_the_list(param, list));
+    let names_a_list_anywhere = || {
+        types
+            .iter()
+            .flat_map(lists_of)
+            .any(|list| names_the_list(param, list))
     };
-    let named = lists.iter().find(|list| {
-        **list == param
-            || apply_filter("plural", param).is_ok_and(|plural| plural == **list)
-            || apply_filter("snake", item_of(list)).is_ok_and(|item| item == param)
-    });
+    let only_list_is_meant = holder.depth == 0 && !names_a_list_anywhere();
     match (named, lists.as_slice()) {
-        (Some(list), _) => Some(list.to_string()),
-        (None, [only]) => Some(only.to_string()),
-        (None, _) => None,
+        (Some(list), _) => Some(list.name.clone()),
+        (None, [only]) if only_list_is_meant => Some(only.name.clone()),
+        _ => None,
     }
+}
+
+/// A type's lists, an enum's variants' included, in written order.
+fn lists_of(model_type: &ModelType) -> Vec<&ModelField> {
+    model_type
+        .fields_and_variant_fields()
+        .filter(|field| field.held == Held::Many)
+        .collect()
+}
+
+/// Whether a position parameter's name names the list: its name, its name made plural, or
+/// the list's item type in snake case (`set` names `sets` and `rounds: Vec<Set>`).
+fn names_the_list(param: &str, list: &ModelField) -> bool {
+    list.name == param
+        || apply_filter("plural", param).is_ok_and(|plural| plural == list.name)
+        || apply_filter("snake", &list.type_text.core).is_ok_and(|item| item == param)
 }
 
 /// Whether the parts' ids and the positions (each by the list it counts in) all lie on one path
@@ -154,10 +182,28 @@ fn path_of(
         [list] => list.is_some(),
         _ => false,
     };
-    match ids_reach && no_part_twice && one_clear_position {
+    let shown_with_its_holders = !acts_on.is_some_and(|part| is_inside_a_variant(part, types));
+    match ids_reach && no_part_twice && one_clear_position && shown_with_its_holders {
         true => MethodPath::OnOnePath,
         false => MethodPath::Scattered,
     }
+}
+
+/// Whether a type is held, at some depth, by a field of an enum's variant. A template draws an
+/// enum's variant by its name only, so a form for such a part has no place.
+///
+/// Example: `Plate`, in `enum Load { Bodyweight, Added { plates: Vec<Plate> } }`, is.
+fn is_inside_a_variant(name: &str, types: &[ModelType]) -> bool {
+    let Some((parent, field)) = type_named(types, name).and_then(|found| found.parent.as_ref())
+    else {
+        return false;
+    };
+    let held_by_a_variant = type_named(types, parent).is_some_and(|holder| {
+        holder
+            .variant_fields()
+            .any(|variant_field| &variant_field.name == field)
+    });
+    held_by_a_variant || is_inside_a_variant(parent, types)
 }
 
 /// The names of the parts that hold a type, outermost first, the root left out.
@@ -182,7 +228,9 @@ fn holders_of<'t>(name: &str, types: &'t [ModelType]) -> Vec<&'t ModelType> {
 }
 
 fn has_its_own_id(found: &ModelType) -> bool {
-    found.fields.iter().any(|field| field.role == Role::Id)
+    found
+        .fields_and_variant_fields()
+        .any(|field| field.role == Role::Id)
 }
 
 fn type_named<'t>(types: &'t [ModelType], name: &str) -> Option<&'t ModelType> {

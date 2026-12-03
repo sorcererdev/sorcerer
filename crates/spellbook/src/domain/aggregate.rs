@@ -505,7 +505,11 @@ fn has_its_own_id(found: &TypeShape, conventions: &ModelConventions) -> bool {
             .any(|field| field.type_text.wrappers.is_empty() && field.type_text.core == own_id)
 }
 
-/// Whether a field of a type other than the named one holds the named type, in any wrapper.
+/// Whether a field of a type other than the named one holds the named type, in any wrapper, an
+/// enum's variants' fields included.
+///
+/// Example: `enum Load { Bodyweight, Added { plates: Vec<Plate> } }` reaches `Plate`, so a
+/// `Plate` with its own id is a part, not a second root.
 fn is_reached_from_another(shape: &FileShape, name: &str) -> bool {
     shape
         .types
@@ -513,7 +517,10 @@ fn is_reached_from_another(shape: &FileShape, name: &str) -> bool {
         .filter(|holder| holder.name != name)
         .any(|holder| match &holder.form {
             TypeForm::Struct(fields) => fields.iter().any(|field| field.type_text.core == name),
-            TypeForm::Enum(_) => false,
+            TypeForm::Enum(variants) => variants
+                .iter()
+                .flat_map(|variant| &variant.fields)
+                .any(|field| field.type_text.core == name),
         })
 }
 
