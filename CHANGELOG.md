@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.14.1 — 2026-12-03
+
+scry says what each pass found, and sorcerer.nvim shows end-of-line text for every scry finding type.
 
 - **`scry lsp` says what a pass found.** The progress line that closes a pass reads
   `1 finding (convention) in cancel.rs`, `3 findings (2 bugs, 1 convention) in a.rs, b.rs` or
   `no new findings`; a failed review still says it failed, and an overtaken pass ends quietly.
+- **sorcerer.nvim v0.14.1** shows the end-of-line text for every scry finding type, not only some.
 
 ## 0.14.0 — 2026-12-02
 
