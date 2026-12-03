@@ -335,6 +335,12 @@ pub enum PlanStop {
     },
     /// Every edit is in place already and nothing is new.
     NothingToDo(Applied),
+    /// A `[[refuse]]` of the generator holds for these values: the generator's name and each
+    /// sentence, as the pack wrote it.
+    Refused {
+        generator: String,
+        sentences: Vec<String>,
+    },
     /// A region's markers in a file are not a pair: the line (from 1) of the first one found.
     RegionBroken {
         file: String,
@@ -434,6 +440,10 @@ pub fn plan_stop_text(stop: &PlanStop) -> String {
         } => format!(
             "{file}:{line}: syncing region {regions} would lose this line (`{text}`), which no block adopts; nothing was written"
         ),
+        PlanStop::Refused {
+            generator,
+            sentences,
+        } => refused_text(generator, sentences),
         PlanStop::RegionsDoNotLoad(why) => why.clone(),
         PlanStop::RegionNotThere { name, known } => region_not_there_text(name, known),
         PlanStop::Region { name, file, why } => {
@@ -451,6 +461,20 @@ pub fn plan_stop_text(stop: &PlanStop) -> String {
              the other files)"
         ),
     }
+}
+
+/// What a refused generation says: the generator, then each of the pack's sentences on a line
+/// of its own.
+///
+/// Example: `Persistence does not write this, so nothing was written:` and below it `-
+/// Workout.sets.load.Added.tags is a table under an enum's variant: move the list out of the
+/// enum`.
+fn refused_text(generator: &str, sentences: &[String]) -> String {
+    let lines: String = sentences
+        .iter()
+        .map(|sentence| format!("\n  - {sentence}"))
+        .collect();
+    format!("{generator} does not write this, so nothing was written:{lines}")
 }
 
 /// "src/x_rows.rs is there, and spellbook does not own it; nothing was written (to have

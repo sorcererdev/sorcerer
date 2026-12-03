@@ -28,9 +28,13 @@ pub enum StepStatus {
     Partial(Vec<NotYet>),
     /// None of its files exists.
     NotStarted,
-    /// The step before it (numbered from 1) is not done.
+    /// The step before it (numbered from 1) is not done. When the step lays out the root's
+    /// tables and the model changed since they were approved, what changed: the files the step
+    /// owns are written for the old model and may keep the step before from passing, so the
+    /// status says to run this step again even while it waits.
     Waits {
         on: usize,
+        tables_stale: Option<String>,
     },
 }
 
@@ -124,13 +128,17 @@ impl StepStatus {
     /// The status of a step from what the project says of it, after the step before it (its
     /// number and status; `None` for the first step).
     ///
-    /// Example: with step 1 partial, step 2 `Waits { on: 1 }` whatever its files say; with step
-    /// 1 done and none of step 2's files there, `NotStarted`.
+    /// Example: with step 1 partial, step 2 `Waits { on: 1, .. }` whatever its files say (and
+    /// what changed in the model, when its tables are stale); with step 1 done and none of step
+    /// 2's files there, `NotStarted`.
     pub fn of(before: Option<(usize, &StepStatus)>, found: &StepFound) -> StepStatus {
         if let Some((number, status)) = before
             && *status != StepStatus::Done
         {
-            return StepStatus::Waits { on: number };
+            return StepStatus::Waits {
+                on: number,
+                tables_stale: found.tables_stale.clone(),
+            };
         }
         if found.exists.iter().all(|(_, there)| !there) {
             return StepStatus::NotStarted;
@@ -268,7 +276,14 @@ impl StepLine {
             step: &self.name,
         };
         let notes = match &self.status {
-            StepStatus::Waits { on } => vec![waits_text(*on)],
+            StepStatus::Waits { on, tables_stale } => [waits_text(*on)]
+                .into_iter()
+                .chain(
+                    tables_stale
+                        .iter()
+                        .map(|what_changed| waiting_tables_stale_text(what_changed, &self.name)),
+                )
+                .collect(),
             StepStatus::Partial(reasons) => reasons
                 .iter()
                 .filter(|reason| {
@@ -732,6 +747,20 @@ fn not_yet_text(reason: &NotYet, told: &NoteTold) -> String {
         ),
         NotYet::Check(state) => check_state_text(state),
     }
+}
+
+/// The same, for a step that waits: the files it owns follow the tables approved before, so
+/// they may be what keeps the step before from passing.
+///
+/// Example: `the model changed since its tables were approved (Set gained rpe): run Persistence
+/// again (if the code does not build after the root changed, the files it owns are written for
+/// the old model)`.
+fn waiting_tables_stale_text(what_changed: &str, step: &str) -> String {
+    format!(
+        "{} (if the code does not build after the root changed, the files it owns are written \
+         for the old model)",
+        tables_stale_text(what_changed, step)
+    )
 }
 
 /// `the model changed since its tables were approved (Set gained rpe): run Persistence again`.

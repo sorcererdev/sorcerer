@@ -127,6 +127,19 @@ pub struct ModelVariant {
     pub fields: Vec<ModelField>,
 }
 
+impl ModelType {
+    /// The type's own fields, then each variant's, in written order.
+    pub fn fields_and_variant_fields(&self) -> impl Iterator<Item = &ModelField> {
+        let variant_fields = match &self.form {
+            ModelForm::Enum(variants) => variants.as_slice(),
+            ModelForm::Struct => &[],
+        };
+        self.fields
+            .iter()
+            .chain(variant_fields.iter().flat_map(|variant| &variant.fields))
+    }
+}
+
 impl ModelForm {
     /// Whether this is an enum one of whose variants holds data.
     pub fn is_enum_with_data(&self) -> bool {
@@ -694,12 +707,15 @@ impl<'r> Reader<'r> {
     }
 
     /// Adds a reached type, then visits each owned type its fields reach that is not yet in the
-    /// walk. `above` is the types between the root and this one.
+    /// walk, an enum's variants' fields included. `above` is the types between the root and this
+    /// one.
+    ///
+    /// Example: `enum Load { Bodyweight, Added { weight: Weight } }` reaches `Weight`, held by
+    /// `Load` in its field `weight`.
     fn visit(&self, reached: Reached<'_>, above: &[&str], walk: Walk) -> Walk {
         let (model_type, problems) = self.model_type(&reached);
         let owned: Vec<ModelField> = model_type
-            .fields
-            .iter()
+            .fields_and_variant_fields()
             .filter(|field| field.role == Role::Owned)
             .cloned()
             .collect();

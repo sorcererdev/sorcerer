@@ -103,6 +103,7 @@ class {= Command =}:
 | `[holes.X]` | `source = "derived"` and `value`: a hole filled from the inputs. Or, with no `source`, `guide = "<name>"`: the hole is filled by a person or a model, and `guidance/<name>.md` beside `generator.toml` is sent with it (see [Holes and who fills them](#holes-and-who-fills-them)) |
 | `[[uses]]` | another generator planned into the same plan after this one's edits: `generator` (its id) and `with` (its inputs, templates over this generator's values). Its files, changes and holes join the plan, and it sees the files planned before it (`add-port` uses `port`, then `use-port`, which finds the port `port` just planned). `unless = { exists = "<path>" }` (a template) skips it when that path is on disk or planned already (a folder is there when a file under it is); `first = true` plans it before this generator's own edits, so they may insert into the files it creates (below). A used generator that is missing, a `with` input it does not take, a chain deeper than four or a cycle is refused when the generator loads |
 | `[notes]` | `after = ["…", …]`: lines printed once the plan lands (and in `--json` as the plan's `notes`), each a template like a path: what to run next, a file to fill in. A `[[uses]]` chain prints every generator's notes in order, each line once |
+| `[[refuse]]` | a shape of the values the generator does not write: `when`, a condition as `{= if … =}` writes it; `for`, the loops it walks first (`["t in tables.tables", "p in t.inlined"]`, each inside the one before; none when left out); `say`, the sentence said each time it holds, a template over the same values. Any that holds stops the plan before anything is written (below) |
 | `context` | olifant's key (files a filler reads); kept for a later milestone |
 
 Keys that arrive later (`ast` queries) are refused with a sentence that says so. A slip gets the
@@ -151,6 +152,33 @@ holes:
 cd tracker && cp .env.example .env
 cargo run
 ```
+
+### Shapes a generator refuses
+
+A generator that cannot write some shape of its values says so before it writes anything, in its
+own words, rather than writing files that do not work. Each `[[refuse]]` names the shape and the
+way out:
+
+```toml
+# .sorcerer/spellbook/generators/persistence/generator.toml
+[[refuse]]
+for  = ["t in tables.tables"]
+when = "t.variant and t.many"
+say  = "{= t.address =} is a list under the variant {= t.variant =} of an enum, which the rows file does not write yet: hold the list outside the enum"
+```
+
+```
+$ spellbook new persistence --set root=Checklist
+spellbook: Persistence does not write this, so nothing was written:
+  - Checklist.sections.actions.needs.Supplies.amounts is a list under the variant Supplies of an enum, which the rows file does not write yet: hold the list outside the enum
+```
+
+The engine knows none of the shapes: it walks `for`, decides `when` and says `say`, over the same
+values a template reads (a root, its tables, the kinds), so a pack for any language or tool
+refuses what its own templates cannot write. Every sentence that holds is said, each once. A
+refusal is checked when the generator loads like a template (a part no value has is named), and
+holds no hole. An owned file whose values a refusal meets is left as it is by `spellbook sync`,
+and `check` says why (`owned-broken`, with the same sentence).
 
 ### Insert edits
 
@@ -1169,8 +1197,10 @@ It is not nullable unless something holding the value may be absent (`extra_back
 inside an optional `extra`), is renamed at `<value>#presence`
 (`Workout.entries.sets.spare#presence=has_spare`), and is kept in the record like any column.
 An enum needs none: its tag says whether one is there. An enum with data gets
-its `tag` column and every variant's fields, all nullable (`load_added_kg`). In its own table a
-value gets a key and a parent column, and no position.
+its `tag` column and every variant's fields, all nullable (`load_added_kg`). A variant's field of
+an owned type is a judgement point too (`Workout.entries.sets.load.Added.weight`): inlined, its
+columns follow the variant's (`load_added_weight_value`). In its own table a value gets a key and
+a parent column, and no position.
 
 Over design §6.1's `Workout`, with no change, the tables screen shows:
 
@@ -1293,7 +1323,8 @@ column, empty when it has none), the flag `many` (it holds a list), `depth` (`"0
 `path` (the tables from the root down to its parent, each `name`, `parent_column` and `position`,
 so a template can join a grandchild to the root and order it by its parents' places without
 recursion). `parent_column` and `position` are the columns' names as they stand, renamed or not,
-`columns` and `inlined` (each value inlined into it: `field`, `type`, the flag `optional`, and
+`columns` and `inlined` (each value inlined into it: `field`, `address` (what a change to how it
+is kept names, `Workout.entries.sets.load.Added.weight`), `type`, the flag `optional`, and
 `within`, `variant`, `part` and `nullable`, below), and
 `key`: its key column, a column like those in `columns` (`{= t.key.name =}` is `id`), every part
 empty when the table has none. A table also says which field of its parent's type it holds:
@@ -1321,11 +1352,18 @@ columns to fields without taking `field` apart:
 | `variant` | the enum variant its field is in (`Added`), for an inlined enum and for an enum in its own table; empty otherwise |
 | `part` | the field's own name in its struct or variant (`reps`, `value`, `kg`); empty for a tag, a presence column, a list's `value` and a column the rules add (a type's own id and the root's owner keep theirs) |
 | `optional` | a flag: the field itself is written optional. Unlike `nullable`, it does not count what holds the field |
+| `under_variant` | a flag: the field is in an enum's variant, itself (its `variant` is set) or through any inlined value around it, so the column is empty in a row of another variant |
 
 An inlined value says the same of itself: `within` (the value around it: `extra` for
 `extra.inner`; empty at the top), `variant`, `part` (its own name, `inner`) and the flag
 `nullable` (all its columns may be empty, because it, a value around it, or the variant holding
 it may be absent).
+
+A value a variant holds is laid out like any owned value: with `Load` as `Bodyweight` or
+`Added { weight: Weight }`, the set's row gets `load_added_weight_value` and
+`load_added_weight_unit`, both `nullable`, each with `within` `load.Added.weight` and
+`under_variant` set; the inlined `weight` has `within` `load`, `variant` `Added` and `address`
+`Workout.entries.sets.load.Added.weight`.
 
 With a set holding `load: Load`, where `Load` is `Added { kg: f64 }` or
 `Assisted { by: f64, note: Option<String> }`, the column `load_assisted_note` has `within` `load`,
@@ -2984,11 +3022,24 @@ workouts · Workout                                      2 of 4 steps done
 
 Every sentence in it comes from spellbook (`spellbook.status`); the plugin only draws it. A hole that holds a step back is listed under the step, with its file and line. The keys work in this buffer only:
 
-- `<CR>` on a step does what that step needs: opens its generator's form with the root filled in, opens the step's file (a step you do by hand), or says why there is nothing to do (a step that waits, or is done). On a hole line it opens the hole's file at the placeholder, in the window you came from, and starts the hole session.
+- `<CR>` on a step does what that step needs: opens its generator's form with the root filled in, opens the step's file (a step you do by hand), or says why there is nothing to do (a step that waits, or is done). A step that waits but whose tables were approved for the model as it was opens its form too (below). On a hole line it opens the hole's file at the placeholder, in the window you came from, and starts the hole session.
 - `r` checks the step under the cursor (a hole line counts as its step). Earlier steps whose check has not run, or whose files changed, are checked first, skipping any with a hole still open; the run stops at the first failure. The step says `checking…` until the answer. A failed check's last lines (at most 40) are shown dimmed under the step until you check it again. Running a check runs your project's own command (such as `cargo test …`), so the editor does it only in a trusted project; in an untrusted one the step says how to trust it (`spellbook trust`).
 - `s` lists every root with its mark, label and progress; pick one to show it.
 - `n` opens the form that makes a new root. It is shown only when the project's sequence names a start.
 - `R` asks again. `q` closes the window and keeps the buffer.
+
+A field added to a stored root can break the build at the rows file the storage step owns (its
+`from_rows` builds the root with a struct literal, which names every field): the domain model's
+check then fails, and the storage step waits for it. The storage step still says what to do, under
+`waits for step 1`:
+
+```
+  ○ 2  Persistence    workout_repo.rs · workout_rows.rs
+         waits for step 1
+         the model changed since its tables were approved (Set gained rpe): run Persistence again (if the code does not build after the root changed, the files it owns are written for the old model)
+```
+
+The rows file's header and its `from_rows` say the same. `spellbook status` prints these lines too.
 
 The buffer stays on its root while you save files of other roots; run the command from another root's file, or press `s`, to change root. It draws again after a save in the project, after any apply, after a check answers, and when the cursor enters it, and keeps the cursor on the same step. When every step is done the first line says so (`All 4 steps are done and checked: nothing left to do for Exercise.`), and `<CR>` on a step shows its finished sentence; `s`, `n`, `R` and `q` still work. A later edit to a file a step covers makes it partial again.
 

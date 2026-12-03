@@ -138,10 +138,28 @@ impl TableLayout {
                 ("target_column", text(&self.target_column_of(column))),
                 ("core", text(&column.core)),
                 ("refers_to", text(&column.refers_to)),
+                (
+                    "under_variant",
+                    Datum::Flag(self.is_under_a_variant(&column.spot)),
+                ),
             ]
             .into_iter()
             .chain(self.spot_parts(&column.spot)),
         )
+    }
+
+    /// Whether a field sits in an enum's variant, itself or through any inlined value around
+    /// it: its column is then empty in a row of another variant.
+    ///
+    /// Example: `load_added_weight_kg` (`kg` of `Weight`, inlined at `weight` in the variant
+    /// `Added` of the inlined enum `load`) is under a variant; `weight_value` of a set's own
+    /// `weight` is not.
+    fn is_under_a_variant(&self, spot: &FieldSpot) -> bool {
+        let around = spot
+            .inlined_by
+            .as_ref()
+            .and_then(|point| self.judgements.iter().find(|found| &found.address == point));
+        !spot.variant.is_empty() || around.is_some_and(|point| self.is_under_a_variant(&point.spot))
     }
 
     /// Where a field sits, as a column or a table reads it: `within`, `variant`, `part`,
@@ -184,7 +202,8 @@ impl TableLayout {
         }
     }
 
-    /// The judgement points inlined into this table.
+    /// The judgement points inlined into this table, each with its `address`: what a change
+    /// to how it is kept names (`Workout.sets.load.Added.weight=table`).
     fn inlined_into(&self, table: &LaidTable) -> Vec<Datum> {
         self.judgements
             .iter()
@@ -192,6 +211,7 @@ impl TableLayout {
             .map(|point| {
                 record([
                     ("field", text(&point.field)),
+                    ("address", text(&point.address)),
                     ("type", text(&point.type_name)),
                     (
                         "optional",
@@ -223,6 +243,7 @@ fn no_column_datum() -> Datum {
         ("target_column", text("")),
         ("core", text("")),
         ("refers_to", text("")),
+        ("under_variant", Datum::Flag(false)),
         ("within", text("")),
         ("variant", text("")),
         ("part", text("")),
