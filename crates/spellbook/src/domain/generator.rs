@@ -29,6 +29,7 @@ use crate::domain::generator_problems::{unknown_key_text, unknown_value_text};
 use crate::domain::inputs::{PROJECT, TIMESTAMP};
 use crate::domain::list_items::{AppliesWhen, ItemFlag, ItemPattern, OPTIONAL};
 use crate::domain::model_conventions::ModelConventions;
+use crate::domain::refusals::Refusal;
 use crate::domain::tables::Tables;
 
 /// Where a project keeps its generators, relative to its root.
@@ -66,6 +67,9 @@ pub struct Generator {
     /// `[notes] after`: lines printed once the plan lands, each a template over the inputs and
     /// derived names (what to run next, a file to fill in).
     pub notes_after: Vec<String>,
+    /// `[[refuse]]`: the shapes of its values the generator does not write, each with the
+    /// sentence that says so; any that holds stops the plan before anything is written.
+    pub refusals: Vec<Refusal>,
     /// The project's lookup tables (`tables.toml` beside the generators), which a template reads
     /// as `{= kinds[f.kind].rust =}` and a list input's `keys_of` checks items against.
     pub tables: Tables,
@@ -629,7 +633,9 @@ const TOP_KEYS: &[&str] = &[
     "context",
     "uses",
     "notes",
+    "refuse",
 ];
+const REFUSE_KEYS: &[&str] = &["for", "when", "say"];
 const NOTES_KEYS: &[&str] = &["after"];
 const USE_KEYS: &[&str] = &["generator", "with", "unless", "first"];
 const INPUT_KEYS: &[&str] = &[
@@ -728,6 +734,7 @@ pub fn read_generator(
         uses: uses(&top)?,
         files: BTreeMap::new(),
         notes_after: notes_after(&top)?,
+        refusals: refusals(&top)?,
         tables: Tables::default(),
         model: None,
     })
@@ -744,6 +751,33 @@ fn notes_after(top: &Keys) -> Result<Vec<String>, String> {
     let keys = Keys::new("[notes]", table);
     keys.refuse_unknown(NOTES_KEYS)?;
     keys.texts("after")
+}
+
+/// `[[refuse]]`: each its loops (`for`, none when left out), its condition (`when`) and its
+/// sentence (`say`), both required.
+fn refusals(top: &Keys) -> Result<Vec<Refusal>, String> {
+    let Some(value) = top.table.get("refuse") else {
+        return Ok(Vec::new());
+    };
+    let list = value
+        .as_array()
+        .ok_or_else(|| "refuse must be written as [[refuse]] tables".to_string())?;
+    list.iter()
+        .enumerate()
+        .map(|(i, value)| {
+            let place = format!("[[refuse]] {}", i + 1);
+            let table = value
+                .as_table()
+                .ok_or_else(|| format!("{place}: must be a table"))?;
+            let keys = Keys::new(&place, table);
+            keys.refuse_unknown(REFUSE_KEYS)?;
+            Ok(Refusal {
+                loops: keys.texts("for")?,
+                when: keys.required_text("when")?,
+                say: keys.required_text("say")?,
+            })
+        })
+        .collect()
 }
 
 /// `[[uses]]`: each a generator id and its `with`.

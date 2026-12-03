@@ -294,6 +294,40 @@ fn status_says_storage_is_out_of_date_when_the_record_is_stale() {
     assert_eq!(steps(&status)[0]["notes"], json!([]));
 }
 
+#[test]
+fn a_waiting_storage_step_still_says_to_run_it_again_when_the_record_is_stale() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), STOW_FILE, "workouts: id\n");
+    // tables approved for a model without the field Set.reps; step 1 is not done (a field
+    // added to the root can break the build at the old rows file, failing step 1's check)
+    write_file(
+        dir.path(),
+        WORKOUT_RECORD,
+        "root    = \"Workout\"\nfeature = \"workouts\"\n\n[shape]\nlines = [\"Set.reps: u64\"]\n\n\
+         [tables]\nchanges = []\n",
+    );
+    let wired = wired_at(dir.path());
+    let status = status_of(&wired, Some("Workout"), None);
+    let stow = &steps(&status)[1];
+    assert_eq!(stow["status"], "waits", "{status}");
+    assert_eq!(stow["notes"][0], "waits for step 1");
+    let note = stow["notes"][1].as_str().unwrap();
+    assert!(
+        note.starts_with("the model changed since its tables were approved (")
+            && note.ends_with(
+                "): the files Stow owns are written for the old model, which may be why step \
+                 1 no longer passes; run Stow again (it stops on a file it creates that is \
+                 already there: the pack's notes say what to do then)"
+            ),
+        "{note}"
+    );
+    assert_eq!(
+        stow["enter"],
+        json!({ "form": { "generator": "stow", "given": { "root": "Workout" } } }),
+        "{status}"
+    );
+}
+
 /// Every file under the folder, with its bytes.
 fn every_file(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut files = BTreeMap::new();

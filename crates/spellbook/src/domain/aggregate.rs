@@ -127,6 +127,25 @@ pub struct ModelVariant {
     pub fields: Vec<ModelField>,
 }
 
+impl ModelType {
+    /// The type's own fields, then each variant's, in written order.
+    pub fn fields_and_variant_fields(&self) -> impl Iterator<Item = &ModelField> {
+        self.fields.iter().chain(self.variant_fields())
+    }
+
+    /// Each variant's fields, in written order; none for a struct.
+    ///
+    /// Example: `enum Load { Bodyweight, Added { weight: Weight } }` gives the one field
+    /// `weight`.
+    pub fn variant_fields(&self) -> impl Iterator<Item = &ModelField> {
+        let variants = match &self.form {
+            ModelForm::Enum(variants) => variants.as_slice(),
+            ModelForm::Struct => &[],
+        };
+        variants.iter().flat_map(|variant| &variant.fields)
+    }
+}
+
 impl ModelForm {
     /// Whether this is an enum one of whose variants holds data.
     pub fn is_enum_with_data(&self) -> bool {
@@ -676,8 +695,16 @@ impl<'r> Reader<'r> {
         }
     }
 
-    /// The root and every owned type, walking depth first from the root's fields, with the
-    /// problems of their fields and of their rebuilding.
+    /// The root and every owned type, walking depth first from the root's fields, then
+    /// reaching the types only an enum's variants hold, with the problems of their fields and
+    /// of their rebuilding.
+    ///
+    /// The variants come second so that a type a plain field holds takes its parent, wrapping
+    /// and depth from that field, wherever it sits in the walk.
+    ///
+    /// Example: with `struct Plan { load: Load, spare: Option<Weight> }` and
+    /// `enum Load { Bodyweight, Added { weight: Weight } }`, `Weight` is held by `Plan.spare`
+    /// (optional, depth 1), not by `Load.weight`.
     fn walk_owned(&self, root: &TypeShape) -> Walk {
         let start = Reached {
             shape: root,
@@ -690,11 +717,13 @@ impl<'r> Reader<'r> {
             types: Vec::new(),
             problems: Vec::new(),
         };
-        self.visit(start, &[], empty)
+        let by_fields = self.visit(start, &[], empty);
+        self.reach_through_variants(by_fields, 0)
     }
 
-    /// Adds a reached type, then visits each owned type its fields reach that is not yet in the
-    /// walk. `above` is the types between the root and this one.
+    /// Adds a reached type, then visits each owned type its own fields reach that is not yet in
+    /// the walk (an enum's variants wait for `reach_through_variants`). `above` is the types
+    /// between the root and this one.
     fn visit(&self, reached: Reached<'_>, above: &[&str], walk: Walk) -> Walk {
         let (model_type, problems) = self.model_type(&reached);
         let owned: Vec<ModelField> = model_type
@@ -712,6 +741,43 @@ impl<'r> Reader<'r> {
         owned.iter().fold(walk, |walk, field| {
             self.follow(&reached, field, &path, walk)
         })
+    }
+
+    /// Visits, for each walked type from the one at `next` on, the owned types its variants'
+    /// fields reach that the walk does not have yet. A type reached this way is walked as any
+    /// other, and its own variants are read in turn when the walk gets to it.
+    ///
+    /// Example: `enum Load { Bodyweight, Added { weight: Weight } }`, with no plain field
+    /// holding `Weight`, adds `Weight` held by `Load` in its field `weight`.
+    fn reach_through_variants(&self, walk: Walk, next: usize) -> Walk {
+        let Some(holder) = walk.types.get(next).cloned() else {
+            return walk;
+        };
+        let walk = self.follow_variant_fields(&holder, walk);
+        self.reach_through_variants(walk, next + 1)
+    }
+
+    /// Visits each owned type a walked type's variants' fields reach, as `follow` does for a
+    /// plain field.
+    fn follow_variant_fields(&self, holder: &ModelType, walk: Walk) -> Walk {
+        let Some(shape) = self.type_named(&holder.name) else {
+            return walk;
+        };
+        let reached = Reached {
+            shape,
+            parent: holder.parent.clone(),
+            held: holder.held,
+            presence: holder.presence,
+            depth: holder.depth,
+        };
+        let path = path_to(&walk.types, holder);
+        let path: Vec<&str> = path.iter().map(String::as_str).collect();
+        holder
+            .variant_fields()
+            .filter(|field| field.role == Role::Owned)
+            .fold(walk, |walk, field| {
+                self.follow(&reached, field, &path, walk)
+            })
     }
 
     /// Visits the type an owned field reaches, unless the walk already has it, or it is one of
@@ -1198,6 +1264,22 @@ impl<'r> Reader<'r> {
     fn type_named(&self, name: &str) -> Option<&'r TypeShape> {
         self.shape.types.iter().find(|found| found.name == name)
     }
+}
+
+/// The names of the walked types from the root down to this one, this one included, following
+/// each type's parent.
+///
+/// Example: `Weight`, held by `Set`, held by `Entry`, held by `Workout`, gives
+/// `["Workout", "Entry", "Set", "Weight"]`.
+fn path_to(walked: &[ModelType], model_type: &ModelType) -> Vec<String> {
+    let parent = model_type
+        .parent
+        .as_ref()
+        .and_then(|(holder, _)| walked.iter().find(|known| &known.name == holder));
+    let above = parent
+        .map(|parent| path_to(walked, parent))
+        .unwrap_or_default();
+    [above, vec![model_type.name.clone()]].concat()
 }
 
 /// A problem about a type's field (or method); an empty field is about the whole type.

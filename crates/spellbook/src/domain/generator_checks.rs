@@ -55,6 +55,7 @@ pub fn check_generator(generator: &Generator, languages: &Languages) -> Result<(
     in_generator_file(suggestions_name_queries(generator))?;
     tables_are_not_named_like_inputs(generator)?;
     templates_are_well_formed(generator)?;
+    in_generator_file(refusals_are_well_formed(generator))?;
     owned_files_have_no_hole_to_fill(generator)?;
     in_generator_file(owned_files_use_no_timestamp(generator))?;
     holes_agree(generator, languages)
@@ -558,6 +559,34 @@ fn templates_are_well_formed(generator: &Generator) -> Result<(), CheckProblem> 
         })?;
     }
     Ok(())
+}
+
+/// Each `[[refuse]]` reads as the template it is (its loops around its condition and its
+/// sentence), every name and part in it one the generator gives, and holds no hole: a refusal
+/// is said, never filled.
+///
+/// Example: `when = "t.nested"` over `tables.tables` is refused in `[[refuse]] 1` with the
+/// sentence a template naming `t.nested` gets.
+fn refusals_are_well_formed(generator: &Generator) -> Result<(), String> {
+    let names = known_names(generator);
+    let known: Vec<&str> = names.iter().map(String::as_str).collect();
+    generator
+        .refusals
+        .iter()
+        .enumerate()
+        .try_for_each(|(index, refusal)| {
+            let template = refusal.template();
+            let has_a_hole = !holes_in(&parse_body(&holes_stood_in(&template)?.text)?).is_empty();
+            let checked = match has_a_hole {
+                false => body_is_well_formed(generator, &template, &known, None),
+                true => Err(hole_in_a_refusal_text()),
+            };
+            checked.map_err(|why| format!("[[refuse]] {}: {why}", index + 1))
+        })
+}
+
+fn hole_in_a_refusal_text() -> String {
+    "a refusal is said, not filled: write its sentence without a hole".to_string()
 }
 
 /// The input an `each` edit that writes this template walks; `None` when no `each` edit

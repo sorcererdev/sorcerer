@@ -198,6 +198,8 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   (`Block { open_row, close_row, indent }` or `BrokenMarkers { row, why }`), `splice`, `Markers`,
   `with_markers_at`, `outside_every_block`, `adopt`, `first_lost_line` (which lets an opening marker's wording change) (`LostLine`). See
   [A sync, end to end](#a-sync-end-to-end).
+- `refusals.rs`: `Refusal { loops, when, say }` (a `[[refuse]]`), `Refusal::template` and
+  `sentences_of`; see [One generation, end to end](#one-generation-end-to-end).
 - `record.rs`: `GenerationRecord` (a line of `generations.jsonl`; a fix adds `fix: RecordedFix`
   and `changed: Vec<ChangedFile>`, whose `region` names the owned region that rewrote the file), `OpenHole` and `HolesFile`
   (`holes.json`, a core `Versioned` at version 1), `record_of`, `open_holes_of`. Each
@@ -444,7 +446,15 @@ one. A list
    tables input's paths against `layout_schema::LAYOUT` as a root input's against
    `model_schema::ROOT`. Then
    `Values::with_built_ins` adds the timestamp, `with_tables` the lookup tables, and
-   `Values::with_derived` adds `[derive]` in order.
+   `Values::with_derived` adds `[derive]` in order. Then `refuse_what_it_does_not_write` (in
+   `plan_generation.rs`) decides the generator's `[[refuse]]`s over those values: each
+   `Refusal` (`domain/refusals.rs`, read by `generator.rs::refusals`) is one template,
+   `Refusal::template` (its `for` loops around `{= if when =}say{= end =}`), rendered by `render`;
+   `sentences_of` keeps each non-empty line once, and any line stops the plan as
+   `PlanStop::Refused { generator, sentences }` (`refused_text`) before an edit is drafted. The
+   load check `generator_checks.rs::refusals_are_well_formed` checks that template as a body
+   (`body_is_well_formed`, so a part no value has is named) and refuses a hole in it. Which shapes
+   are refused, and the words, are the pack's: the engine names none.
 3. `plan_edits` (`own_edits`) takes the edits `edits_to_make` gives (in the file's order, an
    edit whose `WhenInput` does not hold over `Values::pairs` left out, an `each` edit once per
    `Values::items_of` its input, each an `EditToMake { number, edit, values }` whose values bind
@@ -679,7 +689,9 @@ a language: the owned line is written in the file's language's comment marks
    record's `changes().written()`, the approved tables, replace the entry's; a stale record is
    `LeftBecause::RecordStale`; no record keeps the entry's), then `resolve_inputs`; `text_at` finds
    the owned create whose `kept_path` is the entry's path and renders it with `owned_text`; anything
-   that fails is `LeftBecause::DoesNotBind` with the stop's sentence. `compared` then plans a
+   that fails is `LeftBecause::DoesNotBind` with the stop's sentence; so is a `[[refuse]]` that
+   holds for the bound values (`WrittenNow::bind` runs `refuse_what_it_does_not_write` after
+   `resolve_inputs`). `compared` then plans a
    missing file new, leaves a file without its owned line (`TakenBack`), and compares by tokens
    (`sorcerer_core::domain::token_fingerprint::same_tokens`, the file's grammar, or the text when
    it has none): the same tokens are `Fresh`, anything else the whole file changed, written in
@@ -1370,9 +1382,19 @@ given name must be in, which `TableLayout::names_are_in_the_form` applies (`is_i
 `ListOrder` by `one_of`; `AddedKinds`; `check_against` the kinds table). `table_changes.rs` holds
 `TableChanges` (`read`, `of_pairs`, `from_the_record`, `over`, `written`). The variants' fields an
 enum with data needs come from `query_shapes.rs` (`Variant::fields`) through `aggregate.rs`
-(`ModelVariant`). `table_layout_datum.rs` gives `datum()` and `json()` (each table's `path` up to
+(`ModelVariant`); the model walk (`Reader::walk_owned`) follows the owned fields of a variant
+too, in a second pass after the plain fields (`Reader::reach_through_variants`, over
+`ModelType::variant_fields`, the walk's order of types growing as it goes), so a type a plain
+field holds takes its parent, wrapping and depth from that field, and `Load::Added { weight:
+Weight }` reaches `Weight`; the model screen draws a variant's owned fields too (`held_lines`
+in `aggregate_text.rs`, over `ModelType::fields_and_variant_fields`),
+and `Rules::enum_columns` lays its field out as any other: a judgement point at
+`…load.Added.weight` whose `FieldSpot` has the variant, its columns inside it with
+`inlined_by` that point. `table_layout_datum.rs` gives `datum()` and `json()` (each table's `path` up to
 the root, `inlined`; a column's and a table's `FieldSpot` as `within`, `variant`, `part` and
-`optional` by `spot_parts`, `within` being the inlined point's `field` (`inlined_field`); each
+`optional` by `spot_parts`, `within` being the inlined point's `field` (`inlined_field`); a
+column's `under_variant` (`is_under_a_variant`: its own spot's variant, or any inlined point's
+around it, followed up `inlined_by`); each inlined point's `address`; each
 column's `core` and `refers_to`, set by `field_column`,
 `reference_column` and `owner_column`, and `target_column`, from `TableLayout::target_column_of`:
 the key (`LaidTable::key_column`) of the table of this layout it points at, as renamed, or the
@@ -1452,7 +1474,10 @@ since the record's approved tables when the step's generator has a tables input 
 hand has no generator: `covered_files` adds no files from the record, `holes_of_step` counts
 only the holes in its files, and it has no picks, and `StepStatus::of(before, found)`
 in `domain/step_status.rs` decides `Done`, `Partial(Vec<NotYet>)`, `NotStarted` or
-`Waits { on }`. `StepLine::shown(trusted)` turns each into the `StepShown` the reply carries
+`Waits { on, tables_stale }`: a step that waits keeps `StepFound::tables_stale`, because a field
+added to a stored root can break the build at the owned rows file and so fail the step before,
+and its notes then add `waiting_tables_stale_text`; `root_status.rs::enter_of` opens the step's
+form for it, not the "waits" sentence. `StepLine::shown(trusted)` turns each into the `StepShown` the reply carries
 (every note's text is built there: `not_yet_text`, `waits_text`), and `Checklist` is the whole
 reply, with `roots: [RootOffered { name, feature }]` for the window's root picker and
 `root_label` (not serialised) for the drawing's head; `steps_text` draws it for the command

@@ -179,11 +179,11 @@ fn owner_text(aggregate: &Aggregate) -> String {
     }
 }
 
-/// The root's owned and referred fields in written order, each owned type's own lines under it.
+/// The root's owned and referred fields in written order, an enum's variants' fields included,
+/// each owned type's own lines under the holder that first reached it.
 fn held_lines(aggregate: &Aggregate, holder: &ModelType) -> Vec<String> {
     holder
-        .fields
-        .iter()
+        .fields_and_variant_fields()
         .flat_map(|field| match field.role {
             Role::Owned => {
                 let line = line_at(holder.depth, "owns", &owned_text(aggregate, field));

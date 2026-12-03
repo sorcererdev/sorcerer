@@ -36,6 +36,7 @@ pub mod picks;
 pub mod plan;
 pub mod proposed_tables;
 pub mod record;
+pub mod refusals;
 pub mod region;
 pub mod report;
 pub mod rule;
