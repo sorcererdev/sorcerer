@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.14.0 — 2026-12-02
+
+Generators that refuse what they cannot write, and the model says where a method acts.
+
+- **`[[refuse]]` in a `generator.toml`** names the shapes the generator does not write: `for`
+  (loops, as a template's `for`), `when` (a condition) and `say` (a sentence template). They are
+  decided over the resolved values before anything is planned; any that holds stops the plan with
+  the pack's sentence (`spellbook: Persistence does not write this, so nothing was written: …`).
+  Checked at load like a template. `spellbook sync` leaves an owned file a refusal meets
+  (`owned-broken`, same sentence). The engine names no shape, language or tool.
+- **Values in a variant.** The model walk follows a variant's owned fields, so
+  `Load::Added { weight: Weight }` is read and laid out. Each inlined value has an `address`, and
+  each column an `under_variant`.
+- **A waiting step's stale tables.** A storage step that waits on a step whose check fails (the old
+  code no longer builds after the root changed) still says the model changed since its tables were
+  approved, and Enter opens its form.
+- **Where a method acts.** The model gives each parameter a role `position` (a parameter of the
+  language's position type, `[shape] position` in its `language.toml`, `usize` for Rust) and a
+  `part` (the part whose id it is), and each method `acts_on`, `counts` and `one_path`, and each
+  type `id_path`. The pack's templates decide where a form goes. A `usize` parameter used to read
+  as role `unknown`.
+- **Books:** *The keys*, *Shapes a generator refuses*, *Where a method acts*, the `[shape] position`
+  key in *Adding a language*, and the internals chapter on the model walk.
+
 ## 0.13.0 — 2026-12-02
 
 Generators that write whole files, and a status for every root.
