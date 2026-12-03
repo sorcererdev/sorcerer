@@ -136,7 +136,11 @@ fn reads_the_design_example() {
     let log_set = &model["methods"][1];
     assert_eq!(log_set["receiver"], "changes");
     assert_eq!(names(&log_set["params"]), ["entry", "reps", "weight"]);
-    assert_eq!(log_set["params"][0]["kind"], "int");
+    assert_eq!(
+        log_set["params"][0]["role"], "position",
+        "usize is Rust's position"
+    );
+    assert_eq!(log_set["params"][0]["kind"], "");
     assert_eq!(log_set["params"][2]["role"], "owned");
     assert_eq!(log_set["error"], "WorkoutError");
     assert!(problems(&model).is_empty(), "{:?}", problems(&model));
@@ -829,7 +833,7 @@ fn template_path_outside_the_schema_is_refused_at_load() {
     write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
     assert_eq!(
         load_problem(dir.path()),
-        "templates/peek.txt.dt: `t.colour` (line 3): a type of `root` has depth, fields, form, \
+        "templates/peek.txt.dt: `t.colour` (line 3): a type of `root` has depth, fields, form, id_path, \
          many, name, optional, owns, parent, parent_field, references, values, variants"
     );
 
@@ -1239,7 +1243,7 @@ fn kinds_lookup_over_a_model_field() {
     let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
     assert_eq!(
         plan.files[0].text,
-        "entry: i64 reps: i64 performed_on: time::Date notes: String "
+        "reps: i64 performed_on: time::Date notes: String "
     );
 }
 
@@ -1903,4 +1907,256 @@ fn distinct_must_name_a_value_part() {
          `distinct` keeps one item for each value of a text part, and a type of `root` has the \
          text parts depth, form, name, parent, parent_field"
     );
+}
+
+// ---- where a method acts: the part whose id it takes, a place in a list, one path down ----
+
+/// A tracker's workout: entries with ids, each with sets with ids and notes, and a method for
+/// each way a method can find what it acts on.
+const TRACKER_RS: &str = r#"use crate::features::accounts::domain::user::UserId;
+use crate::features::exercises::domain::exercise::ExerciseId;
+
+crate::id_newtype!(WorkoutId);
+
+pub struct Workout {
+    id: WorkoutId,
+    owner: UserId,
+    entries: Vec<Entry>,
+}
+
+pub struct Entry {
+    id: EntryId,
+    exercise: ExerciseId,
+    sets: Vec<Set>,
+    notes: Vec<String>,
+}
+
+pub struct Set {
+    id: SetId,
+    reps: u32,
+    weight: Weight,
+}
+
+pub struct Weight {
+    value: f64,
+}
+
+impl Workout {
+    pub fn add_entry(&mut self, exercise: ExerciseId) {}
+    pub fn log_set(&mut self, entry: EntryId, reps: u32) {}
+    pub fn remove_set(&mut self, entry: EntryId, set: SetId) {}
+    pub fn drop_set(&mut self, entry: EntryId, set: usize) {}
+    pub fn drop_note(&mut self, entry: EntryId, place: usize) {}
+    pub fn swap_sets(&mut self, first: SetId, second: SetId) {}
+    pub fn move_entry(&mut self, from: usize, to: usize) {}
+    pub fn remove_entry(&mut self, position: usize) {}
+}
+"#;
+
+fn method_named<'v>(model: &'v Value, name: &str) -> &'v Value {
+    model["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|method| method["name"] == name)
+        .unwrap_or_else(|| panic!("no method {name}"))
+}
+
+#[test]
+fn a_method_acts_on_the_deepest_part_whose_id_it_takes() {
+    let model = read_with(WORKOUT_PATH, TRACKER_RS, "Workout");
+    let acts_on = |name: &str| method_named(&model, name)["acts_on"].clone();
+    assert_eq!(acts_on("add_entry"), "", "no part's id: the root");
+    assert_eq!(acts_on("log_set"), "Entry");
+    assert_eq!(acts_on("remove_set"), "Set", "the set, inside its entry");
+    assert_eq!(acts_on("drop_set"), "Entry");
+    let remove_set = &method_named(&model, "remove_set")["params"];
+    assert_eq!(remove_set[0]["part"], "Entry");
+    assert_eq!(remove_set[1]["part"], "Set");
+    let add_entry = &method_named(&model, "add_entry")["params"];
+    assert_eq!(add_entry[0]["part"], "", "another root is not a part");
+}
+
+#[test]
+fn a_position_counts_in_the_list_named_for_it_or_the_only_one() {
+    let model = read_with(WORKOUT_PATH, TRACKER_RS, "Workout");
+    let counts = |name: &str| method_named(&model, name)["counts"].clone();
+    assert_eq!(
+        method_named(&model, "drop_set")["params"][1]["role"],
+        "position"
+    );
+    assert_eq!(counts("drop_set"), "sets", "named for its list");
+    assert_eq!(counts("log_set"), "", "no position");
+    assert_eq!(counts("drop_note"), "", "two lists, no name to choose");
+    assert_eq!(counts("move_entry"), "", "two positions");
+    assert_eq!(counts("remove_entry"), "entries", "the root's only list");
+}
+
+#[test]
+fn a_method_is_on_one_path_when_its_ids_and_place_lead_to_one_part() {
+    let model = read_with(WORKOUT_PATH, TRACKER_RS, "Workout");
+    let one_path = |name: &str| method_named(&model, name)["one_path"].clone();
+    for name in [
+        "add_entry",
+        "log_set",
+        "remove_set",
+        "drop_set",
+        "remove_entry",
+    ] {
+        assert_eq!(one_path(name), true, "{name}");
+    }
+    assert_eq!(one_path("drop_note"), false, "its list is not clear");
+    assert_eq!(one_path("swap_sets"), false, "two ids of one part");
+    assert_eq!(one_path("move_entry"), false, "two places");
+}
+
+#[test]
+fn a_type_names_the_parts_with_ids_that_hold_it() {
+    let model = read_with(WORKOUT_PATH, TRACKER_RS, "Workout");
+    assert!(names(&type_of(&model, "Workout")["id_path"]).is_empty());
+    assert!(names(&type_of(&model, "Entry")["id_path"]).is_empty());
+    assert_eq!(names(&type_of(&model, "Set")["id_path"]), ["Entry"]);
+    assert_eq!(
+        names(&type_of(&model, "Weight")["id_path"]),
+        ["Entry", "Set"]
+    );
+}
+
+#[test]
+fn a_template_places_each_form_by_the_part_it_acts_on() {
+    let dir = model_project();
+    write_file(dir.path(), WORKOUT_PATH, TRACKER_RS);
+    let template = "{= for t in root.types =}\n\
+        {= t.name =}({= for a in t.id_path =}{= a.name|snake =} {= end =}):\
+        {= for m in root.methods =}{= if m.one_path and m.acts_on == t.name =} {= m.name =}{= end =}{= end =}\n\
+        {= end =}";
+    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", template)]);
+    let rig = PlanRig::new(dir.path());
+    let plan = rig.plan("peek", &[("root", "Workout")]).unwrap();
+    assert_eq!(
+        plan.files[0].text,
+        "Workout():\nEntry(): log_set drop_set\nSet(entry ): remove_set\nWeight(entry set ):\n"
+    );
+}
+
+/// The tracker with more methods written into `Workout`'s impl.
+fn tracker_with(methods: &str) -> String {
+    TRACKER_RS.replacen(
+        "impl Workout {\n",
+        &format!("impl Workout {{\n{methods}"),
+        1,
+    )
+}
+
+#[test]
+fn a_position_of_a_part_whose_name_names_none_of_its_lists_is_scattered() {
+    let one_list =
+        tracker_with("    pub fn move_entry_to(&mut self, entry: EntryId, to: usize) {}\n")
+            .replacen("    notes: Vec<String>,\n", "", 1);
+    let model = read_with(WORKOUT_PATH, &one_list, "Workout");
+    let move_entry_to = method_named(&model, "move_entry_to");
+    assert_eq!(move_entry_to["acts_on"], "Entry");
+    assert_eq!(move_entry_to["counts"], "", "not the entry's only list");
+    assert_eq!(move_entry_to["one_path"], false);
+}
+
+#[test]
+fn a_position_of_the_root_naming_a_list_elsewhere_is_not_the_roots_only_list() {
+    let model = read_with(
+        WORKOUT_PATH,
+        &tracker_with("    pub fn drop_any_set(&mut self, set: usize) {}\n"),
+        "Workout",
+    );
+    let drop_any_set = method_named(&model, "drop_any_set");
+    assert_eq!(drop_any_set["counts"], "", "set names Entry.sets");
+    assert_eq!(drop_any_set["one_path"], false);
+}
+
+#[test]
+fn a_position_counts_in_the_list_of_its_item_type() {
+    let rounds = tracker_with("    pub fn drop_round(&mut self, entry: EntryId, set: usize) {}\n")
+        .replacen("    sets: Vec<Set>,\n", "    rounds: Vec<Set>,\n", 1);
+    let model = read_with(WORKOUT_PATH, &rounds, "Workout");
+    assert_eq!(method_named(&model, "drop_round")["counts"], "rounds");
+}
+
+#[test]
+fn an_optional_position_type_is_not_a_position() {
+    let model = read_with(
+        WORKOUT_PATH,
+        &tracker_with("    pub fn pick(&mut self, entry: EntryId, at: Option<usize>) {}\n"),
+        "Workout",
+    );
+    let at = &method_named(&model, "pick")["params"][1];
+    assert_ne!(at["role"], "position", "{at}");
+    assert_eq!(method_named(&model, "pick")["counts"], "");
+}
+
+#[test]
+fn of_two_parts_as_deep_the_method_acts_on_the_last() {
+    let two_lists = tracker_with("    pub fn pair(&mut self, entry: EntryId, plan: PlanId) {}\n")
+        .replacen(
+            "    entries: Vec<Entry>,\n}",
+            "    entries: Vec<Entry>,\n    plans: Vec<Plan>,\n}\n\npub struct Plan {\n    id: PlanId,\n}",
+            1,
+        );
+    let model = read_with(WORKOUT_PATH, &two_lists, "Workout");
+    assert_eq!(method_named(&model, "pair")["acts_on"], "Plan");
+}
+
+#[test]
+fn a_part_held_inside_an_enums_variant_is_scattered() {
+    let plates = tracker_with(
+        "    pub fn remove_plate(&mut self, plate: PlateId) {}\n    pub fn drop_plate(&mut self, plate: usize) {}\n",
+    )
+    .replacen(
+        "    entries: Vec<Entry>,\n}",
+        "    entries: Vec<Entry>,\n    load: Load,\n}\n\npub enum Load {\n    Bodyweight,\n    Added { plates: Vec<Plate> },\n}\n\npub struct Plate {\n    id: PlateId,\n    kg: f64,\n}",
+        1,
+    );
+    let model = read_with(WORKOUT_PATH, &plates, "Workout");
+    let remove_plate = method_named(&model, "remove_plate");
+    assert_eq!(remove_plate["acts_on"], "Plate");
+    assert_eq!(
+        remove_plate["one_path"], false,
+        "no page draws a part of a variant"
+    );
+    let drop_plate = method_named(&model, "drop_plate");
+    assert_eq!(drop_plate["counts"], "", "plate names Load.Added.plates");
+    assert_eq!(drop_plate["one_path"], false);
+}
+
+/// Reads shapes as the project does, with the language's position type left out, as a
+/// language whose `[shape]` names none.
+struct ShapesWithoutPosition<'s>(&'s dyn spellbook::ports::shapes::Shapes);
+
+impl spellbook::ports::shapes::Shapes for ShapesWithoutPosition<'_> {
+    fn read(
+        &self,
+        file: &Path,
+        text: &str,
+    ) -> sorcerer_core::Result<Option<spellbook::domain::file_shape::FileShape>> {
+        let shape = self.0.read(file, text)?;
+        Ok(shape.map(|mut shape| {
+            shape.words.position = String::new();
+            shape
+        }))
+    }
+}
+
+#[test]
+fn a_language_naming_no_position_type_has_no_positions() {
+    let dir = model_project();
+    write_file(dir.path(), WORKOUT_PATH, TRACKER_RS);
+    let wired = wired_at(dir.path());
+    let conventions = project_model_conventions(dir.path()).unwrap().unwrap();
+    let tables = project_tables(dir.path()).unwrap();
+    let shapes = ShapesWithoutPosition(&wired.shapes);
+    let found = find_aggregates(&wired.view, &shapes, &conventions, &tables).unwrap();
+    let model = found.named("Workout").unwrap().json();
+    let drop_set = method_named(&model, "drop_set");
+    assert_ne!(drop_set["params"][1]["role"], "position");
+    assert_eq!(drop_set["counts"], "");
+    assert_eq!(method_named(&model, "log_set")["acts_on"], "Entry");
+    assert_eq!(method_named(&model, "log_set")["one_path"], true);
 }

@@ -250,9 +250,13 @@ changes        = ["&mut self", "&'{} mut self", "self: &mut Self", "self: &'{} m
 # a receiver that takes the value and gives one back
 consumes       = ["self", "mut self", "self: Self", "mut self: Self"]
 public         = ["pub"]                 # what makes a type, method or field public
+position       = "usize"                 # a method's parameter of this type is a place in a list
 ```
 
-So `Option < Vec<a::Entry> >` reads as optional, many, `Entry`; `HashMap<String, Tag>` reads as
+`position` makes a method's parameter of that type, bare, a place in a list (the role
+`position`, see the domain model's [Where a method acts](spellbook.md#where-a-method-acts)); leave
+it out when the language has no type kept for that, as a parameter of it would read as nothing
+else. So `Option < Vec<a::Entry> >` reads as optional, many, `Entry`; `HashMap<String, Tag>` reads as
 `HashMap` with generic arguments it cannot read. A key left out matches nothing. Rust's
 `shapes.scm` is sorcerer's own and short; start from it for a new language.
 

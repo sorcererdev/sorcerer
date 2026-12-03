@@ -9,14 +9,16 @@ use crate::domain::aggregate::{
     ModelMethod, ModelParam, ModelProblem, ModelType, ModelVariant, Presence, Role, SharedTarget,
     Stored, Target, TargetFound, TargetIs,
 };
+use crate::domain::aggregate_paths::{MethodPath, id_path};
 use crate::domain::file_shape::{Receiver, VariantData};
 
 impl Aggregate {
     /// The model as a template reads it: a record of the root's name, feature, file, id, owner,
     /// `shared`, its `types` (root first, each with `parent`, `fields`, `values`, `owns`,
-    /// `references`), the root's own `fields`, `values`, `owns` and `references`,
-    /// `all_references` (each with `in` and `variant`, an enum variant's fields included),
-    /// `methods` (each with its `error_variants`, and `edit` marking the edit method), `edit`
+    /// `references` and `id_path`, the parts with an id that hold it), the root's own `fields`,
+    /// `values`, `owns` and `references`, `all_references` (each with `in` and `variant`, an enum
+    /// variant's fields included), `methods` (each with its `error_variants`, `edit` marking the
+    /// edit method, and where it acts: `acts_on`, `counts`, `one_path`; see [`MethodReach`]), `edit`
     /// (the edit method's name, or empty), `constructor` (one record, every part empty when the
     /// root has none), `problems`, and `used_kinds`: each kind a field of any type or variant
     /// has, once, in the kinds table's import order (see [`KindOrder`]), as `{ kind }`.
@@ -26,6 +28,7 @@ impl Aggregate {
     /// (its id, owner and references have no kind, so they are left out).
     ///
     /// [`KindOrder`]: crate::domain::model_conventions::KindOrder
+    /// [`MethodReach`]: crate::domain::aggregate_paths::MethodReach
     pub fn datum(&self) -> Datum {
         let root = type_datum(self.root());
         let root_part = |part: &str| match &root {
@@ -45,7 +48,18 @@ impl Aggregate {
             ("shared", Datum::Flag(self.sharing == SharedTarget::Yes)),
             (
                 "types",
-                Datum::List(self.types.iter().map(type_datum).collect()),
+                Datum::List(
+                    self.types
+                        .iter()
+                        .map(|found| {
+                            with_entry(
+                                type_datum(found),
+                                "id_path",
+                                id_path_datum(found, &self.types),
+                            )
+                        })
+                        .collect(),
+                ),
             ),
             ("fields", root_part("fields")),
             ("values", root_part("values")),
@@ -141,6 +155,17 @@ fn type_datum(found: &ModelType) -> Datum {
     ])
 }
 
+/// The parts with an id of their own that hold a type, outermost first, each `{ name }`.
+fn id_path_datum(found: &ModelType, types: &[ModelType]) -> Datum {
+    let names = id_path(&found.name, types);
+    Datum::List(
+        names
+            .iter()
+            .map(|name| record([("name", text(name))]))
+            .collect(),
+    )
+}
+
 fn variant_datum(variant: &ModelVariant) -> Datum {
     record([
         ("name", text(&variant.name)),
@@ -218,10 +243,17 @@ fn method_datum(root: &str, method: &ModelMethod, edit: Option<&str>) -> Datum {
         Receiver::Consumes => "consumes",
         _ => "changes",
     };
+    let reach = &method.reach;
     record([
         ("name", text(&method.name)),
         ("receiver", text(receiver)),
         ("params", params_datum(root, &method.name, &method.params)),
+        (
+            "acts_on",
+            text(reach.acts_on.as_deref().unwrap_or_default()),
+        ),
+        ("counts", text(reach.counts.as_deref().unwrap_or_default())),
+        ("one_path", Datum::Flag(reach.path == MethodPath::OnOnePath)),
         ("returns", text(&method.returns)),
         ("error", text(&method.error)),
         (
@@ -258,11 +290,17 @@ fn constructor_datum(root: &str, constructor: Option<&ModelConstructor>) -> Datu
     ])
 }
 
-/// A function's parameters; each one's address is `Workout.log_set(reps)`.
+/// A function's parameters; each one's address is `Workout.log_set(reps)`, and its `part` is
+/// the part of this aggregate whose id it is (`Entry` for `entry: EntryId`), empty otherwise.
 fn params_datum(root: &str, function: &str, params: &[ModelParam]) -> Datum {
     let params = params
         .iter()
         .map(|param| {
+            let part = param
+                .target
+                .as_ref()
+                .filter(|target| target.is == TargetIs::PartOfThisAggregate)
+                .map_or("", |target| target.name.as_str());
             let [target_name, target_feature, target_shared, target_part] =
                 target_parts(param.target.as_ref());
             record([
@@ -284,6 +322,7 @@ fn params_datum(root: &str, function: &str, params: &[ModelParam]) -> Datum {
                 target_feature,
                 target_shared,
                 target_part,
+                ("part", text(part)),
             ])
         })
         .collect();
@@ -329,6 +368,7 @@ pub fn role_word(role: Role) -> &'static str {
         Role::Value => "value",
         Role::Reference => "reference",
         Role::Owned => "owned",
+        Role::Position => "position",
         Role::Unknown => "unknown",
     }
 }

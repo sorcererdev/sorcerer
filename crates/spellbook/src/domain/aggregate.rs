@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use sorcerer_core::domain::name_forms::apply_filter;
 use sorcerer_core::domain::templates::fill;
 
+use crate::domain::aggregate_paths::MethodReach;
 use crate::domain::file_shape::{
     FieldShape, FileShape, GenericArgs, Generics, MethodShape, ParamShape, Receiver, ShapeWords,
     TypeForm, TypeShape, TypeText, Variant, VariantData, Visibility, Wrapper,
@@ -185,6 +186,9 @@ pub enum Role {
     Reference,
     /// A type in the root's file.
     Owned,
+    /// A place in a list, counted from 0 (the language's `position` type, `usize` in Rust).
+    /// Only a method's parameter is one: a field of that type is read as any other.
+    Position,
     /// None of these: listed among the problems.
     Unknown,
 }
@@ -253,6 +257,8 @@ pub struct ModelMethod {
     pub error: String,
     /// The error's variants when it is an enum in the root's file; none otherwise.
     pub error_variants: Vec<ErrorVariant>,
+    /// The part it acts on and how its parameters find it (see [`MethodReach`]).
+    pub reach: MethodReach,
 }
 
 /// The root's constructor as read: found, missing, or not looked for.
@@ -499,7 +505,11 @@ fn has_its_own_id(found: &TypeShape, conventions: &ModelConventions) -> bool {
             .any(|field| field.type_text.wrappers.is_empty() && field.type_text.core == own_id)
 }
 
-/// Whether a field of a type other than the named one holds the named type, in any wrapper.
+/// Whether a field of a type other than the named one holds the named type, in any wrapper, an
+/// enum's variants' fields included.
+///
+/// Example: `enum Load { Bodyweight, Added { plates: Vec<Plate> } }` reaches `Plate`, so a
+/// `Plate` with its own id is a part, not a second root.
 fn is_reached_from_another(shape: &FileShape, name: &str) -> bool {
     shape
         .types
@@ -507,7 +517,10 @@ fn is_reached_from_another(shape: &FileShape, name: &str) -> bool {
         .filter(|holder| holder.name != name)
         .any(|holder| match &holder.form {
             TypeForm::Struct(fields) => fields.iter().any(|field| field.type_text.core == name),
-            TypeForm::Enum(_) => false,
+            TypeForm::Enum(variants) => variants
+                .iter()
+                .flat_map(|variant| &variant.fields)
+                .any(|field| field.type_text.core == name),
         })
 }
 
@@ -540,7 +553,7 @@ impl Aggregate {
         let sharing = root_sharing(root, &shape.words, rules.conventions);
         let reader = Reader::new(shape, feature, rules, sharing, &root.name);
         let walk = reader.walk_owned(root);
-        let (methods, method_problems) = reader.changing_methods(root);
+        let (methods, method_problems) = reader.changing_methods(root, &walk.types);
         let (constructor, constructor_problems) = reader.constructor(root);
         let private_fields = reader.private_fields(&walk.types);
         Ok(Aggregate {
@@ -1164,13 +1177,18 @@ impl<'r> Reader<'r> {
         })
     }
 
-    /// The root's public changing methods, and a problem for each parameter not understood.
-    fn changing_methods(&self, root: &TypeShape) -> (Vec<ModelMethod>, Vec<ModelProblem>) {
+    /// The root's public changing methods, each with its reach among the walked types, and a
+    /// problem for each parameter not understood.
+    fn changing_methods(
+        &self,
+        root: &TypeShape,
+        types: &[ModelType],
+    ) -> (Vec<ModelMethod>, Vec<ModelProblem>) {
         let methods: Vec<ModelMethod> = root
             .methods
             .iter()
             .filter(|method| is_changing(method))
-            .map(|method| self.model_method(root, method))
+            .map(|method| self.model_method(root, method, types))
             .collect();
         let problems = methods
             .iter()
@@ -1179,12 +1197,19 @@ impl<'r> Reader<'r> {
         (methods, problems)
     }
 
-    fn model_method(&self, root: &TypeShape, method: &MethodShape) -> ModelMethod {
+    fn model_method(
+        &self,
+        root: &TypeShape,
+        method: &MethodShape,
+        types: &[ModelType],
+    ) -> ModelMethod {
         let error = error_of(method);
+        let params = self.params(root, &method.params);
         ModelMethod {
             name: method.name.clone(),
             receiver: method.receiver,
-            params: self.params(root, &method.params),
+            reach: MethodReach::of(&params, types),
+            params,
             returns: returns_of(method),
             error_variants: self.error_variants(&error),
             error,
@@ -1218,12 +1243,16 @@ impl<'r> Reader<'r> {
         (ConstructorRead::Found(constructor), problems)
     }
 
-    /// A function's parameters, each read as a field of the root is.
+    /// A function's parameters, each read as a field of the root is, except that a parameter
+    /// of the language's position type is a place in a list.
     fn params(&self, root: &TypeShape, params: &[ParamShape]) -> Vec<ModelParam> {
         params
             .iter()
             .map(|param| {
-                let reading = self.type_reading(root, &param.type_text);
+                let reading = match self.is_position(&param.type_text) {
+                    true => position_reading(),
+                    false => self.type_reading(root, &param.type_text),
+                };
                 ModelParam {
                     name: param.name.clone(),
                     role: reading.role,
@@ -1250,6 +1279,14 @@ impl<'r> Reader<'r> {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// Whether a parameter's type is the language's position type, bare (`usize`, not
+    /// `Option<usize>`).
+    fn is_position(&self, type_text: &TypeText) -> bool {
+        !self.words.position.is_empty()
+            && type_text.wrappers.is_empty()
+            && type_text.core == self.words.position
     }
 
     /// Whether the core is the id type of a type in this file (`EntryId` beside `Entry`).
@@ -1288,6 +1325,17 @@ fn problem(type_name: &str, field: &str, why: String) -> ModelProblem {
         type_name: type_name.to_string(),
         field: field.to_string(),
         why,
+    }
+}
+
+fn position_reading() -> TypeReading {
+    TypeReading {
+        role: Role::Position,
+        kind: String::new(),
+        target: None,
+        held: Held::One,
+        presence: Presence::Always,
+        problem: None,
     }
 }
 

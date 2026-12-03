@@ -60,3 +60,6 @@ changes        = ["&mut self", "&'{} mut self", "self: &mut Self", "self: &'{} m
 consumes       = ["self", "mut self", "self: Self", "mut self: Self"]
 # The visibility a type, method or field is public with.
 public         = ["pub"]
+# The type of a place in a list, counted from 0: a method's parameter of this type says which
+# item of a list it acts on (`remove_set(&mut self, entry: EntryId, set: usize)`).
+position       = "usize"

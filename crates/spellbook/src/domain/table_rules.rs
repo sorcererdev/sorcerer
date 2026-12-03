@@ -456,7 +456,10 @@ impl Rules<'_> {
                 address,
                 why: own_id_inlined_text(&place.table.type_name),
             }),
-            (Role::Unknown, _) => Err(LayoutStop::not_understood(address, self.problem_of(field))),
+            // A field is never a position (only a parameter is); read so, it is not understood.
+            (Role::Unknown | Role::Position, _) => {
+                Err(LayoutStop::not_understood(address, self.problem_of(field)))
+            }
         }
     }
 

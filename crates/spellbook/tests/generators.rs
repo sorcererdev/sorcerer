@@ -1037,8 +1037,8 @@ fn item_is_known_only_where_each_gives_it() {
             "unless   = \"edit\"",
             "{= item.colour =}\n"
         ),
-        "templates/verb.txt.dt: `item.colour` (line 1): a method of `root` has edit, error, \
-         error_variants, name, params, receiver, returns"
+        "templates/verb.txt.dt: `item.colour` (line 1): a method of `root` has acts_on, counts, edit, error, \
+         error_variants, name, one_path, params, receiver, returns"
     );
 }
 
@@ -1053,7 +1053,7 @@ fn picks_keys_are_checked_against_the_model() {
     assert_eq!(
         verbs_problem("unless   = \"edit\"", "unless   = \"name\"", VERB_TXT),
         "generator.toml: [inputs.methods] unless = \"name\": name a flag of a method of \
-         `root` (edit)"
+         `root` (edit, one_path)"
     );
     assert_eq!(
         verbs_problem("of       = \"root\"", "of       = \"writes\"", VERB_TXT),
@@ -1101,8 +1101,8 @@ fn values_in_a_hole_are_checked_at_load() {
     };
     assert_eq!(
         problem("fn f() {\n    {= ? refuse_{= item|snake =}: block | {= item.colour =} =}\n}\n"),
-        "templates/refuse.rs.dt: `item.colour` (line 1): a method of `root` has edit, error, \
-         error_variants, name, params, receiver, returns"
+        "templates/refuse.rs.dt: `item.colour` (line 1): a method of `root` has acts_on, counts, edit, error, \
+         error_variants, name, one_path, params, receiver, returns"
     );
     let dir = model_project_with_refuse(REFUSE_RS);
     let toml = REFUSE_TOML.replace("each     = \"methods\"", "").replace(
