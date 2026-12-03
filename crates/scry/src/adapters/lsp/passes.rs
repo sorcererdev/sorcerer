@@ -24,10 +24,12 @@ use sorcerer_core::Cancel;
 use sorcerer_core::adapters::files_view::FilesView;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project::Project;
+use sorcerer_core::domain::versioned::Snapshot;
 use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_lsp::WorkDone;
 
 use super::{Publish, Server, lock, project_file};
+use crate::adapters::json_finding_store::JsonFindingStore;
 use crate::adapters::markdown_run_log::{RESULT, runs_dir, write_run};
 use crate::adapters::scry_toml::ScryToml;
 use crate::adapters::wiring::Wiring;
@@ -36,6 +38,7 @@ use crate::domain::config::ScryConfig;
 use crate::domain::generated_units::GeneratedUnits;
 use crate::domain::log_text::{count, section, usd};
 use crate::domain::scope::ScopeRequest;
+use crate::ports::finding_store::FindingStore;
 use crate::ports::settings::Settings;
 use crate::usecases::review_change::scope::scope_of;
 use crate::usecases::review_change::{
@@ -164,7 +167,7 @@ impl<W: Wiring + 'static> Server<W> {
         if let Some(why) = &failure {
             self.log_error(why);
         }
-        self.end_line(&pass, failure.is_some().then_some(REVIEW_FAILED));
+        self.end_line(&pass, failure.is_some().then(|| REVIEW_FAILED.to_string()));
         self.finish(&pass);
     }
 
@@ -281,7 +284,7 @@ impl<W: Wiring + 'static> Server<W> {
                 return Err(e.into());
             }
         };
-        self.after_review(pass, &config, &report);
+        self.after_review(pass, &project, &config, &report);
         if pass.made_a_call() || !report.failures.is_empty() {
             let overtaken = pass.overtaken.load(Ordering::SeqCst);
             let text = run_text(&files, &lock(&run_log), &report, overtaken);
@@ -340,17 +343,25 @@ impl<W: Wiring + 'static> Server<W> {
         self.client.show_working(REVIEWING_INLINE, &places);
     }
 
-    /// After the review: what it changed is published, the progress line ends (saying the
-    /// review failed, unless a save cancelled it on purpose), and the day's message is said
-    /// when the day's cap held something back.
-    fn after_review(&self, pass: &RunningPass, config: &ScryConfig, report: &ReviewReport) {
+    /// After the review: what it changed is published, the progress line ends (saying what
+    /// the pass found, or that the review failed; nothing when a save cancelled it on
+    /// purpose), and the day's message is said when the day's cap held something back.
+    fn after_review(
+        &self,
+        pass: &RunningPass,
+        project: &Project,
+        config: &ScryConfig,
+        report: &ReviewReport,
+    ) {
         // a pass that made a call published when it stored; one that only resolved a unit
         // put back publishes now
         if !pass.made_a_call() && !report.touched.is_empty() {
             self.publish_open();
         }
-        let failed = !report.failures.is_empty() && !pass.overtaken.load(Ordering::SeqCst);
-        self.end_line(pass, failed.then_some(REVIEW_FAILED));
+        self.end_line(
+            pass,
+            last_message(project, report, pass.overtaken.load(Ordering::SeqCst)),
+        );
         // `looked_at` counts units in calls that answered: a pass whose cap is below one
         // call's estimate, or whose calls fail, sends nothing that answers and is not repeated
         let continues = report.capped > 0 && !report.day_spent && report.looked_at > 0;
@@ -386,7 +397,7 @@ impl<W: Wiring + 'static> Server<W> {
         self.client.log(&said);
         if pass.made_a_call() {
             self.keep_run_log(project, now, run_log);
-            self.end_line(pass, Some(PASS_SKIPPED));
+            self.end_line(pass, Some(PASS_SKIPPED.to_string()));
             self.client.say(MessageType::WARNING, &said);
         }
     }
@@ -454,11 +465,11 @@ impl<W: Wiring + 'static> Server<W> {
 
     /// Ends the pass's progress line if it began, once what the pass asked to publish is
     /// published, with `message` when the pass did not end well (`REVIEW_FAILED`).
-    fn end_line(&self, pass: &RunningPass, message: Option<&'static str>) {
+    fn end_line(&self, pass: &RunningPass, message: Option<String>) {
         if let Some(line) = lock(&pass.line).take() {
             self.client.clear_working();
             self.publish(Publish::After(Box::new(move || {
-                line.end(message);
+                line.end(message.as_deref());
             })));
         }
     }
@@ -520,6 +531,79 @@ const PASS_SKIPPED: &str = "skipped, see \"scry log\"";
 
 /// What the editor writes after a unit's first line while it is reviewed.
 const REVIEWING_INLINE: &str = "\u{27f3} scry: reviewing\u{2026}";
+
+/// What the progress line says as a reviewed pass ends: nothing when a newer save overtook
+/// the pass, that the review failed when a call failed, else what the pass found.
+fn last_message(project: &Project, report: &ReviewReport, overtaken: bool) -> Option<String> {
+    if overtaken {
+        return None;
+    }
+    if !report.failures.is_empty() {
+        return Some(REVIEW_FAILED.to_string());
+    }
+    Some(found_text(&findings_of_the_pass(project, report)))
+}
+
+/// The type and the file of each finding this pass added to the store (not every open
+/// finding: one from an earlier pass is not news). A store that cannot be read gives none.
+fn findings_of_the_pass(project: &Project, report: &ReviewReport) -> Vec<(String, PathBuf)> {
+    let store = JsonFindingStore::at(project.state.join("scry/findings.json"));
+    let Ok(Snapshot::Current(stored)) = store.read() else {
+        return Vec::new();
+    };
+    report
+        .new
+        .iter()
+        .filter_map(|id| stored.get(&id.0))
+        .map(|f| (f.issue_type.clone(), f.place.file.clone()))
+        .collect()
+}
+
+/// What a pass found, as the progress line's last words. `(type, file)` is one finding.
+/// Types are counted most first, files are named by their file name, three at most.
+///
+/// Example: `no findings`, `1 finding (convention) in create_exercise.rs`,
+/// `3 findings (2 bugs, 1 convention) in create_exercise.rs, routes.rs`.
+fn found_text(found: &[(String, PathBuf)]) -> String {
+    if found.is_empty() {
+        return "no findings".to_string();
+    }
+    let mut by_type: Vec<(&str, usize)> = Vec::new();
+    for (issue_type, _) in found {
+        match by_type.iter_mut().find(|(seen, _)| seen == issue_type) {
+            Some((_, n)) => *n += 1,
+            None => by_type.push((issue_type, 1)),
+        }
+    }
+    by_type.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    let types: Vec<String> = match found {
+        [(only, _)] => vec![only.clone()],
+        _ => by_type.iter().map(|&(t, n)| count(n, t)).collect(),
+    };
+    let mut files: Vec<String> = Vec::new();
+    for (_, file) in found {
+        let name = file.file_name().map_or_else(
+            || forward_slashes(file),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        if !files.contains(&name) {
+            files.push(name);
+        }
+    }
+    let more = files.len().saturating_sub(3);
+    files.truncate(3);
+    let more_text = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    format!(
+        "{} ({}) in {}{more_text}",
+        count(found.len(), "finding"),
+        types.join(", "),
+        files.join(", ")
+    )
+}
 
 /// `reviewing 1 unit`, `reviewing 2 units`.
 fn reviewing_text(units: usize) -> String {
