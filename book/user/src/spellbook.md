@@ -750,7 +750,7 @@ function is never read, so test helpers in `mod tests` never become part of the 
   holder, its `optional` and its depth from the plain field (`spare: Option<Weight>` beside
   `Load::Added { weight: Weight }` makes `Weight` an optional part held by `spare`). An owned enum
   is shown with its variants (`unit: one of Kg, Lb`); a variant that holds fields is marked `(…)`,
-  and the types its fields own are drawn under the enum. Each root owns
+  and what its fields own or refer to is drawn under the enum. Each root owns
   the types in its own file: an `Entry` in `workout.rs` and another in `routine.rs` are two types.
 - **A reference** resolves against every root in the project, a root in a file that is not
   read included. One whose root is not written yet is still a reference, shown "(not written
