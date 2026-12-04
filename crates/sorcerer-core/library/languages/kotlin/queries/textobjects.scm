@@ -76,3 +76,11 @@
   (integer_literal)
   (real_literal)
 ] @number.inner
+
+; a class with constructor parameters and no body (`data class Table(val n: Int)`) declares data:
+; the parameters are its body, so it is not a stub
+(class_declaration
+  (primary_constructor
+    (class_parameter))
+  @class.inner
+  .)

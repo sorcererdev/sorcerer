@@ -1,7 +1,7 @@
 src/main/scala/booking/Registry.scala:8-8 class Registry stub
 src/main/scala/booking/model/Booking.scala:4-8 class Booking
 src/main/scala/booking/model/Booking.scala:5-7 method Booking.isFor
-src/main/scala/booking/model/Table.scala:4-4 class Table stub
+src/main/scala/booking/model/Table.scala:4-4 class Table
 src/main/scala/booking/model/Table.scala:7-9 class Area
 src/main/scala/booking/model/Table.scala:11-13 type Seated
 src/main/scala/booking/model/Table.scala:12-12 method Seated.seatsLeft stub

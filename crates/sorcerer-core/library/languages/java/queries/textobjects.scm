@@ -98,3 +98,14 @@
 (statement) @statement.outer
 
 (return_statement) @statement.outer
+
+; a record with components and an empty body (`record Table(int n) {}`) declares data: the
+; components are its body, so it is not a stub
+(record_declaration
+  parameters: (formal_parameters
+    (formal_parameter)) @class.inner
+  body: (class_body
+    .
+    "{"
+    .
+    "}"))

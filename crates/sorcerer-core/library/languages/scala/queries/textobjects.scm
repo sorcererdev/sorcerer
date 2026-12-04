@@ -65,3 +65,10 @@
   (comment)
   (block_comment)
 ] @comment.outer
+
+; a class with parameters and no body (`case class Table(n: Int)`) declares data: the parameters
+; are its body, so it is not a stub
+(class_definition
+  class_parameters: (class_parameters
+    (class_parameter)) @class.inner
+  !body)

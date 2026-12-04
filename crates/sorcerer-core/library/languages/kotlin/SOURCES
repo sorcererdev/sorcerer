@@ -22,5 +22,6 @@ imports.scm      sorcerer's own (not vendored): `@import.path`, an import's dott
 #   body or the expression of an `= x` body (so an empty body reads as empty); `@statement.outer`
 #   and `@parameter.inner` are added at the nodes the lists hold (upstream's `@parameter.inner` was
 #   the parameter's name, not the item); the primary constructor, getter and setter captures, and
-#   the `@parameter.outer` of a `class_parameter`, are dropped.
+#   the `@parameter.outer` of a `class_parameter`, are dropped, except that a class whose primary constructor has parameters and nothing
+#   after it (`data class T(val n: Int)`) has the constructor as its class body, so it is not a stub.
 # Kotlin `[test]` is left out (a project's choice). `[imports]` follows Gradle's layout.
