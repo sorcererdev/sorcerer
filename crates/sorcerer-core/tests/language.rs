@@ -86,14 +86,14 @@ fn a_project_language_with_files_and_grammar_is_a_new_language() {
     let d = support::git_project();
     support::write(
         d.path(),
-        ".sorcerer/languages/kotlin/language.toml",
-        "files = [\"**/*.kt\"]\ngrammar = { git = \"https://github.com/tree-sitter/tree-sitter-kotlin\", rev = \"abc\" }\n",
+        ".sorcerer/languages/gleam/language.toml",
+        "files = [\"**/*.gleam\"]\ngrammar = { git = \"https://github.com/gleam-lang/tree-sitter-gleam\", rev = \"abc\" }\n",
     );
     let p = open(d.path());
-    assert!(p.languages.names().contains(&"kotlin"));
-    let kotlin = p.languages.for_path(Path::new("app/Main.kt")).unwrap();
-    assert_eq!(kotlin.unit_separator, ".");
-    assert!(matches!(&kotlin.grammar, GrammarSource::Git { rev, .. } if rev == "abc"));
+    assert!(p.languages.names().contains(&"gleam"));
+    let gleam = p.languages.for_path(Path::new("src/app/main.gleam")).unwrap();
+    assert_eq!(gleam.unit_separator, ".");
+    assert!(matches!(&gleam.grammar, GrammarSource::Git { rev, .. } if rev == "abc"));
 }
 
 #[test]
@@ -101,13 +101,13 @@ fn a_local_grammar_path_is_relative_to_the_layer() {
     let d = support::git_project();
     support::write(
         d.path(),
-        ".sorcerer/languages/kotlin/language.toml",
-        "files = [\"**/*.kt\"]\ngrammar = { path = \"grammar\" }\n",
+        ".sorcerer/languages/gleam/language.toml",
+        "files = [\"**/*.gleam\"]\ngrammar = { path = \"grammar\" }\n",
     );
     let p = open(d.path());
-    let want = p.root.join(".sorcerer/languages/kotlin/grammar");
+    let want = p.root.join(".sorcerer/languages/gleam/grammar");
     assert!(
-        matches!(&p.languages.get("kotlin").unwrap().grammar, GrammarSource::Local(g) if *g == want)
+        matches!(&p.languages.get("gleam").unwrap().grammar, GrammarSource::Local(g) if *g == want)
     );
 }
 
@@ -116,11 +116,11 @@ fn a_project_language_without_a_grammar_is_an_error_naming_it() {
     let d = support::git_project();
     support::write(
         d.path(),
-        ".sorcerer/languages/kotlin/language.toml",
-        "files = [\"**/*.kt\"]\n",
+        ".sorcerer/languages/gleam/language.toml",
+        "files = [\"**/*.gleam\"]\n",
     );
     let e = Project::open(d.path()).unwrap_err().to_string();
-    assert!(e.contains("kotlin") && e.contains("grammar"), "{e}");
+    assert!(e.contains("gleam") && e.contains("grammar"), "{e}");
 }
 
 #[test]
@@ -129,10 +129,10 @@ fn a_named_language_with_no_file_is_an_error() {
     support::write(
         d.path(),
         ".sorcerer/config.toml",
-        "[languages]\nnames = [\"zig\"]\n",
+        "[languages]\nnames = [\"nim\"]\n",
     );
     let e = Project::open(d.path()).unwrap_err().to_string();
-    assert!(e.contains("zig") && e.contains("no language file"), "{e}");
+    assert!(e.contains("nim") && e.contains("no language file"), "{e}");
 }
 
 #[test]
@@ -196,13 +196,13 @@ fn a_grammar_may_name_its_folder_in_the_repository() {
     let d = support::git_project();
     support::write(
         d.path(),
-        ".sorcerer/languages/kotlin/language.toml",
-        "files = [\"**/*.kt\"]\ngrammar = { git = \"https://example.com/g\", rev = \"abcdef1\", dir = \"kotlin\" }\n",
+        ".sorcerer/languages/gleam/language.toml",
+        "files = [\"**/*.gleam\"]\ngrammar = { git = \"https://example.com/g\", rev = \"abcdef1\", dir = \"gleam\" }\n",
     );
     let p = open(d.path());
     assert!(matches!(
-        &p.languages.get("kotlin").unwrap().grammar,
-        GrammarSource::Git { dir: Some(dir), .. } if dir == "kotlin"
+        &p.languages.get("gleam").unwrap().grammar,
+        GrammarSource::Git { dir: Some(dir), .. } if dir == "gleam"
     ));
 }
 
@@ -212,9 +212,9 @@ fn a_grammar_folder_that_climbs_out_is_refused() {
         let d = support::git_project();
         support::write(
             d.path(),
-            ".sorcerer/languages/kotlin/language.toml",
+            ".sorcerer/languages/gleam/language.toml",
             &format!(
-                "files = [\"**/*.kt\"]\ngrammar = {{ git = \"https://example.com/g\", rev = \"abcdef1\", dir = \"{dir}\" }}\n"
+                "files = [\"**/*.gleam\"]\ngrammar = {{ git = \"https://example.com/g\", rev = \"abcdef1\", dir = \"{dir}\" }}\n"
             ),
         );
         let e = Project::open(d.path()).unwrap_err().to_string();
