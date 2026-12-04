@@ -10,7 +10,8 @@ imports.scm      sorcerer's own (not vendored): `@import.path`, the string a `re
 #   tags.scm: the method and class patterns lose their `(comment)* @doc` prefix and the `#strip!`
 #   and `#select-adjacent!` directives (the definition stays; only the doc comment is dropped).
 #   The last pattern, a bare identifier or constant as a `@reference.call` guarded by
-#   `#is-not? local`, is removed: it needs locals. The `(call method: …) @reference.call` pattern
+#   `#is-not? local`, is removed: it needs locals. The `alias` pattern (`@definition.method`) is
+#   removed: an alias has no body, so every `alias new old` read as an empty stub. The `(call method: …) @reference.call` pattern
 #   is kept: it marks the whole call.
 #   textobjects.scm: added `(body_statement (_) @statement.outer)` and `@function.inner` for the
 #   body of a method written without a `body_statement` (`def f = x`), after the upstream text.

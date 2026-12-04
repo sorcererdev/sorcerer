@@ -3,7 +3,7 @@ lib/booking/close_table.rb:5-16 module Booking
 lib/booking/close_table.rb:7-15 class Booking.CloseTable
 lib/booking/close_table.rb:8-10 method CloseTable.close_table stub
 lib/booking/close_table.rb:12-14 method CloseTable.open?
-lib/booking/models.rb:3-16 module Booking
-lib/booking/models.rb:5-15 class Booking.Reservation
-lib/booking/models.rb:8-10 method Reservation.initialize
-lib/booking/models.rb:12-14 method Reservation.for?
+lib/booking/models.rb:3-17 module Booking
+lib/booking/models.rb:5-16 class Booking.Reservation
+lib/booking/models.rb:9-11 method Reservation.initialize
+lib/booking/models.rb:13-15 method Reservation.for?

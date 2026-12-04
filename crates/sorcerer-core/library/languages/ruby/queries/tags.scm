@@ -7,9 +7,6 @@
     name: (_) @name) @definition.method
 ]
 
-(alias
-  name: (_) @name) @definition.method
-
 (setter
   (identifier) @ignore)
 
