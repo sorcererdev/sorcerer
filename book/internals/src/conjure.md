@@ -338,7 +338,7 @@ captured path on `[imports] separator` or else the language's `unit_separator`
 `[imports] resolve` template over `{= path =}` and `{= dir =}` (the importing file's folder, `.`
 at the root), then once more without the last word (never when it is `.` or `..`).
 `project_file_for` takes the words as an `Import`; `inside_the_project` folds `.` and `..` out of
-a filled path and drops one that is absolute or climbs out of the project. When a language's test file is the file itself (Rust), the situation says the tests live in
+a filled path and drops one that is absolute or climbs out of the project. When the test file is the file itself (a Rust project's `tests_for = "{= dir =}/{= stem =}.rs"`), the situation says the tests live in
 it instead of showing it twice. The session block reads the disk; the editor's unsaved text
 reaches the writer through the file, its test file and the related files, which the view
 supplies.

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Tests scripts/no-language-names over a throwaway tree: each refused form planted in
 # crates/*/src is named, the same forms in crates/*/tests and in comments pass, and clean code
-# passes. The tree's library ships python and go (code languages: their queries capture units),
-# json (no units, so its name and extension are not refused) and c and r (code languages with
-# one-letter names and extensions, which the check skips); its rules.toml lists python and go,
-# and a rules.toml that drifts from the library is refused.
+# passes. The tree's library ships python, go and cpp (code languages: their queries capture
+# units; cpp also claims the one-letter `.h`, which the check skips), json (no units, so its name
+# and extension are not refused) and c and r (code languages with one-letter names, which the
+# check skips with their extensions); its rules.toml lists cpp, go and python, and a rules.toml
+# that drifts from the library is refused.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 check="$here/no-language-names"
@@ -14,14 +15,16 @@ trap 'rm -rf "$d" "$clean"' EXIT
 
 put() { mkdir -p "$(dirname "$d/$1")"; cat > "$d/$1"; }
 
-# a library of five languages, the same in both trees
+# a library of six languages, the same in both trees
 library() {
   local at=$1
-  mkdir -p "$at/crates/sorcerer-core/library/languages/"{python,go,json,c,r}/queries
+  mkdir -p "$at/crates/sorcerer-core/library/languages/"{python,go,json,c,r,cpp}/queries
   printf 'files = ["**/*.c", "**/*.h"]\n' > "$at/crates/sorcerer-core/library/languages/c/language.toml"
   printf '(function_definition) @definition.function\n' > "$at/crates/sorcerer-core/library/languages/c/queries/tags.scm"
   printf 'files = ["**/*.R", "**/*.r"]\n' > "$at/crates/sorcerer-core/library/languages/r/language.toml"
   printf '(function_definition) @definition.function\n' > "$at/crates/sorcerer-core/library/languages/r/queries/tags.scm"
+  printf 'files = ["**/*.cpp", "**/*.h"]\n' > "$at/crates/sorcerer-core/library/languages/cpp/language.toml"
+  printf '(function_definition) @definition.function\n' > "$at/crates/sorcerer-core/library/languages/cpp/queries/tags.scm"
   printf 'files = ["**/*.py"]\n' > "$at/crates/sorcerer-core/library/languages/python/language.toml"
   printf '; units\n(function_definition) @definition.function\n' > "$at/crates/sorcerer-core/library/languages/python/queries/tags.scm"
   printf 'files = ["**/*.go"]\n' > "$at/crates/sorcerer-core/library/languages/go/language.toml"
@@ -33,8 +36,8 @@ library() {
   cat > "$at/.sorcerer/spellbook/rules.toml" <<TOML
 [rules.no-language-name-in-the-engine]
 match    = { any = [
-  { kind = "string_literal", regex = "(?i)^\\"(${2:-go|python})\\"\$|\\\\.(go|py)\\"\$" },
-  { kind = "raw_string_literal", regex = "(?i)\\\\.(go|py)\\"#*\$" },
+  { kind = "string_literal", regex = "(?i)^\\"(${2:-cpp|go|python})\\"\$|\\\\.(cpp|go|py)\\"\$" },
+  { kind = "raw_string_literal", regex = "(?i)\\\\.(cpp|go|py)\\"#*\$" },
 ] }
 
 [rules.no-tool-in-the-engine]
@@ -76,6 +79,7 @@ fn z() -> &'static str { "dart pub get" }
 fn aa() -> &'static str { "gem install rails" }
 fn ab() -> &'static str { "rake spec" }
 fn ac() -> &'static str { "run elm-test" }
+fn ad(p: &Path) -> bool { p.ends_with("main.cpp") }
 RS
 }
 
@@ -127,6 +131,7 @@ want=(
   "crates/x/src/lib.rs:27: a tool named: gem"
   "crates/x/src/lib.rs:28: a tool named: rake"
   "crates/x/src/lib.rs:29: a tool named: elm-test"
+  "crates/x/src/lib.rs:30: a language named: .cpp\""
 )
 fail=0
 for w in "${want[@]}"; do
@@ -137,7 +142,7 @@ for quiet in "crates/x/tests/t.rs" "crates/x/src/clean.rs"; do
 done
 named=$(grep -c '^crates/' <<<"$out" || true)
 # line 3 names .rs, which this tree's library does not ship: not refused
-[ "$named" -eq 28 ] || { echo "FAIL: $named lines name a coupling, want 28"; fail=1; }
+[ "$named" -eq 29 ] || { echo "FAIL: $named lines name a coupling, want 29"; fail=1; }
 [ "$fail" -eq 0 ] || { echo "$out"; exit 1; }
 
 mkdir -p "$clean/crates/x/src"
@@ -148,6 +153,6 @@ library "$clean"
 # a rules.toml that lists a language the library does not ship, and misses one it does
 library "$clean" "python|rust"
 out=$("$check" "$clean" 2>&1) && { echo "FAIL: no-language-names passed a rules.toml that drifted"; exit 1; }
-grep -qF "its languages drift from the library and this script: missing go; not shipped rust;" <<<"$out" \
+grep -qF "its languages drift from the library and this script: missing cpp go; not shipped rust;" <<<"$out" \
   || { echo "FAIL: the drift is not named"; echo "$out"; exit 1; }
 echo "no-language-names-test: ok"
