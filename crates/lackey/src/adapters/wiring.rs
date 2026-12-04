@@ -99,6 +99,7 @@ pub fn task_deps(
         root: project.root.clone(),
         config: lackey_config(project)?,
         price_of: sorcerer_models::adapters::anthropic::shipped_price,
+        decider: None,
     })
 }
 

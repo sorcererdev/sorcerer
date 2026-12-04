@@ -43,8 +43,9 @@ pub struct ServerConfig {
 }
 
 pub type OpenProject = Box<dyn Fn(&Path) -> anyhow::Result<Project> + Send + Sync>;
-/// Jev for a project, recording its calls under lackey; none when its key is not set.
-pub type WireDecider = Box<dyn Fn(&Project) -> Option<Arc<dyn Decider>> + Send + Sync>;
+/// Jev for a project, recording its calls under lackey and the verb given (`decide` for triage,
+/// `place` for placement); none when its key is not set.
+pub type WireDecider = Box<dyn Fn(&Project, &str) -> Option<Arc<dyn Decider>> + Send + Sync>;
 /// The researcher on the project's provider, reading through the view; none without one.
 pub type WireResearcher =
     Box<dyn Fn(&Project, Arc<dyn CodebaseView>) -> Option<Arc<dyn Researcher>> + Send + Sync>;
@@ -59,10 +60,10 @@ impl ServerConfig {
             trust: TrustList::user(&*env),
             clock: Arc::new(SystemClock),
             agent: live_agents(),
-            decider: Box::new(move |project| {
+            decider: Box::new(move |project, verb| {
                 let ledger: Arc<dyn Ledger> = Arc::new(JsonlLedger::for_project(project).ok()?);
                 let jev = Jev::from_env(&project.config.decide, &*for_jev, Some(ledger)).ok()?;
-                Some(Arc::new(jev.for_product(PRODUCT)))
+                Some(Arc::new(jev.for_product(PRODUCT).for_verb(verb)))
             }),
             researcher: Box::new(move |project, view| researcher_for(project, &*env, view).ok()),
             idle: IDLE,

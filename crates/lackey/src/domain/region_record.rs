@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sorcerer_core::domain::versioned::Versioned;
 
+use crate::domain::placement::{Placed, Placement};
 use crate::domain::region::Region;
 use crate::domain::triage::{Kind, Triaged};
 
@@ -31,8 +32,12 @@ pub struct Reply {
     pub citations: Vec<(String, u32)>,
     pub cost_usd: f64,
     pub seconds: f64,
-    /// Whether the answer was long, and so also written as a note.
+    /// Whether the research call said the answer is long.
     pub long: bool,
+    /// Where an answer was placed; `None` for a verdict, and for an answer kept before
+    /// placement, which waits on its mark.
+    #[serde(default)]
+    pub placed: Option<Placed>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,7 +99,20 @@ pub struct Label {
     pub acted_as: Option<Kind>,
     /// The person's answer: a kind, or `None` for "nothing".
     pub person: Option<Kind>,
-    /// `label` or `dismiss`.
+    /// `label`, `dismiss`, or an overrule of a placement: `put-inline`, `move-to-note`.
     pub how: String,
     pub at: DateTime<Utc>,
+    /// For an overrule: where Jev put the answer and where the person moved it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<PlacementLabel>,
+}
+
+/// The person's word on a placement: Jev found the answer inline this likely, and the person
+/// moved it there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlacementLabel {
+    pub asked: String,
+    pub reply: String,
+    pub jev_inline: Option<f64>,
+    pub person: Placement,
 }

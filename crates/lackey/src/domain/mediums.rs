@@ -44,7 +44,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "note",
-            description: "Write more than a paragraph (research findings, a plan, a long answer) as a markdown note opened beside the code. Cite code as path:line.",
+            description: "Write more than a paragraph (research findings, a plan, a long answer) in markdown. Lackey places it where the person reads it: under the instruction, or in the task's note opened beside the code. Cite code as path:line.",
             schema: note_schema,
         },
         ToolDefinition {
