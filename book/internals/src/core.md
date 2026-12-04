@@ -200,7 +200,10 @@ removes the fetched sources. The release job runs it on each platform's runner
 ([Releasing](releasing.md)).
 
 Tests never fetch. `tests/grammars/{python,rust}` hold the vendored sources at the shipped pins
-(left out of the published crate, `exclude` in `Cargo.toml`); every other shipped grammar is
+(left out of the published crate, `exclude` in `Cargo.toml`, and out of sorcerer's own
+`spellbook check`, `[spellbook] exclude` in `.sorcerer/config.toml`: once C ships, their
+`parser.c` files are C, and the check would load the C grammar and parse megabytes of generated
+code looking for allow comments); every other shipped grammar is
 fetched once by `scripts/test-grammars` (`examples/test-grammars.rs`, which calls
 `fetch_checkout`, the build's own `fetch` with its checks) into `target/test-grammars/src/<name>-<rev7>/`;
 CI runs it before the tests, cached by a hash of the language files.

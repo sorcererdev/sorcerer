@@ -1,0 +1,6 @@
+# Sorcerer's own settings for its tools.
+
+[spellbook]
+# The vendored test grammars (tree-sitter's generated C, megabytes a file) hold no allow
+# comment and no rule reads them: never parse them.
+exclude = ["crates/sorcerer-core/tests/grammars/**"]
