@@ -9,7 +9,7 @@ use crate::domain::edits_text::{FileEdit, unsaved_edits_text};
 use crate::domain::log_text::usd;
 use crate::domain::prompt::{TaskPlace, agent_rules, task_prompt};
 use crate::domain::task::{TaskRecord, TaskState, task_id};
-use crate::ports::agent::{Running, TaskRequest, WayBack};
+use crate::ports::agent::{Running, Session, TaskRequest, WayBack};
 
 use super::task_deps::{LiveTask, TaskDeps};
 
@@ -108,6 +108,7 @@ pub fn start_task(
         max_turns: deps.config.max_turns,
         root: deps.root.clone(),
         way_back,
+        session: Session::New,
     };
     before_the_agent(&live);
     match deps.agent.start(&request) {

@@ -34,6 +34,18 @@ pub struct TaskRequest {
     /// The project root, where the agent runs.
     pub root: PathBuf,
     pub way_back: WayBack,
+    /// A new conversation, or one carried on.
+    pub session: Session,
+}
+
+/// Which conversation a task's run is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Session {
+    /// A conversation of its own, started by this run.
+    New,
+    /// The conversation an earlier run of the task left, by its session id: the agent sees
+    /// what was said and done in it. It grants nothing: every permission is given again.
+    Resumed(String),
 }
 
 /// What the next look at a running agent found.

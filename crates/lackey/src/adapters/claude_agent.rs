@@ -21,7 +21,7 @@ use sorcerer_core::{Error, Result};
 use crate::domain::agent_event::{AgentEvent, events_of_line};
 use crate::domain::loopback_message::{PORT_VAR, TASK_VAR, TOKEN_VAR};
 use crate::domain::mediums::{PERMISSION_TOOL, SERVER_NAME, TOOL_PREFIX};
-use crate::ports::agent::{Agent, NextEvent, Running, TaskRequest};
+use crate::ports::agent::{Agent, NextEvent, Running, Session, TaskRequest};
 
 /// The tools the agent may use unasked: the mediums, reading and searching, subagents, the web.
 /// Reading and searching stop at the fences (the `Read` deny rules) and at the project's edge
@@ -85,7 +85,23 @@ impl ClaudeAgent {
 
     /// The flags, in order. No argument holds a newline (npm's `claude.cmd` on Windows refuses
     /// one) and the task's text goes on standard input, so the line stays short.
+    ///
+    /// A resumed session gets every flag a new one gets, then `--resume <id>`. The session
+    /// file keeps the conversation and none of the launch settings (measured: a resume without
+    /// `--allowedTools` refused a write the first run was allowed), so a fence left out here
+    /// would be a fence gone.
     pub fn args(&self, request: &TaskRequest) -> Vec<String> {
+        let resumed = match &request.session {
+            Session::New => Vec::new(),
+            Session::Resumed(id) => vec!["--resume".to_string(), id.clone()],
+        };
+        self.flags(request).into_iter().chain(resumed).collect()
+    }
+
+    /// The flags every run gets, new or resumed: the stream formats, the model, the budget and
+    /// turns, the settings (hooks, deny and ask rules), the MCP server, the allowed tools, the
+    /// permission tool and the editor's rules.
+    fn flags(&self, request: &TaskRequest) -> Vec<String> {
         let settings = self.settings().to_string();
         let mcp = self.mcp_config().to_string();
         let permission_tool = format!("{TOOL_PREFIX}{PERMISSION_TOOL}");
@@ -423,7 +439,27 @@ mod tests {
                 port: 4242,
                 token: "k".repeat(32),
             },
+            session: Session::New,
         }
+    }
+
+    /// The session file holds the conversation, not the launch settings: a resume that left a
+    /// flag out would run without that fence. So a resumed task's arguments are a new task's,
+    /// every one of them, with `--resume` and the session's id added.
+    #[test]
+    fn a_resumed_session_gets_every_flag_of_a_new_one_and_its_id() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agent = agent(root.path());
+        let new = agent.args(&request(root.path()));
+        let resumed = agent.args(&TaskRequest {
+            session: Session::Resumed("s-kept".into()),
+            ..request(root.path())
+        });
+        let at = resumed.iter().position(|a| a == "--resume").unwrap();
+        assert_eq!(resumed[at + 1], "s-kept");
+        let without_resume: Vec<String> = [&resumed[..at], &resumed[at + 2..]].concat();
+        assert_eq!(without_resume, new);
+        assert!(!new.contains(&"--resume".to_string()));
     }
 
     /// On Windows `claude` is npm's `claude.cmd`: Rust refuses a newline in an argument sent to

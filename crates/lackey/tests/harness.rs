@@ -491,7 +491,7 @@ fn a_runner_that_is_not_there_fails_the_start() {
 /// MCP server, two hooks), which took over six seconds on a loaded Windows runner.
 #[test]
 fn an_agent_whose_server_has_ended_stops_after_its_next_tool_call() {
-    use lackey::ports::agent::{Agent, NextEvent, TaskRequest, WayBack};
+    use lackey::ports::agent::{Agent, NextEvent, Session, TaskRequest, WayBack};
     use std::time::{Duration, Instant};
 
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
@@ -518,6 +518,7 @@ fn an_agent_whose_server_has_ended_stops_after_its_next_tool_call() {
             port,
             token: "k".repeat(32),
         },
+        session: Session::New,
     };
     let started = Instant::now();
     let mut running = agent(&project, &fake).start(&request).unwrap();
