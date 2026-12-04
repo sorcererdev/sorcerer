@@ -1,0 +1,4 @@
+comment 6-6 in close_table
+  |   -- which bookings stay open?
+hunk 8-8 in close_table
+  |   local kept = #bookings

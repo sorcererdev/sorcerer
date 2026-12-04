@@ -1,0 +1,27 @@
+# The print() becomes a hole saying what it did, and the helper module is written beside it.
+patch = "planted.patch"
+at    = "booking/close_table.lua:6"
+
+[[holes]]
+name = "audit_call"
+kind = "stmt"
+file = "booking/close_table.lua"
+line = 6
+
+[[holes]]
+name = "body"
+kind = "block"
+file = "booking/audit.lua"
+line = 7
+
+[[holes]]
+name = "helper"
+kind = "ident"
+file = "booking/audit.lua"
+line = 4
+
+[[holes]]
+name = "limit"
+kind = "expr"
+file = "booking/audit.lua"
+line = 5
