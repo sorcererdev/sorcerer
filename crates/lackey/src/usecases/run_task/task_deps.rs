@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use chrono::{DateTime, Utc};
+
 use sorcerer_core::Cancel;
 use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::ports::ledger::Ledger;
@@ -14,7 +16,7 @@ use sorcerer_models::ports::decider::Decider;
 use crate::domain::config::LackeyConfig;
 use crate::domain::log_text::title_of;
 use crate::domain::status::CommandVerdict;
-use crate::domain::task::{TaskFile, TaskRecord, TaskState};
+use crate::domain::task::{OpenQuestion, TaskFile, TaskRecord, TaskState};
 use crate::domain::token_cost::{TokenUsage, UsageSeen};
 use crate::ports::agent::Agent;
 use crate::ports::clock::Clock;
@@ -45,6 +47,10 @@ pub struct TaskDeps {
     /// A model's price, `[input, output]` dollars per million tokens, for what a stopped task
     /// is charged; `None` for a model with no known price.
     pub price_of: fn(&str) -> Option<[f64; 2]>,
+    /// Whether the process with this id is known to have ended: a task whose record says
+    /// `running` while the process that followed it has ended is not running. A process that
+    /// cannot be looked up has not ended, as far as this says.
+    pub process_ended: fn(u32) -> bool,
     /// Jev, which sorts a task's final text (R8), recording its calls under `place`; none
     /// without its key, and then the final text follows the rule without Jev.
     pub decider: Option<Arc<dyn Decider>>,
@@ -56,6 +62,12 @@ pub struct LiveTask {
     /// The instruction's first sentence, for the status line and the marks.
     pub title: String,
     record: Mutex<TaskRecord>,
+    /// When this run started: the task's start for its first run, the answer's for a resumed
+    /// one. The clock on the task's line and the ledger's seconds count from here.
+    pub run_started: DateTime<Utc>,
+    /// The question this run answers, for a resumed run: if the agent ends before it takes the
+    /// answer, the task waits on this question again.
+    pub answering: Option<OpenQuestion>,
     /// Whether the agent spoke through a medium in this turn: if it did not, its final text is
     /// posted so nothing it said is lost.
     spoke: AtomicBool,
@@ -73,11 +85,33 @@ pub struct LiveTask {
 }
 
 impl LiveTask {
+    /// A task's first run, starting at the record's start.
     pub fn new(record: TaskRecord) -> LiveTask {
+        let started = record.started;
+        LiveTask::of_a_run(record, started, None)
+    }
+
+    /// A resumed run of the task, which answers `question` and starts at `run_started`: its
+    /// clock starts again.
+    pub fn answering(
+        record: TaskRecord,
+        question: OpenQuestion,
+        run_started: DateTime<Utc>,
+    ) -> LiveTask {
+        LiveTask::of_a_run(record, run_started, Some(question))
+    }
+
+    fn of_a_run(
+        record: TaskRecord,
+        run_started: DateTime<Utc>,
+        answering: Option<OpenQuestion>,
+    ) -> LiveTask {
         LiveTask {
+            answering,
             id: record.id.clone(),
             title: title_of(&record.instruction),
-            shown: Mutex::new(Shown::starting_at(record.started)),
+            shown: Mutex::new(Shown::starting_at(run_started)),
+            run_started,
             record: Mutex::new(record),
             spoke: AtomicBool::new(false),
             told: Mutex::new(Vec::new()),
@@ -121,6 +155,12 @@ impl LiveTask {
         lock(&self.used).cost(price_of)
     }
 
+    /// What the task has spent over all its runs: the earlier runs' cost on its record and the
+    /// calls this run's stream showed so far.
+    pub fn spent_so_far(&self, price_of: fn(&str) -> Option<[f64; 2]>) -> f64 {
+        lock(&self.record).cost_usd + self.cost_seen(price_of).unwrap_or(0.0)
+    }
+
     /// The person's verdict on a command, as the permission question stands.
     pub fn command_verdict(&self, command: &str, verdict: CommandVerdict) {
         lock(&self.verdicts).asked(command, verdict);
@@ -139,6 +179,11 @@ impl LiveTask {
         self.spoke.load(Ordering::SeqCst)
     }
 
+    /// How long this run has gone on, in seconds, at `now`.
+    pub fn run_seconds(&self, now: DateTime<Utc>) -> f64 {
+        (now - self.run_started).num_milliseconds().max(0) as f64 / 1000.0
+    }
+
     /// Keeps what the agent told the person.
     pub fn told(&self, text: &str) {
         lock(&self.told).push(text.to_string());
@@ -151,7 +196,7 @@ impl LiveTask {
 
     /// Whether it is still running or asking.
     pub fn is_live(&self) -> bool {
-        !lock(&self.record).state.is_over()
+        lock(&self.record).state.agent_runs()
     }
 
     pub fn set_state(&self, state: TaskState) -> TaskRecord {

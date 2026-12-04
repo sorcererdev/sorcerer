@@ -18,7 +18,7 @@ use crate::ports::clock::Clock;
 
 use super::arguments::{Cli, Cmd};
 use super::console::print_usage_or_error;
-use super::{cost, doctor, hook, log, lsp, mcp, run, trust};
+use super::{answer, cost, doctor, hook, log, lsp, mcp, run, trust};
 
 /// What the commands are built with: the agent and the clock. The tests give their own.
 pub struct Wiring {
@@ -90,6 +90,9 @@ fn run_command(
         Some(Cmd::Mcp) => mcp::mcp(env, out),
         Some(Cmd::Hook { event }) => hook::hook(&event, env, out),
         None => run::run_here(&cli.run, cwd, project()?, env, wiring, out),
+        Some(Cmd::Answer { task, answer }) => {
+            answer::answer_here(&task, &answer, project()?, env, wiring, out)
+        }
         Some(Cmd::Doctor) => doctor::doctor(&project()?, env, out),
         Some(Cmd::Trust { revoke }) => trust::trust(&project()?, env, revoke, out),
         Some(Cmd::Cost { since, json }) => {

@@ -33,18 +33,35 @@ connections answered at once; past that a connection is closed unanswered.
 **Domain** (`src/domain/`), no I/O:
 
 - `config.rs`: `LackeyConfig` (`[lackey]`), `lackey_config`, `PRODUCT`.
-- `task.rs`: `TaskState`, `TaskFile`, `TaskRecord` (one line of `tasks.jsonl`; the last line of
-  an id is the task), `TaskRows`, `latest_of_each`, `task_id`.
+- `task.rs`: `TaskState` (`Waiting`: the run ended with a question open, nothing runs or
+  spends; `agent_runs` is running or asking, `is_over` neither nor waiting), `OpenQuestion`
+  (`id`, `text`, `options`, `default`), `TaskFile`, `TaskRecord` (one line of `tasks.jsonl`;
+  the last line of an id is the task; `session_spend` and `question` are read as their
+  defaults from a line written before them, so the record's version stays 1; `runner` is the
+  process id of the lackey that follows the run, set by `run_by` at a start and at a resume,
+  also read as none from an older line;
+  `after_its_runner_ended`: running is `interrupted`, asking with a session and a question kept
+  is `waiting`, waiting stays), `TaskRows`, `latest_of_each`, `task_id`.
+- `session_spend.rs`: `CostReported::WholeSession` (what `total_cost_usd` covers: the session
+  so far), `SessionSpend { reported_total, counted_since }` (on the record) and its `reported`
+  and `estimated`, each giving a `RunCost { cost, spend }`: a run's cost is what the session's
+  total grew by, less what was counted since for runs with no report, never below 0. A total
+  below the last one reported is a count begun again and is counted whole (the difference
+  would count nothing and let the task past its cap).
 - `plan.rs`: `Step`, `StepState` (`Waiting`, `Doing`, `Done`), `PlanProgress::of` (done of
   total, and the step being done) and `steps_of_todo_write`, which reads a `TodoWrite` call's
   `todos` (`content`, `status` of `pending`, `in_progress`, `completed`).
 - `agent_event.rs`: `AgentEvent` (`Started`, `ToolUse { name, input, parent }`, `Plan { steps }`
   (the agent's own `TodoWrite`; a subagent's is a `ToolUse`), `Text`,
-  `Used { message_id, model, usage }`, `Finished`) and `events_of_line`, the stream-json reader:
+  `Used { message_id, model, usage }`, `Finished`, `SessionGone`) and `events_of_line`, the stream-json reader:
   an `assistant` message's `tool_use` and `text` blocks (`parent_tool_use_id` names a
   subagent's) and its `usage` (the stream repeats a message once per block, under one id), the
-  `system`/`init` line's session id, the `result` line's `total_cost_usd`, `num_turns`,
-  `is_error`.
+  `system`/`init` line's session id, the `result` line's `total_cost_usd` (as
+  `CostReported::WholeSession`), `num_turns`, `is_error`, and its text (`what_the_result_says`:
+  `result`, else a failed turn's `errors`, else its `subtype`, so a failure's note is never
+  empty); `says_the_session_is_gone` reads claude's words (`No conversation found with session
+  ID`, a wording from memory, not measured) on its error output or in a failed result
+  (`end_of_turn`).
 - `token_cost.rs`: `TokenUsage`, `usage_of` (a message's `usage`, cache writes split 5m / 1h),
   `UsageSeen` (the calls by message id, the last usage of each; `cost` at a model's
   `[input, output]` price, cache reads at 0.1, writes at 1.25 or 2 times the input price;
@@ -154,11 +171,16 @@ connections answered at once; past that a connection is closed unanswered.
   readers (copies of conjure's: products never import each other).
 
 **Ports** (`src/ports/`): `agent.rs` (`Agent::start(&TaskRequest) -> Running`;
-`Running::next_event(wait)`, `close_input`, `stop`; `TaskRequest`, `WayBack`, `NextEvent`),
+`Running::next_event(wait)`, `close_input`, `stop`; `TaskRequest`, `WayBack`, `NextEvent`,
+`Session::{New, Resumed(SessionId)}`; `SessionId::parse` takes only letters, digits, `-` and
+`_` after a letter or digit, so an id read back from `tasks.jsonl` can never be read as a flag
+after `--resume`; `Running::error_output`, what the agent wrote on its error output, once it
+ended),
 `editor.rs` (`Editor`: `notify`, `mark`, `ghost`, `write_file -> Written`, `reply(&TaskReply)
 -> ReplyPlace` (a task's note or final text, placed by the editor), `ask -> Asked`,
-`edits_since_look`, `progress`, `finished`), `reply_places.rs` (`ReplyPlaces`: `write_inline`,
-`write_note`, the two places one reply can go), `task_store.rs`, `journal.rs`,
+`edits_since_look`, `progress`, `files_not_saved`, `files_not_saved_named`, `finished`),
+`reply_places.rs` (`ReplyPlaces`: `write_inline`, `write_note`, the two places one reply can
+go), `task_store.rs`, `journal.rs`,
 `permission_store.rs`, `project_context.rs` (the unit at a line, scry's notes near it, the
 rules), `syntax.rs` (`Syntax::shape`, `comment_marks`), `region_store.rs` (`RegionStore`:
 `get`, `of_file`, `put`, `label`), `session_changes.rs` (`SessionChanges::diffs`: the branch's
@@ -174,7 +196,8 @@ origin line; no answer is `WaitsOnItsMark`; `PlaceDeps`, `Origin`), `offer_task.
 **Adapters** (`src/adapters/`): `claude_agent.rs` (`ClaudeAgent`), `loopback.rs` (`Loopback`,
 `ask_loopback`), `helper_way.rs` (`HelperWay::from_env`, `ask`), `mcp_server.rs` (`serve_mcp`),
 `hooks.rs` (`hook_output`), `task_runner.rs` (`TaskRunner`: the loopback open, the live tasks by
-id), `jsonl_task_store.rs`, `markdown_journal.rs`, `json_permissions.rs`, `project_context.rs`
+id; `start`, `resume`, `run`, `answer`, each start made findable first by
+`findable_while_starting`), `jsonl_task_store.rs`, `markdown_journal.rs`, `json_permissions.rs`, `project_context.rs`
 (`FilesContext`), `scry_files.rs`, `steering_files.rs`, `state_files.rs` (`StateFiles`: every
 path under `.sorcerer/state/lackey/`), `notes_dir.rs` (`NotesDir`: `.sorcerer/notes/`, the
 notes' one writer: `write_task_note`, written only when missing (a note already there is the person's and is never rewritten); `add_to_task_note` and `add_task_reply`, which append a task's reply to its note; `write_reply`, a placed answer's dated note (`2026-12-03-<question>.md`, `-2` on a clash, made with `create_new` so a taken name is never written over); never through a link, and
@@ -196,7 +219,8 @@ does not track as `added_file_diff`, until the budget), `json_region_store.rs`,
 server, below).
 
 **Command line** (`src/cli/`): `run_cli.rs` (`main`, `main_with`, `Wiring`), `arguments.rs`,
-`run.rs` (`lackey FILE:LINE "…"`), `mcp.rs`, `hook.rs`, `cost.rs`, `log.rs`, `doctor.rs`
+`run.rs` (`lackey FILE:LINE "…"`, `terminal_runner`), `answer.rs` (`lackey answer TASK "…"`,
+`answer_here`), `mcp.rs`, `hook.rs`, `cost.rs`, `log.rs`, `doctor.rs`
 (`doctor_rows`, a `DoctorRow` each with a `Finding` (core's `domain/doctor.rs`, shared with conjure): `Ok`, `Warn` or `Fail`; no provider and
 no `JEV_API_KEY` are `Warn`, printed `warn`, and only a `Fail` makes the exit code 2),
 `trust.rs`, `lsp.rs` (`lackey lsp`), `console.rs`, `format.rs`.
@@ -212,7 +236,7 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    written, the unit around it from `ProjectContext::unit_at`, scry's open findings near it, the
    rules, the editor's unsaved edits, less a fenced file's: `sendable`; and core's
    `generated_regions_line` when the file holds a spellbook region); `Agent::start` with the
-   way back, once the live task is findable by its helpers (`TaskRunner::start_with` inserts it in
+   way back, `Session::New`, once the live task is findable by its helpers (`TaskRunner::start_with` inserts it in
    the `before_the_agent` step: an agent may call back before `start` returns). An instruction in a fenced file is refused (`TaskRefused::Fenced`). A start that
    fails is recorded `failed` and said (`TaskRefused::NotStarted`).
 2. **Follow** (`follow.rs`, `follow_task`), on the calling thread: every 200 ms it checks the
@@ -232,7 +256,17 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    claude's stream may show the call after the answer. When it shows the call first, the answer
    that follows is not kept (`Verdicts` in `task_deps.rs` counts the calls shown before their
    answer), so a later run of the same command is never shown by an old verdict. A message's `Used` is kept on the
-   `LiveTask`; the status line's amount is `LiveTask::cost_seen`. `Finished` closes the agent's input;
+   `LiveTask`; the status line's amount is `LiveTask::spent_so_far` (the record's cost from the
+   task's earlier runs plus `cost_seen`). **The cap stop:** after each event, when
+   `spent_so_far` reaches `budget_per_task` the loop stops the agent and ends
+   `Ending::CapReached` (`stopped`, `cap_spent_text`). The cap is lackey's own:
+   `--max-budget-usd` knows nothing of earlier runs and did not stop a resumed run whose session
+   was over it (measured). `SessionGone` ends `Ending::SessionGone`. The output ending with no
+   result is `ended_with_no_result`: `Ending::AnswerNotTaken` for a resumed run
+   (`LiveTask::answering` holds its question) that not one event came from, else
+   `Ending::EndedEarly`, each with `Running::error_output`. `Started` goes through
+   `in_session`, which starts `session_spend` from nothing when the id is not the record's.
+   `Finished` closes the agent's input;
    its final text goes to `post_final_text` (R8): `sorted_by_jev` asks `final_text_question`
    (with `LiveTask::told_so_far`, the turn's notifies and notes) through `TaskDeps::decider`
    within the triage cap; a question or a report is `Editor::reply`'d (placed), nothing new is
@@ -261,17 +295,43 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
      is `waiting until allowed: ls` (`activity_of`), never `running`.
    - `Edits` → `edits_for_agent` (`feed.rs`): `Editor::edits_since_look` (which moves the look
      to now) as `edits_context_text`, journaled; at `stop` only journaled.
-4. **Finish** (`finish.rs`, `finish_task`): the state (`done`, `failed`, `stopped`), the cost
-   (the reported one; a stop is charged `LiveTask::cost_seen` at `TaskDeps::price_of`, which
-   the wiring sets to `sorcerer_models::adapters::anthropic::shipped_price`; a stop that saw no
-   call, an early end or a result with no `total_cost_usd` is charged the whole
-   `budget_per_task`), the
-   record, one ledger errand (product `lackey`, verb `task`), the done message
-   (`done_text`, with `Editor::files_not_saved` for `16 files, 14 not saved`) and
-   `Editor::finished`.
+4. **Finish** (`finish.rs`, `finish_task`): the state (`state_after` in `follow.rs`: `done`,
+   or `waiting` when the turn ended well with an `OpenQuestion` on the record; `failed`,
+   `stopped`; a gone session is `done` with the note `session gone`; an answer never taken is
+   `waiting` again with its question put back and the note `answer not taken: <claude's first
+   line>`, and an early end's note carries that line too, `noted_with`), the run's cost
+   (`run_cost`: claude's report through `SessionSpend::reported`; a stop is charged
+   `LiveTask::cost_seen` at `TaskDeps::price_of`, which the wiring sets to
+   `sorcerer_models::adapters::anthropic::shipped_price`, and a stop that saw no call, an early
+   end or a result with no `total_cost_usd` is charged what was left of `budget_per_task`, each
+   through `SessionSpend::estimated`; a gone session and an answer never taken cost nothing:
+   `claude` prints `system/init` before it calls a model, so a run with no output spent
+   nothing), added to the record's
+   `cost_usd` with the run's turns added to `turns`; one ledger errand for the run (product
+   `lackey`, verb `task`, the run's cost and seconds), the done message (`done_text` over the
+   run's seconds, with `Editor::files_not_saved` for `16 files, 14 not saved`;
+   `cap_spent_text`; `session_gone_text`; `answer_not_taken_text`) and `Editor::finished`.
+5. **Resume** (`resume.rs`, `resume_task`, through `TaskRunner::resume` or `answer`), when the
+   person answers a `waiting` task (`ResumeOrder { task, answer, edits_since }`):
+   `refuse_what_cannot_resume` (`ResumeRefused`: no such task, not waiting, `Busy` while any
+   record is running or asking, `SessionUnusable` for a session id that is not a `SessionId`,
+   the spent day through `refuse_a_spent_day`, `CapSpent` under
+   $0.05 left; before the busy check `tasks_no_dead_process_runs` records as
+   `after_its_runner_ended` says every running or asking task whose `runner` no longer runs
+   (`TaskDeps::process_ended`, core's `platform::process::has_ended`, which says no when `ps`
+   or `tasklist` cannot be asked), so a killed `lackey` does not keep answers out for ever; a
+   record with no `runner`, or one whose process cannot be looked up, is left: it may be live); a `TaskRequest` as a start's but `Session::Resumed(session_id)`, a budget of
+   what is left of `budget_per_task` and the turns left of `max_turns` (at least 1); the first
+   message `answer_message_text` (`prompt.rs`, `ResumePlace`: the question, the answer in the
+   person's words, `Editor::files_not_saved_named` as the writes Read cannot see, and the
+   person's edits since the stop as diffs when `edits_since` is known, less a fenced file's,
+   else "read before you write"); the record `running` again with its question cleared (on a
+   `LiveTask::running_from` the answer's time, so the line's clock and the ledger's seconds
+   count the run), the answer journaled, `before_the_agent`, `Agent::start`. An agent that does
+   not start leaves the task waiting. Then it is followed and finished as any task.
 
 `LiveTask` (`task_deps.rs`) is what the follow loop and the loopback threads share: the record
-behind a mutex, whether the turn spoke, the calls' usage seen (`used`, `cost_seen`), the
+behind a mutex, when the run started (`run_started`, `run_seconds`), whether the turn spoke, the calls' usage seen (`used`, `cost_seen`), the
 person's verdict on each command asked about, what the line is made of (`Shown` in
 `showing.rs`: the steps, the activity, the time of the last news, whether the person is waited
 for), the `Cancel`. `showing.rs` is the one place that turns these into a `TaskProgress`.
@@ -299,7 +359,18 @@ with `--strict-mcp-config`, `--allowedTools` (`ALLOWED_TOOLS`: the mediums, Read
 Agent, Task, TodoWrite, WebSearch, WebFetch; never a command tool, since a tool allowed there is
 never asked about; naming Grep and Glob also brings them back on macOS and Linux, where Claude
 Code otherwise searches through `Bash`), `--permission-prompt-tool mcp__lackey__permission`,
-`--append-system-prompt` (`agent_rules`: `EDITOR_RULES`, plus `ON_THE_DISK` from the terminal). The environment drops
+`--append-system-prompt` (`agent_rules`: `EDITOR_RULES`, plus `ON_THE_DISK` from the terminal);
+these are `flags`, and a resumed session (`Session::Resumed`) gets all of them again, then
+`--resume <id>`. The session file holds the conversation and none of the launch settings
+(measured: a resume without `--allowedTools` refused the write the first run was allowed), so
+every fence is passed on every run and none depends on what a session remembers;
+`a_resumed_session_gets_every_flag_of_a_new_one_and_its_id` (unit) and
+`a_resumed_task_passes_resume_and_every_fence_again` (`tests/harness.rs`) fail if one is left
+out. The session id stays the same across resumes (measured), and the record keeps the latest.
+**The cost arithmetic:** `total_cost_usd` is the whole session's so far, `num_turns` this run's
+(measured over four runs: $0.00320, $0.00403, $0.00472, $0.00508), so a run's cost is the
+difference rule of `SessionSpend` (`session_spend.rs`); were a later `claude` to report each
+run by itself, `CostReported` is the one place to change. The environment drops
 `CLAUDECODE`, sets `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` and the three `LACKEY_*` variables
 (`way_back_env`). Every command the agent runs inherits them too, the token included: that is the
 agent's own trust (it may call the tools anyway), and the hooks need them there. The
@@ -307,7 +378,11 @@ child starts with core's `platform::process::start` (a process group or a job ob
 ends everything it started). The task goes on standard input as one line,
 `{"type":"user","message":{"role":"user","content":…}}` (`user_message_line`); a reader thread
 turns each output line into events (`events_of_line`) on a channel; the error output is read
-away. No argument holds a newline (npm's `claude.cmd` refuses one) and the line stays under
+whole on a thread of its own (`read_errors`), and when the output ends without a result it is
+read for a gone session (`says_the_session_is_gone`), which `next_event` reports as
+`SessionGone` before the end, and kept for `error_output`. The gone session's wording is not
+measured: if the real `claude` words it otherwise, the run is an answer never taken (the task
+waits, $0, claude's words shown; `a_gone_session_claude_words_another_way_leaves_the_task_waiting_in_claudes_words`). No argument holds a newline (npm's `claude.cmd` refuses one) and the line stays under
 cmd.exe's 8191 characters (a test pins both).
 
 `lackey mcp` (`mcp_server.rs`) is JSON-RPC 2.0 a line: `initialize` is answered at once
@@ -602,10 +677,16 @@ a `RecordingEditor` (buffers in memory, `person_edits` to type meanwhile, answer
 queue). `tests/harness.rs`: `ClaudeAgent` against `lackey-fake-claude`
 (`tests/support/fake_claude.rs`), which writes its arguments and first input line to files,
 plays a script, really starts `lackey mcp` from `--mcp-config` and really runs `lackey
-hook` from `--settings`, logging each result; like the real one it stops at a hook's
+hook` from `--settings`, logging each result. It keeps its sessions as files
+(`FAKE_LACKEY_SESSIONS`) the way slice 0 measured the real one: one id across `--resume`,
+`total_cost_usd` the session's running total, `num_turns` per run, a session it never saw
+refused with claude's message, and a medium `--allowedTools` does not name refused into
+`permission_denials` (`the_fake_claude_keeps_one_session_id_across_resumes`). Like the real one it stops at a hook's
 `continue: false` (`an_agent_whose_server_has_ended_stops_after_its_next_tool_call` points the
 way back at a closed port). `tests/cli.rs`: `main_with` with a `Wiring` of
-doubles. `tests/lsp.rs`: the server over `Connection::memory()` with a small editor
+doubles (`lackey_answer_resumes_a_waiting_task_from_the_terminal`). The resume and the cap
+across runs are in `tests/run_task.rs` (`ScriptedAgent::then` gives the script of each later
+run). `tests/lsp.rs`: the server over `Connection::memory()` with a small editor
 (`tests/support/lsp_editor.rs`: buffers, versions checked, every `workspace/applyEdit` applied
 and reported, pickers answered from a queue), `StubJev` and `StubResearcher`
 (`tests/support/model_doubles.rs`) and the vendored grammars: the design's walk (a claim

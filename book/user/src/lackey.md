@@ -433,7 +433,7 @@ told to carry on with its default.
 | key in `[lackey]` | meaning |
 |---|---|
 | `model` | the model a task runs on: `sonnet` |
-| `budget_per_task` | the most one task may spend, in dollars: 2.00 (passed to `claude` as `--max-budget-usd`, which may overshoot by one call) |
+| `budget_per_task` | the most one task may spend, in dollars, over all its runs: 2.00. Lackey stops a task that reaches it (below) |
 | `budget_per_day` | the most lackey may spend in a local day: 5.00. When it is spent, nothing starts |
 | `triage_per_day` | the most Jev may spend in a local day, triage and placement (where an answer or a task's reply goes, and what a task's last text is) together: 0.20 |
 | `max_turns` | the most turns a task may take: 60 |
@@ -447,7 +447,25 @@ charged what its stream showed: every call's tokens, at the model's shipped pric
 at a tenth of the input price, cache writes at 1.25 times, or twice for an hour), so a stop
 after 12 seconds costs cents, not $2.00. It undercounts by the call that was running when you
 stopped it. A stop before any call was seen, a task that ended without reporting its end, and
-an end that reports no cost are charged the whole cap, since their cost cannot be seen.
+an end that reports no cost are charged the whole cap, since their cost cannot be seen. One
+end costs nothing: a resumed run in which Claude ended before it printed anything, since it
+prints before it calls a model.
+
+**One cap for the whole task.** A task that waits on its question and is resumed by your answer
+runs again in the same Claude Code session, and its spend carries on toward the same $2.00: a
+task that spent $1.12 before it paused has $0.88 left. Lackey keeps the cap itself. While the
+agent works it adds what the stream shows to what the task's earlier runs cost, and when that
+reaches `budget_per_task` it stops the agent, as *Stop this task* does, and says `lackey: this
+task has spent its $2.00 · stopped · 11 files, 11 not saved`. (Claude's own `--max-budget-usd`
+is still passed, at what is left, but it knows nothing of the earlier runs.) The stop works from
+the stream's estimate, so a task may end a few cents over $2.00; the record keeps Claude's exact
+figure when one comes. An answer to a task with less than $0.05 of its cap left is refused:
+`lackey: this task has spent its $2.00 · write a new instruction`.
+
+Claude reports a session's cost as the total so far, every run of it, not each run's. So lackey
+counts a resumed run as what that total grew by, less what it charged in between for a run that
+ended without a report (a stop). The task's record holds the sum of its runs, and the ledger
+has one row per run, so `lackey cost` adds up without counting anything twice.
 
 Every call is a row of the project's ledger (`.sorcerer/state/ledger.jsonl`) under product
 `lackey`: `decide` (Jev's triage), `place` (Jev's placement), `answer`, `check`, `task`. `lackey cost` prints them a
@@ -459,6 +477,7 @@ local day a row.
 |---|---|
 | `lackey lsp` | the editor's server; your editor's client starts it |
 | `lackey FILE:LINE "instruction"` | one task from the terminal: its changes are written to the disk (the agent is told so, and says so), what it said is printed when it ends, and its questions take their default (so a command is never allowed from the terminal). For trying the harness without an editor |
+| `lackey answer TASK "text"` | answers a task that waits on its question (`lackey log` shows it `waiting`): its Claude Code session runs again with your answer, under the same cap; changes are written to the disk and what it said is printed, as for a task from the terminal. Refused while another task runs, when the day's cap is spent, or with under $0.05 of the task's cap left. A task left `running` by a lackey that was killed does not count as running: the next answer finds its process gone and records it `interrupted`. If Claude no longer has the session (it deletes old ones), it says `lackey: that session is gone · your answer is offered as a new task`: write the question and your answer as a new instruction. If Claude ends before it takes the answer for any other reason (or says a gone session in words lackey does not know), it says `lackey: claude ended before it took your answer (…) · nothing was spent · the task still waits`, with Claude's own words in the brackets: the task keeps its question and you can answer again. Both exit 1 |
 | `lackey cost [--since YYYY-MM-DD] [--json]` | what it spent, a day a row: triage, answers, checks, tasks |
 | `lackey log [N]` | the last tasks: id, state, files, cost, place, title |
 | `lackey doctor` | whether it can run here: `claude` (tasks need it), the provider (questions and claims), Jev's key, the config, the ledger, the records, trust. Each row is `ok`, `warn` (lackey runs but does less: no provider answers no question, no `JEV_API_KEY` offers only empty bodies; get a free key at typesafe.ai) or `FAIL`; it exits 2 only on a `FAIL` |
@@ -494,7 +513,11 @@ whose name is already taken stays where it was).
 ## Where it keeps things
 
 Notes are in `.sorcerer/notes/` (above). Everything else is under `.sorcerer/state/lackey/`,
-which git never sees: `tasks.jsonl` (one line each time a task changes state),
+which git never sees: `tasks.jsonl` (one line each time a task changes state; a task that
+paused on a question is `waiting` there with the question, and lackey starting again leaves it
+waiting; each line also holds the session's spend, the last total Claude reported and what lackey
+counted since, so a resumed run counts only its own cost, and `runner`, the id of the lackey
+process that follows the task, so a task whose lackey was killed is not taken as running),
 `tasks/<id>/journal.md` (every message the agent sent and through which medium, every question
 and answer, every refused write, the diffs it was fed), `tasks/<id>/before/<path>` (each changed
 file's text before the task, for undo and the diff view), `permissions.json`. The Claude Code session itself stays where Claude keeps it,

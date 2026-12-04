@@ -4,6 +4,7 @@
 //! are as in the other products.
 
 // spellbook:region cli-modules (from crates/lackey/src/cli/*.rs; edit .sorcerer/spellbook/regions.toml, not this block)
+mod answer;
 mod arguments;
 mod console;
 mod cost;
