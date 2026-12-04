@@ -53,6 +53,9 @@ pub(super) struct ShownFile {
     pub first_changed_line: u32,
     /// Saved, or undone: its mark is gone.
     pub settled: bool,
+    /// Whether the editor holds the task's text unsaved: set by each write of the task,
+    /// cleared by a save of the file or the task's undo.
+    pub unsaved: bool,
 }
 
 impl ShownFile {
@@ -71,14 +74,25 @@ impl ShownFile {
             before,
             after,
             settled: false,
+            unsaved: true,
         }
     }
 
-    /// The same file written again: its text before stays the one before the first write.
+    /// The same file written again: its text before stays the one before the first write, and
+    /// a save before this write no longer counts.
     pub fn written_again(self, after: String) -> ShownFile {
         ShownFile {
             first_changed_line: changed_line(self.before.as_deref(), &after),
             after,
+            unsaved: true,
+            ..self
+        }
+    }
+
+    /// The person saved it.
+    pub fn saved(self) -> ShownFile {
+        ShownFile {
+            unsaved: false,
             ..self
         }
     }
@@ -381,6 +395,12 @@ impl Server {
         }
         lock(&self.shown).retain(|known| known.record.id != id);
         self.forget_said(id);
+        let undone = TaskRecord {
+            state: TaskState::Undone,
+            ..shown.record.clone()
+        };
+        let files: Vec<ShownFile> = shown.files.iter().cloned().map(ShownFile::saved).collect();
+        self.task_view_settled(&undone, &files);
         for file in &shown.files {
             self.looked_at_own_edit(&file.editor_path, file.before.as_deref().unwrap_or(""));
             self.publish(&file.editor_path);
@@ -404,10 +424,15 @@ impl Server {
         }
     }
 
-    /// A save of a file a finished task changed keeps it there; once every file is saved the
-    /// task is recorded `kept` and its marks go.
-    pub(super) fn keep_on_save(&self, path: &Path) {
+    /// A save of a file a task changed: the file is saved in its view, whether the task runs or
+    /// has finished, and the view is sent again. A finished task is kept there; once every file
+    /// is saved the task is recorded `kept` and its marks go.
+    pub(super) fn keep_on_save(self: &Arc<Self>, path: &Path) {
+        if let Some(running) = self.running_task_saved(path) {
+            self.task_changed(&running);
+        }
         let mut kept: Vec<ShownTask> = Vec::new();
+        let mut saved: Vec<String> = Vec::new();
         {
             let mut shown = lock(&self.shown);
             for task in shown.iter_mut() {
@@ -416,7 +441,9 @@ impl Server {
                     .iter_mut()
                     .filter(|file| file.editor_path == path)
                 {
+                    *file = file.clone().saved();
                     file.settled = true;
+                    saved.push(task.record.id.clone());
                 }
             }
             shown.retain(|task| {
@@ -427,20 +454,42 @@ impl Server {
                 !all
             });
         }
-        for task in kept {
-            if let Some(project) = self.project()
-                && let Ok(state) = StateFiles::for_project(&project)
+        for task in &kept {
+            let record = match self
+                .project()
+                .and_then(|p| StateFiles::for_project(&p).ok())
             {
-                record_task_end(
+                Some(state) => record_task_end(
                     &task.record,
                     TaskState::Kept,
                     &JsonlTaskStore::at(state.tasks()),
                     self.cfg.clock.as_ref(),
-                );
-            }
+                ),
+                None => TaskRecord {
+                    state: TaskState::Kept,
+                    ..task.record.clone()
+                },
+            };
             self.forget_said(&task.record.id);
+            self.task_view_settled(&record, &task.files);
+        }
+        let still_shown = saved
+            .iter()
+            .filter(|id| !kept.iter().any(|task| &&task.record.id == id));
+        for id in still_shown {
+            self.task_changed(id);
         }
         self.publish(path);
+    }
+
+    /// The running task's file at `path` saved, if it wrote one there; answers the task.
+    fn running_task_saved(&self, path: &Path) -> Option<String> {
+        let mut writing = lock(&self.writing);
+        writing.iter_mut().find_map(|(task, files)| {
+            let file = files.iter_mut().find(|file| file.editor_path == path)?;
+            *file = file.clone().saved();
+            Some(task.clone())
+        })
     }
 
     /// The finished tasks marked on a line (from 1) of a file.
@@ -462,5 +511,30 @@ fn undo_refused_text(kept: &[String]) -> String {
         "lackey: nothing to undo; every file is as it was".to_string()
     } else {
         format!("lackey: not undone: you edited {} since", kept.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_written_after_its_save_is_unsaved_again() {
+        let written = ShownFile::first_written(
+            "a.py".into(),
+            PathBuf::from("/p/a.py"),
+            Some("x = 1\n".into()),
+            "x = 2\n".into(),
+        );
+        assert!(written.unsaved);
+        let saved = written.saved();
+        assert!(!saved.unsaved);
+        let again = saved.written_again("x = 3\n".into());
+        assert!(again.unsaved);
+        assert_eq!(
+            again.before.as_deref(),
+            Some("x = 1\n"),
+            "the text before stays"
+        );
     }
 }

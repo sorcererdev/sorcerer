@@ -183,6 +183,18 @@ impl Server {
         self.send_view_of(&task.id);
     }
 
+    /// The view of a finished task that is no longer marked (kept, undone), sent once more so
+    /// the editor sees how it ended.
+    pub(super) fn task_view_settled(&self, record: &TaskRecord, files: &[ShownFile]) {
+        if !self.client.handles(TASK_METHOD) {
+            return;
+        }
+        let mut sends = lock(&self.task_sends);
+        sends.sent(Instant::now());
+        self.client
+            .notify_sorcerer(TASK_METHOD, json!(self.view_from(record, files)));
+    }
+
     fn send_waiting_view(&self, task: &str) {
         let mut sends = lock(&self.task_sends);
         if !sends.waiting {
@@ -279,7 +291,7 @@ fn file_view_of(file: &ShownFile) -> FileView {
         line: file.first_changed_line.saturating_sub(1),
         added,
         taken,
-        unsaved: !file.settled,
+        unsaved: file.unsaved,
         new: file.new,
     }
 }

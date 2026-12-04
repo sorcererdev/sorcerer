@@ -1709,3 +1709,32 @@ fn task_messages_are_sent_at_most_four_times_a_second() {
     );
     s.stop();
 }
+
+/// 2026-12-03: lackey never saves, and the person saves a task's files themselves: the task's
+/// view says at once which are saved, so a task buffer's `●` goes when the file is written.
+#[test]
+fn saving_a_tasks_file_sends_the_task_state_with_it_saved() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = task_handled(
+        &project,
+        vec![
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Hang,
+        ],
+    );
+    s.run_action(FILE, 5, "lackey: do this");
+    s.notifications_until("sorcerer/task", |view| view["files"][0]["unsaved"] == true);
+    s.save(FILE);
+    let sent = s.notifications_until("sorcerer/task", |view| view["files"][0]["unsaved"] == false);
+    let (_, saved) = sent.last().unwrap();
+    assert_eq!(saved["state"], "running");
+    assert_eq!(task_state(&s)["files"][0]["unsaved"], false);
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    let done = s.shown_message("lackey: stopped");
+    assert!(
+        done.contains(" \u{b7} 1 file \u{b7} "),
+        "saved, so not counted: {done}"
+    );
+    s.stop();
+}

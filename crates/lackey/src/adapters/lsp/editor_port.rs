@@ -21,7 +21,7 @@ use crate::adapters::notes_dir::NotesDir;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::mediums::{Ask, MarkSeverity};
 use crate::domain::status::{TaskProgress, home_text, status_text};
-use crate::domain::task::{TaskFile, TaskRecord};
+use crate::domain::task::TaskRecord;
 use crate::ports::editor::{Asked, Editor, JournalEntry, Written};
 
 use super::server_state::{SaidMark, Server, lock};
@@ -147,7 +147,7 @@ impl Editor for LspEditor {
 
     fn files_not_saved(&self, task: &TaskRecord) -> usize {
         self.server()
-            .map_or(0, |server| server.count_unsaved(&task.files))
+            .map_or(0, |server| server.count_unsaved(&task.id))
     }
 
     fn finished(&self, task: &TaskRecord, done_text: &str) {
@@ -289,19 +289,14 @@ impl Server {
         }
     }
 
-    /// How many of a task's files the editor holds with text the disk does not have.
+    /// How many of a running task's files the editor holds unsaved: written by the task and not
+    /// saved since (a file the editor never reported counts as unsaved, as it is).
     ///
     /// Example: a task wrote 16 files into the editor's buffers and the person saved two: 14.
-    pub(super) fn count_unsaved(&self, files: &[TaskFile]) -> usize {
-        files
-            .iter()
-            .filter(|file| {
-                let path = self.editor_path(Path::new(&file.path));
-                self.client.text_of(&path).is_some_and(|(_, held)| {
-                    !same_text(&held, &std::fs::read_to_string(&path).unwrap_or_default())
-                })
-            })
-            .count()
+    pub(super) fn count_unsaved(&self, task: &str) -> usize {
+        lock(&self.writing)
+            .get(task)
+            .map_or(0, |files| files.iter().filter(|file| file.unsaved).count())
     }
 
     /// Whether the buffer's text is not the disk's while the task has neither written the file
