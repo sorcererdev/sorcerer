@@ -113,8 +113,8 @@ connections answered at once; past that a connection is closed unanswered.
   and `ended_with` (the done message as an ended task's text) add the rest; `TaskStanding`
   (`working`, `waitingForAnswer`, `waitingForPermission`, `quiet`, `ended`: the record's state
   first, so an `asking` task waits for its answer whatever its line said last), `Place`,
-  `FileView`, `QuestionView`, `JournalLine`, `JournalTail` (the last 30 entries; `push` gives
-  the new tail) and `lines_added_and_taken` (over `similar`).
+  `FileView`, `QuestionView`, `JournalLine`, `JournalLines` (every entry; `push` gives
+  the journal with one more) and `lines_added_and_taken` (over `similar`).
 - `mediums.rs`: the six tools and the permission tool (`tool_definitions`: names, descriptions,
   JSON schemas), `ToolCall` and `tool_call_of`, `Ask`, `AskWay`, `MarkSeverity`, `is_a_medium`.
 - `loopback_message.rs`: `LoopbackRequest { token, task, body }` with `RequestBody::Edits |
@@ -694,7 +694,7 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
   nothing, so a helper's report that comes after the end starts no status line that would never
   end; then it keeps the progress for the task's view and sends it (`task_progressed`).
   `journal_entry` → `task_journaled`: the entry, stamped with the seconds since the task
-  started, joins the view's `JournalTail`, and the view is sent. `files_not_saved` →
+  started, joins the view's `JournalLines`, and the view is sent. `files_not_saved` →
   `count_unsaved`, and `files_not_saved_named` → `unsaved_named`: the task's files
   (`files_of_task`: the running list, else the finished task's) whose `saved` is
   `FileSaved::Unsaved` (written by the task and neither saved nor closed since; a file the editor
@@ -708,19 +708,6 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 *Show diff* sends `sorcerer/showDiff { uri, before, title }` (else shows the journal's
 before-file). *Undo this task* plans each file with the host's `undo_of` (from
 `versioned_text_now`), sends the undoable ones as one `undo_edit` and, once applied, records
-<<<<<<< HEAD
-`undone` (`record_task_end`) and names the files left alone. *Keep this task* (`keep_task.rs`) is
-`lackey.keep [task]`: `KeepPlan::of` sorts the task's files (`files_of_task`) into those to save
-(`FileSaved::Unsaved`) and those lost (`ClosedUnsaved`); the first go to the editor as
-`sorcerer/save { uris }` (`ask_to_save`), or, for an editor that does not list `save`, as a message
-naming them; the second are named as lost (`lost_text`) and are never sent. The action's title
-counts both (`KeepPlan::title`). Keeping records nothing and saves nothing: the editor's saves come
-back as `didSave` and go through `keep_on_save`, like any save, so a task that waits on its
-question is not ended by its own *Keep*. `keep_on_save` marks a saved file
-saved (`ShownFile::saved`) in a running task's list and in the finished tasks', settles it in a
-finished task's and records `kept` once every file is; each task touched has its view sent
-again, a kept or undone one once more with that state (`task_view_settled`). `file_closed`
-=======
 `undone` (`record_files_settled`) and names the files left alone. `keep_on_save` marks a saved
 file saved (`ShownFile::saved`) in a running task's list and in the finished tasks', settles it in
 a finished task's and records `kept` once every file is (`record_files_settled`: a task waiting on
@@ -730,7 +717,6 @@ with its files settled and its record updated, so `task_view` still shows it wai
 `ShownTask::settles_now` does not record it twice; each task
 touched has its view sent again, a kept or undone one once more with that state
 (`task_view_settled`). `file_closed`
->>>>>>> origin/main
 (the host's `closed`) marks a file whose task write was not saved `FileSaved::ClosedUnsaved`
 (`ShownFile::closed`, through `lost_on_close`): the write is gone, so it is no longer counted
 as not saved and a task buffer has nothing to save there; the next write of the task makes it
@@ -744,9 +730,10 @@ status bar and a task buffer with no wording of its own. `task_view` is the runn
 marked, else none; `view_from`
 builds it from the record, the files (`file_view_of`: the uri, the first changed line, the
 lines added and taken, `saved`, `new`), this run's start (`LiveTask::run_started`), what the task said last (`ViewedTask`: its
-`TaskProgress`, its `JournalTail`, its done message), the instruction's line (`home_of`: where
+`TaskProgress`, its `JournalLines`, its done message; a finished task keeps its own in `ShownTask::viewed`, built by `viewed_at_end`, so the view of one that is not the last the server heard, sent when its file is saved, still has them), the instruction's line (`home_of`: where
 the task's mark is now, else where it was asked) and a question pending on a line
-(`question_of`). A `waiting` task stands `waitingForAnswer` and its text is what its run's end
+(`question_of`), else, for a task parked on its question, the record's question at the
+instruction's line (`QuestionView::parked` in `domain/task_view.rs`). A `waiting` task stands `waitingForAnswer` and its text is what its run's end
 said, as an ended one's is its done message. It is sent on each change (`task_changed`), at
 most once in `ServerConfig::task_view_every` (`TASK_VIEW_EVERY`, 250 ms: four times a second):
 `TaskSends::turn` answers `Now`, `After(wait)` (a thread sends the view as it is then) or
@@ -771,8 +758,8 @@ lands after the one that says the task ended. `lackey.taskState` answers `task_v
 
 The server writes every sentence; a client adds only the clock and the colours. The clock is
 `earlierSeconds` plus the time since `startedAt` while the agent runs (`state` is `running` or
-`asking`); otherwise `earlierSeconds` alone, which then holds every run's seconds, standing still. `journal` is the last 30 entries (`said`, `step done`,
-`tool`, the final text); the journal file holds them all. A client that does not list
+`asking`); otherwise `earlierSeconds` alone, which then holds every run's seconds, standing still. `journal` is every entry (`said`, `step done`,
+`tool`, the final text), oldest first, with no cap: a client folds what does not fit; the journal file holds the same and more. A client that does not list
 `sorcerer/task` loses nothing it had: the progress line and the home mark say the same.
 
 ## The editor clients
@@ -791,15 +778,37 @@ file buffer under the project root; `ghost` draws `virt_lines` extmarks (cleared
 the before-text and the live buffer, both `diffthis`; `save` writes each listed buffer that is
 loaded and has unsaved text (`M.save`, `:update` inside `nvim_buf_call`) and no other. The keys are in `lua/sorcerer/keys.lua`
 (the `<leader>ml` group, with do this and stop also right under `<leader>m`; `lackey_task`,
-`<leader>mlt`, asks `lackey.taskState` and says the task in one line, until the task buffer
-takes the key). `corner.lua` draws `sorcerer/task` as the corner line: one float
+`<leader>mlt`, runs `show_task`, which is `task_buffer.open`; see `task_buffer.lua` below). `corner.lua` draws `sorcerer/task` as the corner line: one float
 (`relative = "editor"`, anchor `SE` above the command line and the last status line,
-`focusable = false`, `style = "minimal"`, `mouse = true` where the Neovim allows it), its text
+`focusable = false`, `style = "minimal"`), its text
 `M.text` (the title, the server's `text`, the clock from `startedAt` and `earlierSeconds` by the
 civil-calendar rule, ticking only while the agent runs, the key), cut on the left to `columns`, redrawn on each message, once a
 second by its own `vim.uv` timer and on `VimResized`; `SorcererCornerWaiting` on
 `waitingForAnswer`; closed on `ended` and when the server exits; `working.corner = false` turns
-it off.
+it off; a click on it opens the task buffer: a float that never takes the focus never reaches
+a mapping on its own buffer, and `getmousepos()` names the window under it, so `watch_clicks`
+(a `vim.on_key` watcher) compares each `<LeftMouse>`'s screen cell with the float's
+(`mouse_on_line`); and `corner.clock` / `corner.clock_text` are the clock the
+task buffer's header shares.
+
+`task_buffer.lua` is the task buffer: a read-only scratch buffer `lackey://task` in a split
+at the bottom, as high as its text or half the editor. `open` asks `lackey.taskState` (`null`
+says `lackey: no task`) and `show`s the reply; the `sorcerer/task` handler in `lackey.lua`
+passes every message to `update`, which redraws only while the window is open (`takes_the_place`: another task's view, an older one ended or one parked on its question,
+does not replace a task whose agent runs, and an ended one does not replace a task still going). `layout_of` builds
+the lines from the view alone (`add_steps`, `add_question`, `add_files`, `add_journal`), each
+row with a `key` (`file:<uri>`, `step:<text><n>`, `question`) that `draw` uses to keep the
+cursor on the same file or step. Nothing is cut: what does not fit is a manual fold made
+after each draw (`fold_in_window`), closed unless the person opened it (`remember_open_folds`):
+the waiting steps after the next one, and the journal entries beyond what the window's height
+leaves (`add_journal`'s `room`); `foldtext` reads the fold's text from the layout. The keys
+are buffer-local (`bind_keys`): `<CR>` and `a` open a file in the work window, `d`, `J` and `x`
+run `lackey.showDiff`, `lackey.journal` and `lackey.stop` with the task's id (and the file's
+path) through `keys.run_command`, `s` and `S` pass the files whose `saved` is `unsaved` to
+`lackey.save`, the `sorcerer/save` handler *Keep this task* uses, so both write the same
+buffers (loaded, with unsaved text; an ordinary `:update`, so the server sees `didSave`); a
+`closedUnsaved` file has no buffer, and `s` says so. A timer ticks only the header's clock once a second while
+the task's state is `running` or `asking`.
 `working.lua` (shared with scry and conjure) spins a leading `⟳` through braille frames: one
 `vim.uv` timer (`keep_timer`, 90 ms) runs while any client has a mark drawn, and each `tick`
 rewrites, by extmark id, only the marks in buffers a window shows; `working.animate = false`
@@ -873,6 +882,8 @@ project, ghost and note, and the task's view
 (`served_handling` serves an editor that lists `sorcerer/task`; `served_paced` sets
 `task_view_every`, so `task_messages_are_sent_at_most_four_times_a_second` uses an hour and
 asserts exactly what was sent, with no wall clock deciding it; `close` closes a buffer unsaved;
+`an_older_finished_tasks_view_keeps_its_done_message_and_journal` runs two tasks and saves the
+first's file, so its view is sent while the second is the one the server heard last;
 `two_files_changed` serves a finished two-file task for the *Keep this task* tests, which look at
 the `sorcerer/save` the server sends, the message for an editor without it, the closed-unsaved
 files, and that lackey saves nothing unasked). `tests/place_reply.rs`: `place_reply` over a recording `ReplyPlaces`

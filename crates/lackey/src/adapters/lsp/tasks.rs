@@ -32,6 +32,7 @@ use crate::usecases::run_task::{TaskDeps, TaskOrder};
 
 use super::editor_port::LspEditor;
 use super::server_state::{Server, lock};
+use super::task_state::ViewedTask;
 use super::working::TASK_WORKING;
 
 /// A finished task, still marked.
@@ -39,6 +40,9 @@ use super::working::TASK_WORKING;
 pub(super) struct ShownTask {
     pub record: TaskRecord,
     pub files: Vec<ShownFile>,
+    /// What the task said about itself (its steps, journal and done message), kept so its view
+    /// stays whole when another task has run since.
+    pub viewed: ViewedTask,
 }
 
 impl ShownTask {
@@ -292,9 +296,10 @@ impl Server {
         lock(&self.shown).push(ShownTask {
             record: task.clone(),
             files,
+            viewed: self.viewed_at_end(task, done_text),
         });
         *lock(&self.live_task) = None;
-        self.task_view_ends(task, done_text);
+        self.task_view_ends(task);
         for path in paths {
             self.publish(&path);
         }
@@ -420,7 +425,11 @@ impl Server {
         let files: Vec<ShownFile> = shown.files.iter().cloned().map(ShownFile::saved).collect();
         let record = self.files_settled(&shown.record, &files, FilesSettled::Undone);
         self.forget_said(id);
-        self.task_view_settled(&record, &files);
+        self.task_view_settled(&ShownTask {
+            record,
+            files,
+            ..shown.clone()
+        });
         for file in &shown.files {
             self.looked_at_own_edit(&file.editor_path, file.before.as_deref().unwrap_or(""));
             self.publish(&file.editor_path);
@@ -476,7 +485,10 @@ impl Server {
         for task in &kept {
             let record = self.files_settled(&task.record, &task.files, FilesSettled::Kept);
             self.forget_said(&task.record.id);
-            self.task_view_settled(&record, &task.files);
+            self.task_view_settled(&ShownTask {
+                record,
+                ..task.clone()
+            });
         }
         let still_shown = saved
             .iter()
