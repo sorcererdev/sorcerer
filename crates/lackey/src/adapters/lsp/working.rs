@@ -4,6 +4,7 @@
 //! `sorcerer/working`; an answer or a check also has a line in the editor's status
 //! (`$/progress`). Several things can be worked on at once, so every place is sent each time.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use crate::domain::region_record::RegionRecord;
 use crate::domain::triage::Kind;
 use crate::ports::reply_watch::ReplyWatch;
 
-use super::server_state::{Server, lock};
+use super::server_state::{Server, lock, send_newest};
 
 /// What a task's line says before its agent has said what it does.
 pub(super) const TASK_WORKING: &str = "\u{27f3} lackey: working\u{2026}";
@@ -134,15 +135,20 @@ impl Server {
         lock(&self.working).get(key).map(|on| on.place.line)
     }
 
+    /// Every place being worked on, sent at once, while no other thread can change them: of
+    /// two threads that change places and send, the one sending last sends the newest list.
     fn send_working(&self) {
-        let mut places: Vec<(String, WorkingPlace)> = lock(&self.working)
-            .iter()
-            .map(|(key, on)| (key.clone(), on.place.clone()))
-            .collect();
-        places.sort_by(|a, b| a.0.cmp(&b.0));
-        let places: Vec<WorkingPlace> = places.into_iter().map(|(_, place)| place).collect();
-        self.client.show_working_each(&places);
+        send_newest(&self.working, places_in_key_order, |places| {
+            self.client.show_working_each(&places);
+        });
     }
+}
+
+/// The places, sorted by their keys, so a task's own place comes before where it writes.
+fn places_in_key_order(working: &HashMap<String, WorkingOn>) -> Vec<WorkingPlace> {
+    let mut places: Vec<(&String, &WorkingOn)> = working.iter().collect();
+    places.sort_by(|a, b| a.0.cmp(b.0));
+    places.into_iter().map(|(_, on)| on.place.clone()).collect()
 }
 
 impl WorkingOn {
