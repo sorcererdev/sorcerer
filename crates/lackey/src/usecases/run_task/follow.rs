@@ -13,7 +13,9 @@ use crate::ports::agent::NextEvent;
 use crate::ports::editor::JournalEntry;
 
 use super::finish::{Ending, finish_task};
-use super::showing::{heard_from_the_agent, show_activity, show_quiet_when_due, show_steps};
+use super::showing::{
+    heard_from_the_agent, show_activity, show_composing, show_quiet_when_due, show_steps,
+};
 use super::start::StartedTask;
 use super::task_deps::{LiveTask, TaskDeps};
 
@@ -80,6 +82,13 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
             model,
             usage,
         } => live.used(message_id, model, *usage),
+        AgentEvent::Thinking => show_activity(live, "thinking", deps),
+        AgentEvent::Trouble { what } => {
+            show_activity(live, &format!("waiting on Claude ({what})"), deps);
+        }
+        AgentEvent::Composing { tool, path, lines } => {
+            show_composing(live, tool, path, *lines, deps);
+        }
         AgentEvent::Text { .. } | AgentEvent::Finished(_) => {}
     }
 }

@@ -34,6 +34,7 @@ fn doing_of(name: &str, input: &Value, root: &Path) -> String {
         Some("note") => "writing a note".to_string(),
         Some(_) => "telling you".to_string(),
         None => match name {
+            "Write" | "Edit" => format!("writing {}", file("file_path")),
             "Read" => format!("reading {}", file("file_path")),
             "Grep" | "Glob" => format!("searching {}", field("pattern")),
             "Bash" => format!("waiting until allowed: {}", programs_of(&field("command"))),
