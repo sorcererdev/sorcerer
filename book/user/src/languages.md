@@ -19,6 +19,8 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | Go | `.go` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | Java | `.java` | reviewed | imports under `src/main/java` | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | C# | `.cs` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| Kotlin | `.kt`, `.kts` | reviewed | imports under `src/main/kotlin` | rules, holes, regions `//`, anchors, fixes | comments, stubs (`TODO(…)`) |
+| Scala | `.scala`, `.sc` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`???`) |
 | Bash | `.sh`, `.bash` | reviewed (functions) | `source ./x.sh` followed | rules, holes (`expr`, `block`, `stmt`), regions `#`, `function NAME` anchors, fixes | comments, stubs (`:`) |
 | SQL | `.sql` | reviewed (`CREATE TABLE`, `VIEW`, `INDEX`, `FUNCTION`) | the file alone | rules, holes (`expr`, `stmt`), regions `--` | comments |
 | HTML | `.html`, `.htm` | not reviewed | does not run | rules, holes (`block`), regions `<!-- -->` | comments |
@@ -90,6 +92,15 @@ each grammar got there.
 - **Java** imports are followed under `src/main/java` (Maven's layout).
 - **C#** imports are not followed (`using` names a namespace, not a file). A file-scoped `namespace` does not prefix unit names. In config, the language is
   written `c-sharp` (`language = "c-sharp"` in a generator).
+- **Kotlin** is pinned to the grammar's main branch (`d6af96d`, 2026-10-31), not a release: the
+  last release, 0.3.8 (2024-08), cannot parse Kotlin 2 syntax that main can. Units are classes
+  (interfaces and enums too), objects, named companion objects, functions and methods; properties
+  and type aliases are no unit. Imports are followed under `src/main/kotlin` (Gradle's layout). A
+  function with no body, or `{}`, or only `TODO(…)`, is a stub.
+- **Scala** units are classes, traits, objects, enums, and the `def`s in them or at the top of a
+  file (Scala 3); a `package` is no unit and `val`s, `type`s and enum cases are not either.
+  Imports are not followed: the grammar writes `import a.b.C` as separate words, which conjure
+  cannot join into a path. A `def` with no body, or `{}`, or only `???`, is a stub.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres
