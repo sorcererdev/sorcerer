@@ -18,5 +18,6 @@ imports.scm      sorcerer's own (not vendored): `@import.path`, the path of a qu
 #   one with a qualified name (`void Booking::close()`) is a method named `Booking::close`. The
 #   declarator may be wrapped in a `pointer_declarator` or `reference_declarator`. Added:
 #   `struct`/`union`/`enum` with a body, `using` aliases, typedefs. A function whose body is
-#   `= default`, `= delete` or a try block is not a unit.
+#   `= default`, `= delete` or a try block is not a unit (each function pattern needs a braced
+#   `body`), so it is not offered as an empty stub.
 # C++ `[test]` is left out (where tests live is the project's choice).

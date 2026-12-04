@@ -56,8 +56,9 @@ What the columns mean:
 A file belongs to the first language, in name order, whose `files` match it. To give such a
 file to the other language, take it out of the first one's `files` in your project's
 `.sorcerer/languages/<name>/language.toml`; adding it to the second's alone changes nothing.
-For example, with languages `c` (`**/*.c`, `**/*.h`) and `cpp` (`**/*.cpp`, `**/*.hpp`), a
-C++ project that wants its `.h` headers read as C++ writes both:
+For example, C (`**/*.c`, `**/*.h`) comes before C++ (`**/*.cpp`, `**/*.cc`, `**/*.cxx`,
+`**/*.hpp`, `**/*.hh`, `**/*.hxx`), so a `.h` file is C. A C++ project that wants its `.h`
+headers read as C++ writes both:
 
 ```toml
 # .sorcerer/languages/c/language.toml
@@ -66,7 +67,7 @@ files = ["**/*.c"]
 
 ```toml
 # .sorcerer/languages/cpp/language.toml
-files = ["**/*.cpp", "**/*.hpp", "**/*.h"]
+files = ["**/*.cpp", "**/*.cc", "**/*.cxx", "**/*.hpp", "**/*.hh", "**/*.hxx", "**/*.h"]
 ```
 
 A key you set replaces the shipped key whole, so list every pattern you want kept.
@@ -98,7 +99,8 @@ each grammar got there.
   `#include <x.h>` names no file of yours. Units are functions, `struct`, `union` and `enum`
   definitions with a body, and typedefs; C++ adds classes, methods and `using` aliases, and
   `namespace` is not a unit. A C++ method is named `Class::method` whether it is written in the
-  class or outside it (`void Booking::close() { … }`). A prototype is no unit.
+  class or outside it (`void Booking::close() { … }`). A prototype is no unit, and nor is a C++
+  function written `= default` or `= delete`.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres

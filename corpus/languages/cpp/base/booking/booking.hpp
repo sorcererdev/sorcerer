@@ -6,6 +6,7 @@ namespace booking {
 class Booking {
 public:
     explicit Booking(int table);
+    Booking(const Booking &other) = default;
 
     // Whether the booking holds the table.
     bool is_for(int table) const { return table_ == table; }

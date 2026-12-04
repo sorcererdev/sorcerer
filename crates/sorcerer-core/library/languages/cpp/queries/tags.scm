@@ -9,22 +9,28 @@
 (alias_declaration name: (type_identifier) @name) @definition.type
 
 (function_definition
-  declarator: (function_declarator declarator: [(identifier) (field_identifier) (destructor_name) (operator_name)] @name)) @definition.function
+  declarator: (function_declarator declarator: [(identifier) (field_identifier) (destructor_name) (operator_name)] @name)
+  body: (compound_statement)) @definition.function
 
 (function_definition
-  declarator: (pointer_declarator declarator: (function_declarator declarator: [(identifier) (field_identifier) (destructor_name) (operator_name)] @name))) @definition.function
+  declarator: (pointer_declarator declarator: (function_declarator declarator: [(identifier) (field_identifier) (destructor_name) (operator_name)] @name))
+  body: (compound_statement)) @definition.function
 
 (function_definition
-  declarator: (reference_declarator (function_declarator declarator: [(identifier) (field_identifier) (destructor_name) (operator_name)] @name))) @definition.function
+  declarator: (reference_declarator (function_declarator declarator: [(identifier) (field_identifier) (destructor_name) (operator_name)] @name))
+  body: (compound_statement)) @definition.function
 
 (function_definition
-  declarator: (function_declarator declarator: (qualified_identifier) @name)) @definition.method
+  declarator: (function_declarator declarator: (qualified_identifier) @name)
+  body: (compound_statement)) @definition.method
 
 (function_definition
-  declarator: (pointer_declarator declarator: (function_declarator declarator: (qualified_identifier) @name))) @definition.method
+  declarator: (pointer_declarator declarator: (function_declarator declarator: (qualified_identifier) @name))
+  body: (compound_statement)) @definition.method
 
 (function_definition
-  declarator: (reference_declarator (function_declarator declarator: (qualified_identifier) @name))) @definition.method
+  declarator: (reference_declarator (function_declarator declarator: (qualified_identifier) @name))
+  body: (compound_statement)) @definition.method
 
 (type_definition
   type: [
