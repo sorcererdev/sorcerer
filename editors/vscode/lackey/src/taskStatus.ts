@@ -48,7 +48,7 @@ export function taskStatusText(task: TaskStatus, now: number): string | undefine
 }
 
 // clockText is a time as lackey writes it: `9s`, `4m12s`.
-function clockText(seconds: number): string {
+export function clockText(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   return minutes === 0 ? `${seconds}s` : `${minutes}m${String(seconds % 60).padStart(2, '0')}s`;
 }
