@@ -241,7 +241,10 @@ impl Pass<'_, '_> {
             .deps
             .decider
             .ask(qs, self.deps.cancel)
-            .map_err(|_| Halt::JevDidNotAnswer)?;
+            .map_err(|e| match e {
+                sorcerer_models::Error::TooLong { .. } => Halt::JevCannotRead,
+                _ => Halt::JevDidNotAnswer,
+            })?;
         if ws.len() != qs.len() || ws.iter().any(|w| w.answer == Answer::Unsure) {
             return Err(Halt::JevDidNotAnswer);
         }

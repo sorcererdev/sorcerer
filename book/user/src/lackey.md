@@ -124,15 +124,19 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   you want it answered, checked or done now? Jev reads the region with its context, not alone:
   the 20 lines above it and 10 below, for a paragraph the heading it sits under and whether
   that section holds anything else, and your session's changes (everything changed since the
-  branch split off `origin/HEAD`, else `main` or `master`, your file first, up to about 3,000
-  tokens), then what you typed since the last look. So `Fill this in` under an empty
+  branch split off `origin/HEAD`, else `main` or `master`, your file first, all of it, never
+  cut), then what you typed since the last look. When the branch's changes are larger than Jev can
+  read (over 262,000 tokens, which only a very large branch reaches), nothing Jev would classify
+  is offered for that look, and you are told once a session (`lackey: this branch's changes are
+  larger than Jev can read; no offers until they shrink`); the failed call's row in the
+  project's ledger (`.sorcerer/state/ledger.jsonl`) says why. So `Fill this in` under an empty
   `## Example` heading is offered, and the same words in a finished section, or `TODO(ada):
   later`, are not. A fenced file never goes, as a region or in the session's changes. It acts
   when Jev gives the kinds other than aside together at least 0.25 and "now" at least 0.12
   (low cuts, set on a labelled corpus where Jev keeps most of its weight on aside even for real
   asks); anything else is nothing and shows nothing. A body that does nothing yet is an
-  instruction without asking. A triage costs about $0.00016 (3,800 input tokens) and a tenth of
-  a second; Jev is cheap, not free: it has its own cap (`triage_per_day`). Without
+  instruction without asking. A triage costs about $0.00016 (3,800 input tokens; $0.0013 for a 30,000-token session) and a
+  tenth of a second; Jev is cheap, not free: it has its own cap (`triage_per_day`). Without
   `JEV_API_KEY` (free at [typesafe.ai](https://typesafe.ai)) only the empty bodies are offered.
 
   Only your typing is triaged. Left out are the lines a Sorcerer tool landed in the file in the
@@ -208,7 +212,10 @@ says how far along the task is, what it does now, what it has spent and how long
   allowed: uv` until it is allowed (by a line you allowed always, or by you), and one waiting for
   your permission says `waiting for you: ls`, then `running ls`, or `denied: ls` when you said
   no. A chain is named by its programs, each once and at most three: `ls; cat pyproject.toml` is
-  `denied: ls, cat`.
+  `denied: ls, cat`. While the agent writes a long file the line follows it as it goes,
+  `writing invoice.py (212 lines)`, up to twice a second, instead of standing still until the
+  whole file has been written; `thinking` shows while it waits on the model, and `waiting on
+  Claude (retrying (attempt 2 of 10))` when Claude is retrying or compacting the conversation.
 - **The spend** is what the calls seen so far would cost at the model's price; from three
   quarters of the task's cap it shows the cap, `$1.52 of $2.00`.
 - **The clock** is the time the task has run. On this line it is redrawn whenever the line
@@ -432,6 +439,8 @@ question or a report is placed like a `note`; nothing new is only written in the
 Without Jev, its last text is posted when the turn used no medium (a message when short, else
 placed as a `note`), and a last text that ends in `?` is kept on the instruction's line even
 when the turn used a medium, so a question is never lost without a model deciding anything.
+A last text larger than Jev can read is sorted the same way, and the task's journal says so
+(`final text larger than Jev can read; sorted without Jev`).
 
 **Web research is not asked about.** `WebSearch` and `WebFetch` run unasked, so a task can look
 things up. The other side of that: a prompt injection planted in a file the agent reads (a README,
@@ -521,7 +530,9 @@ the question (`2026-12-03-where-is-total-called.md`; a second answer to the same
 Lackey never writes behind what you typed: a reply for a task's note you have open with
 changes not saved is added to the buffer (one undo takes it out) and the file is left alone,
 and text for a file you typed in at that very moment is not written at all; it waits on its
-line with *Put inline* and *Move to a note*. An answer to a question you reworded while it was
+line with *Put inline* and *Move to a note*. Jev is sent the whole reply; one larger than it can
+read waits the same way, and you are told once a session (`lackey: a reply is larger than Jev
+can read, so it waits on its mark; Put inline or Move to a note places it`). An answer to a question you reworded while it was
 being researched goes to a note, never under the new wording. Only `.sorcerer/state/` is fenced, so a note is a file
 like any other. Write in one and lackey works on it as it does on your code: what you type
 is triaged (a heading and *Give me the step by step files to update here.* is offered as a task),

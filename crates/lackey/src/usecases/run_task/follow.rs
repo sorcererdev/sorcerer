@@ -10,6 +10,7 @@ use crate::domain::budget::{spent_today, triage_allows, triage_spent_today};
 use crate::domain::final_text::{
     FinalTextKind, ends_in_a_question, final_text_kind_of, final_text_question,
 };
+use crate::domain::jev_window::JevWindow;
 use crate::domain::mediums::is_a_medium;
 use crate::domain::placement::ReplyKind;
 use crate::domain::session_spend::SessionSpend;
@@ -19,7 +20,9 @@ use crate::ports::agent::NextEvent;
 use crate::ports::editor::{JournalEntry, TaskReply};
 
 use super::finish::{Ending, finish_task};
-use super::showing::{heard_from_the_agent, show_activity, show_quiet_when_due, show_steps};
+use super::showing::{
+    heard_from_the_agent, show_activity, show_composing, show_quiet_when_due, show_steps,
+};
 use super::start::StartedTask;
 use super::task_deps::{LiveTask, TaskDeps};
 
@@ -119,8 +122,19 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
             model,
             usage,
         } => live.used(message_id, model, *usage),
+        AgentEvent::Thinking => show_activity(live, "thinking", deps),
+        AgentEvent::Trouble { what } => show_activity(live, &trouble_text(what), deps),
+        AgentEvent::Composing { tool, path, lines } => {
+            show_composing(live, tool, path, *lines, deps);
+        }
         AgentEvent::Text { .. } | AgentEvent::Finished(_) | AgentEvent::SessionGone => {}
     }
+}
+
+/// What the line says while the agent waits on Claude: `waiting on Claude (retrying (attempt 2
+/// of 10))`.
+fn trouble_text(what: &str) -> String {
+    format!("waiting on Claude ({what})")
 }
 
 /// Keeps the session's id on the record. A run that finds itself in another session than the
@@ -213,9 +227,20 @@ fn sorted_by_jev(live: &LiveTask, text: &str, deps: &TaskDeps) -> Option<FinalTe
         return None;
     }
     let question = final_text_question(text, &live.told_so_far());
-    let answers = decider.ask(&[question], &live.cancel).ok()?;
-    answers.first().and_then(final_text_kind_of)
+    match decider.ask(&[question], &live.cancel) {
+        Ok(answers) => answers.first().and_then(final_text_kind_of),
+        Err(error) => {
+            if JevWindow::of_failure(&error) == JevWindow::Exceeded {
+                journal(live, FINAL_TEXT_TOO_LARGE, &error.to_string(), deps);
+            }
+            None
+        }
+    }
 }
+
+/// The journal's heading when the final text, with what the turn told, is larger than Jev can
+/// read: it is sorted by the rule without Jev instead, and nothing is cut to make it fit.
+const FINAL_TEXT_TOO_LARGE: &str = "final text larger than Jev can read; sorted without Jev";
 
 /// The rule without Jev: a text that ends in `?` is a question; one the turn did not cover
 /// with a medium is posted, a notification when short and on one line (`None`), else a report;

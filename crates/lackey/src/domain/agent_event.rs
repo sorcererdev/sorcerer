@@ -1,6 +1,7 @@
 //! What the agent tells us while it works, read from its stream of JSON lines: the tools it
 //! calls (its own and its subagents'), the text it writes, and the end of its turn with what it
-//! cost. Only these are read; every other line (the system's, the tools' results) is nothing.
+//! cost, and when it thinks or waits on Claude. Only these are read; every other line (the tools'
+//! results, the system's other news) is nothing.
 
 use serde_json::Value;
 
@@ -33,6 +34,20 @@ pub enum AgentEvent {
         message_id: String,
         model: String,
         usage: TokenUsage,
+    },
+    /// The agent is about to call the model: it is thinking (a `system` line of status
+    /// `requesting`, one before each call).
+    Thinking,
+    /// The agent waits on Claude for a reason the person may want to know (a retry, a
+    /// compaction): what it waits for, in a few words.
+    Trouble { what: String },
+    /// A file's text is being generated: the tool, the file (told once its path has been
+    /// read) and how many whole lines of it so far. Only the partial messages of the stream
+    /// tell this; see `PartialStreamReader`.
+    Composing {
+        tool: String,
+        path: String,
+        lines: usize,
     },
     /// The turn ended.
     Finished(Finished),
@@ -76,14 +91,52 @@ pub struct Finished {
 /// Example: `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read",
 /// "input":{"file_path":"a.txt"}}]},"parent_tool_use_id":null}` is one `ToolUse` of `Read`.
 pub fn events_of_line(line: &str) -> Vec<AgentEvent> {
-    let Ok(message) = serde_json::from_str::<Value>(line) else {
-        return Vec::new();
-    };
+    match serde_json::from_str::<Value>(line) {
+        Ok(message) => events_of_message(&message),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The events one parsed line of the stream holds (see `events_of_line`).
+pub(crate) fn events_of_message(message: &Value) -> Vec<AgentEvent> {
     match message["type"].as_str() {
-        Some("system") if message["subtype"] == "init" => started(&message).into_iter().collect(),
-        Some("assistant") => assistant_events(&message),
-        Some("result") => vec![end_of_turn(finished(&message))],
+        Some("system") => system_events(message),
+        Some("assistant") => assistant_events(message),
+        Some("result") => vec![end_of_turn(finished(message))],
         _ => Vec::new(),
+    }
+}
+
+/// What a `system` line says. Only the subtypes known to matter are read: the start, a call
+/// about to be made, a retry and a compaction. `thinking_tokens`, `hook_started`,
+/// `hook_response` and any subtype not known are nothing.
+fn system_events(message: &Value) -> Vec<AgentEvent> {
+    let event = match message["subtype"].as_str() {
+        Some("init") => started(message),
+        Some("status") => status_event(message),
+        Some("api_retry") => Some(AgentEvent::Trouble {
+            what: retry_text(message),
+        }),
+        _ => None,
+    };
+    event.into_iter().collect()
+}
+
+fn status_event(message: &Value) -> Option<AgentEvent> {
+    match message["status"].as_str()? {
+        "requesting" => Some(AgentEvent::Thinking),
+        "compacting" => Some(AgentEvent::Trouble {
+            what: "compacting the conversation".to_string(),
+        }),
+        _ => None,
+    }
+}
+
+/// `retrying (attempt 2 of 10)`, or `retrying` when the line gives no counts.
+fn retry_text(message: &Value) -> String {
+    match (message["attempt"].as_u64(), message["max_retries"].as_u64()) {
+        (Some(attempt), Some(most)) => format!("retrying (attempt {attempt} of {most})"),
+        _ => "retrying".to_string(),
     }
 }
 
@@ -332,6 +385,46 @@ mod tests {
                 turns: 9,
             })]
         );
+    }
+
+    #[test]
+    fn a_requesting_status_is_thinking() {
+        let line = json!({ "type": "system", "subtype": "status", "status": "requesting" });
+        assert_eq!(events_of_line(&line.to_string()), [AgentEvent::Thinking]);
+    }
+
+    #[test]
+    fn a_retry_or_a_compaction_is_trouble() {
+        let retry =
+            json!({ "type": "system", "subtype": "api_retry", "attempt": 2, "max_retries": 10 });
+        let compacting = json!({ "type": "system", "subtype": "status", "status": "compacting" });
+        assert_eq!(
+            events_of_line(&retry.to_string()),
+            [AgentEvent::Trouble {
+                what: "retrying (attempt 2 of 10)".into()
+            }]
+        );
+        assert_eq!(
+            events_of_line(&compacting.to_string()),
+            [AgentEvent::Trouble {
+                what: "compacting the conversation".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn an_unknown_system_subtype_is_ignored() {
+        for subtype in [
+            "thinking_tokens",
+            "hook_started",
+            "hook_response",
+            "never_seen",
+        ] {
+            let line = json!({ "type": "system", "subtype": subtype, "status": "requesting" });
+            assert!(events_of_line(&line.to_string()).is_empty(), "{subtype}");
+        }
+        let other_status = json!({ "type": "system", "subtype": "status", "status": "idle" });
+        assert!(events_of_line(&other_status.to_string()).is_empty());
     }
 
     #[test]

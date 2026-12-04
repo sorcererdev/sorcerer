@@ -59,6 +59,7 @@ connections answered at once; past that a connection is closed unanswered.
   `todos` (`content`, `status` of `pending`, `in_progress`, `completed`).
 - `agent_event.rs`: `AgentEvent` (`Started`, `ToolUse { name, input, parent }`, `Plan { steps }`
   (the agent's own `TodoWrite`; a subagent's is a `ToolUse`), `Text`,
+  `Thinking`, `Trouble { what }`, `Composing { tool, path, lines }`,
   `Used { message_id, model, usage }`, `Finished`, `SessionGone`) and `events_of_line`, the stream-json reader:
   an `assistant` message's `tool_use` and `text` blocks (`parent_tool_use_id` names a
   subagent's) and its `usage` (the stream repeats a message once per block, under one id), the
@@ -67,7 +68,25 @@ connections answered at once; past that a connection is closed unanswered.
   `result`, else a failed turn's `errors`, else its `subtype`, so a failure's note is never
   empty); `says_the_session_is_gone` reads claude's words (`No conversation found with session
   ID`, a wording from memory, not measured) on its error output or in a failed result
-  (`end_of_turn`).
+  (`end_of_turn`). A `system` line is read only for `init`, `status` with `status: requesting`
+  (`Thinking`: one before each call to the model, measured), `status: compacting` and `api_retry`
+  (`Trouble`; these two are not measured: matched by name, so a wrong guess shows nothing), and every other
+  subtype (`thinking_tokens`, `hook_started`, `hook_response`, any new one) is nothing.
+- `partial_stream.rs`: `PartialStreamReader`, the stateful reader of the `stream_event` lines
+  (see *The harness*): `events_of(line, now)` gives a `Composing` for them and defers every
+  other line to `events_of_message`. It keeps one `ToolInput` per block `index`: the tool's
+  name, what was last told, and an `InputSoFar`, a scanner of the input JSON that reads each
+  fragment's bytes once, as it arrives, keeping its place between fragments (the depth, the
+  `Place` between tokens, the open string and its `Role`). It reads only the call's own top
+  level: the last key, the path's value once its string closes (`file_path` or `path`), and the
+  `\n` escapes of the text's value (`content` or `text`); keys in nested values and a key name
+  given as a value are passed over. So a long input (a subagent's prompt of megabytes) costs
+  the same per fragment as a short one, and a path that comes late is still found
+  (`tests/partial_stream.rs` times one, since `domain/` may not read the clock). A block is
+  told only once its text has begun (a `Read` or a `Grep` with a `path` is no file being
+  written), at most every 500 ms; `now`, the time since the run began, is a parameter so the
+  tests move the clock. `told` is set only when an event is passed on, so news the 500 ms held
+  back goes out with the next fragment.
 - `token_cost.rs`: `TokenUsage`, `usage_of` (a message's `usage`, cache writes split 5m / 1h),
   `UsageSeen` (the calls by message id, the last usage of each; `cost` at a model's
   `[input, output]` price, cache reads at 0.1, writes at 1.25 or 2 times the input price;
@@ -153,14 +172,20 @@ connections answered at once; past that a connection is closed unanswered.
   is an instruction), `questions_for` (the four questions, sharing the region's `text`,
   `where` and its context through `state_of`, so Jev takes them as one request), `verdict_of`
   (the likeliest kind other than aside, from the choice's distribution: `likeliest_ask`).
+- `jev_window.rs`: `JevWindow` (`Fitted`, `Exceeded`): whether a request fitted in what Jev can
+  read; `of_failure` maps `Error::TooLong` to `Exceeded`. Triage, placement and the final text
+  each give it back or act on it, so a request too large for Jev is said, never cut.
 - `triage_context.rs`: what Jev reads beside a region. `TriageContext` (`around`, `section`,
   `session_changes`), `context_of`, `around_text` (20 lines above and 10 below, the region's
   marked `> `), `section_text` (for a paragraph: the heading above it, from the marks in
   `library/prose.toml`, and whether the section holds anything else; `section_of` gives it as a
-`Section`, which placement reads to tell an empty section), `session_changes_text`
-  (`SessionDiffs` in order, at most `SESSION_CHARS` (12,000), a diff that does not fit counted
-  instead, then the latest change cut at `LATEST_CHARS` (4,000)), `latest_change` and
-  `added_file_diff` (over `similar`). The strategy and the cuts were chosen on the triage corpus
+  `Section`, which placement reads to tell an empty section), `session_changes_text`
+  (`SessionDiffs` in order, every diff whole, then the whole latest change: nothing is cut or left
+  out, and no size constant exists; what does not fit Jev's window fails in `Jev::ask`, see the
+  models book), `latest_change` and `added_file_diff` (over `similar`). `triage_change` gives
+  back a `Triage { acted_on, jev_window }`; when Jev says `Error::TooLong` it is
+  `JevWindow::Exceeded`, and `Server::triage` shows the warning once with
+  `say_once("jev-too-large")`. The strategy was chosen on the triage corpus
   (below); its report is in the notes (the triage-context report of 2026-11-27).
 - `region_record.rs`: `RegionRecord` (the region, its triage, its `Reply` with where an answer
   was `placed`, dismissed), `ReplyVerdict`, `RegionRecords` (`regions.json`, `Versioned`),
@@ -206,8 +231,9 @@ changed files, the region's first), `clock.rs`.
 **Use cases** (`src/usecases/`): `run_task/` (below), `triage_regions.rs` (`triage_change`,
 `TriageDeps`, `Look`, `acted_on_in`), `answer_regions.rs` (`answer_saved`, `AnswerDeps`),
 `label_region.rs` (`label_region`, `dismiss_region`, `label_placement`), `place_reply.rs`
-(`place_reply`: Jev asked within the triage cap, then `write_as` the placement with its
-origin line; no answer is `WaitsOnItsMark`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_text`),
+(`place_reply`: Jev asked within the triage cap (`asked_of_jev`), then `write_as` the placement
+with its origin line; no answer is `WaitsOnItsMark`; it gives back a `PlacedReply`, the `Placed`
+and its `JevWindow`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_text`),
 `end_task.rs` (`record_task_end`; `record_files_settled`, applied to the task's latest record,
 not the editor's copy from its end), `report_cost.rs` (a day a row, by verb), `show_log.rs`.
 
@@ -232,7 +258,7 @@ after it, a leading byte-order mark not counted), units from `units_of`, stubs f
 `body_empty`; a file whose grammar does not load or parse is `Shape::default()`, prose throughout), `git_session.rs`
 (`GitSession`: the merge base with `origin/HEAD`, `main` or `master` through core's
 `CodebaseView`, `changed_since` less what the `Fences` refuse, each file's `diff`, a file git
-does not track as `added_file_diff`, until the budget), `json_region_store.rs`,
+does not track as `added_file_diff`, all of them), `json_region_store.rs`,
 `system_clock.rs`, `wiring.rs` (`live_agents`: the agent builder, holding one core
 `FencedLinksCache` per project root for the server's life; `task_deps`, `WireAgent`), and `lsp/` (the
 server, below).
@@ -240,7 +266,7 @@ server, below).
 **Command line** (`src/cli/`): `run_cli.rs` (`main`, `main_with`, `Wiring`), `arguments.rs`,
 `run.rs` (`lackey FILE:LINE "…"`, `terminal_runner`), `answer.rs` (`lackey answer TASK "…"`,
 `answer_here`), `mcp.rs`, `hook.rs`, `cost.rs`, `log.rs`, `doctor.rs`
-(`doctor_rows`, a `DoctorRow` each with a `Finding`: `Ok`, `Warn` or `Fail`; no provider and
+(`doctor_rows`, a `DoctorRow` each with a `Finding` (core's `domain/doctor.rs`, shared with conjure): `Ok`, `Warn` or `Fail`; no provider and
 no `JEV_API_KEY` are `Warn`, printed `warn`, and only a `Fail` makes the exit code 2),
 `trust.rs`, `lsp.rs` (`lackey lsp`), `console.rs`, `format.rs`.
 
@@ -290,7 +316,8 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    its final text goes to `post_final_text` (R8): `sorted_by_jev` asks `final_text_question`
    (with `LiveTask::told_so_far`, the turn's notifies and notes) through `TaskDeps::decider`
    within the triage cap; a question or a report is `Editor::reply`'d (placed), nothing new is
-   journaled. Without Jev's answer, `sorted_without_jev`: a text ending in `?` is a question,
+   journaled; an `Error::TooLong` (`JevWindow::of_failure`) is journaled as
+   `FINAL_TEXT_TOO_LARGE`. Without Jev's answer, `sorted_without_jev`: a text ending in `?` is a question,
    one the turn covered with a medium is nothing new, else a `notify` when it is one line of at
    most 200 characters, a report when longer.
 3. **Helpers' requests**, meanwhile, each on a loopback thread (`answer_request.rs`):
@@ -363,7 +390,7 @@ for), the `Cancel`. `showing.rs` is the one place that turns these into a `TaskP
 ## The harness: `claude -p` headless
 
 `ClaudeAgent::args` (`claude_agent.rs`), in order: `-p`, `--output-format stream-json`,
-`--input-format stream-json`, `--verbose`, `--model`, `--max-budget-usd`, `--max-turns`,
+`--input-format stream-json`, `--verbose`, `--include-partial-messages`, `--model`, `--max-budget-usd`, `--max-turns`,
 `--setting-sources ""` (no project settings, hooks or `CLAUDE.md` reach the child; core's trust
 gate stays in front), `--settings` (the two hooks, `PostToolUse` and `Stop`, each `'<lackey>'
 hook <event>` (`helper_command`: POSIX single quotes, `'\''` for a quote in the path, since Claude Code runs a hook
@@ -390,7 +417,8 @@ these are `flags`, and a resumed session (`Session::Resumed`) gets all of them a
 every fence is passed on every run and none depends on what a session remembers;
 `a_resumed_session_gets_every_flag_of_a_new_one_and_its_id` (unit) and
 `a_resumed_task_passes_resume_and_every_fence_again` (`tests/harness.rs`) fail if one is left
-out. The session id stays the same across resumes (measured), and the record keeps the latest.
+out. `--include-partial-messages` is one of them, so a resumed run's line follows its writing
+too (`a_resumed_run_still_asks_for_partial_messages`). The session id stays the same across resumes (measured), and the record keeps the latest.
 **The cost arithmetic:** `total_cost_usd` is the whole session's so far, `num_turns` this run's
 (measured over four runs: $0.00320, $0.00403, $0.00472, $0.00508), so a run's cost is the
 difference rule of `SessionSpend` (`session_spend.rs`); were a later `claude` to report each
@@ -401,13 +429,33 @@ agent's own trust (it may call the tools anyway), and the hooks need them there.
 child starts with core's `platform::process::start` (a process group or a job object, so a stop
 ends everything it started). The task goes on standard input as one line,
 `{"type":"user","message":{"role":"user","content":…}}` (`user_message_line`); a reader thread
-turns each output line into events (`events_of_line`) on a channel; the error output is read
+turns each output line into events (`PartialStreamReader::events_of`, which falls back to
+`events_of_line`) on a channel; the error output is read
 whole on a thread of its own (`read_errors`), and when the output ends without a result it is
 read for a gone session (`says_the_session_is_gone`), which `next_event` reports as
 `SessionGone` before the end, and kept for `error_output`. The gone session's wording is not
 measured: if the real `claude` words it otherwise, the run is an answer never taken (the task
 waits, $0, claude's words shown; `a_gone_session_claude_words_another_way_leaves_the_task_waiting_in_claudes_words`). No argument holds a newline (npm's `claude.cmd` refuses one) and the line stays under
 cmd.exe's 8191 characters (a test pins both).
+
+**The partial messages** (`--include-partial-messages`, measured on claude 2.1.332). The flag
+adds `type: "stream_event"` lines that wrap the model's stream: `content_block_start`,
+`content_block_delta`, `content_block_stop`, `message_*`. A `content_block_start` whose
+`content_block.type` is `tool_use` names the tool (`name`) before any input; each
+`content_block_delta` with `delta.type: "input_json_delta"` carries a `partial_json` fragment,
+and the fragments joined are the tool's input JSON: for `Write` the path first
+(`{"file_path": "…`, spelled out within about four fragments), then `"content": "` growing a few
+tokens at a time, about 50 fragments a second, each newline written as `\n`; `lackey`'s own
+`write_file` has the keys `path` and `text`, which the reader takes the same way. A thinking
+block may come first (index 0), so blocks are told apart by `event.index`; `content_block_stop`
+ends one. The events are live: the deltas arrive during the write and the full `assistant` line
+only after the last one, so they are the only news in between. The fake `claude`
+(`tests/support/fake_claude.rs`) plays these shapes, the path in four fragments and the text in
+about a hundred, when it is given the flag. `Composing` reaches the line through
+`show_composing` (`showing.rs`) as the activity `writing gen.py` with the detail `(212 lines)`,
+which `activity_part` (`status.rs`) puts on the status line, the task's own line and the
+`sorcerer/task` view's `text` alike;
+the full call replaces it. `system/status: requesting` is `Thinking`, shown as `thinking`.
 
 `lackey mcp` (`mcp_server.rs`) is JSON-RPC 2.0 a line: `initialize` is answered at once
 (the agent waits at most 30 s), `tools/list` from `tool_definitions`, `tools/call` as one
@@ -512,7 +560,8 @@ waits for the editor's answer (`Landed`, up to `APPLIED_WITHIN`), so an edit the
 because the person typed in between leaves the reply `WaitsOnItsMark`, never recorded as
 written; `write_note` → `NotesDir::write_reply` and `open_note`, which sends
 `sorcerer/note` so the note opens beside with the cursor left where it was), calls
-`place_reply` and keeps the `Placed` on the record's reply. Each answer is placed by
+`place_reply` and keeps the `Placed` on the record's reply; a `JevWindow::Exceeded` is told once
+a session by `say_when_jev_cannot_read` (`REPLY_TOO_LARGE`), for answers and task replies alike. Each answer is placed by
 `place_once`, which holds `Server::placing` and reads the record again first
 (`waits_to_be_placed`): the overrules and *Dismiss* hold the same lock, so a click made between
 an answer being stored and placed cannot place it a second time, and a dismissal made then is

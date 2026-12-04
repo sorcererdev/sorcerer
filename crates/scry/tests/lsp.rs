@@ -398,7 +398,15 @@ fn every_other_issue_type_is_a_warning() {
 fn a_stale_finding_says_so() {
     let dir = project();
     seed(dir.path(), vec![in_cancel(dir.path(), "b00001", "bug")]);
-    let s = served(dir.path(), StubReviewer::new());
+    // The save's pass reviews `cancel` again and resolves the finding the reviewer does not
+    // raise again. Held until the test has seen the save's publish, the pass cannot resolve it
+    // before the publisher reads the store, which on a busy machine it otherwise may.
+    let pass_may_end = Gate::default();
+    let held = pass_may_end.clone();
+    let reviewer = StubReviewer::new().on_review(move |_| {
+        held.wait();
+    });
+    let s = served(dir.path(), reviewer);
     s.open(&orders(&dir));
     assert_eq!(s.next_diagnostics(&orders(&dir), WAIT).unwrap().len(), 1);
     // two lines above it, and its own code changed
@@ -415,6 +423,7 @@ fn a_stale_finding_says_so() {
     assert_eq!(code(&shown[0]), "bug-stale");
     assert_eq!(shown[0].message.lines().last(), Some(STALE_LINE));
     assert_eq!(shown[0].range.start.line, 3);
+    pass_may_end.open();
     s.stop();
 }
 
