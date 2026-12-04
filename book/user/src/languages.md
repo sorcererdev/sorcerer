@@ -27,6 +27,8 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | YAML | `.yml`, `.yaml` | not reviewed | does not run | rules, holes (`expr`), regions `#` | comments |
 | TOML | `.toml` | not reviewed | does not run | rules, holes (`expr`), regions `#` | comments |
 | JSON | `.json` | not reviewed | does not run | rules, holes (`expr`); no regions or allow comments | — |
+| Elixir | `.ex`, `.exs` | reviewed (modules, `def`, `defp`, macros) | `alias`, `import`, `require` and `use` of a module in `lib/` followed | rules, holes (no `type`), regions `#`, anchors (no parameter or call lists), fixes | comments, stubs (`raise "not implemented"`) |
+| R | `.R`, `.r` | reviewed (`f <- function(…)`, `f = function(…)`) | `source("x.R")` followed | rules, holes (no `type`), regions `#`, anchors, fixes | comments, stubs (`stop("not implemented")`) |
 
 What the columns mean:
 
@@ -105,6 +107,16 @@ each grammar got there.
   pull request #105), because the released grammar cannot parse modern CSS such as `@container`
   queries and a plan that wrote such a file was refused with "would not parse". The shipped
   `language.toml` pins the fork's commit; it goes back to upstream once #105 is released (issue #6).
+- **Elixir** units are `defmodule`, `defprotocol` and `defimpl` (each a module) and the functions
+  and macros in them (`def`, `defp`, `defmacro`, `defdelegate`, `defguard`), named with their module
+  (`Booking.CloseTable.close_table`); each clause of a function with several is a unit. A module
+  is followed from an `alias`, `import`, `require` or `use` when it is `lib/<module in snake
+  case>.ex` (`Booking.CloseTable` is `lib/booking/close_table.ex`); a grouped `alias A.{B, C}`
+  is not followed. A `def` head is a call, not a list, so there are no `parameters in` or `call`
+  anchors. Holes have no `type` kind.
+- **R** units are named functions: `f <- function(…)` and `f = function(…)`, not a function
+  passed as an argument. `source("x.R")` is followed (as written, then beside the file); `library(x)`
+  names a package and is not. Holes have no `type` kind.
 
 ## When an existing project upgrades
 
