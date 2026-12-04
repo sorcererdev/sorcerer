@@ -1,0 +1,10 @@
+--- a/booking/close_table.lua
++++ b/booking/close_table.lua
+@@ -3,6 +3,7 @@
+ local M = {}
+ 
+ function M.close_table(bookings, table_number)
++  print("closing", table_number)
+   error("not implemented")
+ end
+ 

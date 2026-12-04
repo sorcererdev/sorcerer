@@ -1,0 +1,9 @@
+--- a/lib/close_table.ml
++++ b/lib/close_table.ml
+@@ -2,4 +2,5 @@ open Models
+ 
+ (* Closes a table for the night. *)
+ let close_table (bookings : booking list) (table : table) : booking list =
+-  failwith "not implemented"
++  print_endline "closing";
++  failwith "not implemented"

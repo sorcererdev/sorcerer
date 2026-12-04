@@ -1,0 +1,9 @@
+--- a/booking/booking.cpp
++++ b/booking/booking.cpp
+@@ -7,5 +7,6 @@
+ Booking::Booking(int table) : table_(table) {}
+ 
+ void Booking::close() {
++    std::cout << "closing" << std::endl;
+     throw std::logic_error("not implemented");
+ }

@@ -1,0 +1,8 @@
+booking/close_table.c:5-7 function close_table stub
+booking/close_table.c:9-11 function booking_is_for
+booking/close_table_test.c:5-8 function main
+booking/model.h:5-7 class Booking
+booking/model.h:9-9 type Mood
+booking/model.h:11-13 class Table
+booking/model.h:15-15 type TableId
+main.c:3-6 function main

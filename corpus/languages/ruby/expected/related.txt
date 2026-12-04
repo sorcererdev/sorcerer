@@ -1,0 +1,3 @@
+tests spec/booking/close_table_spec.rb
+Imported lib/booking/models.rb
+DeclaringAnImport lib/booking.rb

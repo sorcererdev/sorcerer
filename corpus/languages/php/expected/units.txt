@@ -1,0 +1,10 @@
+src/CloseTable.php:9-21 class CloseTable
+src/CloseTable.php:12-15 method CloseTable.closeTable stub
+src/CloseTable.php:17-20 method CloseTable.isOpen
+src/Registry.php:12-15 type Registry
+src/Registry.php:14-14 method Registry.all stub
+src/Reservation.php:8-18 class Reservation
+src/Reservation.php:10-12 method Reservation.__construct stub
+src/Reservation.php:14-17 method Reservation.isFor
+tests/CloseTableTest.php:11-18 class CloseTableTest
+tests/CloseTableTest.php:13-17 method CloseTableTest.testKeepsTheOtherTables

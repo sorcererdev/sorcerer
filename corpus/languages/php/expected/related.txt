@@ -1,0 +1,3 @@
+tests tests/CloseTableTest.php
+Imported src/Reservation.php
+BesideAnImport src/Registry.php

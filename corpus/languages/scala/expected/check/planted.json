@@ -1,0 +1,10 @@
+[
+  {
+    "rule": "no-println-in-booking",
+    "file": "src/main/scala/booking/service/CloseTable.scala",
+    "line": 7,
+    "severity": "error",
+    "message": "booking code does not print: write it through a helper",
+    "fingerprint": "0cb82e3"
+  }
+]

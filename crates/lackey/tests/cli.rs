@@ -166,3 +166,75 @@ fn a_log_with_no_tasks_says_so() {
     assert_eq!((code, out.as_str()), (0, ""));
     assert_eq!(err, "lackey: no tasks recorded yet\n");
 }
+
+/// Until an editor sends answers, the terminal does: `lackey answer <task> "text"` resumes a
+/// waiting task's session with the answer, writes to the disk and prints what it said.
+#[test]
+fn lackey_answer_resumes_a_waiting_task_from_the_terminal() {
+    use lackey::adapters::jsonl_task_store::JsonlTaskStore;
+    use lackey::domain::session_spend::SessionSpend;
+    use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
+    use lackey::ports::agent::{Session, SessionId};
+    use lackey::ports::task_store::TaskStore;
+
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let store = JsonlTaskStore::at(project.root.join(".sorcerer/state/lackey/tasks.jsonl"));
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        session_id: Some("s-kept".into()),
+        cost_usd: 0.5,
+        session_spend: SessionSpend {
+            reported_total: 0.5,
+            counted_since: 0.0,
+        },
+        turns: 4,
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Two hours, or one?".into(),
+            options: Vec::new(),
+            default: None,
+        }),
+        ..TaskRecord::started(
+            "t-waits",
+            "Refuse late cancellations.",
+            "src/cancel.txt",
+            1,
+            "2026-11-26T19:00:00Z".parse().unwrap(),
+        )
+    };
+    store.append(&waiting).unwrap();
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool(
+            "write_file",
+            json!({ "path": "src/cancel.txt", "text": "refuse_within(hours=2)\n" }),
+        ),
+        Step::Tool("notify", json!({ "text": "refused within two hours" })),
+        Step::Finish(0.8),
+    ]));
+    let given = agent.clone();
+    let wiring = Wiring {
+        agent: Arc::new(move |_| Ok(given.clone())),
+        clock: Arc::new(FixedClock::thanksgiving()),
+    };
+    let (code, out, err) = run(&project, &["answer", "t-waits", "two hours"], &wiring);
+
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(project.read("src/cancel.txt"), "refuse_within(hours=2)\n");
+    let request = agent.requests.lock().unwrap()[0].clone();
+    assert_eq!(
+        request.session,
+        Session::Resumed(SessionId::parse("s-kept").unwrap())
+    );
+    assert!(request.prompt.contains("two hours"), "{}", request.prompt);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "wrote src/cancel.txt");
+    assert_eq!(lines[1], "lackey: refused within two hours");
+    assert!(lines[2].starts_with("lackey: done · refuse late cancellations · 1 file · $0.80"));
+
+    let (code, out, _) = run(&project, &["answer", "t-waits", "again"], &wiring);
+    assert_eq!(code, 1);
+    assert_eq!(
+        out.trim(),
+        "lackey: task t-waits is not waiting for an answer (it is done)"
+    );
+}

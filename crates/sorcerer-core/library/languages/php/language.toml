@@ -1,0 +1,36 @@
+# PHP: tree-sitter-php. Core reads the keys in this file; products add their own tables
+# (in their milestones) and core keeps those for them.
+files = ["**/*.php"]
+# What a unit is, as prompts say it.
+unit_words = "a top-level class, interface, trait or enum name (Name), a function, or a method (Class.method)"
+comment = "//"
+# The grammar: tree-sitter-php 0.25.2, the `php` grammar (the one that reads the HTML around
+# `<?php` too, not `php_only`), fetched, compiled once into the user's cache and loaded at run
+# time.
+grammar = { git = "https://github.com/tree-sitter/tree-sitter-php", rev = "c1e13490bd656b8869cd47e6f74997ed46750a08", dir = "php" }
+
+[unit]
+# A unit's display name on its definition line, when the queries don't say: the last group.
+name = ['^[[:space:]]*((final|abstract|readonly)[[:space:]]+)*(class|interface|trait|enum)[[:space:]]+([[:alnum:]_]+)']
+
+# `require 'x.php'` and `require __DIR__ . '/x.php'` name a file, beside this one or in the
+# project. A `use A\B` names a namespace (PSR-4 maps it to a folder through composer.json), so
+# it is not followed. No `[test]`: where tests live is the project's choice, set in its own
+# `.sorcerer/languages/php/language.toml`.
+[imports]
+separator = "/"
+resolve = ["{= dir =}/{= path =}", "{= path =}", "src/{= path =}"]
+
+# The code spellbook writes where a generator leaves a hole: one template per kind, filled with
+# the hole's name and instruction. Every placeholder must parse where its kind belongs.
+[holes]
+ident = "todo_{= name =}"
+type = "mixed"
+expr = "null /* hole {= name =}: {= instruction =} */"
+block = "throw new \\LogicException(\"hole {= name =}: {= instruction =}\");"
+stmt = "throw new \\LogicException(\"hole {= name =}: {= instruction =}\");"
+
+# What spellbook's anchors cannot read from the code: the separator a list of one item, or of
+# none, takes when an item is put into it (a longer list shows its own).
+[syntax]
+list_separator = ","

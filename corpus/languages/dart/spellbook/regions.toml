@@ -1,0 +1,6 @@
+# lib/booking.dart exports each file of the service.
+[regions.exports]
+file    = "lib/booking.dart"
+query   = { glob = "lib/*.dart", exclude = ["lib/booking.dart"] }
+item    = "export '{= stem =}.dart';"
+init_at = "end of imports"

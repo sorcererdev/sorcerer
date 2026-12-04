@@ -1,0 +1,2 @@
+# A std::cout line in a booking file: the rule's finding.
+patch = "planted.patch"

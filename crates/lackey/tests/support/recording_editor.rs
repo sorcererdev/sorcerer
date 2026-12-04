@@ -160,6 +160,21 @@ impl Editor for RecordingEditor {
             .push(format!("{}: {}", entry.heading, entry.text));
     }
 
+    /// The task's files whose buffer is not the disk's text.
+    fn files_not_saved_named(&self, task: &TaskRecord) -> Vec<String> {
+        let buffers = self.buffers.lock().unwrap();
+        task.files
+            .iter()
+            .filter(|file| {
+                let disk = std::fs::read_to_string(self.root.join(&file.path)).ok();
+                buffers
+                    .get(Path::new(&file.path))
+                    .is_some_and(|held| Some(held) != disk.as_ref())
+            })
+            .map(|file| file.path.clone())
+            .collect()
+    }
+
     fn finished(&self, task: &TaskRecord, done_text: &str) {
         self.finished
             .lock()

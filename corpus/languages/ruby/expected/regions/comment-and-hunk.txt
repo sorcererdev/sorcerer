@@ -1,0 +1,4 @@
+comment 9-9 in CloseTable.close_table
+  |       # which bookings stay open?
+hunk 11-11 in CloseTable.close_table
+  |       kept = bookings.size

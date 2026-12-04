@@ -1,0 +1,5 @@
+R/close_table.R:4-6 function close_table stub
+R/closing_hour.r:2-2 function closing_hour
+R/models.R:2-4 function new_booking
+R/models.R:7-7 function is_for
+R/models.R:10-10 function `%+%`

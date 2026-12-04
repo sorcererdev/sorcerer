@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::domain::loopback_message::LoopbackReply;
 use crate::domain::task::TaskRecord;
 use crate::usecases::run_task::{
-    LiveTask, StartedTask, TaskDeps, TaskOrder, TaskRefused, answer_request, follow_task,
-    start_task,
+    LiveTask, ResumeOrder, ResumeRefused, StartedTask, TaskDeps, TaskOrder, TaskRefused,
+    answer_request, follow_task, resume_task, start_task,
 };
 
 use super::loopback::{Handler, Loopback};
@@ -53,13 +53,51 @@ impl TaskRunner {
         order: &TaskOrder,
         before_the_agent: impl FnOnce(&str),
     ) -> Result<StartedTask, TaskRefused> {
+        self.findable_while_starting(before_the_agent, |findable| {
+            start_task(order, self.loopback.way_back(), &self.deps, findable)
+        })
+    }
+
+    /// Resumes a waiting task with the person's answer, findable by its helpers before its
+    /// agent starts, as [`TaskRunner::start`] does.
+    pub fn resume(&self, order: &ResumeOrder) -> Result<StartedTask, ResumeRefused> {
+        self.resume_with(order, |_| {})
+    }
+
+    /// [`TaskRunner::resume`], with `before_the_agent` as in [`TaskRunner::start_with`].
+    pub fn resume_with(
+        &self,
+        order: &ResumeOrder,
+        before_the_agent: impl FnOnce(&str),
+    ) -> Result<StartedTask, ResumeRefused> {
+        self.findable_while_starting(before_the_agent, |findable| {
+            resume_task(order, self.loopback.way_back(), &self.deps, findable)
+        })
+    }
+
+    /// Resumes and follows a waiting task.
+    pub fn answer(&self, order: &ResumeOrder) -> Result<TaskRecord, ResumeRefused> {
+        let started = self.resume(order)?;
+        Ok(self.follow(started))
+    }
+
+    /// Runs `start` (a start or a resume), which hands the live task over before its agent
+    /// starts: the task is made findable then. An agent that did not start leaves no live
+    /// task, so the next one does not see it running.
+    fn findable_while_starting<Refused>(
+        &self,
+        before_the_agent: impl FnOnce(&str),
+        start: impl FnOnce(&mut dyn FnMut(&Arc<LiveTask>)) -> Result<StartedTask, Refused>,
+    ) -> Result<StartedTask, Refused> {
         let mut findable: Option<String> = None;
-        let started = start_task(order, self.loopback.way_back(), &self.deps, |live| {
+        let mut before_the_agent = Some(before_the_agent);
+        let started = start(&mut |live| {
             lock(&self.live).insert(live.id.clone(), live.clone());
             findable = Some(live.id.clone());
-            before_the_agent(&live.id);
+            if let Some(before_the_agent) = before_the_agent.take() {
+                before_the_agent(&live.id);
+            }
         });
-        // an agent that did not start leaves no live task: the next one must not see it running
         if started.is_err()
             && let Some(id) = findable
         {

@@ -18,10 +18,12 @@ use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::{Error, Result};
 
-use crate::domain::agent_event::{AgentEvent, events_of_line};
+use crate::domain::agent_event::{AgentEvent, events_of_line, says_the_session_is_gone};
 use crate::domain::loopback_message::{PORT_VAR, TASK_VAR, TOKEN_VAR};
 use crate::domain::mediums::{PERMISSION_TOOL, SERVER_NAME, TOOL_PREFIX};
-use crate::ports::agent::{Agent, NextEvent, Running, TaskRequest};
+#[cfg(test)]
+use crate::ports::agent::SessionId;
+use crate::ports::agent::{Agent, NextEvent, Running, Session, TaskRequest};
 
 /// The tools the agent may use unasked: the mediums, reading and searching, subagents, the web.
 /// Reading and searching stop at the fences (the `Read` deny rules) and at the project's edge
@@ -85,7 +87,23 @@ impl ClaudeAgent {
 
     /// The flags, in order. No argument holds a newline (npm's `claude.cmd` on Windows refuses
     /// one) and the task's text goes on standard input, so the line stays short.
+    ///
+    /// A resumed session gets every flag a new one gets, then `--resume <id>`. The session
+    /// file keeps the conversation and none of the launch settings (measured: a resume without
+    /// `--allowedTools` refused a write the first run was allowed), so a fence left out here
+    /// would be a fence gone. The id cannot be read as a flag: a `SessionId` is plain.
     pub fn args(&self, request: &TaskRequest) -> Vec<String> {
+        let resumed = match &request.session {
+            Session::New => Vec::new(),
+            Session::Resumed(id) => vec!["--resume".to_string(), id.as_str().to_string()],
+        };
+        self.flags(request).into_iter().chain(resumed).collect()
+    }
+
+    /// The flags every run gets, new or resumed: the stream formats, the model, the budget and
+    /// turns, the settings (hooks, deny and ask rules), the MCP server, the allowed tools, the
+    /// permission tool and the editor's rules.
+    fn flags(&self, request: &TaskRequest) -> Vec<String> {
         let settings = self.settings().to_string();
         let mcp = self.mcp_config().to_string();
         let permission_tool = format!("{TOOL_PREFIX}{PERMISSION_TOOL}");
@@ -259,11 +277,13 @@ impl Agent for ClaudeAgent {
             return Err(Error::io(&self.runner, e));
         }
         let events = read_events(process.take_stdout().expect("piped"));
-        drain(process.take_stderr().expect("piped"));
+        let errors = read_errors(process.take_stderr().expect("piped"));
         Ok(Box::new(ClaudeRunning {
             process,
             stdin: Some(stdin),
             events,
+            errors,
+            error_output: String::new(),
         }))
     }
 }
@@ -285,26 +305,55 @@ fn read_events(stdout: impl Read + Send + 'static) -> Receiver<AgentEvent> {
     receiver
 }
 
-/// Reads the error output away, so a full pipe never stalls the agent.
-fn drain(stderr: impl Read + Send + 'static) {
+/// The error output, read on a thread of its own so a full pipe never stalls the agent, and
+/// sent whole when it closes: it says why a run ended with no result (a gone session).
+fn read_errors(stderr: impl Read + Send + 'static) -> Receiver<String> {
+    let (sender, receiver) = crossbeam_channel::bounded(1);
     std::thread::spawn(move || {
-        let _ = std::io::copy(&mut BufReader::new(stderr), &mut std::io::sink());
+        let mut errors = String::new();
+        let _ = BufReader::new(stderr).read_to_string(&mut errors);
+        let _ = sender.send(errors);
     });
+    receiver
 }
+
+/// How long the end of the output waits for the error output to close.
+const ERRORS_WAIT: Duration = Duration::from_secs(2);
 
 struct ClaudeRunning {
     process: Process,
     stdin: Option<ChildStdin>,
     events: Receiver<AgentEvent>,
+    errors: Receiver<String>,
+    /// What `claude` wrote on its error output, kept once its output has ended.
+    error_output: String,
 }
 
 impl Running for ClaudeRunning {
+    /// The next event; when the output has ended, a gone session is reported once before the
+    /// end, from what `claude` wrote on its error output. Whatever it wrote there is kept for
+    /// `error_output`, so an end lackey does not know the words of is still told in claude's.
     fn next_event(&mut self, wait: Duration) -> NextEvent {
         match self.events.recv_timeout(wait) {
             Ok(event) => NextEvent::Event(event),
             Err(RecvTimeoutError::Timeout) => NextEvent::Waiting,
-            Err(RecvTimeoutError::Disconnected) => NextEvent::Ended,
+            Err(RecvTimeoutError::Disconnected) => {
+                let Ok(errors) = self.errors.recv_timeout(ERRORS_WAIT) else {
+                    return NextEvent::Ended;
+                };
+                let gone = says_the_session_is_gone(&errors);
+                self.error_output = errors;
+                if gone {
+                    NextEvent::Event(AgentEvent::SessionGone)
+                } else {
+                    NextEvent::Ended
+                }
+            }
         }
+    }
+
+    fn error_output(&mut self) -> String {
+        self.error_output.clone()
     }
 
     fn close_input(&mut self) {
@@ -423,7 +472,27 @@ mod tests {
                 port: 4242,
                 token: "k".repeat(32),
             },
+            session: Session::New,
         }
+    }
+
+    /// The session file holds the conversation, not the launch settings: a resume that left a
+    /// flag out would run without that fence. So a resumed task's arguments are a new task's,
+    /// every one of them, with `--resume` and the session's id added.
+    #[test]
+    fn a_resumed_session_gets_every_flag_of_a_new_one_and_its_id() {
+        let root = tempfile::TempDir::new().unwrap();
+        let agent = agent(root.path());
+        let new = agent.args(&request(root.path()));
+        let resumed = agent.args(&TaskRequest {
+            session: Session::Resumed(SessionId::parse("s-kept").unwrap()),
+            ..request(root.path())
+        });
+        let at = resumed.iter().position(|a| a == "--resume").unwrap();
+        assert_eq!(resumed[at + 1], "s-kept");
+        let without_resume: Vec<String> = [&resumed[..at], &resumed[at + 2..]].concat();
+        assert_eq!(without_resume, new);
+        assert!(!new.contains(&"--resume".to_string()));
     }
 
     /// On Windows `claude` is npm's `claude.cmd`: Rust refuses a newline in an argument sent to

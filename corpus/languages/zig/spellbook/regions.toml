@@ -1,0 +1,6 @@
+# src/root.zig names each file of the service.
+[regions.modules]
+file    = "src/root.zig"
+query   = { glob = "src/*.zig", exclude = ["src/root.zig"] }
+item    = "pub const {= stem =} = @import(\"{= stem =}.zig\");"
+init_at = "end of imports"

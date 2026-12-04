@@ -195,7 +195,10 @@ platform where it was needed:
   `Running`; `Running::stop()` ends the program and everything it started, then waits. A
   program already seen to end (by `try_wait` or an earlier `stop`) is left alone, so a stop
   never signals a reused process group id nor waits again on a finished job.
-  `is_running(pid)` is for tests.
+  `is_running(pid)` is for tests. `has_ended(pid)` says whether a process is known to be
+  gone (`ps`, `tasklist`); when the system cannot be asked it says no, so lackey, which asks it
+  of the process that followed a task still recorded `running`, takes a process it cannot see
+  as one that may still run.
 
 A project-relative path that becomes text (a prompt, the store, a run log, a research tool's
 answer, a recording key, a `claude` deny rule, and what `scry list`, `why` and `review` print)

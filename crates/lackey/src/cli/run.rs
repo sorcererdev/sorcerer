@@ -45,15 +45,7 @@ pub(super) fn run_here(
     let relative = project_relative(&project, cwd, &file)?;
     let text = std::fs::read_to_string(project.root.join(&relative))
         .with_context(|| format!("{} cannot be read", relative.display()))?;
-    let editor = Arc::new(DiskEditor::new(project.root.clone(), notes_dir(&project)?));
-    let deps = task_deps(
-        &project,
-        GrammarCache::user(env),
-        editor.clone(),
-        (wiring.agent)(&project)?,
-        wiring.clock.clone(),
-    )?;
-    let runner = TaskRunner::open(deps)?;
+    let (editor, runner) = terminal_runner(&project, env, wiring)?;
     let order = TaskOrder {
         instruction: instruction.to_string(),
         file: forward_slashes(&relative),
@@ -62,9 +54,7 @@ pub(super) fn run_here(
         unsaved: Vec::new(),
     };
     let ended = runner.run(&order);
-    for said in editor.take_said() {
-        writeln!(out, "{said}")?;
-    }
+    print_what_it_said(&editor, out)?;
     Ok(match ended {
         Ok(record) if record.state == TaskState::Done => 0,
         Ok(_) => 1,
@@ -73,6 +63,31 @@ pub(super) fn run_here(
             1
         }
     })
+}
+
+/// The disk editor a terminal task writes through, and the runner of its tasks.
+pub(super) fn terminal_runner(
+    project: &Project,
+    env: &dyn Env,
+    wiring: &Wiring,
+) -> Result<(Arc<DiskEditor>, TaskRunner)> {
+    let editor = Arc::new(DiskEditor::new(project.root.clone(), notes_dir(project)?));
+    let deps = task_deps(
+        project,
+        GrammarCache::user(env),
+        editor.clone(),
+        (wiring.agent)(project)?,
+        wiring.clock.clone(),
+    )?;
+    Ok((editor, TaskRunner::open(deps)?))
+}
+
+/// What the task said and did, a line each, in order.
+pub(super) fn print_what_it_said(editor: &DiskEditor, out: &mut dyn Write) -> Result<()> {
+    for said in editor.take_said() {
+        writeln!(out, "{said}")?;
+    }
+    Ok(())
 }
 
 /// `FILE:LINE`; the colon that counts is the last one, so a Windows drive letter works.

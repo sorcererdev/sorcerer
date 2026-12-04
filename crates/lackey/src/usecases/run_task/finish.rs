@@ -4,8 +4,11 @@ use sorcerer_core::domain::errand::Errand;
 
 use crate::domain::agent_event::Finished;
 use crate::domain::config::PRODUCT;
-use crate::domain::log_text::done_text;
-use crate::domain::task::TaskRecord;
+use crate::domain::log_text::{
+    answer_not_taken_text, cap_spent_text, done_text, first_line_said, session_gone_text,
+};
+use crate::domain::session_spend::RunCost;
+use crate::domain::task::{OpenQuestion, TaskRecord};
 
 use super::follow::state_after;
 use super::task_deps::{LiveTask, TaskDeps};
@@ -15,70 +18,141 @@ use super::task_deps::{LiveTask, TaskDeps};
 pub enum Ending {
     /// The agent reported the end of its turn.
     Finished(Finished),
-    /// The agent ended without reporting one.
-    EndedEarly,
+    /// The agent ended without reporting one; `said` is what it wrote on its error output.
+    EndedEarly { said: String },
+    /// A resumed run ended before anything came from the agent: the answer never reached it
+    /// and nothing was spent, so the task waits on `question` again. A gone session that
+    /// `claude` words in a way lackey does not know ends here, with claude's words in `said`.
+    AnswerNotTaken {
+        question: OpenQuestion,
+        said: String,
+    },
     /// The person stopped it.
     Stopped,
+    /// Lackey stopped it: its spend over all its runs reached the task's cap.
+    CapReached,
+    /// The session it was to resume is gone, so nothing ran; the answer is offered as a new
+    /// task instead.
+    SessionGone,
 }
+
+/// The note on a task whose session was gone when its answer came.
+pub const SESSION_GONE_NOTE: &str = "session gone";
+
+/// How the note starts on a task whose answer the agent never took; what the agent said
+/// follows it.
+pub const ANSWER_NOT_TAKEN_NOTE: &str = "answer not taken";
+
+/// What an early end is noted as, before what the agent said.
+const ENDED_EARLY_NOTE: &str = "the agent ended without finishing its turn";
 
 /// The ledger's verb for a task.
 pub const TASK_VERB: &str = "task";
 
-/// Records the task's end, its errand and tells the editor.
+/// Records the end of the task's run, its errand and tells the editor.
 ///
-/// 1. The record: the state (`done`, `failed`, `stopped`), the cost, the turns, the end time.
-///    A stopped task is charged what its stream showed (the tokens of the calls seen, at the
-///    model's price); one that showed none, one that ended early, and a result without a cost
-///    are charged the whole cap, as every call the suite cannot see the end of is.
-/// 2. The ledger: one errand, product `lackey`, verb `task`.
+/// 1. The record: the state (`done`, `failed`, `stopped`, `waiting`), the end time, the turns and the
+///    cost, each added to what the task's earlier runs spent and took. The run's cost comes
+///    from claude's report, which is the whole session's so far (`run_cost`). A stopped run is
+///    charged what its stream showed (the tokens of the calls seen, at the model's price); one
+///    that showed none, one that ended early, and a result without a cost are charged what was
+///    left of the cap, as every call the suite cannot see the end of is. A run that never took
+///    its answer is charged nothing, and its question is put back.
+/// 2. The ledger: one errand for this run, product `lackey`, verb `task`, at the run's cost, so
+///    the rows of a task's runs add up to its record.
 /// 3. The editor: the done message and the marks on the files it changed.
+///
+/// Example: a task whose first run reported $0.0032 and whose resumed run reports $0.0040
+/// ends with $0.0040 on its record and two ledger rows, $0.0032 and $0.0008.
 pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskRecord {
     let now = deps.clock.now();
-    let cap = deps.config.budget_per_task;
+    let run = run_cost(live, &ending, deps);
     let record = live.update(|record| {
-        record.state = state_after(&ending);
+        record.state = state_after(&ending, record);
         record.ended = Some(now);
+        record.cost_usd += run.cost;
+        record.session_spend = run.spend;
         match &ending {
             Ending::Finished(finished) => {
-                record.cost_usd = finished.cost_usd.unwrap_or(cap);
-                record.turns = finished.turns;
+                record.turns += finished.turns;
                 record.session_id = finished.session_id.clone().or(record.session_id.take());
                 if finished.is_error {
                     record.note = Some(first_line(&finished.text));
                 }
             }
-            Ending::EndedEarly => {
-                record.cost_usd = cap;
-                record.note = Some("the agent ended without finishing its turn".into());
+            Ending::EndedEarly { said } => {
+                record.note = Some(noted_with(ENDED_EARLY_NOTE, said));
             }
-            Ending::Stopped => record.cost_usd = live.cost_seen(deps.price_of).unwrap_or(cap),
+            Ending::AnswerNotTaken { question, said } => {
+                record.question = Some(question.clone());
+                record.note = Some(noted_with(ANSWER_NOT_TAKEN_NOTE, said));
+            }
+            Ending::SessionGone => record.note = Some(SESSION_GONE_NOTE.into()),
+            Ending::Stopped | Ending::CapReached => {}
         }
     });
     let _ = deps.tasks.append(&record);
-    let _ = deps.ledger.append(&errand_of(&record, &deps.config.model));
-    let done = done_text(
+    let _ = deps.ledger.append(&errand_of(
         &record,
-        record.seconds(now),
-        deps.editor.files_not_saved(&record),
-    );
+        run.cost,
+        live.run_seconds(now),
+        &deps.config.model,
+    ));
+    let not_saved = deps.editor.files_not_saved(&record);
+    let done = match &ending {
+        Ending::CapReached => cap_spent_text(&record, deps.config.budget_per_task, not_saved),
+        Ending::SessionGone => session_gone_text(),
+        Ending::AnswerNotTaken { said, .. } => answer_not_taken_text(said),
+        _ => done_text(&record, live.run_seconds(now), not_saved),
+    };
     let _ = deps.journal.write(&record.id, "end", &done);
     deps.editor.finished(&record, &done);
     record
 }
 
-fn errand_of(record: &TaskRecord, model: &str) -> Errand {
+/// What this run cost and the session's spend after it: claude's report when the run ended with
+/// one, else the stream's estimate for a stop, else what was left of the cap.
+fn run_cost(live: &LiveTask, ending: &Ending, deps: &TaskDeps) -> RunCost {
+    let before = live.record();
+    let cap_left = (deps.config.budget_per_task - before.cost_usd).max(0.0);
+    let spend = before.session_spend;
+    match ending {
+        Ending::Finished(Finished {
+            cost: Some(reported),
+            ..
+        }) => spend.reported(*reported),
+        Ending::Finished(_) | Ending::EndedEarly { .. } => spend.estimated(cap_left),
+        Ending::Stopped | Ending::CapReached => {
+            spend.estimated(live.cost_seen(deps.price_of).unwrap_or(cap_left))
+        }
+        Ending::SessionGone | Ending::AnswerNotTaken { .. } => spend.estimated(0.0),
+    }
+}
+
+fn errand_of(record: &TaskRecord, run_cost: f64, run_seconds: f64, model: &str) -> Errand {
     Errand {
         at: record.ended.unwrap_or(record.started),
         product: PRODUCT.into(),
         verb: TASK_VERB.into(),
         model: model.into(),
         provider: "claude".into(),
-        cost_usd: Some(record.cost_usd),
+        cost_usd: Some(run_cost),
         input_tokens: 0,
         output_tokens: 0,
-        seconds: record.seconds(record.ended.unwrap_or(record.started)),
+        seconds: run_seconds,
         ok: record.state == crate::domain::task::TaskState::Done,
         note: record.note.clone(),
+    }
+}
+
+/// The note, and after it what the agent said on its way out (its first line), when it said
+/// anything: `the agent ended without finishing its turn: Not logged in`.
+fn noted_with(note: &str, said: &str) -> String {
+    let said = first_line_said(said);
+    if said.is_empty() {
+        note.to_string()
+    } else {
+        format!("{note}: {said}")
     }
 }
 
