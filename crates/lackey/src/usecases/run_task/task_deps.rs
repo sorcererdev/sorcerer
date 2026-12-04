@@ -65,6 +65,9 @@ pub struct LiveTask {
     /// When this run started: the task's start for its first run, the answer's for a resumed
     /// one. The clock on the task's line and the ledger's seconds count from here.
     pub run_started: DateTime<Utc>,
+    /// The seconds the task's earlier runs took (0 in its first run), so its clock counts
+    /// them: a task that ran 4 minutes before it waited starts its second run at 4m00s.
+    pub earlier_seconds: u64,
     /// The question this run answers, for a resumed run: if the agent ends before it takes the
     /// answer, the task waits on this question again.
     pub answering: Option<OpenQuestion>,
@@ -92,7 +95,8 @@ impl LiveTask {
     }
 
     /// A resumed run of the task, which answers `question` and starts at `run_started`: its
-    /// clock starts again.
+    /// clock goes on from the seconds its earlier runs took (`earlier_seconds`), the wait
+    /// between them left out.
     pub fn answering(
         record: TaskRecord,
         question: OpenQuestion,
@@ -112,6 +116,7 @@ impl LiveTask {
             title: title_of(&record.instruction),
             shown: Mutex::new(Shown::starting_at(run_started)),
             run_started,
+            earlier_seconds: record.seconds_run,
             record: Mutex::new(record),
             spoke: AtomicBool::new(false),
             told: Mutex::new(Vec::new()),

@@ -14,6 +14,8 @@ import { BeforeTexts } from './showDiff';
 import { registerTaskMarks } from './taskMarks';
 import { LastChange, registerUndoLast } from './undoLast';
 import { parseWorking, spelledAs, type WorkingUnit } from './working';
+import { parseTask } from './taskStatus';
+import { TaskBar } from './taskBar';
 
 const INSTALL_LINE =
   process.platform === 'win32'
@@ -22,7 +24,7 @@ const INSTALL_LINE =
 
 // the sorcerer/… notifications this extension draws; the server sends them only to an editor
 // that lists them, and falls back to what every editor shows otherwise
-const HANDLED = ['sorcerer/ghost', 'sorcerer/note', 'sorcerer/showDiff'];
+const HANDLED = ['sorcerer/ghost', 'sorcerer/note', 'sorcerer/showDiff', 'sorcerer/task'];
 
 // a notification the server ignores: sending it makes the client send the person's edits now,
 // not 250 ms later (see startFor)
@@ -34,9 +36,10 @@ const ASKED = 'lackey.declined';
 const DOWNLOAD = 'Download';
 const MYSELF = "I'll install it myself";
 
-// what each workspace folder's server draws: what it works on, and its ghosts
+// what each workspace folder's server draws: what it works on, its running task, and its ghosts
 interface Drawing {
   working: Working;
+  task: TaskBar;
   ghosts: Ghosts;
 }
 
@@ -50,6 +53,7 @@ const drawings = new Map<string, Drawing>();
 export interface LackeyApi {
   drawn(): WorkingUnit[];
   everDrawn(): WorkingUnit[];
+  status(): string[];
   ghosts(): Ghost[];
   everGhosts(): Ghost[];
   diffs(): ShownDiff[];
@@ -60,9 +64,10 @@ export interface LackeyApi {
 // 2. the person's edits reach it at once: VS Code's client holds a whole-text change back up to
 //    250 ms, and a task's write must never land over what was typed a moment ago (the server
 //    checks the buffer's version), so each change is followed by a notification that sends it;
-// 3. `sorcerer/working`, `sorcerer/ghost`, `sorcerer/note` and `sorcerer/showDiff` are drawn
-//    (Working, Ghosts, a note beside, BeforeTexts); everything else (marks, code actions, the
-//    picker, edits, progress) is VS Code's own.
+// 3. `sorcerer/working`, `sorcerer/task`, `sorcerer/ghost`, `sorcerer/note` and
+//    `sorcerer/showDiff` are drawn (Working and its status bar, Ghosts, a note beside,
+//    BeforeTexts); everything else (marks, code actions, the picker, edits, progress) is VS
+//    Code's own.
 function startFor(binary: string, folder: vscode.WorkspaceFolder, before: BeforeTexts): void {
   const key = folder.uri.toString();
   if (clients.has(key) || folder.uri.scheme !== 'file') return;
@@ -82,10 +87,15 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder, before: Before
   };
   const lc: LanguageClient = new LanguageClient('lackey', 'Lackey', server, options);
   clients.set(key, lc);
-  const drawing: Drawing = { working: new Working(), ghosts: new Ghosts() };
+  const working = new Working();
+  const drawing: Drawing = { working, task: new TaskBar(working), ghosts: new Ghosts() };
   drawings.set(key, drawing);
   lc.onNotification('sorcerer/working', params =>
     drawing.working.show(spelledAs(parseWorking(params), spelledAsVsCode)));
+  lc.onNotification('sorcerer/task', params => {
+    const task = parseTask(params);
+    if (task) drawing.task.show({ ...task, home: { ...task.home, uri: spelledAsVsCode(task.home.uri) } });
+  });
   lc.onNotification('sorcerer/ghost', params => {
     const ghost = parseGhost(params);
     if (ghost) drawing.ghosts.show({ ...ghost, uri: spelledAsVsCode(ghost.uri) });
@@ -98,6 +108,7 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder, before: Before
   // a server that ends mid-work says no more: what it was working on, and its ghosts, go
   lc.onDidChangeState(e => {
     if (e.newState !== State.Stopped) return;
+    drawing.task.clear();
     drawing.working.clear();
     drawing.ghosts.clear();
   });
@@ -124,6 +135,7 @@ async function openBeside(uri: string | undefined): Promise<void> {
 
 function disposeDrawing(key: string): void {
   const drawing = drawings.get(key);
+  drawing?.task.dispose();
   drawing?.working.dispose();
   drawing?.ghosts.dispose();
   drawings.delete(key);
@@ -157,6 +169,7 @@ export function activate(context: vscode.ExtensionContext): LackeyApi {
   return {
     drawn: () => all().flatMap(drawing => drawing.working.drawn()),
     everDrawn: () => all().flatMap(drawing => drawing.working.everDrawn()),
+    status: () => all().flatMap(drawing => drawing.working.statusShown() ?? []),
     ghosts: () => all().flatMap(drawing => drawing.ghosts.drawn()),
     everGhosts: () => all().flatMap(drawing => drawing.ghosts.everDrawn()),
     diffs: () => before.everShown(),

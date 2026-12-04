@@ -24,6 +24,7 @@ use crate::domain::edits_text::FileEdit;
 use crate::domain::log_text::title_of;
 use crate::domain::placement::PLACE_VERB;
 use crate::domain::task::{TaskRecord, TaskState};
+use crate::domain::task_view::FileSaved;
 use crate::ports::journal::Journal;
 use crate::usecases::end_task::record_task_end;
 use crate::usecases::offer_task::offer_text;
@@ -40,12 +41,13 @@ pub(super) struct ShownTask {
     pub files: Vec<ShownFile>,
 }
 
-/// One file a finished task changed.
+/// One file a task changed, while it runs and once it has finished.
 #[derive(Debug, Clone)]
 pub(super) struct ShownFile {
     pub relative: String,
     pub editor_path: PathBuf,
     pub new: bool,
+    /// Its text before the task's first write; none for a file the task created.
     pub before: Option<String>,
     /// What the task last wrote.
     pub after: String,
@@ -53,6 +55,63 @@ pub(super) struct ShownFile {
     pub first_changed_line: u32,
     /// Saved, or undone: its mark is gone.
     pub settled: bool,
+    /// Whether the task's text in it is saved: `Unsaved` at each write of the task, `Saved` at a
+    /// save of the file or the task's undo, `ClosedUnsaved` when the file is closed unsaved.
+    pub saved: FileSaved,
+}
+
+impl ShownFile {
+    /// A file the task has just written for the first time.
+    pub fn first_written(
+        relative: String,
+        editor_path: PathBuf,
+        before: Option<String>,
+        after: String,
+    ) -> ShownFile {
+        ShownFile {
+            relative,
+            editor_path,
+            new: before.is_none(),
+            first_changed_line: changed_line(before.as_deref(), &after),
+            before,
+            after,
+            settled: false,
+            saved: FileSaved::Unsaved,
+        }
+    }
+
+    /// The same file written again: its text before stays the one before the first write, and
+    /// a save before this write no longer counts.
+    pub fn written_again(self, after: String) -> ShownFile {
+        ShownFile {
+            first_changed_line: changed_line(self.before.as_deref(), &after),
+            after,
+            saved: FileSaved::Unsaved,
+            ..self
+        }
+    }
+
+    /// The person saved it.
+    pub fn saved(self) -> ShownFile {
+        ShownFile {
+            saved: FileSaved::Saved,
+            ..self
+        }
+    }
+
+    /// The person closed it: the task's write is lost if it was not saved.
+    pub fn closed(self) -> ShownFile {
+        let saved = match self.saved {
+            FileSaved::Unsaved => FileSaved::ClosedUnsaved,
+            standing => standing,
+        };
+        ShownFile { saved, ..self }
+    }
+}
+
+/// The first line (from 1) where `after` differs from `before`; 1 when none does.
+fn changed_line(before: Option<&str>, after: &str) -> u32 {
+    first_changed_line(before.unwrap_or(""), after).unwrap_or(1)
 }
 
 const BUSY: &str = "lackey: a task is running; stop it first (lackey: Stop this task)";
@@ -125,17 +184,19 @@ impl Server {
         let first_look = self.open_texts();
         let asked_at = self.editor_path(Path::new(&order.file));
         let mut begun = None;
-        let started = runner.start_with(&order, |id| {
-            lock(&self.task_looks).insert(id.to_string(), first_look);
-            self.work_begins(id, &asked_at, order.line, TASK_WORKING, None);
-            begun = Some(id.to_string());
+        let started = runner.start_with(&order, |live| {
+            lock(&self.task_looks).insert(live.id.clone(), first_look);
+            *lock(&self.live_task) = Some(live.clone());
+            self.work_begins(&live.id, &asked_at, order.line, TASK_WORKING, None);
+            begun = Some(live.id.clone());
         });
         let started = match started {
             Ok(started) => started,
             Err(refused) => {
-                // an agent that did not start shows no work
+                // an agent that did not start shows no work, and has no view
                 if let Some(id) = begun {
                     self.work_ends(&id);
+                    *lock(&self.live_task) = None;
                 }
                 return self.client.say(MessageType::WARNING, &refused.text());
             }
@@ -206,34 +267,14 @@ impl Server {
         }
         lock(&self.task_looks).remove(&task.id);
         lock(&self.told_unsaved).remove(&task.id);
-        let written = lock(&self.written).remove(&task.id).unwrap_or_default();
-        let journal = self.journal();
-        let files: Vec<ShownFile> = task
-            .files
-            .iter()
-            .filter_map(|file| {
-                let after = written.get(Path::new(&file.path))?.clone();
-                let before = journal
-                    .as_ref()
-                    .and_then(|journal| journal.before(&task.id, &file.path))
-                    .flatten();
-                Some(ShownFile {
-                    relative: file.path.clone(),
-                    editor_path: self.root.join(&file.path),
-                    new: file.new,
-                    first_changed_line: first_changed_line(before.as_deref().unwrap_or(""), &after)
-                        .unwrap_or(1),
-                    before,
-                    after,
-                    settled: false,
-                })
-            })
-            .collect();
+        let files = lock(&self.writing).remove(&task.id).unwrap_or_default();
         let paths: Vec<PathBuf> = files.iter().map(|file| file.editor_path.clone()).collect();
         lock(&self.shown).push(ShownTask {
             record: task.clone(),
             files,
         });
+        *lock(&self.live_task) = None;
+        self.task_view_ends(task, done_text);
         for path in paths {
             self.publish(&path);
         }
@@ -368,6 +409,12 @@ impl Server {
         }
         lock(&self.shown).retain(|known| known.record.id != id);
         self.forget_said(id);
+        let undone = TaskRecord {
+            state: TaskState::Undone,
+            ..shown.record.clone()
+        };
+        let files: Vec<ShownFile> = shown.files.iter().cloned().map(ShownFile::saved).collect();
+        self.task_view_settled(&undone, &files);
         for file in &shown.files {
             self.looked_at_own_edit(&file.editor_path, file.before.as_deref().unwrap_or(""));
             self.publish(&file.editor_path);
@@ -391,10 +438,15 @@ impl Server {
         }
     }
 
-    /// A save of a file a finished task changed keeps it there; once every file is saved the
-    /// task is recorded `kept` and its marks go.
-    pub(super) fn keep_on_save(&self, path: &Path) {
+    /// A save of a file a task changed: the file is saved in its view, whether the task runs or
+    /// has finished, and the view is sent again. A finished task is kept there; once every file
+    /// is saved the task is recorded `kept` and its marks go.
+    pub(super) fn keep_on_save(self: &Arc<Self>, path: &Path) {
+        if let Some(running) = self.running_task_saved(path) {
+            self.task_changed(&running);
+        }
         let mut kept: Vec<ShownTask> = Vec::new();
+        let mut saved: Vec<String> = Vec::new();
         {
             let mut shown = lock(&self.shown);
             for task in shown.iter_mut() {
@@ -403,7 +455,9 @@ impl Server {
                     .iter_mut()
                     .filter(|file| file.editor_path == path)
                 {
+                    *file = file.clone().saved();
                     file.settled = true;
+                    saved.push(task.record.id.clone());
                 }
             }
             shown.retain(|task| {
@@ -414,20 +468,73 @@ impl Server {
                 !all
             });
         }
-        for task in kept {
-            if let Some(project) = self.project()
-                && let Ok(state) = StateFiles::for_project(&project)
+        for task in &kept {
+            let record = match self
+                .project()
+                .and_then(|p| StateFiles::for_project(&p).ok())
             {
-                record_task_end(
+                Some(state) => record_task_end(
                     &task.record,
                     TaskState::Kept,
                     &JsonlTaskStore::at(state.tasks()),
                     self.cfg.clock.as_ref(),
-                );
-            }
+                ),
+                None => TaskRecord {
+                    state: TaskState::Kept,
+                    ..task.record.clone()
+                },
+            };
             self.forget_said(&task.record.id);
+            self.task_view_settled(&record, &task.files);
+        }
+        let still_shown = saved
+            .iter()
+            .filter(|id| !kept.iter().any(|task| &&task.record.id == id));
+        for id in still_shown {
+            self.task_changed(id);
         }
         self.publish(path);
+    }
+
+    /// The running task's file at `path` saved, if it wrote one there; answers the task.
+    fn running_task_saved(&self, path: &Path) -> Option<String> {
+        let mut writing = lock(&self.writing);
+        writing.iter_mut().find_map(|(task, files)| {
+            let file = files.iter_mut().find(|file| file.editor_path == path)?;
+            *file = file.clone().saved();
+            Some(task.clone())
+        })
+    }
+
+    /// A file closed in the editor: a task's write in it that was not saved is lost
+    /// (`FileSaved::ClosedUnsaved`), in the running task's list and in the finished tasks';
+    /// each task that lost one has its view sent again.
+    ///
+    /// Example: a task wrote `a.txt` and the person closed it with `:bd!`: the task's view
+    /// shows `a.txt` as `closedUnsaved`, and the done message no longer counts it as not
+    /// saved.
+    pub(super) fn file_closed(self: &Arc<Self>, path: &Path) {
+        let running: Vec<String> = lock(&self.writing)
+            .iter_mut()
+            .filter_map(|(task, files)| lost_on_close(files, path).then(|| task.clone()))
+            .collect();
+        let finished: Vec<String> = lock(&self.shown)
+            .iter_mut()
+            .filter_map(|task| lost_on_close(&mut task.files, path).then(|| task.record.id.clone()))
+            .collect();
+        for task in running.iter().chain(&finished) {
+            self.task_changed(task);
+        }
+    }
+
+    /// The files of task `id`, running or finished and still listed, as its view shows them.
+    pub(super) fn files_of_task(&self, id: &str) -> Vec<ShownFile> {
+        if let Some(files) = lock(&self.writing).get(id) {
+            return files.clone();
+        }
+        self.shown_task(id)
+            .map(|shown| shown.files)
+            .unwrap_or_default()
     }
 
     /// The finished tasks marked on a line (from 1) of a file.
@@ -444,10 +551,67 @@ impl Server {
     }
 }
 
+/// Marks the file at `path` closed in `files`; answers whether a task's unsaved write was lost.
+fn lost_on_close(files: &mut [ShownFile], path: &Path) -> bool {
+    files
+        .iter_mut()
+        .filter(|file| file.editor_path == path && file.saved == FileSaved::Unsaved)
+        .fold(false, |_, file| {
+            *file = file.clone().closed();
+            true
+        })
+}
+
 fn undo_refused_text(kept: &[String]) -> String {
     if kept.is_empty() {
         "lackey: nothing to undo; every file is as it was".to_string()
     } else {
         format!("lackey: not undone: you edited {} since", kept.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_written_after_its_save_is_unsaved_again() {
+        let written = ShownFile::first_written(
+            "a.txt".into(),
+            PathBuf::from("/p/a.txt"),
+            Some("x = 1\n".into()),
+            "x = 2\n".into(),
+        );
+        assert_eq!(written.saved, FileSaved::Unsaved);
+        let saved = written.saved();
+        assert_eq!(saved.saved, FileSaved::Saved);
+        let again = saved.written_again("x = 3\n".into());
+        assert_eq!(again.saved, FileSaved::Unsaved);
+        assert_eq!(
+            again.before.as_deref(),
+            Some("x = 1\n"),
+            "the text before stays"
+        );
+    }
+
+    #[test]
+    fn a_file_closed_unsaved_has_lost_the_tasks_write_until_the_task_writes_it_again() {
+        let written = ShownFile::first_written(
+            "a.txt".into(),
+            PathBuf::from("/p/a.txt"),
+            Some("x = 1\n".into()),
+            "x = 2\n".into(),
+        );
+        let closed = written.closed();
+        assert_eq!(closed.saved, FileSaved::ClosedUnsaved);
+        assert_eq!(
+            closed.clone().saved().closed().saved,
+            FileSaved::Saved,
+            "closing a saved file loses nothing"
+        );
+        assert_eq!(
+            closed.written_again("x = 3\n".into()).saved,
+            FileSaved::Unsaved
+        );
     }
 }

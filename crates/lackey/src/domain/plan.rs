@@ -1,9 +1,12 @@
 //! The agent's own list of steps (its `TodoWrite`), and how far along it is.
 
+use serde::Serialize;
 use serde_json::Value;
 
-/// Where one step of the agent's list stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where one step of the agent's list stands; sent to the editor as `waiting`, `doing` or
+/// `done`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum StepState {
     Waiting,
     Doing,
@@ -11,7 +14,7 @@ pub enum StepState {
 }
 
 /// One step of the agent's list.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Step {
     pub text: String,
     pub state: StepState,
