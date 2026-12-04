@@ -50,8 +50,9 @@ connections answered at once; past that a connection is closed unanswered.
   `done`),
   `TaskRows`, `latest_of_each`, `task_id`.
 - `continuing.rs`: the two questions about tasks that triage asks beside a region's kind.
-  `task_to_continue` (the latest task asked in the file that ended `done` or `kept` with a
-  session), `continues_question` (the instruction, the earlier one, its last words and files),
+  `task_to_continue` (the latest task asked in the file, when it ended `done` or `kept` with
+  a session; when the latest ended any other way, none, and no older task is reached back for:
+  ruling R4), `continues_question` (the instruction, the earlier one, its last words and files),
   `MayContinue { task, title, jev }` on `Triaged::continues` and its `offer`, a `TaskOffer`
   (`New`, `Continues` at `CONTINUES_CUT` 0.5 or more, `NewSinceContinuingNeedsJev` when Jev
   gave no word: nothing decides in its place); `WaitingQuestion`, `answers_question` (the
@@ -412,7 +413,8 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    not start leaves the task waiting. Then it is followed and finished as any task.
 6. **Continue** (`start.rs`, `continue_task`, through `TaskRunner::continue_with`), when the
    person takes *do this · continues "…"* (R12): `carried_on` finds the earlier task, which
-   must be `done` or `kept` with a session that is a `SessionId` (else
+   must still be the one `task_to_continue` picks in its file (so an offer left from before a
+   later task there is refused) with a session that is a `SessionId` (else
    `TaskRefused::CannotContinue`); then the steps of a start (`begin_task`, shared with
    `start_task`) with `Beginning::Continues`: a new record whose `session_id` and
    `session_spend` are the earlier task's and whose `continues` names it, `cost_usd` 0, the
@@ -426,7 +428,9 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    ran on it last. Only `Free` is carried on; the last task's spend and not the finished
    task's, because a task that carried it on and was then stopped, failed or undone spent on
    the session too, and counted from the older figure that spend would be charged twice and
-   taken out of the next task's cap. A first run that gets nothing from the agent
+   taken out of the next task's cap. (Since only the latest task in a file is carried on,
+   such a task is refused before this; the last spend still guards a session a command
+   carries on from another file.) A first run that gets nothing from the agent
    (`begins_on_an_earlier_session` in `follow.rs`: claude says the session is gone, or the
    process ends before its first line) is `Ending::NotContinued`: the task is `failed`, $0 is
    charged (not the rest of the cap an early end is charged), the note is `session gone` or

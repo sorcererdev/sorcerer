@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use sorcerer_core::domain::generated_regions::generated_regions_line;
 
 use crate::domain::budget::{day_allows, spent_today};
+use crate::domain::continuing::task_to_continue;
 use crate::domain::edits_text::{FileEdit, unsaved_edits_text};
 use crate::domain::log_text::usd;
 use crate::domain::prompt::{TaskPlace, agent_rules, task_prompt};
@@ -47,8 +48,9 @@ pub enum TaskRefused {
     NotStarted(String),
     /// The instruction is in a file the fences keep from every model (`.env`).
     Fenced(String),
-    /// The earlier task cannot be carried on (it is gone, it did not finish its turn, or its
-    /// session is not one claude gives): the person can do the instruction as a new task.
+    /// The earlier task cannot be carried on (it is gone, it did not finish its turn, a later
+    /// task was asked in its file, or its session is not one claude gives): the person can do
+    /// the instruction as a new task.
     CannotContinue {
         task: String,
     },
@@ -103,7 +105,8 @@ pub fn start_task(
 /// Its spend is counted from the session's running total at the moment it starts (the earlier
 /// task's `SessionSpend`), so what the earlier task spent is not counted against it; the day's
 /// cap holds as for any task. Refused as [`start_task`] is, and when the earlier task is gone,
-/// did not finish its turn (`done` or `kept`), or has no session claude gives.
+/// did not finish its turn (`done` or `kept`), is no longer the latest task asked in its file,
+/// or has no session claude gives.
 ///
 /// Example: a task that cost $1.71 left its session's total at $1.71; the instruction that
 /// continues it starts with `--resume <that session> --max-budget-usd 2`, and when its run
@@ -159,8 +162,9 @@ impl Beginning {
     }
 }
 
-/// The earlier task to carry on, when it can be: it finished its turn, its session is one
-/// claude gives, and the session is free and still there (`SessionNow`).
+/// The earlier task to carry on, when it can be: it is still the task a new instruction in its
+/// file would continue (the latest asked there, and it finished its turn: `task_to_continue`),
+/// its session is one claude gives, and the session is free and still there (`SessionNow`).
 fn carried_on(earlier: &str, deps: &TaskDeps) -> Result<Beginning, TaskRefused> {
     let cannot = || TaskRefused::CannotContinue {
         task: earlier.to_string(),
@@ -173,7 +177,8 @@ fn carried_on(earlier: &str, deps: &TaskDeps) -> Result<Beginning, TaskRefused> 
     let task = tasks
         .iter()
         .find(|task| task.id == earlier)
-        .filter(|task| matches!(task.state, TaskState::Done | TaskState::Kept))
+        .and_then(|task| task_to_continue(&tasks, &task.file))
+        .filter(|task| task.id == earlier)
         .ok_or_else(cannot)?;
     let session = task
         .session_id
@@ -211,7 +216,9 @@ impl SessionNow {
     /// The spend is the last task's and not the finished task's own, because a task that
     /// carried it on and was then stopped, failed or undone spent on the session too: counted
     /// from the finished task's figure, that spend would be charged again to the next task and
-    /// taken out of its fresh cap.
+    /// taken out of its fresh cap. Only the latest task in a file is carried on (R4), so
+    /// `carried_on` refuses that case first; the last spend still guards a session a command
+    /// carries on from another file.
     ///
     /// Example: a task ended `done` with the session at $1.71; a task that carried it on was
     /// stopped with the session at $2.01; the next task to carry it on counts from $2.01.

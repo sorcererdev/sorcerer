@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Only the latest task in a file can be continued.** When the latest task asked in the file
+  failed, was stopped or was undone, a new instruction there runs as a new task; lackey no longer
+  reaches back to an older finished task, whose session remembers the work you threw away.
+
 ## 0.15.0 — 2026-12-04
 
 Fifteen more languages (thirty-one in all), lackey tells you how a long task is going, and Jev reads

@@ -2223,11 +2223,10 @@ fn a_task_that_did_not_finish_its_turn_is_not_continued() {
     assert_eq!(agent.requests.lock().unwrap().len(), 1);
 }
 
-/// A task that carried the session on and was then undone spent on it too. The next task to
-/// carry the finished one on counts from where the session stands now: its $2 is whole, and
-/// the undone task's $0.30 is not charged twice.
+/// A task that carried the session on and finished is the one the next instruction continues:
+/// it counts from where that task left the session, so neither earlier task is charged again.
 #[test]
-fn a_task_continued_again_counts_from_where_its_session_stands_now() {
+fn a_task_that_continued_and_finished_is_continued_from_where_it_left_the_session() {
     let after = after_a_finished_task(vec![Step::Finish(1.71)], vec![Step::Finish(2.01)]);
     after
         .agent
@@ -2236,12 +2235,8 @@ fn a_task_continued_again_counts_from_where_its_session_stands_now() {
         .unwrap()
         .push_back(vec![Step::Finish(2.51)]);
     let second = continued(&after.runner, &after.earlier.id).unwrap();
-    let undone = TaskRecord {
-        state: TaskState::Undone,
-        ..second.clone()
-    };
-    after.runner.deps().tasks.append(&undone).unwrap();
-    let third = continued(&after.runner, &after.earlier.id).unwrap();
+    let third = continued(&after.runner, &second.id).unwrap();
+    assert_eq!(third.continues.as_deref(), Some(second.id.as_str()));
     assert!(close(third.cost_usd, 0.50), "{}", third.cost_usd);
     let rows = after.ledger_rows();
     assert_eq!(rows.len(), 3, "{rows:?}");
@@ -2249,6 +2244,40 @@ fn a_task_continued_again_counts_from_where_its_session_stands_now() {
         close(rows[0], 1.71) && close(rows[1], 0.30) && close(rows[2], 0.50),
         "{rows:?}"
     );
+}
+
+/// Only the latest task asked in the file can be continued (R4). Once a later task there was
+/// undone, the finished task before it is not reached back for, even by its own offer: its
+/// session remembers the work the person threw away.
+#[test]
+fn a_finished_task_with_a_later_undone_task_in_its_file_is_not_continued() {
+    let after = after_a_finished_task(vec![Step::Finish(1.71)], vec![Step::Finish(2.01)]);
+    let second = continued(&after.runner, &after.earlier.id).unwrap();
+    let undone = TaskRecord {
+        state: TaskState::Undone,
+        ..second.clone()
+    };
+    after.runner.deps().tasks.append(&undone).unwrap();
+    for earlier in [&after.earlier.id, &second.id] {
+        let refused = continued(&after.runner, earlier).unwrap_err();
+        assert_eq!(
+            refused.text(),
+            format!("lackey: task {earlier} cannot be continued \u{b7} do this as a new task")
+        );
+    }
+    assert_eq!(after.agent.requests.lock().unwrap().len(), 2);
+}
+
+/// A finished task is not continued once a newer task in its file finished too: an offer left
+/// from before is refused, and the newer task is the one to carry on.
+#[test]
+fn a_finished_task_is_not_continued_once_a_later_task_in_its_file_finished() {
+    let after = after_a_finished_task(vec![Step::Finish(0.3)], vec![Step::Finish(0.4)]);
+    let newer = after.runner.run(&follow_up()).unwrap();
+    assert_eq!(newer.state, TaskState::Done);
+    let refused = continued(&after.runner, &after.earlier.id).unwrap_err();
+    assert!(matches!(refused, TaskRefused::CannotContinue { .. }));
+    assert_eq!(after.agent.requests.lock().unwrap().len(), 2);
 }
 
 /// A task that carried the session on and waits on its question still holds it: its answer
