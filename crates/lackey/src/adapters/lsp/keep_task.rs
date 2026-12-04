@@ -47,7 +47,7 @@ impl KeepPlan {
     /// The title of the action: how many files it saves, and how many cannot be saved.
     ///
     /// Examples: `lackey: Keep this task (save its 3 files)`,
-    /// `lackey: Keep this task (save its 1 file; 1 was closed unsaved)`,
+    /// `lackey: Keep this task (save its 1 file; 1 closed unsaved)`,
     /// `lackey: Keep this task (its 2 files were closed unsaved)`.
     pub(super) fn title(&self) -> String {
         let inside = match (self.to_save.len(), self.lost.len()) {
