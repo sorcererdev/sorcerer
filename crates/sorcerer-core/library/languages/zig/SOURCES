@@ -1,0 +1,17 @@
+# Zig: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-zig v1.1.2 (tree-sitter-grammars, not the archived maxxnino repository), git b670c8df85a1568f498aa5c8cae42f51a90473c0. MIT.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/zig/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         sorcerer's own (not vendored): the grammar ships no tags.scm. `@definition.function` (top-level), `@definition.method` (a function inside a struct, enum, union or opaque), `@definition.class` (`const Name = struct/enum/union/opaque {…}`), and calls (a call, a struct initializer `T{…}`), each call marking the whole call.
+lists.scm        sorcerer's own (not vendored): `@parameters`, the list `parameters in` puts an item into. A call has no list node of its own in this grammar, so there is no `@arguments` and no `call NAME` anchor.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `@panic("hole …")`, `@panic("not implemented")` and `unreachable`.
+imports.scm      sorcerer's own (not vendored): `@import.path`, the string of `@import("x.zig")`.
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   textobjects.scm: the two `arguments:` patterns (this grammar's call_expression has no arguments
+#   field) and the `@call.outer`/`@call.inner` ones are dropped; the container pattern also takes
+#   enum, union and opaque containers (upstream: struct only) and drops the literal "struct" token
+#   from the struct one, so every container unit has a `@class.inner`; `(statement) @statement.outer`
+#   became `(block (_) @statement.outer)`, because `statement` is not a node in this grammar's trees.
+# There is no `preamble.scm`: a Zig file has no heading line before its imports (a `//!` doc comment
+# is a comment, which `end of imports` already skips).
+# `test "…" {}` blocks are not units.

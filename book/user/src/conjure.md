@@ -321,6 +321,8 @@ Some more, as a project would write them:
 | Ruby (RSpec), `lib/a/b.rb` in `spec/a/b_spec.rb` | `tests_for = "{= dir =}/{= stem =}_spec.rb"`, `dir_replace = ["lib/", "spec/"]` |
 | Elixir (Mix), `lib/a/b.ex` in `test/a/b_test.exs` | `tests_for = "{= dir =}/{= stem =}_test.exs"`, `dir_replace = ["lib/", "test/"]` |
 | R (testthat), `R/b.R` in `tests/testthat/test-b.R` | `tests_for = "{= dir =}/test-{= stem =}.R"`, `dir_replace = ["R/", "tests/testthat/"]` |
+| Dart, `lib/a/b.dart` in `test/a/b_test.dart` | `tests_for = "{= dir =}/{= stem =}_test.dart"`, `dir_replace = ["lib/", "test/"]` |
+| Zig, in the file itself (`test "…"` blocks) | `tests_for = "{= dir =}/{= stem =}.zig"` |
 
 Without a `[test]`, conjure works from the file and its imports alone, and `conjure doctor` lists
 the language without `tests`. A pack can carry the table for the projects made from it: its

@@ -1,0 +1,2 @@
+sync (1 file changed)
+  ~ Sources/Booking/Registry.swift  (region files: set up, 2 items)

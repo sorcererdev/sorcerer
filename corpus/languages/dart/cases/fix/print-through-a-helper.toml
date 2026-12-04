@@ -1,0 +1,33 @@
+# The print becomes a hole saying what it did, and the helper file is written beside it.
+patch = "planted.patch"
+at    = "lib/close_table.dart:5"
+
+[[holes]]
+name = "audit_call"
+kind = "stmt"
+file = "lib/close_table.dart"
+line = 5
+
+[[holes]]
+name = "body"
+kind = "block"
+file = "lib/audit.dart"
+line = 4
+
+[[holes]]
+name = "helper"
+kind = "ident"
+file = "lib/audit.dart"
+line = 2
+
+[[holes]]
+name = "limit"
+kind = "expr"
+file = "lib/audit.dart"
+line = 3
+
+[[holes]]
+name = "value_type"
+kind = "type"
+file = "lib/audit.dart"
+line = 2

@@ -1,0 +1,25 @@
+# Swift: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-swift 0.7.3, as the tag `0.7.3-with-generated-files`, git 31d17fe7e818a2048c808b5c6fdc2dc792f4f5b5. MIT.
+#   The release 0.7.3 itself is b8b22bf and ships no parser.c; the project's CI pushes the generated
+#   files to the `<version>-with-generated-files` tag, and that tag's commit is what is pinned (as
+#   SQL pins its deploy commit). 0.7.4-with-generated-files (82bb3a5) exists but 0.7.4 is not a release.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/swift/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         alex-pinkus/tree-sitter-swift 0.7.3-with-generated-files  31d17fe7e818a2048c808b5c6fdc2dc792f4f5b5  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-swift)
+calls.scm        sorcerer's own (not vendored): a call, a method call and an initializer call as `@reference.call` (upstream tags no calls).
+lists.scm        sorcerer's own (not vendored): `@arguments`, the `( … )` of a call. A function's parameters have no list node of their own in this grammar, so `parameters in` is not available.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `fatalError("hole …")` and `fatalError("not implemented")`.
+imports.scm      sorcerer's own (not vendored): `@import.path`, the module an `import` names (for the "end of imports" anchor; there is no `[imports]` table, an import names a module).
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   tags.scm: the method patterns captured the whole enclosing type as `@definition.method` (the
+#   capture sat on the `class_declaration`); they are rewritten so the function, initializer or
+#   deinitializer itself is the method, in a class body (struct, class, actor, extension) and in an
+#   enum body. A protocol's requirements (functions with no body) are not methods, so a protocol
+#   unit's requirements are never offered as stubs. Added: an extension, named by the type it
+#   extends (upstream tagged only `name: (type_identifier)`). The top-level function pattern is
+#   limited to the file's top level (a local function is not a unit). Dropped: the `property`
+#   patterns (`@definition.property`: nothing reads them) and subscripts.
+#   textobjects.scm: added `@class.inner`/`@class.outer` for a protocol, `@function.inner`/`.outer`
+#   for initializers and deinitializers, and `(statements (_) @statement.outer)` (upstream had
+#   none, so a body could not be told from a stub); the argument item is the whole `value_argument`
+#   (upstream captured only its value, which is not a child of the argument list).
