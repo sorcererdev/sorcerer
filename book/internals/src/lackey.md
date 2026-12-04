@@ -708,20 +708,14 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 *Show diff* sends `sorcerer/showDiff { uri, before, title }` (else shows the journal's
 before-file). *Undo this task* plans each file with the host's `undo_of` (from
 `versioned_text_now`), sends the undoable ones as one `undo_edit` and, once applied, records
-<<<<<<< HEAD
-`undone` (`record_task_end`) and names the files left alone. *Keep this task* (`keep_task.rs`) is
+`undone` (`record_files_settled`) and names the files left alone. *Keep this task* (`keep_task.rs`) is
 `lackey.keep [task]`: `KeepPlan::of` sorts the task's files (`files_of_task`) into those to save
 (`FileSaved::Unsaved`) and those lost (`ClosedUnsaved`); the first go to the editor as
 `sorcerer/save { uris }` (`ask_to_save`), or, for an editor that does not list `save`, as a message
 naming them; the second are named as lost (`lost_text`) and are never sent. The action's title
 counts both (`KeepPlan::title`). Keeping records nothing and saves nothing: the editor's saves come
 back as `didSave` and go through `keep_on_save`, like any save, so a task that waits on its
-question is not ended by its own *Keep*. `keep_on_save` marks a saved file
-saved (`ShownFile::saved`) in a running task's list and in the finished tasks', settles it in a
-finished task's and records `kept` once every file is; each task touched has its view sent
-again, a kept or undone one once more with that state (`task_view_settled`). `file_closed`
-=======
-`undone` (`record_files_settled`) and names the files left alone. `keep_on_save` marks a saved
+question is not ended by its own *Keep*. `keep_on_save` marks a saved
 file saved (`ShownFile::saved`) in a running task's list and in the finished tasks', settles it in
 a finished task's and records `kept` once every file is (`record_files_settled`: a task waiting on
 its question stays `waiting`, so only an answer, a dismiss or a stop ends a wait). Both go
@@ -730,7 +724,6 @@ with its files settled and its record updated, so `task_view` still shows it wai
 `ShownTask::settles_now` does not record it twice; each task
 touched has its view sent again, a kept or undone one once more with that state
 (`task_view_settled`). `file_closed`
->>>>>>> origin/main
 (the host's `closed`) marks a file whose task write was not saved `FileSaved::ClosedUnsaved`
 (`ShownFile::closed`, through `lost_on_close`): the write is gone, so it is no longer counted
 as not saved and a task buffer has nothing to save there; the next write of the task makes it
