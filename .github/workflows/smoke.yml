@@ -5,8 +5,8 @@
 #   lackey; the last three get `--version`, no live call: lackey needs a signed-in claude); one
 #   live review of the bistro demo with a planted bug (scripts/smoke-review, at most $0.20).
 # windows: the README's PowerShell lines; `scry doctor` on the bistro demo with a TypeScript
-#   corner (corpus/languages/typescript/base); no live review.
-# Both check that every grammar was downloaded, not compiled, typescript's among them.
+#   corner and a Ruby one (corpus/languages/typescript/base, corpus/languages/ruby/base); no live review.
+# Both check that every grammar was downloaded, not compiled, typescript's and ruby's among them.
 name: smoke
 on:
   workflow_dispatch:
@@ -81,6 +81,7 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP bistro
           Copy-Item -Recurse corpus/scry/bistro/base $work
           Copy-Item -Recurse corpus/languages/typescript/base (Join-Path $work web)
+          Copy-Item -Recurse corpus/languages/ruby/base (Join-Path $work gems)
           Set-Location $work
           git init -q -b main
           git add -A
@@ -90,4 +91,5 @@ jobs:
           $doctor
           if ($code -ne 0) { throw "doctor exited $code" }
           if (-not ($doctor | Select-String -Pattern '^languages +ok .*typescript.*downloaded')) { throw "the languages row does not name typescript as downloaded" }
+          if (-not ($doctor | Select-String -Pattern '^languages +ok .*ruby.*downloaded')) { throw "the languages row does not name ruby as downloaded" }
           if ($doctor | Select-String -Pattern '^languages .*built with') { throw "a grammar was built, not downloaded" }
