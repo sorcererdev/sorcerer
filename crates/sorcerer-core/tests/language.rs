@@ -59,6 +59,40 @@ fn a_project_key_replaces_the_shipped_one_and_doctor_can_say_so() {
     assert!(matches!(py.grammar, GrammarSource::Git { .. }));
 }
 
+/// C and C++ share `.h`: the first language in name order whose `files` match wins, so `.h`
+/// is C's until a C++ project takes it from C's `files` too (ruling R7). The two languages are
+/// written as project files here, so the test holds whether or not they ship.
+#[test]
+fn a_header_is_c_until_the_project_takes_it_from_c() {
+    let d = support::git_project();
+    let grammar = "grammar = { git = \"https://example.com/g\", rev = \"abcdef1\" }\n";
+    let c_files = "files = [\"**/*.c\", \"**/*.h\"]\n";
+    support::write(
+        d.path(),
+        ".sorcerer/languages/c/language.toml",
+        &format!("{c_files}{grammar}"),
+    );
+    support::write(
+        d.path(),
+        ".sorcerer/languages/cpp/language.toml",
+        &format!("files = [\"**/*.cpp\", \"**/*.hpp\", \"**/*.h\"]\n{grammar}"),
+    );
+    let header_language = |d: &Path| {
+        open(d)
+            .languages
+            .for_path(Path::new("src/booking.h"))
+            .map(|l| l.name.clone())
+    };
+    assert_eq!(header_language(d.path()).as_deref(), Some("c"));
+
+    support::write(
+        d.path(),
+        ".sorcerer/languages/c/language.toml",
+        &format!("files = [\"**/*.c\"]\n{grammar}"),
+    );
+    assert_eq!(header_language(d.path()).as_deref(), Some("cpp"));
+}
+
 #[test]
 fn a_project_query_file_replaces_by_name_and_adds_new_names() {
     let d = support::git_project();

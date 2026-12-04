@@ -47,6 +47,26 @@ What the columns mean:
   `todo!()`, `throw new Error("not implemented")`, `panic(…)`, `:`) is offered; *prose* means a
   paragraph you write is triaged as text.
 
+## When two languages match one file
+
+A file belongs to the first language, in name order, whose `files` match it. To give such a
+file to the other language, take it out of the first one's `files` in your project's
+`.sorcerer/languages/<name>/language.toml`; adding it to the second's alone changes nothing.
+For example, with languages `c` (`**/*.c`, `**/*.h`) and `cpp` (`**/*.cpp`, `**/*.hpp`), a
+C++ project that wants its `.h` headers read as C++ writes both:
+
+```toml
+# .sorcerer/languages/c/language.toml
+files = ["**/*.c"]
+```
+
+```toml
+# .sorcerer/languages/cpp/language.toml
+files = ["**/*.cpp", "**/*.hpp", "**/*.h"]
+```
+
+A key you set replaces the shipped key whole, so list every pattern you want kept.
+
 ## Grammars
 
 The first time a tool needs a language's grammar, it downloads the prebuilt library for your
