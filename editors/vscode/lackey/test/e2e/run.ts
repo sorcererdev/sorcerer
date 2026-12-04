@@ -14,6 +14,7 @@ const EXE = process.platform === 'win32' ? '.exe' : '';
 // lackey.test.ts). LACKEY_E2E_BINARY and LACKEY_E2E_FAKE_CLAUDE name the programs
 // when they are not the workspace's target/debug builds.
 async function main(): Promise<void> {
+  dropModelKeys();
   const lackey = process.env.LACKEY_E2E_BINARY ?? join(TARGET, `lackey${EXE}`);
   const fake = process.env.LACKEY_E2E_FAKE_CLAUDE ?? join(TARGET, `lackey-fake-claude${EXE}`);
   for (const [name, path] of [['lackey', lackey], ['lackey-fake-claude', fake]]) {
@@ -26,6 +27,16 @@ async function main(): Promise<void> {
   } finally {
     rmSync(base, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+// A key exported in the person's shell must not reach a server (no test calls a model): this
+// process's environment is passed on to VS Code and from it to the server, so the known keys
+// are dropped here, and --force-disable-user-env keeps VS Code (on macOS and Linux) from
+// running the login shell and taking the keys back from its profile.
+const MODEL_KEYS = ['JEV_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+
+function dropModelKeys(): void {
+  for (const key of MODEL_KEYS) delete process.env[key];
 }
 
 function write(path: string, text: string): void {
@@ -61,8 +72,7 @@ async function run(base: string, lackey: string, fake: string): Promise<void> {
     ? { APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local') }
     : { XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache') };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
-  // VS Code passes this process's environment on: no Jev key reaches the server
-  delete process.env.JEV_API_KEY;
+  // VS Code passes this process's environment on (dropModelKeys took the model keys out of it)
   execFileSync(lackey, ['trust'], { cwd: ws, env: { ...process.env, ...dirs } });
   await runTests({
     version: process.env.VSCODE_VERSION ?? 'stable',
@@ -70,7 +80,7 @@ async function run(base: string, lackey: string, fake: string): Promise<void> {
     extensionTestsPath: join(__dirname, 'index.js'),
     // a name short enough for the socket VS Code puts in the user data directory
     launchArgs: [ws, '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes',
-      `--user-data-dir=${join(base, 'ud')}`],
+      '--force-disable-user-env', `--user-data-dir=${join(base, 'ud')}`],
     extensionTestsEnv: {
       LACKEY_E2E_WS: ws,
       LACKEY_E2E_SCRIPT: join(base, 'script.json'),

@@ -396,7 +396,7 @@ question being answered, is in the status bar (a spinning `$(sync~spin)` while a
 worked on, beside grey `⟳ lackey: researching…` at the end of its line). While a task runs the
 status bar says the task, as Neovim's corner line does: `$(sync~spin) lackey: rename Order ·
 5 of 16 · writing invoice.py · $0.61 · 4m12s`, its clock ticking every second, in the warning
-colour while the task waits for your answer; a click on it goes to the instruction's line; the agent's messages are notifications, and a command it wants to run is a
+colour while the task waits for your answer; a click on it opens the task view (below); the agent's messages are notifications, and a command it wants to run is a
 notification with *Allow once*, *Always for this project (…)* and *Deny*: closing it, or leaving
 it for two minutes, denies the command. With *Do Not Disturb* on the question is hidden under
 the bell, so it is denied when the two minutes are up unless you open it there. What the
@@ -416,10 +416,39 @@ line a finished task changed. The keys, the same letters as Neovim's:
 | `ctrl+m l o` | open the answer: the note Jev placed an answer in, beside your code |
 | `ctrl+m l x` | dismiss lackey's answer or verdict on the line |
 | `ctrl+m l l` | label what you wrote: the four labels, to pick one |
+| `ctrl+m l t` | the task view: the running task (or the last one still marked), from anywhere |
 | `ctrl+m u` | undo the last change, when a lackey task made it |
 
 In the Command Palette they are under **lackey** (**lackey: Do this**). On macOS `ctrl` is the Control key. Change a binding in Keyboard Shortcuts (search
 `lackey.keys`).
+
+### The task view
+
+The **Lackey task** view sits in the Explorer side bar and is the VS Code counterpart of
+Neovim's task buffer: it shows one task, the one running or waiting, else the last that still has
+marks, and it follows the task as it works. `ctrl+m l t`, **lackey: Show the task** or a click
+on the status bar reveals it; with no task it says so (`lackey: no task`). It has five rows:
+
+- the **header**: the task's title, then its state (`running`, `waiting for your answer`,
+  `waiting for you`, `done`, `kept`, ...), its clock and its spend (`running · 4m12s · $0.61 of
+  $2.00`); the clock ticks while the agent runs, and a click goes to the instruction's line;
+- **Steps**: the agent's list, `check` done, a spinner for the step in hand, a circle for each one
+  still to do, and how many are done (`5 of 16`); with no list it says `no list kept · 7 files`;
+- **Question**: the question the task waits on, its first line and where it is (`in
+  models/order.py:12`, or `in the task's note`); a click goes there. You answer on the line, not
+  in the view;
+- **Files**: every file the task wrote, with the lines added and taken and `not saved` on the ones
+  you have not saved since the task last wrote them (`6 touched · 5 not saved`). A file you closed
+  without saving has lost the task's change, and its row says so; it is not counted as not saved.
+  A click opens the file at its first changed line; the row's buttons show its diff and save it; the
+  title bar's **Save all** saves every unsaved file. Saving here is an ordinary save, so saving them
+  all keeps the task;
+- **Journal**: every entry, oldest first (what the agent said, the steps ticked, the tool calls).
+  It starts folded; open it and scroll. The journal file, with what the view leaves out, is the
+  book button in the title bar (the same as `ctrl+m l j`).
+
+The title bar also has **Stop the task** while the agent runs. Nothing in the view is cut off by a
+count; the view folds and scrolls.
 
 ## What a task is
 
