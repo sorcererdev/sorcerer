@@ -121,9 +121,10 @@ connections answered at once; past that a connection is closed unanswered.
   `session_changes`), `context_of`, `around_text` (20 lines above and 10 below, the region's
   marked `> `), `section_text` (for a paragraph: the heading above it, from the marks in
   `library/prose.toml`, and whether the section holds anything else), `session_changes_text`
-  (`SessionDiffs` in order, at most `SESSION_CHARS` (12,000), a diff that does not fit counted
-  instead, then the latest change cut at `LATEST_CHARS` (4,000)), `latest_change` and
-  `added_file_diff` (over `similar`). The strategy and the cuts were chosen on the triage corpus
+  (`SessionDiffs` in order, every diff whole, then the whole latest change: nothing is cut or left
+  out, and no size constant exists. What does not fit Jev's window fails in `Jev::ask`, see the
+  models book), `latest_change` and
+  `added_file_diff` (over `similar`). The strategy was chosen on the triage corpus
   (below); its report is in the notes (the triage-context report of 2026-11-27).
 - `region_record.rs`: `RegionRecord` (the region, its triage, its `Reply`, dismissed),
   `ReplyVerdict`, `RegionRecords` (`regions.json`, `Versioned`), `Label` (a line of
@@ -166,7 +167,7 @@ after it, a leading byte-order mark not counted), units from `units_of`, stubs f
 `body_empty`; a file whose grammar does not load or parse is `Shape::default()`, prose throughout), `git_session.rs`
 (`GitSession`: the merge base with `origin/HEAD`, `main` or `master` through core's
 `CodebaseView`, `changed_since` less what the `Fences` refuse, each file's `diff`, a file git
-does not track as `added_file_diff`, until the budget), `json_region_store.rs`,
+does not track as `added_file_diff`, all of them), `json_region_store.rs`,
 `system_clock.rs`, `wiring.rs` (`live_agents`: the agent builder, holding one core
 `FencedLinksCache` per project root for the server's life; `task_deps`, `WireAgent`), and `lsp/` (the
 server, below).

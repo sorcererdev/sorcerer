@@ -169,7 +169,12 @@ another kind, and the same text under every context name both carry) and asks ea
 with `ask_one_request`; two `same` questions about two stored findings are two requests. Before
 this split such a batch failed in `jev_body`, before any call (so no ledger row), came back
 `Unsure`, and stopped scry's pass. The model is pinned (`jev-1.14.0`),
-and 429 and 529 are retried twice. A reply that does not fit a question's shape, or a call
+and 429 and 529 are retried twice. A request over Jev's window (64k tokens; a 400 whose body
+names `max_tokens_exceeded`) is posted once more by `post_reading_all_it_can` with the
+`TypeSafe-Danger-Zone-Long-Context: true` header (262k); over that too it is `Error::TooLong`,
+which `ask_one_request` hands up like a cancel instead of making the answers `Unsure`, so a caller
+that must not guess about a part of its input hears that Jev could not read it. Nothing is
+trimmed to fit, and the ledger row of that call has `ok` false with the reason as its note. A reply that does not fit a question's shape, or a call
 that fails, makes that request's answers `Unsure`: a decider never guesses, and a pass that gets
 `Unsure` stops. Each call is a ledger row with verb `decide`.
 

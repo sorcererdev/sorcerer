@@ -287,3 +287,71 @@ fn two_questions_of_one_kind_are_asked_in_two_requests_and_answered_in_order() {
     assert!(matches!(w[1].answer, Answer::No(_)));
     assert_eq!(ledger.read().unwrap().errands.len(), 2);
 }
+
+const TOO_LONG: &str =
+    r#"{"error": {"code": "max_tokens_exceeded", "message": "over the window"}}"#;
+const LONG_CONTEXT: &str = "TypeSafe-Danger-Zone-Long-Context";
+
+#[test]
+fn a_request_over_the_window_is_asked_again_with_the_long_context_header() {
+    let mut s = mockito::Server::new();
+    let plain = s
+        .mock("POST", "/v1/systemone")
+        .match_header(LONG_CONTEXT, mockito::Matcher::Missing)
+        .with_status(400)
+        .with_body(TOO_LONG)
+        .expect(1)
+        .create();
+    let long = s
+        .mock("POST", "/v1/systemone")
+        .match_header(LONG_CONTEXT, "true")
+        .with_body(r#"{"answers": {"a": {"type": "noul", "noul": 0.9}}}"#)
+        .expect(1)
+        .create();
+    let w = jev(&s.url(), None)
+        .ask(&[noul("a", &[])], &Cancel::default())
+        .unwrap();
+    plain.assert();
+    long.assert();
+    assert_eq!(w[0].answer, Answer::Yes(Confidence::Known(0.9)));
+}
+
+#[test]
+fn a_request_too_long_even_for_the_long_context_fails_plainly_after_one_retry() {
+    let mut s = mockito::Server::new();
+    let both = s
+        .mock("POST", "/v1/systemone")
+        .with_status(400)
+        .with_body(TOO_LONG)
+        .expect(2)
+        .create();
+    let d = tempfile::TempDir::new().unwrap();
+    let ledger = JsonlLedger::at(d.path().join("l.jsonl"));
+    let Err(e) =
+        jev(&s.url(), Some(Arc::new(ledger.clone()))).ask(&[noul("a", &[])], &Cancel::default())
+    else {
+        panic!("a request Jev cannot read is not an unsure answer")
+    };
+    both.assert();
+    assert!(matches!(e, sorcerer_models::Error::TooLong { .. }), "{e}");
+    assert!(e.to_string().contains("larger than Jev can read"), "{e}");
+    let rows = ledger.read().unwrap().errands;
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].ok);
+}
+
+#[test]
+fn another_400_is_not_retried() {
+    let mut s = mockito::Server::new();
+    let once = s
+        .mock("POST", "/v1/systemone")
+        .with_status(400)
+        .with_body(r#"{"error": {"code": "bad_request"}}"#)
+        .expect(1)
+        .create();
+    let w = jev(&s.url(), None)
+        .ask(&[noul("a", &[])], &Cancel::default())
+        .unwrap();
+    once.assert();
+    assert_eq!(w[0].answer, Answer::Unsure);
+}

@@ -1,6 +1,6 @@
 //! The session's changes from git, read through the project's view: the merge base with the
 //! default branch (`origin/HEAD`, else `main`, else `master`), the files changed since it, and
-//! each one's diff. A fenced file is left out, and a file git does not track yet reads as the
+//! each one's diff, whole. A fenced file is left out, and a file git does not track yet reads as the
 //! diff that adds it.
 
 use std::path::Path;
@@ -10,7 +10,7 @@ use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::ports::view::CodebaseView;
 
-use crate::domain::triage_context::{FileDiff, SESSION_CHARS, SessionDiffs, added_file_diff};
+use crate::domain::triage_context::{FileDiff, SessionDiffs, added_file_diff};
 use crate::ports::session_changes::SessionChanges;
 
 /// The branches a session is measured from, in the order tried.
@@ -24,30 +24,21 @@ pub struct GitSession {
 impl SessionChanges for GitSession {
     /// 1. The merge base with the first default branch git knows; none, no changes.
     /// 2. The changed files the fences allow, `file` first.
-    /// 3. Each one's diff, until they pass the budget; the rest are counted. (A file the
-    ///    budget cannot hold is dropped later, by `session_changes_text`.)
+    /// 3. Each one's whole diff; a file with no diff is skipped.
     fn diffs(&self, file: &str) -> SessionDiffs {
         let Some(base) = self.merge_base() else {
             return SessionDiffs::default();
         };
-        let paths = self.changed_files_allowed(&base, file);
-        let mut diffs = SessionDiffs::default();
-        let mut size = 0;
-        for (n, path) in paths.iter().enumerate() {
-            if size > SESSION_CHARS {
-                diffs.left_out = paths.len() - n;
-                break;
-            }
-            let diff = self.diff_of(path, &base);
-            size += diff.len();
-            if !diff.is_empty() {
-                diffs.files.push(FileDiff {
-                    path: path.clone(),
-                    diff,
-                });
-            }
-        }
-        diffs
+        let files = self
+            .changed_files_allowed(&base, file)
+            .into_iter()
+            .map(|path| FileDiff {
+                diff: self.diff_of(&path, &base),
+                path,
+            })
+            .filter(|file| !file.diff.is_empty())
+            .collect();
+        SessionDiffs { files }
     }
 }
 
