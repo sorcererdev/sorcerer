@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lackey::domain::agent_event::AgentEvent;
+use lackey::domain::plan::{Step as PlanStep, StepState};
 use serde_json::json;
 use support::{
     Doubles, ScriptedAgent, Served, Step, StubJev, StubResearcher, TempProject, served, tool_use,
@@ -956,6 +957,81 @@ fn the_done_message_counts_the_files_not_saved() {
         done.contains(" \u{b7} 2 files, 2 not saved \u{b7} "),
         "{done}"
     );
+    s.stop();
+}
+
+fn rename_plan(done: usize) -> Step {
+    let steps = (0..16)
+        .map(|i| PlanStep {
+            text: format!("rename in m{i}.py"),
+            state: match i {
+                i if i < done => StepState::Done,
+                i if i == done => StepState::Doing,
+                _ => StepState::Waiting,
+            },
+        })
+        .collect();
+    Step::Event(AgentEvent::Plan { steps })
+}
+
+/// 2026-12-03: a 16-file rename looked dead. The instruction line says how far it is, from the
+/// first step to the last, and stays on the line where it was asked.
+#[test]
+fn a_sixteen_file_task_counts_its_files_on_the_instruction_line() {
+    let modules: Vec<String> = (0..16).map(|i| format!("src/m{i}.py")).collect();
+    let mut files: Vec<(&str, &str)> = vec![(FILE, BEFORE)];
+    files.extend(modules.iter().map(|path| (path.as_str(), "order = 1\n")));
+    let project = TempProject::with(&files);
+    let mut script = vec![rename_plan(0)];
+    for (i, path) in modules.iter().enumerate() {
+        script.push(tool_use("mcp__lackey__write_file", json!({ "path": path })));
+        script.push(Step::Tool(
+            "write_file",
+            json!({ "path": path, "text": "purchase = 1\n" }),
+        ));
+        script.push(rename_plan(i + 1));
+    }
+    script.push(Step::Finish(0.5));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::playing(script)),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    let done = s.shown_message("lackey: done");
+    assert!(
+        done.contains(" \u{b7} 16 files, 16 not saved \u{b7} "),
+        "{done}"
+    );
+    let sent = s.notifications("sorcerer/working");
+    let home_texts: Vec<String> = sent
+        .iter()
+        .filter_map(|params| {
+            let units = params["units"].as_array().unwrap();
+            let home = units
+                .iter()
+                .find(|unit| unit["uri"] == s.uri(FILE).as_str())?;
+            assert_eq!(home["line"], 4, "{params}");
+            Some(home["text"].as_str().unwrap().to_string())
+        })
+        .collect();
+    for wanted in [
+        "0 of 16 \u{b7}",
+        "5 of 16 \u{b7} writing m4.py",
+        "16 of 16 \u{b7}",
+    ] {
+        assert!(
+            home_texts.iter().any(|text| text.contains(wanted)),
+            "{wanted} in {home_texts:?}"
+        );
+    }
     s.stop();
 }
 
