@@ -1794,8 +1794,14 @@ fn a_short_answer_is_written_under_its_question_with_an_origin_line() {
         Some(0.9),
         StubResearcher::replying("Tax is added at checkout (src/tax.py:1)."),
     );
-    let marks = ask_and_save(&project, &s);
+    ask_and_save(&project, &s);
     buffer_becomes(&s, &inline_answer());
+    // The reply's own text is shown first; the faint line replaces it once the answer is written.
+    let marks = s.marks_until("src/cart.py", |marks| {
+        marks
+            .first()
+            .is_some_and(|mark| mark.message.starts_with("lackey: answered below"))
+    });
     assert!(
         marks[0].message.starts_with("lackey: answered below"),
         "{}",
