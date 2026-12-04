@@ -14,6 +14,7 @@ const EXE = process.platform === 'win32' ? '.exe' : '';
 // lackey.test.ts). LACKEY_E2E_BINARY and LACKEY_E2E_FAKE_CLAUDE name the programs
 // when they are not the workspace's target/debug builds.
 async function main(): Promise<void> {
+  dropModelKeys();
   const lackey = process.env.LACKEY_E2E_BINARY ?? join(TARGET, `lackey${EXE}`);
   const fake = process.env.LACKEY_E2E_FAKE_CLAUDE ?? join(TARGET, `lackey-fake-claude${EXE}`);
   for (const [name, path] of [['lackey', lackey], ['lackey-fake-claude', fake]]) {
@@ -26,6 +27,16 @@ async function main(): Promise<void> {
   } finally {
     rmSync(base, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+// A key exported in the person's shell must not reach a server (no test calls a model): this
+// process's environment is passed on to VS Code and from it to the server, so the known keys
+// are dropped here, and --force-disable-user-env keeps VS Code (on macOS and Linux) from
+// running the login shell and taking the keys back from its profile.
+const MODEL_KEYS = ['JEV_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+
+function dropModelKeys(): void {
+  for (const key of MODEL_KEYS) delete process.env[key];
 }
 
 function write(path: string, text: string): void {
@@ -61,11 +72,6 @@ async function run(base: string, lackey: string, fake: string): Promise<void> {
     ? { APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local') }
     : { XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache') };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
-  // VS Code passes this process's environment on: no Jev key reaches the server. On macOS and
-  // Linux it would also run the person's login shell and take that environment
-  // (--force-disable-user-env stops it), and a key exported in a shell profile would come back:
-  // the suite would then ask the real Jev, and a reply would be placed where no Jev leaves it.
-  delete process.env.JEV_API_KEY;
   execFileSync(lackey, ['trust'], { cwd: ws, env: { ...process.env, ...dirs } });
   await runTests({
     version: process.env.VSCODE_VERSION ?? 'stable',

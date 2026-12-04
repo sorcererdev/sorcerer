@@ -15,6 +15,7 @@ const REGION_FILE = join(REPO, 'corpus', 'spellbook', 'bistro', 'base', 'src', '
 // the real `spellbook lsp`. SPELLBOOK_E2E_BINARY names the program when it is not the
 // workspace's target/debug build. No model is called: spellbook calls none.
 async function main(): Promise<void> {
+  dropModelKeys();
   const spellbook = process.env.SPELLBOOK_E2E_BINARY ?? join(TARGET, `spellbook${EXE}`);
   if (!existsSync(spellbook)) throw new Error(`no spellbook at ${spellbook}: run cargo build -p sorcerer-spellbook, or set SPELLBOOK_E2E_BINARY`);
   // the native realpath: it spells a Windows short name (RUNNER~1) as the server will
@@ -24,6 +25,16 @@ async function main(): Promise<void> {
   } finally {
     rmSync(base, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+// A key exported in the person's shell must not reach a server (no test calls a model): this
+// process's environment is passed on to VS Code and from it to the server, so the known keys
+// are dropped here, and --force-disable-user-env keeps VS Code (on macOS and Linux) from
+// running the login shell and taking the keys back from its profile.
+const MODEL_KEYS = ['JEV_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+
+function dropModelKeys(): void {
+  for (const key of MODEL_KEYS) delete process.env[key];
 }
 
 function write(path: string, text: string): void {
@@ -44,7 +55,7 @@ async function run(base: string, spellbook: string): Promise<void> {
     extensionTestsPath: join(__dirname, 'index.js'),
     // a name short enough for the socket VS Code puts in the user data directory
     launchArgs: [ws, '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes',
-      `--user-data-dir=${join(base, 'ud')}`],
+      '--force-disable-user-env', `--user-data-dir=${join(base, 'ud')}`],
     // the corpus's commands/__init__.py with its region markers, for the sync-on-save case
     extensionTestsEnv: { SPELLBOOK_E2E_WS: ws, SPELLBOOK_E2E_REGION_FILE: REGION_FILE, ...dirs },
   });

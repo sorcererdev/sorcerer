@@ -855,7 +855,7 @@ user settings of that directory), and `download.test.ts`, which packs the real
 `target/debug/scry` (or `SCRY_E2E_BINARY`) as cargo-dist does, serves it on 127.0.0.1,
 accepts the offer through a stubbed `showInformationMessage`, and waits for the real server's
 `scry is not reviewing: …` (the runner has no model provider). CI's `vscode` job runs both on
-ubuntu under `xvfb-run` and the download suite on windows (a flat `.zip`, as the release's).
+ubuntu under `xvfb-run` and the download suite on windows (a flat `.zip`, as the release's). The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server.
 
 These three files, `src/binary.ts`, `src/download.ts` and `src/offer.ts`, are shared with the
 Conjure, Spellbook and Lackey extensions (`editors/vscode/{conjure,spellbook,lackey}/`) by
