@@ -10,6 +10,7 @@ import { Working } from './inline';
 import { registerKeys } from './keyActions';
 import { KEYS, keysByName, UNDO_LAST } from './keys';
 import { type OfferEnding, remembered } from './offer';
+import { parseSave, saveListed } from './save';
 import { BeforeTexts } from './showDiff';
 import { registerTaskMarks } from './taskMarks';
 import { LastChange, registerUndoLast } from './undoLast';
@@ -24,7 +25,7 @@ const INSTALL_LINE =
 
 // the sorcerer/… notifications this extension draws; the server sends them only to an editor
 // that lists them, and falls back to what every editor shows otherwise
-const HANDLED = ['sorcerer/ghost', 'sorcerer/note', 'sorcerer/showDiff', 'sorcerer/task'];
+const HANDLED = ['sorcerer/ghost', 'sorcerer/note', 'sorcerer/showDiff', 'sorcerer/task', 'sorcerer/save'];
 
 // a notification the server ignores: sending it makes the client send the person's edits now,
 // not 250 ms later (see startFor)
@@ -105,6 +106,8 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder, before: Before
     const diff = parseShowDiff(params);
     if (diff) void before.show(diff);
   });
+  lc.onNotification('sorcerer/save', params =>
+    void saveListed(parseSave(params), vscode.workspace.textDocuments, spelledAsVsCode));
   // a server that ends mid-work says no more: what it was working on, and its ghosts, go
   lc.onDidChangeState(e => {
     if (e.newState !== State.Stopped) return;

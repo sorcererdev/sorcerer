@@ -9,6 +9,7 @@
 //! - `placed.rs`: where a reply is placed (an answer on save, a task's note or last words), the
 //!   overrule actions, a task's reply waiting on its instruction's line.
 //! - `tasks.rs`: a task from the editor, its end, its marks and their actions.
+//! - `keep_task.rs`: *Keep this task*, which asks the editor to save a task's files.
 //! - `editor_port.rs`: `LspEditor`, the `Editor` port over the protocol (`write_file` as
 //!   `workspace/applyEdit`, `ghost`, `note`, `progress`, the person's edits since a look).
 //! - `asks.rs`: the agent's questions waiting on a line or in the picker.
@@ -19,6 +20,7 @@
 mod asks;
 mod commands;
 mod editor_port;
+mod keep_task;
 mod lackey_server;
 mod placed;
 mod publisher;
