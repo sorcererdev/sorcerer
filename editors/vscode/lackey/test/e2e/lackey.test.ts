@@ -116,6 +116,11 @@ describe('lackey (fake claude)', () => {
     await until('the offer', () => actionStarting(uri, 'lackey: do this', 4), 60_000)
       .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
     await press('lackey.keys.do', doc, 4);
+    // the status bar says the task, from sorcerer/task: its title, its step count, its clock
+    // (looked at while the task runs: the fake holds `0 of 2` for 600 ms)
+    const stepCount = until('the step count in the status bar', () => api.status()
+      .find(text => text.startsWith('$(sync~spin) lackey: ') && text.includes(' · 0 of 2 · ')), 60_000);
+    stepCount.catch(() => undefined);
 
     await until('the task\'s text in the buffer', () => (doc.getText() === DONE ? true : undefined), 60_000)
       .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
@@ -144,9 +149,7 @@ describe('lackey (fake claude)', () => {
     assert.ok(drawn.slice(writingAt).some(u => u[1] === 4), JSON.stringify(drawn));
     assert.ok(drawn.every(u => u[0] === uri.toString() && u[2].startsWith('⟳ lackey: ')), JSON.stringify(drawn));
     await until('the working line cleared', () => (api.drawn().length === 0 ? true : undefined), 10_000);
-    // the status bar said the task, from sorcerer/task: its title, its step count, its clock
-    const status = api.everStatus();
-    assert.ok(status.some(text => text.startsWith('$(sync~spin) lackey: ') && text.includes(' · 0 of 2 · ')), JSON.stringify(status));
+    await stepCount;
 
     // the ghost hung under line 6 (5 from 0)
     // stored as VS Code spells the document (on Windows the server's drive letter is not)

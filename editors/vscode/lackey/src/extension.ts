@@ -53,7 +53,7 @@ const drawings = new Map<string, Drawing>();
 export interface LackeyApi {
   drawn(): WorkingUnit[];
   everDrawn(): WorkingUnit[];
-  everStatus(): string[];
+  status(): string[];
   ghosts(): Ghost[];
   everGhosts(): Ghost[];
   diffs(): ShownDiff[];
@@ -169,7 +169,7 @@ export function activate(context: vscode.ExtensionContext): LackeyApi {
   return {
     drawn: () => all().flatMap(drawing => drawing.working.drawn()),
     everDrawn: () => all().flatMap(drawing => drawing.working.everDrawn()),
-    everStatus: () => all().flatMap(drawing => drawing.working.everStatus()),
+    status: () => all().flatMap(drawing => drawing.working.statusShown() ?? []),
     ghosts: () => all().flatMap(drawing => drawing.ghosts.drawn()),
     everGhosts: () => all().flatMap(drawing => drawing.ghosts.everDrawn()),
     diffs: () => before.everShown(),

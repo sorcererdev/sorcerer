@@ -13,8 +13,8 @@ import { forDocument, statusText, type WorkingUnit } from './working';
 export class Working implements vscode.Disposable {
   private units: WorkingUnit[] = [];
   private said: StatusSaid | undefined;
+  private statusText: string | undefined;
   private readonly everShown: WorkingUnit[] = [];
-  private readonly everStatusShown: string[] = [];
   private readonly type = vscode.window.createTextEditorDecorationType({});
   private readonly redraw = vscode.window.onDidChangeVisibleTextEditors(() => this.draw());
   private readonly status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
@@ -38,9 +38,10 @@ export class Working implements vscode.Disposable {
     this.show([]);
   }
 
-  // everStatus is every status-bar text shown since the start, for the end-to-end tests.
-  everStatus(): string[] {
-    return this.everStatusShown;
+  // statusShown is the status bar's text now, undefined while it is hidden, for the end-to-end
+  // tests (they look at it while the work runs: a history would grow with every clock tick).
+  statusShown(): string | undefined {
+    return this.statusText;
   }
 
   // drawn is what is drawn now, for the end-to-end tests.
@@ -62,6 +63,7 @@ export class Working implements vscode.Disposable {
 
   private showStatus(): void {
     const text = this.said?.text ?? statusText(this.units);
+    this.statusText = text;
     if (text === undefined) {
       this.status.hide();
       return;
@@ -69,7 +71,6 @@ export class Working implements vscode.Disposable {
     this.status.text = text;
     this.status.command = this.said?.command;
     this.status.backgroundColor = this.said?.warning ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
-    if (this.everStatusShown[this.everStatusShown.length - 1] !== text) this.everStatusShown.push(text);
     this.status.show();
   }
 
