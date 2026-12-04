@@ -1,0 +1,22 @@
+# C++: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-cpp 0.23.4, git f41e1a044c8a84ea9fa8577fdd2eab92ec96de02. MIT.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/cpp/textobjects.scm and queries/c/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         tree-sitter/tree-sitter-cpp v0.23.4  f41e1a044c8a84ea9fa8577fdd2eab92ec96de02  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-cpp)
+calls.scm        sorcerer's own (not vendored): `f(…)`, `x.f(…)`/`x->f(…)`, `A::f(…)`, `f<T>(…)` and `new X(…)` as `@reference.call` (the upstream tags.scm has no calls).
+lists.scm        sorcerer's own (not vendored): `@parameters` and `@arguments`, the lists anchors put items into.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `throw std::logic_error("hole …")` and `"not implemented"`.
+imports.scm      sorcerer's own (not vendored): `@import.path`, the path of a quoted `#include "x.hpp"` (a system `<x>` is not captured).
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else; a pattern using another predicate or directive is removed):
+#   textobjects.scm: the upstream cpp file says `; inherits: c`; sorcerer reads one file per
+#   language, so the c file (as changed in ../c/SOURCES: the three `#offset!` patterns removed,
+#   union, unnamed struct and typedef patterns) is written out above cpp's own patterns, which
+#   gain the same `class_specifier` treatment (named: definition; unnamed: its body goes to the
+#   typedef) and an `alias_declaration` body, so `using X = int;` is no empty stub.
+#   tags.scm: as in ../c/SOURCES, the whole `function_definition` is the definition, not its
+#   declarator. A function declared with a plain name is a function (or, in a class, a method);
+#   one with a qualified name (`void Booking::close()`) is a method named `Booking::close`. The
+#   declarator may be wrapped in a `pointer_declarator` or `reference_declarator`. Added:
+#   `struct`/`union`/`enum` with a body, `using` aliases, typedefs. A function whose body is
+#   `= default`, `= delete` or a try block is not a unit.
+# C++ `[test]` is left out (where tests live is the project's choice).

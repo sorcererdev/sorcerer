@@ -1,0 +1,33 @@
+# The std::cout line becomes a hole saying what it did, and the helper file is written beside it.
+patch = "planted.patch"
+at    = "booking/booking.cpp:10"
+
+[[holes]]
+name = "audit_call"
+kind = "stmt"
+file = "booking/booking.cpp"
+line = 10
+
+[[holes]]
+name = "body"
+kind = "block"
+file = "booking/audit.cpp"
+line = 6
+
+[[holes]]
+name = "helper"
+kind = "ident"
+file = "booking/audit.cpp"
+line = 4
+
+[[holes]]
+name = "limit"
+kind = "expr"
+file = "booking/audit.cpp"
+line = 5
+
+[[holes]]
+name = "value_type"
+kind = "type"
+file = "booking/audit.cpp"
+line = 4
