@@ -5,7 +5,9 @@ rules and does no I/O; `ports/` holds the traits products talk through (`Codebas
 `Ledger`, `Env`); `adapters/` implements them over the disk, git and the network, and holds
 the I/O half of a domain type as an inherent `impl` (`Project::open` in
 `adapters/project.rs`, `Fences::for_project` in `adapters/fences.rs`, `Languages::load` in
-`adapters/grammar.rs`), so callers keep the method names.
+`adapters/grammar.rs`), so callers keep the method names. `domain/doctor.rs` holds `Finding` (`Ok`, `Warn`, `Fail`),
+the row result that conjure's and lackey's `doctor` share: `warn` prints as a notice and never
+changes the exit code (`is_fail`).
 
 ## Config
 

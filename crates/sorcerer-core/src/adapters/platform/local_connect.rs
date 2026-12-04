@@ -69,9 +69,8 @@ mod tests {
 
     #[test]
     fn a_port_nothing_listens_on_is_refused_at_once() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
+        let held = HeldPort::new();
+        let port = held.port;
         let started = Instant::now();
         let refused = connect_local(port, Duration::from_secs(5)).unwrap_err();
         assert_eq!(
@@ -85,6 +84,36 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    /// A local port in use by a connection, with nothing listening on it: a connect to it is
+    /// refused at once. A port only bound would not do: macOS drops a connect to it unanswered
+    /// instead of refusing it.
+    ///
+    /// While it is held, the system gives the port to no one who asks for a free one, and a
+    /// connect is never given it as its own source port (it was bound by hand). A port freed
+    /// before the connect could be given away meanwhile, and the connect would reach whatever
+    /// took it.
+    struct HeldPort {
+        port: u16,
+        _ends: (socket2::Socket, TcpStream, TcpListener),
+    }
+
+    impl HeldPort {
+        fn new() -> HeldPort {
+            use socket2::{Domain, Protocol, Socket, Type};
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let end = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).unwrap();
+            end.bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())
+                .unwrap();
+            end.connect(&listener.local_addr().unwrap().into()).unwrap();
+            let (accepted, _) = listener.accept().unwrap();
+            let port = end.local_addr().unwrap().as_socket().unwrap().port();
+            HeldPort {
+                port,
+                _ends: (end, accepted, listener),
+            }
+        }
     }
 
     #[test]

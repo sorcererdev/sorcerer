@@ -24,6 +24,10 @@ use crate::{Error, Result};
 pub const KEY_VAR: &str = "JEV_API_KEY";
 pub const MODEL: &str = "jev-1.14.0";
 pub const URL: &str = "https://api.typesafe.ai";
+/// The header that raises Jev's window from 64k tokens a request to 262k.
+const LONG_CONTEXT_HEADER: &str = "TypeSafe-Danger-Zone-Long-Context";
+/// The error code of a 400 when the request is over the window.
+const OVER_THE_WINDOW: &str = "max_tokens_exceeded";
 
 /// The request for a batch of questions, without the model. Jev takes one `state` map that
 /// every question in the batch shares, and the questions keyed by their kind.
@@ -259,19 +263,43 @@ impl Jev {
     pub fn ask_raw(&self, qs: &[Question], cancel: &Cancel) -> Result<Value> {
         let mut body = jev_body(qs)?;
         body["model"] = json!(self.model);
-        let post = Post {
-            provider: "jev",
-            url: format!("{}/v1/systemone", self.url),
-            headers: vec![("authorization".into(), format!("Bearer {}", self.key))],
-            timeout: Duration::from_secs(30),
-            backoff: self.backoff,
-        };
         let started = Instant::now();
-        let result = post_json(&post, &body, cancel).map(|reply| reply.json);
+        let result = self.post_reading_all_it_can(&body, cancel);
         if let Some(ledger) = &self.ledger {
             ledger.append(&self.errand(&body, &result, started))?;
         }
         result
+    }
+
+    /// The request posted; when it is over Jev's context window (64k tokens), once more with
+    /// the long-context header (262k). A request over that too is `Error::TooLong`: nothing is
+    /// cut to make it fit.
+    fn post_reading_all_it_can(&self, body: &Value, cancel: &Cancel) -> Result<Value> {
+        match self.post(body, cancel, false) {
+            Err(e) if is_over_the_window(&e) => self.post(body, cancel, true).map_err(|e| {
+                if is_over_the_window(&e) {
+                    too_long()
+                } else {
+                    e
+                }
+            }),
+            other => other,
+        }
+    }
+
+    fn post(&self, body: &Value, cancel: &Cancel, long_context: bool) -> Result<Value> {
+        let mut headers = vec![("authorization".into(), format!("Bearer {}", self.key))];
+        if long_context {
+            headers.push((LONG_CONTEXT_HEADER.into(), "true".into()));
+        }
+        let post = Post {
+            provider: "jev",
+            url: format!("{}/v1/systemone", self.url),
+            headers,
+            timeout: Duration::from_secs(30),
+            backoff: self.backoff,
+        };
+        post_json(&post, body, cancel).map(|reply| reply.json)
     }
 
     /// The ledger line for one call. When Jev does not say how many tokens it read, they
@@ -305,8 +333,9 @@ impl Jev {
 impl Decider for Jev {
     /// Asks the batch in as few requests as Jev takes (see `requests_jev_takes`) and gives
     /// the answers back in the order asked. An empty batch asks nothing. A request that
-    /// fails makes its own answers unsure, except a cancel or a ledger that cannot be
-    /// written, which stop the caller.
+    /// fails makes its own answers unsure, except a cancel, a ledger that cannot be
+    /// written, or a request larger than Jev can read (`Error::TooLong`, after one retry
+    /// with the long-context header), which stop the caller.
     ///
     /// Example: scry asks "same problem?" about two stored findings. Jev takes one question
     /// of a kind per request, so they go as two requests, and both answers come back.
@@ -326,12 +355,14 @@ impl Decider for Jev {
 }
 
 impl Jev {
-    /// One request's answers: a call that fails is unsure for every question in it.
+    /// One request's answers: a call that fails is unsure for every question in it, unless
+    /// the caller must hear of it (see `ask`).
     fn ask_one_request(&self, qs: &[Question], cancel: &Cancel) -> Result<Vec<Weighed>> {
         match self.ask_raw(qs, cancel) {
             Ok(reply) => Ok(jev_answers(qs, reply.to_string().as_bytes())),
             Err(Error::Cancelled) => Err(Error::Cancelled),
             Err(Error::Core(e)) => Err(Error::Core(e)),
+            Err(too_long @ Error::TooLong { .. }) => Err(too_long),
             Err(_) => Ok(qs.iter().map(|_| Weighed::unsure()).collect()),
         }
     }
@@ -368,4 +399,17 @@ fn can_share_a_request(a: &Question, b: &Question) -> bool {
                 .iter()
                 .all(|(other_name, other_text)| other_name != name || other_text == text)
         })
+}
+
+/// Whether Jev refused the request for being over its window: a 400 that names
+/// `max_tokens_exceeded`.
+fn is_over_the_window(error: &Error) -> bool {
+    matches!(error, Error::Http { status: 400, body, .. } if body.contains(OVER_THE_WINDOW))
+}
+
+fn too_long() -> Error {
+    Error::TooLong {
+        provider: "jev".into(),
+        why: "the request is larger than Jev can read, even with the long context".into(),
+    }
 }

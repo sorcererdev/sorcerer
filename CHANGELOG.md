@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`conjure doctor` says when a language you use has no test convention.** A new
+  `test convention` row names each such language, the file to write
+  (`.sorcerer/languages/<name>/language.toml`) and a `[test] tests_for` line to put in it. It
+  is a `warn` row (a notice), so doctor still exits 0; languages with no units never get it.
+  `Finding`, with its `ok`/`warn`/`FAIL` words, now lives in core and conjure and lackey share it.
 - **Kotlin and Scala are shipped languages.** Kotlin (`.kt`, `.kts`, grammar pinned to
   fwcd/tree-sitter-kotlin's main branch) and Scala (`.scala`, `.sc`) are reviewed by scry, conjured
   in, and have stubs, rules, generators and owned regions like Java. Neither names a test file:

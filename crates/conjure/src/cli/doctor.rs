@@ -1,6 +1,6 @@
 //! `conjure doctor`: whether conjure can run in a project. It prints a row for each thing
 //! conjure needs (git, a model provider, its settings, the languages, scry's findings, the
-//! checker of spellbook's rules, the ledger and the records), each `ok` or `FAIL` with what it found, and last whether the
+//! checker of spellbook's rules, the ledger and the records), each `ok`, `warn` or `FAIL` with what it found, and last whether the
 //! editor's server needs the project trusted.
 //!
 //! It tries the real adapters (the provider, the grammars), so it lives with the wiring's
@@ -15,6 +15,8 @@ use sorcerer_core::adapters::files_view::FilesView;
 use sorcerer_core::adapters::grammar::GrammarCache;
 use sorcerer_core::adapters::jsonl_ledger::JsonlLedger;
 use sorcerer_core::adapters::trust_list::TrustList;
+use sorcerer_core::domain::doctor::Finding;
+use sorcerer_core::domain::language::Language;
 use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::trust::needs_trust;
 use sorcerer_core::ports::env::Env;
@@ -44,37 +46,41 @@ pub(super) fn doctor(
     for row in &rows {
         write!(out, "{}", row_text(row, width))?;
     }
-    let any_failed = rows.iter().any(|row| row.result.is_err());
+    let any_failed = rows.iter().any(|row| row.finding.is_fail());
     Ok(if any_failed { 2 } else { 0 })
 }
 
-/// One row of `conjure doctor`: what was checked, and what was found or why it fails.
+/// One row of `conjure doctor`: what was checked, and what was found: fine, worth a notice, or failed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DoctorRow {
     pub name: &'static str,
-    pub result: std::result::Result<String, String>,
+    pub finding: Finding,
 }
 
 /// Whether conjure can run in the project, a row for each thing it needs, in this order: `git`,
-/// `provider`, `config`, `languages`, `scry findings`, `spellbook rules`, `ledger`, `records`,
+/// `provider`, `config`, `languages`, `test convention`, `scry findings`, `spellbook rules`, `ledger`, `records`,
 /// `trust`. Changes not checked against spellbook's rules is not a failure: conjure works
 /// without spellbook.
 pub fn doctor_rows(project: &Project, env: &dyn Env, cache: &GrammarCache) -> Vec<DoctorRow> {
-    let row = |name, result| DoctorRow { name, result };
+    let row = |name, finding: Finding| DoctorRow { name, finding };
     let config = conjure_config(project);
     vec![
-        row("git", git_row(env)),
-        row("provider", provider_row(project, env, &config)),
-        row("config", config_row(&config)),
-        row("languages", languages_row(project, cache)),
-        row("scry findings", Ok(scry_findings_row(project))),
+        row("git", git_row(env).into()),
+        row("provider", provider_row(project, env, &config).into()),
+        row("config", config_row(&config).into()),
+        row("languages", languages_row(project, cache).into()),
+        row("test convention", test_convention_row(project, cache)),
+        row("scry findings", Finding::Ok(scry_findings_row(project))),
         row(
             "spellbook rules",
-            Ok(SpellbookChecker::for_project(project, env).describe()),
+            Finding::Ok(SpellbookChecker::for_project(project, env).describe()),
         ),
-        row("ledger", ledger_row(project)),
-        row("records", records_row(project)),
-        row("trust", trust_row(project, TrustList::user(env).as_ref())),
+        row("ledger", ledger_row(project).into()),
+        row("records", records_row(project).into()),
+        row(
+            "trust",
+            trust_row(project, TrustList::user(env).as_ref()).into(),
+        ),
     ]
 }
 
@@ -185,6 +191,49 @@ fn language_text(project: &Project, cache: &GrammarCache, name: &str) -> Result<
     Ok(format!("{name} ({reads})"))
 }
 
+/// Which languages the project uses that have units but no `[test] tests_for`, each with the
+/// file to write and a line to put in it (a `warn` row), or that none is missing. Never a failure:
+/// conjure works without a test convention, from the file and its imports alone.
+///
+/// A language whose tables do not read is left to the `languages` row, which fails for it.
+fn test_convention_row(project: &Project, cache: &GrammarCache) -> Finding {
+    let used = project_languages(project, cache).unwrap_or_default();
+    let missing: Vec<String> = used
+        .iter()
+        .filter_map(|name| project.languages.get(name))
+        .filter(|language| language.has_unit_captures())
+        .filter(|language| test_table(language).is_ok_and(|table| table.tests_for.is_none()))
+        .map(|language| missing_test_convention_text(project, language))
+        .collect();
+    if missing.is_empty() {
+        Finding::Ok("every language with units has one".to_string())
+    } else {
+        Finding::Warn(missing.join("; "))
+    }
+}
+
+/// What to tell the user about one language without a test convention, such as
+/// `python has no test convention; to set one, put this in /work/.sorcerer/languages/python/language.toml: [test] tests_for = "{= dir =}/{= stem =}_test.py"`.
+/// The example's extension is the one the language's first `files` glob ends in.
+fn missing_test_convention_text(project: &Project, language: &Language) -> String {
+    let file = project
+        .root
+        .join(".sorcerer")
+        .join("languages")
+        .join(&language.name)
+        .join("language.toml");
+    let extension = language
+        .files
+        .first()
+        .and_then(|glob| glob.rsplit_once('.'))
+        .map_or("ext", |(_, extension)| extension);
+    format!(
+        "{} has no test convention; to set one, put this in {}: [test] tests_for = \"{{= dir =}}/{{= stem =}}_test.{extension}\"",
+        language.name,
+        file.display()
+    )
+}
+
 /// The languages the project names in `[languages] names`, or, when it names none, those
 /// covering a file in the project, sorted, each once.
 fn project_languages(project: &Project, cache: &GrammarCache) -> Result<Vec<String>, String> {
@@ -256,11 +305,7 @@ fn trust_row(project: &Project, list: Option<&TrustList>) -> Result<String, Stri
 }
 
 /// A row as printed, its name padded to WIDTH (the longest name) so the column holds:
-/// `provider        ok    claude (…)`, or `FAIL` and why.
+/// `provider        ok    claude (…)`, `warn` and what to do, or `FAIL` and why.
 fn row_text(row: &DoctorRow, width: usize) -> String {
-    let name = row.name;
-    match &row.result {
-        Ok(found) => format!("{name:<width$} ok    {found}\n"),
-        Err(why) => format!("{name:<width$} FAIL  {why}\n"),
-    }
+    format!("{:<width$} {}\n", row.name, row.finding.text())
 }

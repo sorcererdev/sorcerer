@@ -1505,6 +1505,7 @@ fn a_tasks_line_shows_working_from_the_start() {
     s.settle(Duration::from_millis(200));
     s.run_action("NOTES.md", 5, "lackey: do this");
     s.shown_message("lackey: done");
+    assert!(working_cleared(&s), "the task's line was never cleared");
     let working = working_sent(&s);
     assert_eq!(
         working.first(),
@@ -1516,8 +1517,23 @@ fn a_tasks_line_shows_working_from_the_start() {
         working.contains(&vec![(4, reading.to_string())]),
         "{working:?}"
     );
-    assert_eq!(working.last(), Some(&vec![]));
+    assert!(
+        !working.contains(&vec![]),
+        "cleared once, at the end: {working:?}"
+    );
     s.stop();
+}
+
+/// Whether the editor was told to clear the task's line (a `sorcerer/working` with no lines),
+/// waiting for it: the done message can reach the editor first, so a test that reads the lines
+/// as soon as it sees "done" can miss the clear on a slow machine.
+fn working_cleared(s: &Served) -> bool {
+    s.wait_for(support::WAIT, |message| {
+        matches!(message, lsp_server::Message::Notification(note)
+            if note.method == "sorcerer/working"
+                && note.params["units"].as_array().is_some_and(|units| units.is_empty()))
+    })
+    .is_some()
 }
 
 /// 2026-12-03 review: once the mark stayed home, it stayed at a line number: lines added above
@@ -1701,7 +1717,9 @@ fn notes_in_the_old_place_move_when_the_server_starts() {
         },
     );
     s.open("src/cart.py");
-    s.settle(Duration::from_millis(100));
+    // The server moves the notes before it reads what the editor sent, and answers in order:
+    // once it answers a request, the move is done, however slow the machine.
+    s.actions("src/cart.py", 1);
     let moved = project.root.join(".sorcerer/notes/t1-why.md");
     assert_eq!(
         std::fs::read_to_string(&moved).unwrap(),
@@ -2986,4 +3004,43 @@ fn a_final_text_that_asks_is_placed_even_after_a_write() {
     });
     state_holds(&a.project, s, "tasks.jsonl", r#""state":"waiting""#);
     a.s.stop();
+}
+
+/// A Jev whose every request is over what it can read.
+struct TooLargeJev;
+
+impl sorcerer_models::ports::decider::Decider for TooLargeJev {
+    fn ask(
+        &self,
+        _: &[sorcerer_models::domain::decide::Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<sorcerer_models::domain::decide::Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "the request is larger than Jev can read, even with the long context".into(),
+        })
+    }
+}
+
+#[test]
+fn a_branch_larger_than_jev_can_read_is_told_once_per_session() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::default()),
+            decider: Some(Arc::new(TooLargeJev)),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.type_text(FILE, &with_claim());
+    assert_eq!(
+        s.shown_message("lackey: this branch"),
+        "lackey: this branch's changes are larger than Jev can read; no offers until they shrink"
+    );
+    s.type_text(FILE, &with_claim().replace("two hours", "three hours"));
+    s.settle(Duration::from_millis(300));
+    assert_eq!(s.shown_count("lackey: this branch"), 0, "told once");
+    s.stop();
 }
