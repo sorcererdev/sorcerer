@@ -319,6 +319,8 @@ Some more, as a project would write them:
 | Go, `x_test.go` beside `x.go` | `tests_for = "{= dir =}/{= stem =}_test.go"` |
 | TypeScript, `x.test.ts` beside `x.ts` | `tests_for = "{= dir =}/{= stem =}.test.ts"` |
 | Ruby (RSpec), `lib/a/b.rb` in `spec/a/b_spec.rb` | `tests_for = "{= dir =}/{= stem =}_spec.rb"`, `dir_replace = ["lib/", "spec/"]` |
+| Elixir (Mix), `lib/a/b.ex` in `test/a/b_test.exs` | `tests_for = "{= dir =}/{= stem =}_test.exs"`, `dir_replace = ["lib/", "test/"]` |
+| R (testthat), `R/b.R` in `tests/testthat/test-b.R` | `tests_for = "{= dir =}/test-{= stem =}.R"`, `dir_replace = ["R/", "tests/testthat/"]` |
 
 Without a `[test]`, conjure works from the file and its imports alone, and `conjure doctor` lists
 the language without `tests`. A pack can carry the table for the projects made from it: its

@@ -1,0 +1,5 @@
+# {= name|sentence =}.
+{= ? helper: ident | the helper's name =} <- function(value) {
+  limit <- {= ? limit: expr | the largest value allowed =}
+  {= ? body: block | what the helper does with value under limit =}
+}

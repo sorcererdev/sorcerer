@@ -1,0 +1,5 @@
+# This project's own setting: where a file's tests live (no shipped language names one). A Mix
+# project keeps lib/booking/close_table.ex's tests in test/booking/close_table_test.exs.
+[test]
+tests_for = "{= dir =}/{= stem =}_test.exs"
+dir_replace = ["lib/", "test/"]

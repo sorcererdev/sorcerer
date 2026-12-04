@@ -1,0 +1,4 @@
+comment 7-7 in Booking.CloseTable.close_table
+  |     # which bookings stay open?
+hunk 9-9 in Booking.CloseTable.close_table
+  |     kept = bookings
