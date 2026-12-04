@@ -5,6 +5,7 @@
 use serde_json::Value;
 
 use crate::domain::plan::{Step, steps_of_todo_write};
+use crate::domain::session_spend::CostReported;
 use crate::domain::token_cost::{TokenUsage, usage_of};
 
 /// One thing the agent did.
@@ -35,13 +36,31 @@ pub enum AgentEvent {
     },
     /// The turn ended.
     Finished(Finished),
+    /// A resumed session could not be found (Claude Code deletes old sessions; another
+    /// machine never had it): nothing ran.
+    SessionGone,
+}
+
+/// What `claude` writes on its error output when `--resume` names a session it does not have.
+/// The wording is from memory of claude's message, not measured. A gone session that says
+/// something else is not taken for one: the run then ends as one that never took the answer
+/// (the task keeps waiting, nothing is charged, and claude's own words are shown).
+const NO_SUCH_SESSION: &str = "No conversation found with session ID";
+
+/// Whether the agent's words (its error output, or a failed result) say the session it was to
+/// resume is gone.
+///
+/// Example: `No conversation found with session ID: 3f2a…` is a gone session.
+pub fn says_the_session_is_gone(errors: &str) -> bool {
+    errors.contains(NO_SUCH_SESSION)
 }
 
 /// The end of a turn, as the agent reports it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finished {
-    /// The turn's total cost in dollars, as the agent estimates it.
-    pub cost_usd: Option<f64>,
+    /// What the agent says it cost: the whole session's total so far, in dollars (an estimate
+    /// on a subscription).
+    pub cost: Option<CostReported>,
     pub session_id: Option<String>,
     /// Whether the agent says the turn failed (a cap reached, an error).
     pub is_error: bool,
@@ -63,7 +82,7 @@ pub fn events_of_line(line: &str) -> Vec<AgentEvent> {
     match message["type"].as_str() {
         Some("system") if message["subtype"] == "init" => started(&message).into_iter().collect(),
         Some("assistant") => assistant_events(&message),
-        Some("result") => vec![AgentEvent::Finished(finished(&message))],
+        Some("result") => vec![end_of_turn(finished(&message))],
         _ => Vec::new(),
     }
 }
@@ -115,14 +134,51 @@ fn used(message: &Value) -> Option<AgentEvent> {
     })
 }
 
+/// The end of a turn as an event: a failed one whose words say the session is gone is a gone
+/// session, wherever `claude` chose to say so.
+fn end_of_turn(finished: Finished) -> AgentEvent {
+    if finished.is_error && says_the_session_is_gone(&finished.text) {
+        AgentEvent::SessionGone
+    } else {
+        AgentEvent::Finished(finished)
+    }
+}
+
 fn finished(message: &Value) -> Finished {
     Finished {
-        cost_usd: message["total_cost_usd"].as_f64(),
+        cost: message["total_cost_usd"]
+            .as_f64()
+            .map(CostReported::WholeSession),
         session_id: message["session_id"].as_str().map(String::from),
         is_error: message["is_error"].as_bool().unwrap_or(false),
-        text: message["result"].as_str().unwrap_or_default().to_string(),
+        text: what_the_result_says(message),
         turns: message["num_turns"].as_u64().unwrap_or(0) as u32,
     }
+}
+
+/// The result's text: the turn's final text, or, for a failed turn that has none, its errors
+/// (each on a line), or else the kind of failure it names (`error_max_turns`), so a failure is
+/// never recorded with nothing said.
+fn what_the_result_says(message: &Value) -> String {
+    let errors = || {
+        let lines: Vec<&str> = message["errors"]
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    };
+    let failure = || {
+        let failed = message["is_error"].as_bool().unwrap_or(false);
+        let kind = message["subtype"].as_str().filter(|_| failed)?;
+        Some(kind.to_string())
+    };
+    message["result"]
+        .as_str()
+        .map(String::from)
+        .or_else(errors)
+        .or_else(failure)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -223,6 +279,43 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_result_without_a_final_text_says_its_errors_or_its_kind() {
+        let failed = |more: Value| {
+            let mut line = json!({ "type": "result", "is_error": true, "session_id": "s1" });
+            line.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            events_of_line(&line.to_string())
+        };
+        let text_of = |events: Vec<AgentEvent>| match &events[..] {
+            [AgentEvent::Finished(finished)] => finished.text.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            text_of(failed(json!({ "subtype": "error_max_turns" }))),
+            "error_max_turns"
+        );
+        assert_eq!(
+            text_of(failed(
+                json!({ "subtype": "error_during_execution", "errors": ["no login", "try again"] })
+            )),
+            "no login\ntry again"
+        );
+        assert_eq!(
+            failed(json!({ "errors": ["No conversation found with session ID: s1"] })),
+            [AgentEvent::SessionGone]
+        );
+        let said_by_the_agent = json!({
+            "type": "result", "is_error": false, "session_id": "s1",
+            "result": "claude prints `No conversation found with session ID` for a gone session",
+        });
+        assert!(matches!(
+            &events_of_line(&said_by_the_agent.to_string())[..],
+            [AgentEvent::Finished(_)]
+        ));
+    }
+
+    #[test]
     fn the_result_ends_the_turn_with_its_cost() {
         let line = json!({
             "type": "result", "subtype": "success", "is_error": false, "result": "done",
@@ -232,7 +325,7 @@ mod tests {
         assert_eq!(
             events_of_line(&line),
             [AgentEvent::Finished(Finished {
-                cost_usd: Some(0.71),
+                cost: Some(CostReported::WholeSession(0.71)),
                 session_id: Some("s1".into()),
                 is_error: false,
                 text: "done".into(),

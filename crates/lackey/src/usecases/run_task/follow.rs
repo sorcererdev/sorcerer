@@ -12,6 +12,7 @@ use crate::domain::final_text::{
 };
 use crate::domain::mediums::is_a_medium;
 use crate::domain::placement::ReplyKind;
+use crate::domain::session_spend::SessionSpend;
 use crate::domain::status::{CommandVerdict, activity_of, command_activity};
 use crate::domain::task::{TaskRecord, TaskState};
 use crate::ports::agent::NextEvent;
@@ -29,8 +30,14 @@ const LOOK: Duration = Duration::from_millis(200);
 /// reply.
 const SHORT_TEXT: usize = 200;
 
-/// Follows the task until its turn ends, the agent ends, or the person stops it, then
-/// finishes it (the record, the ledger, the done message) and gives the record back.
+/// Follows the task until its turn ends, the agent ends, the person stops it, or its spend
+/// reaches the task's cap, then finishes it (the record, the ledger, the done message) and
+/// gives the record back.
+///
+/// The cap is lackey's to keep: `--max-budget-usd` knows nothing of a task's earlier runs and
+/// did not stop a resumed run whose session was over it (measured). So the spend the stream
+/// shows, added to what the task's earlier runs cost, stops the agent when it reaches
+/// `budget_per_task`.
 ///
 /// Example: an agent that reads `booking.py`, writes `cancel_booking.py` through `write_file`
 /// and ends its turn at $0.71 moves the status line through `reading booking.py` and `writing
@@ -38,6 +45,7 @@ const SHORT_TEXT: usize = 200;
 pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
     let StartedTask { live, mut running } = started;
     show_activity(&live, "starting", deps);
+    let mut anything_came = false;
     let ending = loop {
         if live.cancel.is_cancelled() {
             running.stop();
@@ -45,18 +53,43 @@ pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
         }
         match running.next_event(LOOK) {
             NextEvent::Waiting => show_quiet_when_due(&live, deps),
-            NextEvent::Ended => break Ending::EndedEarly,
+            NextEvent::Ended => {
+                break ended_with_no_result(&live, anything_came, running.error_output());
+            }
+            NextEvent::Event(AgentEvent::SessionGone) => break Ending::SessionGone,
             NextEvent::Event(AgentEvent::Finished(finished)) => {
                 running.close_input();
                 break Ending::Finished(finished);
             }
-            NextEvent::Event(event) => saw(&live, &event, deps),
+            NextEvent::Event(event) => {
+                anything_came = true;
+                saw(&live, &event, deps);
+                if live.spent_so_far(deps.price_of) >= deps.config.budget_per_task {
+                    running.stop();
+                    break Ending::CapReached;
+                }
+            }
         }
     };
     if let Ending::Finished(finished) = &ending {
         post_final_text(&live, finished, deps);
     }
     finish_task(&live, ending, deps)
+}
+
+/// How a run ended whose agent ended with no result, having `said` this on its error output.
+///
+/// A resumed run that nothing at all came from never took its answer: `claude` prints its
+/// first line (`system/init`) before it calls a model, so nothing was spent, and the task
+/// waits on its question again. Every other run ended early.
+fn ended_with_no_result(live: &LiveTask, anything_came: bool, said: String) -> Ending {
+    match &live.answering {
+        Some(question) if !anything_came => Ending::AnswerNotTaken {
+            question: question.clone(),
+            said,
+        },
+        _ => Ending::EndedEarly { said },
+    }
 }
 
 /// One thing the agent did: the session's id kept, a tool call shown on the status line and
@@ -67,7 +100,7 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
     heard_from_the_agent(live, deps);
     match event {
         AgentEvent::Started { session_id } => {
-            let record = live.update(|record| record.session_id = Some(session_id.clone()));
+            let record = live.update(|record| in_session(record, session_id));
             let _ = deps.tasks.append(&record);
         }
         AgentEvent::ToolUse {
@@ -86,8 +119,23 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
             model,
             usage,
         } => live.used(message_id, model, *usage),
-        AgentEvent::Text { .. } | AgentEvent::Finished(_) => {}
+        AgentEvent::Text { .. } | AgentEvent::Finished(_) | AgentEvent::SessionGone => {}
     }
+}
+
+/// Keeps the session's id on the record. A run that finds itself in another session than the
+/// record's (not seen from `claude`, which keeps the id on resume) starts that session's count
+/// of money from nothing: its total is not the earlier session's going on, and the difference
+/// of the two would count too little.
+fn in_session(record: &mut TaskRecord, session_id: &str) {
+    if record
+        .session_id
+        .as_deref()
+        .is_some_and(|known| known != session_id)
+    {
+        record.session_spend = SessionSpend::default();
+    }
+    record.session_id = Some(session_id.to_string());
 }
 
 /// A tool call: shown on the status line, and journaled unless it is a command.
@@ -194,11 +242,54 @@ fn post_reply(live: &LiveTask, text: &str, kind: ReplyKind, deps: &TaskDeps) {
     journal(live, &format!("{} (final text)", kind.word()), text, deps);
 }
 
-/// The task's state once its turn ended.
-pub(super) fn state_after(ending: &Ending) -> TaskState {
+/// The task's state once its turn ended: a turn that ended well with a question still open on
+/// the record is `waiting` for the answer, not `done`.
+pub(super) fn state_after(ending: &Ending, record: &TaskRecord) -> TaskState {
     match ending {
+        Ending::Finished(finished) if !finished.is_error && record.question.is_some() => {
+            TaskState::Waiting
+        }
         Ending::Finished(finished) if !finished.is_error => TaskState::Done,
-        Ending::Finished(_) | Ending::EndedEarly => TaskState::Failed,
-        Ending::Stopped => TaskState::Stopped,
+        Ending::Finished(_) | Ending::EndedEarly { .. } => TaskState::Failed,
+        Ending::AnswerNotTaken { .. } => TaskState::Waiting,
+        Ending::Stopped | Ending::CapReached => TaskState::Stopped,
+        Ending::SessionGone => TaskState::Done,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::DateTime;
+
+    use super::*;
+    use crate::domain::task::OpenQuestion;
+
+    fn finished(is_error: bool) -> Ending {
+        Ending::Finished(Finished {
+            cost: None,
+            session_id: Some("s1".into()),
+            is_error,
+            text: String::new(),
+            turns: 1,
+        })
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_its_question_open_parks_the_task_waiting() {
+        let started = DateTime::from_timestamp(0, 0).unwrap();
+        let plain = TaskRecord::started("t", "do it", "a.txt", 1, started);
+        let asked = TaskRecord {
+            question: Some(OpenQuestion {
+                id: "q1".into(),
+                text: "Rename the table too?".into(),
+                options: Vec::new(),
+                default: None,
+            }),
+            ..plain.clone()
+        };
+        assert_eq!(state_after(&finished(false), &asked), TaskState::Waiting);
+        assert_eq!(state_after(&finished(false), &plain), TaskState::Done);
+        assert_eq!(state_after(&finished(true), &asked), TaskState::Failed);
+        assert_eq!(state_after(&Ending::Stopped, &asked), TaskState::Stopped);
     }
 }
