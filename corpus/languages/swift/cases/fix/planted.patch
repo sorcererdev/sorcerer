@@ -1,0 +1,8 @@
+--- a/Sources/Booking/CloseTable.swift
++++ b/Sources/Booking/CloseTable.swift
+@@ -1,4 +1,5 @@
+ /// Closes a table for the night.
+ public func closeTable(_ bookings: [Booking], table: Int) -> [Booking] {
++    print("closing", table)
+     fatalError("not implemented")
+ }
