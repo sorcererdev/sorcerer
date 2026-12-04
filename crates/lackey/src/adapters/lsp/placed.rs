@@ -670,9 +670,9 @@ impl ReplyPlaces for TaskPlaces {
             ),
             _ => (self.title.clone(), format!("{reply}\n\n{origin}")),
         };
+        let entry = task_note_entry(&self.task, &title, &text);
         match self.server.unsaved_note(&path) {
             Some((version, typed)) => {
-                let entry = task_note_entry(&self.task, &title, &text);
                 let after = format!("{}\n\n{entry}\n", typed.trim_end_matches('\n'));
                 let landed =
                     self.server
@@ -682,6 +682,10 @@ impl ReplyPlaces for TaskPlaces {
             None => {
                 notes.add_task_reply(&self.task, &title, &text).ok()?;
             }
+        }
+        if self.kind != ReplyKind::Question {
+            self.server
+                .said_in_the_note(&self.task.id, &relative, &entry);
         }
         self.server.open_note(&path);
         Some(relative)

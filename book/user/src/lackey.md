@@ -497,7 +497,8 @@ box, no picker (the picker is only for a command's permission).
 - **How you answer.** Type under the question, any length. What counts is a rule of position,
   not a model's guess: in a code or prose file, the lines right under the question up to the
   first blank line (in code, the comment lines; their comment marks are taken off); in the
-  note, everything after the question up to the next `## lackey asks` or the end. The question
+  note, everything after the question up to the next `## lackey asks` or the end, except what
+  lackey itself added there since (a report of the task's): only your lines are the answer. The question
   carries the mark `lackey waits for your answer: type it below, or pick one`, and your
   answer the hint `lackey: your answer · <leader>ma sends it`. *lackey: send this answer*
   (`<leader>ma`, `ctrl+m a`) sends it; saving never does. When the agent gave options, each is
@@ -531,7 +532,9 @@ box, no picker (the picker is only for a command's permission).
   file is taken out with the lines you sent as its answer, so the task's diff and its undo
   carry no leftover conversation; in a note or a prose file they stay. The journal keeps both.
   Only what was sent is taken: a line you typed under the question and never sent, or a
-  comment added under your answer afterwards, is left where it is. When the task's session
+  comment added under your answer afterwards, is left where it is. The lines you sent go even
+  when the agent rewrote the file and dropped the question's own line. The agent is never told
+  your answer as an edit of yours to keep: it gets it as the answer only. When the task's session
   was gone and nothing took your answer, the question and the answer stay too.
 
 A task from the terminal has no one to type under a question: it is written in the task's note,

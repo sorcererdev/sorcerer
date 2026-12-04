@@ -21,6 +21,7 @@ use sorcerer_lsp::Answer;
 
 use crate::adapters::jsonl_task_store::JsonlTaskStore;
 use crate::adapters::state_files::StateFiles;
+use crate::domain::edits_text::FileEdit;
 use crate::domain::log_text::{state_word, title_of};
 use crate::domain::placement::{
     Placement, QuestionOptions, ReplyKind, ReplyPlace, question_reply_text,
@@ -50,6 +51,10 @@ pub(super) struct PendingAsk {
     /// file; none when an option was picked or nothing is sent yet. Only these leave a code
     /// file with the question (R10): what the person typed and never sent is theirs.
     pub sent_lines: Option<String>,
+    /// What lackey itself added to the task's note after this question (a report, a note of
+    /// the agent's), each as it was written. They stand where the answer goes, and are never
+    /// part of it. Kept by the server only: after a restart they are not known.
+    pub said_after: Vec<String>,
 }
 
 /// Where a question stands between the agent that asked it and the person's answer. Every
@@ -146,7 +151,9 @@ pub(super) struct TypedAnswer {
 pub(super) enum AnswerForm<'a> {
     /// Under a question written into a file: with the file's comment marks, or none in prose.
     Inline(Option<&'a CommentMarks>),
-    InNote,
+    /// After a question in the task's note; with what lackey itself added there since, which
+    /// is not the person's answer.
+    InNote(&'a [String]),
 }
 
 impl Server {
@@ -168,6 +175,7 @@ impl Server {
             question: question.clone(),
             waiting: AgentWaits::Live(sender),
             sent_lines: None,
+            said_after: Vec::new(),
         };
         lock(&self.questions).push(pending.clone());
         self.question_shown(&pending);
@@ -288,13 +296,83 @@ impl Server {
             return None;
         }
         let text = self.text_now(&self.question_file(pending));
-        let lines = self.question_lines(pending, &text)?;
+        self.typed_answer_in(pending, &text)
+    }
+
+    /// The answer typed under a question in this text of its file, by the rule of position.
+    fn typed_answer_in(&self, pending: &PendingAsk, text: &str) -> Option<TypedAnswer> {
+        let lines = self.question_lines(pending, text)?;
         let marks = self.question_marks_of(pending);
         let form = match &pending.question.placed {
-            ReplyPlace::Note { .. } => AnswerForm::InNote,
+            ReplyPlace::Note { .. } => AnswerForm::InNote(&pending.said_after),
             _ => AnswerForm::Inline(marks.as_ref()),
         };
-        answer_lines_under(&text, lines, form)
+        answer_lines_under(text, lines, form)
+    }
+
+    /// Lackey added `entry` to a task's note: every question of the task in that note keeps
+    /// it, so the text after the question that is lackey's own is never read as the answer.
+    pub(super) fn said_in_the_note(&self, task: &str, note: &str, entry: &str) {
+        let in_this_note = |pending: &PendingAsk| {
+            pending.task.id == task
+                && matches!(&pending.question.placed, ReplyPlace::Note { path } if path == note)
+        };
+        for pending in lock(&self.questions)
+            .iter_mut()
+            .filter(|pending| in_this_note(pending))
+        {
+            pending.said_after.push(entry.to_string());
+        }
+    }
+
+    /// A person's edit as a task's agent is told of it, without the task's conversation: an
+    /// edit to the note its question is in is not told at all (`None`), and in the file of an
+    /// inline question the question and the answer under it are left out of both texts. The
+    /// answer reaches the agent as the answer, never also as an edit it should keep.
+    ///
+    /// Example: the person typed `# keep it` under `# lackey asks: Rename the table?` and
+    /// changed nothing else in the file: no edit is told.
+    pub(super) fn edit_without_conversation(&self, task: &str, edit: FileEdit) -> Option<FileEdit> {
+        let path = self.root.join(&edit.path);
+        let questions: Vec<PendingAsk> = lock(&self.questions)
+            .iter()
+            .filter(|pending| pending.task.id == task && self.question_file(pending) == path)
+            .cloned()
+            .collect();
+        if questions
+            .iter()
+            .any(|pending| matches!(pending.question.placed, ReplyPlace::Note { .. }))
+        {
+            return None;
+        }
+        let without = |text: &str| {
+            questions.iter().fold(text.to_string(), |text, pending| {
+                self.text_without_talk(pending, &text)
+            })
+        };
+        let (before, after) = (without(&edit.before), without(&edit.after));
+        (before.trim_end() != after.trim_end()).then_some(FileEdit {
+            before,
+            after,
+            ..edit
+        })
+    }
+
+    /// The text without an inline question and the answer under it: the lines sent, or, while
+    /// nothing is sent, the lines typed there so far.
+    fn text_without_talk(&self, pending: &PendingAsk, text: &str) -> String {
+        if pending.sent_lines.is_some() {
+            return self
+                .text_without_question(pending, text)
+                .unwrap_or_else(|| text.to_string());
+        }
+        let Some(question) = self.question_lines(pending, text) else {
+            return text.to_string();
+        };
+        let last = self
+            .typed_answer_in(pending, text)
+            .map_or(question.end, |typed| typed.lines.end);
+        text_without_lines(text, question.start, last)
     }
 
     /// The comment marks the question was written with: the file's, or none in prose.
@@ -565,14 +643,23 @@ impl Server {
         }
     }
 
-    /// The text with the question's lines taken out, and with them the lines right under it
-    /// that were sent as its answer, when they still stand as sent. `None` when the question
-    /// is not there as written.
+    /// The text with the question's lines taken out, and the lines that were sent as its
+    /// answer, when they still stand as sent: whatever became of the question's own line (an
+    /// agent that rewrote the file may have kept the answer and dropped the question). Of two
+    /// runs of lines equal to the answer, the one nearest the instruction goes. `None` when
+    /// neither is there.
     fn text_without_question(&self, pending: &PendingAsk, text: &str) -> Option<String> {
-        let question = self.question_lines(pending, text)?;
-        let sent = pending.sent_lines.as_deref().unwrap_or("");
-        let last = question.end + lines_standing_under(text, question.end, sent);
-        Some(text_without_lines(text, question.start, last))
+        let without_question = self
+            .question_lines(pending, text)
+            .map(|question| text_without_lines(text, question.start, question.end));
+        let left = without_question.as_deref().unwrap_or(text);
+        let near = instruction_lines(left, &pending.task).map_or(pending.task.line, |at| at.end);
+        let without_answer = pending
+            .sent_lines
+            .as_deref()
+            .and_then(|sent| block_span(left, sent, near))
+            .map(|answer| text_without_lines(left, answer.start, answer.end));
+        without_answer.or(without_question)
     }
 
     /// *Go to lackey's question*: the cursor on the line under the question where the answer
@@ -713,6 +800,7 @@ impl Server {
                     question: task.question.clone()?,
                     waiting: AgentWaits::Parked,
                     sent_lines: None,
+                    said_after: Vec::new(),
                 })
             });
         lock(&self.questions).extend(waiting);
@@ -868,7 +956,7 @@ pub(super) fn answer_lines_under(
     let lines: Vec<&str> = text.lines().collect();
     let under = &lines[(question.end as usize).min(lines.len())..];
     let taken: Vec<&str> = match form {
-        AnswerForm::InNote => under
+        AnswerForm::InNote(_) => under
             .iter()
             .take_while(|line| line.trim() != NOTE_QUESTION_HEADING)
             .copied()
@@ -882,7 +970,11 @@ pub(super) fn answer_lines_under(
     if taken.is_empty() {
         return None;
     }
-    let said: Vec<&str> = taken
+    let persons = match form {
+        AnswerForm::InNote(lackeys) => lines_without_blocks(taken.clone(), lackeys),
+        AnswerForm::Inline(_) => taken.clone(),
+    };
+    let said: Vec<&str> = persons
         .iter()
         .map(|line| without_comment_marks(line, form))
         .collect();
@@ -904,6 +996,30 @@ fn is_answer_line(line: &str, marks: Option<&CommentMarks>) -> bool {
         Some(marks) if marks.end.is_none() => line.starts_with(marks.start.as_str()),
         _ => true,
     }
+}
+
+/// The lines without each block's own (a run of lines equal to the block's, line for line,
+/// spaces at their ends aside). A block that is not there as written takes nothing out.
+///
+/// Example: `yes` / `` / `## Done` / `Eleven files.` without the block `## Done\nEleven files.`
+/// is `yes` and the empty line.
+fn lines_without_blocks<'a>(lines: Vec<&'a str>, blocks: &[String]) -> Vec<&'a str> {
+    blocks.iter().fold(lines, |lines, block| {
+        let wanted: Vec<&str> = block.trim().lines().map(str::trim_end).collect();
+        let found = (!wanted.is_empty())
+            .then(|| {
+                lines.windows(wanted.len()).position(|run| {
+                    run.iter()
+                        .map(|line| line.trim_end())
+                        .eq(wanted.iter().copied())
+                })
+            })
+            .flatten();
+        match found {
+            Some(at) => [&lines[..at], &lines[at + wanted.len()..]].concat(),
+            None => lines,
+        }
+    })
 }
 
 /// A line of the answer with its comment marks taken off and its spaces trimmed.
@@ -963,25 +1079,6 @@ fn lines_of(text: &str, span: Span) -> String {
         .skip(span.start as usize - 1)
         .take((span.end + 1 - span.start) as usize)
         .collect()
-}
-
-/// How many lines right under line `end` (from 1) are `sent`, line for line: all of them, or
-/// none when any differs (the person, or the agent, changed them since).
-///
-/// Example: under line 2 of `a\n# q?\n# keep it\n# TODO: rename\nx\n`, the sent lines
-/// `# keep it\n` stand: 1; the agent's `# TODO: rename` under them is not counted.
-fn lines_standing_under(text: &str, end: u32, sent: &str) -> u32 {
-    let under = text.split_inclusive('\n').skip(end as usize);
-    let sent: Vec<&str> = sent.split_inclusive('\n').collect();
-    let standing = under
-        .zip(&sent)
-        .take_while(|(now, sent)| now.trim_end() == sent.trim_end())
-        .count();
-    if standing == sent.len() {
-        standing as u32
-    } else {
-        0
-    }
 }
 
 /// The question as its task's end takes it out: lines the person typed for an answer that was
@@ -1120,10 +1217,32 @@ mod tests {
         let note = "# Rename\n\n## lackey asks\n\nHow to migrate?\n\nIn two steps.\n\nFirst the table.\n## lackey asks\n\nAnd the keys?\n";
         let question = block_span(note, &note_question_block("How to migrate?"), 1).unwrap();
         assert_eq!(question, Span { start: 3, end: 5 });
-        let typed = answer_lines_under(note, question, AnswerForm::InNote).unwrap();
+        let typed = answer_lines_under(note, question, AnswerForm::InNote(&[])).unwrap();
         assert_eq!(typed.text, "In two steps.\n\nFirst the table.");
+        let lackeys = ["## Done so far\n\nEleven files.".to_string()];
+        let with_report = "## lackey asks\n\nHow to migrate?\n\n## Done so far\n\nEleven files.\n\nIn two steps.\n";
+        let typed = answer_lines_under(
+            with_report,
+            Span { start: 1, end: 3 },
+            AnswerForm::InNote(&lackeys),
+        );
+        assert_eq!(
+            typed.unwrap().text,
+            "In two steps.",
+            "lackey's own report is no answer"
+        );
+        let only_report = "## lackey asks\n\nHow to migrate?\n\n## Done so far\n\nEleven files.\n";
+        let typed = answer_lines_under(
+            only_report,
+            Span { start: 1, end: 3 },
+            AnswerForm::InNote(&lackeys),
+        );
+        assert_eq!(typed.unwrap().text, "");
         let last = block_span(note, &note_question_block("And the keys?"), 1).unwrap();
-        assert_eq!(answer_lines_under(note, last, AnswerForm::InNote), None);
+        assert_eq!(
+            answer_lines_under(note, last, AnswerForm::InNote(&[])),
+            None
+        );
     }
 
     #[test]

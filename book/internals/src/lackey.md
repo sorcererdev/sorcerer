@@ -704,7 +704,12 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
   answer is `typed_answer` → `answer_lines_under`, the rule of position in its two forms
   (`AnswerForm::Inline` with the file's comment marks or none in prose: the lines right under,
   up to a blank or code line, marks taken off; `AnswerForm::InNote`: everything to the next
-  `## lackey asks`). An option (`answer_question`) or the typed text (`send_typed_answer`,
+  `## lackey asks`, without lackey's own entries added there since: `TaskPlaces::write_note`
+  tells `said_in_the_note`, `PendingAsk::said_after`, `lines_without_blocks`; the server's
+  memory only, so not known after a restart). `edits_since_task_looked` passes each edit
+  through `edit_without_conversation`: an edit to the note a question of the task is in is not
+  told, and an inline question and the answer under it (`text_without_talk`) are left out of
+  both texts, so the agent gets the answer as the answer and never as an edit to keep. An option (`answer_question`) or the typed text (`send_typed_answer`,
   with the lines it was typed on, `SentAnswer`) goes through `answer_sent` → `word_taken`, which
   closes the question in the same hold: to the live wait; or held (`answer_held_text`) until
   `task_parked_on_its_question`, which `LspEditor::finished` calls for a task that ended
@@ -723,8 +728,9 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
   and a parked task's record follows (`parked_question_moved`). At `task_finished`, any end
   but `waiting` runs `take_out_questions_of` (R10: an inline question leaves a code file with
   the lines that were sent as its answer, `take_out_question` → `text_without_question`,
-  `PendingAsk::sent_lines`, `lines_standing_under`; lines typed and never sent, and anything
-  added under the answer since, stay; the task's own texts of the file follow, `task_file_now`
+  `PendingAsk::sent_lines`, found by `block_span` nearest the instruction even when the
+  question's own line is gone; lines typed and never sent, and anything added under the answer
+  since, stay; the task's own texts of the file follow, `task_file_now`
   and `task_file_before_without`, so its undo and diff hold no conversation; a held answer
   whose task never parked is said not sent, `answer_not_sent_text`; a task whose session was
   gone, `SESSION_GONE_NOTE`, keeps its question and answer); a waiting task's done message gains `· <key> to answer`. At the server's

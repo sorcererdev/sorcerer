@@ -383,8 +383,19 @@ impl Server {
     }
 
     /// The person's edits in open files since the task last looked; the look moves to now. A
-    /// file the task has no look at yet (opened since it started) starts its look now.
+    /// file the task has no look at yet (opened since it started) starts its look now. The
+    /// task's own conversation is no edit: its question and the answer typed under it are left
+    /// out (`edit_without_conversation`).
     pub(super) fn edits_since_task_looked(&self, task: &str) -> Vec<FileEdit> {
+        self.texts_changed_since_task_looked(task)
+            .into_iter()
+            .filter_map(|edit| self.edit_without_conversation(task, edit))
+            .collect()
+    }
+
+    /// Each open file whose text is not what the task last saw, with both texts; the look
+    /// moves to now.
+    fn texts_changed_since_task_looked(&self, task: &str) -> Vec<FileEdit> {
         let mut open: Vec<(PathBuf, String)> = self.open_texts().into_iter().collect();
         open.sort();
         let mut looks = lock(&self.task_looks);

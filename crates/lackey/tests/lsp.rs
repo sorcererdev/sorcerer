@@ -2774,6 +2774,12 @@ fn an_answer_to_a_waiting_task_resumes_its_session_from_the_editor() {
         requests[1].prompt
     );
     assert!(requests[1].prompt.contains("Rename the table too?"));
+    // the answer reaches the agent as the answer, not also as an edit of the person's to keep
+    assert!(
+        !requests[1].prompt.contains("# keep it") && !requests[1].prompt.contains("lackey asks:"),
+        "{}",
+        requests[1].prompt
+    );
     text_becomes(s, ASKED_IN, |text| text == COMMENTED);
     a.s.stop();
 }
@@ -3003,6 +3009,102 @@ fn a_paused_task_whose_files_are_saved_still_takes_the_answer_typed_under_its_qu
     assert_eq!(requests.len(), 2);
     assert!(requests[1].prompt.contains("keep it"));
     text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn the_sent_answer_leaves_the_code_file_even_when_the_agent_dropped_the_question_line() {
+    // the agent rewrites the file with the answer comment kept and the question gone
+    let kept_answer = COMMENTED.replace("two hours\n", "two hours\n    # keep it\n");
+    let rewrite = || {
+        Step::Tool(
+            "write_file",
+            json!({ "path": ASKED_IN, "text": kept_answer }),
+        )
+    };
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        // the hook after the ask moves the agent's look; the first write is refused with the
+        // buffer's text (unsaved, and the agent read the disk), the second lands
+        vec![
+            rename_ask(),
+            Step::Hook,
+            rewrite(),
+            rewrite(),
+            Step::Finish(0.2),
+        ],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: done");
+    let replies = agent_replies(&a.agent);
+    // the answer typed under the question is no edit of the person's for the agent to keep
+    assert!(!replies[1].contains("keep it"), "{replies:?}");
+    assert!(replies[3].starts_with("written: "), "{replies:?}");
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn what_lackey_adds_to_the_note_under_an_open_question_is_not_sent_as_the_answer() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.1),
+        vec![
+            Step::Tool("ask", json!({ "question": "How to migrate the table?" })),
+            Step::Tool(
+                "note",
+                json!({ "title": "Done so far", "text": "Eleven files are renamed." }),
+            ),
+            Step::Finish(0.2),
+        ],
+        vec![vec![Step::Finish(0.3)]],
+        1,
+    );
+    let s = &a.s;
+    let first = s.notification("sorcerer/note");
+    let note_path = path_of(&first["uri"]);
+    let note_file = note_path
+        .strip_prefix(&s.root)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    s.shown_message("lackey: paused with a question");
+    let written = std::fs::read_to_string(&note_path).unwrap();
+    let asked_at = written.find("## lackey asks").unwrap();
+    assert!(
+        written[asked_at..].contains("## Done so far\n\nEleven files are renamed."),
+        "the report is under the question: {written}"
+    );
+    s.open(&note_file);
+    s.settle(Duration::from_millis(100));
+    // with only lackey's report under the question, there is nothing to send
+    let last = written.lines().count() as u32;
+    assert!(
+        !s.titles(&note_file, last)
+            .contains(&"lackey: send this answer".to_string())
+    );
+    s.type_text(&note_file, &format!("{written}\nIn two steps.\n"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(&note_file, last + 2, "lackey: send this answer");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: done");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1].prompt.contains("In two steps."),
+        "{}",
+        requests[1].prompt
+    );
+    assert!(
+        !requests[1].prompt.contains("Eleven files are renamed"),
+        "only the person's lines are the answer: {}",
+        requests[1].prompt
+    );
     a.s.stop();
 }
 
