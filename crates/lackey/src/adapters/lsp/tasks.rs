@@ -23,9 +23,9 @@ use crate::domain::config::lackey_config;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::log_text::title_of;
 use crate::domain::placement::PLACE_VERB;
-use crate::domain::task::{TaskRecord, TaskState};
+use crate::domain::task::{FilesSettled, TaskRecord, TaskState};
 use crate::ports::journal::Journal;
-use crate::usecases::end_task::record_task_end;
+use crate::usecases::end_task::record_files_settled;
 use crate::usecases::offer_task::offer_text;
 use crate::usecases::run_task::{TaskDeps, TaskOrder};
 
@@ -359,9 +359,9 @@ impl Server {
         if let Some(project) = self.project()
             && let Ok(state) = StateFiles::for_project(&project)
         {
-            record_task_end(
+            record_files_settled(
                 &shown.record,
-                TaskState::Undone,
+                FilesSettled::Undone,
                 &JsonlTaskStore::at(state.tasks()),
                 self.cfg.clock.as_ref(),
             );
@@ -391,8 +391,9 @@ impl Server {
         }
     }
 
-    /// A save of a file a finished task changed keeps it there; once every file is saved the
-    /// task is recorded `kept` and its marks go.
+    /// A save of a file a finished task changed keeps it there; once every file is saved its
+    /// marks go and the task is recorded `kept`, or, while it waits on its question, still
+    /// waiting with its files kept.
     pub(super) fn keep_on_save(&self, path: &Path) {
         let mut kept: Vec<ShownTask> = Vec::new();
         {
@@ -418,9 +419,9 @@ impl Server {
             if let Some(project) = self.project()
                 && let Ok(state) = StateFiles::for_project(&project)
             {
-                record_task_end(
+                record_files_settled(
                     &task.record,
-                    TaskState::Kept,
+                    FilesSettled::Kept,
                     &JsonlTaskStore::at(state.tasks()),
                     self.cfg.clock.as_ref(),
                 );

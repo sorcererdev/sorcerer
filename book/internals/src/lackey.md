@@ -41,7 +41,10 @@ connections answered at once; past that a connection is closed unanswered.
   process id of the lackey that follows the run, set by `run_by` at a start and at a resume,
   also read as none from an older line;
   `after_its_runner_ended`: running is `interrupted`, asking with a session and a question kept
-  is `waiting`, waiting stays), `TaskRows`, `latest_of_each`, `task_id`.
+  is `waiting`, waiting stays; `with_files_settled`: every file saved or undone ends a task that
+  is over `kept` or `undone`, and leaves one that is not (waiting) in its state with
+  `files_settled` (`FilesSettled`, read as none from an older line) set for its later end),
+  `TaskRows`, `latest_of_each`, `task_id`.
 - `session_spend.rs`: `CostReported::WholeSession` (what `total_cost_usd` covers: the session
   so far), `SessionSpend { reported_total, counted_since }` (on the record) and its `reported`
   and `estimated`, each giving a `RunCost { cost, spend }`: a run's cost is what the session's
@@ -191,7 +194,8 @@ changed files, the region's first), `clock.rs`.
 `label_region.rs` (`label_region`, `dismiss_region`, `label_placement`), `place_reply.rs`
 (`place_reply`: Jev asked within the triage cap, then `write_as` the placement with its
 origin line; no answer is `WaitsOnItsMark`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_text`),
-`end_task.rs` (`record_task_end`), `report_cost.rs` (a day a row, by verb), `show_log.rs`.
+`end_task.rs` (`record_task_end`; `record_files_settled`, applied to the task's latest record,
+not the editor's copy from its end), `report_cost.rs` (a day a row, by verb), `show_log.rs`.
 
 **Adapters** (`src/adapters/`): `claude_agent.rs` (`ClaudeAgent`), `loopback.rs` (`Loopback`,
 `ask_loopback`), `helper_way.rs` (`HelperWay::from_env`, `ask`), `mcp_server.rs` (`serve_mcp`),
@@ -618,8 +622,9 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 *Show diff* sends `sorcerer/showDiff { uri, before, title }` (else shows the journal's
 before-file). *Undo this task* plans each file with the host's `undo_of` (from
 `versioned_text_now`), sends the undoable ones as one `undo_edit` and, once applied, records
-`undone` (`record_task_end`) and names the files left alone. `keep_on_save` settles a saved file
-and records `kept` once every file is. At start, `interrupt_what_was_left_running` records any
+`undone` (`record_files_settled`) and names the files left alone. `keep_on_save` settles a saved
+file and records `kept` once every file is (`record_files_settled`: a task waiting on its question
+stays `waiting`, so only an answer, a dismiss or a stop ends a wait). At start, `interrupt_what_was_left_running` records any
 task still `running` or `asking` as `interrupted`.
 
 ## The editor clients
