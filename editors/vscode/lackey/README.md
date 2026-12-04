@@ -30,7 +30,7 @@ the hover); their **code actions** are the lightbulb's: `lackey: do this · ~$0.
 and on a finished task's mark *Show diff*, *Undo this task* and *Show journal*; *Stop this task*
 on any line while one runs. A question the agent asks on a line is a mark there with one action
 per option; a command it wants to run is asked in a notification with buttons. The status bar
-says what a running task does.
+says what a running task does; a click on it opens the **Lackey task** view in the Explorer (also `ctrl+m l t`): the task's steps, question, files (with their diffs and saves) and journal.
 
 What the extension draws itself:
 
@@ -55,6 +55,7 @@ would offer on the cursor's line:
 | `ctrl+m l d` | show the diff of the task in this file |
 | `ctrl+m l z` | undo the task |
 | `ctrl+m l j` | the task's journal |
+| `ctrl+m l t` | the task view: steps, question, files and journal of the running task |
 | `ctrl+m l o` | open the answer: the note Jev placed an answer in, beside your code |
 | `ctrl+m l x` | dismiss lackey's answer or verdict on the line |
 | `ctrl+m l l` | label what you wrote: the four labels, to pick one |
