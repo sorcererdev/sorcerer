@@ -904,7 +904,7 @@ files (`keys`, `marks`, `ghost`, `diff`, the copies, and `package.test.ts`: the 
 chords, the version). `npm run test:e2e` (`test/e2e/run.ts`) makes a git
 project with `cart.py`, its config naming `lackey-fake-claude` as the `claude` runner,
 trusts it in a config directory of the run's own, and launches VS Code with the real `lackey
-lsp`. `test/e2e/lackey.test.ts` writes the fake's script (`FAKE_LACKEY_SCRIPT`) before
+lsp`. The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server. `test/e2e/lackey.test.ts` writes the fake's script (`FAKE_LACKEY_SCRIPT`) before
 each case and answers the notifications with buttons from a queue: a stub typed unsaved is
 offered by rule, `ctrl+m a` runs it, the first `write_file` is refused (unsaved and unseen) and
 the second lands in the buffer, not on disk, with `⟳ lackey: writing…`; the status bar says
