@@ -1,0 +1,13 @@
+# One rule, with a fix: the booking service logs through a helper, never IO.puts.
+[rules.no-puts-in-booking]
+files   = "lib/booking/*.ex"
+match   = { kind = "call", regex = "^IO\\.puts\\(" }
+message = "booking code does not print: write it through a helper"
+
+[[rules.no-puts-in-booking.fixes]]
+generator = "thing"
+label     = "Write it through a new helper"
+with      = { name = "audit" }
+replace   = [
+  { enclosing = ["call"], text = "{= ? audit_call: stmt | the same as {= finding =} through the helper =}" },
+]

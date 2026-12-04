@@ -1,0 +1,4 @@
+comment 5-5 in close_table
+  |   (* which bookings stay open? *)
+hunk 6-6 in close_table
+  |   List.filter (fun _ -> true) bookings

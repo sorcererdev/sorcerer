@@ -19,6 +19,21 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | Go | `.go` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | Java | `.java` | reviewed | imports under `src/main/java` | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | C# | `.cs` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| C | `.c`, `.h` | reviewed | `#include "x.h"` followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`abort()`) |
+| C++ | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | reviewed | `#include "x.hpp"` followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`throw std::logic_error(…)`) |
+| Kotlin | `.kt`, `.kts` | reviewed | imports under `src/main/kotlin` | rules, holes, regions `//`, anchors, fixes | comments, stubs (`TODO(…)`) |
+| Scala | `.scala`, `.sc` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`???`) |
+| Swift | `.swift` | reviewed | imports not followed | rules, holes, regions `//`, anchors (no `parameters in`), fixes | comments, stubs (`fatalError("not implemented")`) |
+| Dart | `.dart` | reviewed (a function is its body) | relative `import 'x.dart'` followed | rules, holes, regions `//`, anchors (no `parameters in`), fixes | comments, stubs (`throw UnimplementedError()`) |
+| Zig | `.zig` | reviewed | relative `@import("x.zig")` followed | rules, holes, regions `//`, anchors (no `call`), fixes | comments, stubs (`@panic("not implemented")`, `unreachable`) |
+| Ruby | `.rb`, `.rake`, `.gemspec`, `Rakefile`, `Gemfile` | reviewed (classes, modules, methods) | `require_relative` and `require` followed (beside the file, under `lib/`) | rules, holes (no `type`), regions `#`, anchors, fixes | comments, stubs (`raise NotImplementedError`) |
+| PHP | `.php` | reviewed (classes, interfaces, traits, enums, functions, methods) | `require` and `include` of a path followed; `use` (a namespace) not | rules, holes, regions `//`, anchors, fixes | comments, stubs (`throw new LogicException`) |
+| Lua | `.lua` | reviewed (functions, module functions, methods) | `require("a.b")` followed (`a/b.lua`, `a/b/init.lua`, under `lua/`) | rules, holes (no `type`), regions `--`, anchors, fixes | comments, stubs (`error(…)`) |
+| Elixir | `.ex`, `.exs` | reviewed (modules, `def`, `defp`, macros) | `alias`, `import`, `require` and `use` of a module in `lib/` followed | rules, holes (no `type`), regions `#`, anchors (no parameter or call lists), fixes | comments, stubs (`raise "not implemented"`) |
+| R | `.R`, `.r` | reviewed (`f <- function(…)`, `f = function(…)`) | `source("x.R")` followed | rules, holes (no `type`), regions `#`, anchors, fixes | comments, stubs (`stop("not implemented")`) |
+| Elm | `.elm` | reviewed | `import A.B` followed under `src/` | rules, holes (no `stmt`), regions `--`, name and import anchors, fixes | comments, stubs (`Debug.todo`) |
+| Haskell | `.hs` | reviewed (one unit per equation) | `import A.B` followed under `src/` | rules, holes (no `stmt`), regions `--`, name and import anchors, fixes | comments, stubs (`undefined`, `error "not implemented"`) |
+| OCaml | `.ml` | reviewed (top-level `let`, modules, types, classes) | the file alone | rules, holes (no `stmt`), regions `(* *)`, name anchors, fixes | comments, stubs (`failwith "not implemented"`, `assert false`) |
 | Bash | `.sh`, `.bash` | reviewed (functions) | `source ./x.sh` followed | rules, holes (`expr`, `block`, `stmt`), regions `#`, `function NAME` anchors, fixes | comments, stubs (`:`) |
 | SQL | `.sql` | reviewed (`CREATE TABLE`, `VIEW`, `INDEX`, `FUNCTION`) | the file alone | rules, holes (`expr`, `stmt`), regions `--` | comments |
 | HTML | `.html`, `.htm` | not reviewed | does not run | rules, holes (`block`), regions `<!-- -->` | comments |
@@ -54,8 +69,9 @@ What the columns mean:
 A file belongs to the first language, in name order, whose `files` match it. To give such a
 file to the other language, take it out of the first one's `files` in your project's
 `.sorcerer/languages/<name>/language.toml`; adding it to the second's alone changes nothing.
-For example, with languages `c` (`**/*.c`, `**/*.h`) and `cpp` (`**/*.cpp`, `**/*.hpp`), a
-C++ project that wants its `.h` headers read as C++ writes both:
+For example, C (`**/*.c`, `**/*.h`) comes before C++ (`**/*.cpp`, `**/*.cc`, `**/*.cxx`,
+`**/*.hpp`, `**/*.hh`, `**/*.hxx`), so a `.h` file is C. A C++ project that wants its `.h`
+headers read as C++ writes both:
 
 ```toml
 # .sorcerer/languages/c/language.toml
@@ -64,7 +80,7 @@ files = ["**/*.c"]
 
 ```toml
 # .sorcerer/languages/cpp/language.toml
-files = ["**/*.cpp", "**/*.hpp", "**/*.h"]
+files = ["**/*.cpp", "**/*.cc", "**/*.cxx", "**/*.hpp", "**/*.hh", "**/*.hxx", "**/*.h"]
 ```
 
 A key you set replaces the shipped key whole, so list every pattern you want kept.
@@ -90,6 +106,78 @@ each grammar got there.
 - **Java** imports are followed under `src/main/java` (Maven's layout).
 - **C#** imports are not followed (`using` names a namespace, not a file). A file-scoped `namespace` does not prefix unit names. In config, the language is
   written `c-sharp` (`language = "c-sharp"` in a generator).
+- **C and C++**: `.h` is C. A C++ project that keeps its headers in `.h` files claims them in its
+  own config ([When two languages match one file](#when-two-languages-match-one-file)). Only a
+  quoted `#include "x.h"` is followed, from the folder of the including file; a system
+  `#include <x.h>` names no file of yours. Units are functions, `struct`, `union` and `enum`
+  definitions with a body, and typedefs; C++ adds classes, methods and `using` aliases, and
+  `namespace` is not a unit. A C++ method is named `Class::method` whether it is written in the
+  class or outside it (`void Booking::close() { … }`). A prototype is no unit, and nor is a C++
+  function written `= default` or `= delete`.
+- **Kotlin** is pinned to the grammar's main branch (`d6af96d`, 2026-10-31), not a release: the
+  last release, 0.3.8 (2024-08), cannot parse Kotlin 2 syntax that main can. Units are classes
+  (interfaces and enums too), objects, named companion objects, functions and methods; properties
+  and type aliases are no unit. Imports are followed under `src/main/kotlin` (Gradle's layout). A
+  function with no body, or `{}`, or only `TODO(…)`, is a stub. A `call` anchor names the
+  function alone (`call save`, not `call repo.save`).
+- **Scala** units are classes, traits, objects, enums, and the `def`s in them or at the top of a
+  file (Scala 3); a `package` is no unit and `val`s, `type`s and enum cases are not either.
+  Imports are not followed: the grammar writes `import a.b.C` as separate words, which conjure
+  cannot join into a path. A `def` with no body, or `{}`, or only `???`, is a stub.
+- **Swift** pins the tag `0.7.3-with-generated-files`: the 0.7.3 release itself ships no
+  generated parser. An `import` names a module, not a file, so conjure follows nothing. An
+  extension is a unit named by the type it extends; a protocol's requirements are not units. A
+  function's parameters have no list of their own in this grammar, so there is no
+  `parameters in` anchor.
+- **Dart** pins a commit of the grammar's master branch: the grammar has no release. It writes a
+  function's signature and its body as two pieces with nothing around both, so a function or
+  method unit is its body, from the line its `{` or `=>` is on: a signature written over several
+  lines, a doc comment or an annotation is outside it, and there is no `parameters in` anchor. A
+  method with no body (abstract, external) is not a unit. A relative `import 'x.dart'` is
+  followed when it is written in single quotes; one in double quotes, and `package:` and `dart:`
+  imports, are not.
+- **Zig** units are top-level functions, containers (`const X = struct {…}`, and `enum`,
+  `union`, `opaque`) and the functions in them; a `test "…"` block is not a unit. Zig keeps its
+  tests in the file itself: a project that wants conjure to read them sets
+  `tests_for = "{= dir =}/{= stem =}.zig"`. A call's arguments have no list of their own in this
+  grammar, so there is no `call` anchor. An `expr` hole is `@compileError("hole …")`: Zig has no
+  block comment to carry the hole's text.
+- **Ruby** methods are named by their own name (`for?`, `self.open?` is `open?`), and a class in a
+  module is named `Booking.CloseTable`. A method written without parentheses or parameters has no
+  parameter list, so `parameters in` cannot add one. `require "a/b"` is looked for under `lib/`
+  and `require_relative "x"` beside the file; a `require` of a gem is not followed.
+- **PHP** reads the grammar with its HTML (a `.php` file may hold markup around `<?php`). A
+  `namespace` is not a unit and does not prefix names. `use` names a namespace, which Composer maps
+  to a folder, so it is not followed; `require`, `include` and their `_once` forms are, when the
+  path is a string or `__DIR__ . '/x.php'`. An interface's methods have no body, so they read as
+  stubs.
+- **Lua** units are functions: `function f`, `local function f`, `function M.f` and
+  `function M:f`, each named by its last word (`f`). A function assigned to a variable
+  (`local f = function() end`) is a unit when it is the whole right-hand side. `require("a.b")`
+  is looked for at `a/b.lua`, `a/b/init.lua` and the same under `lua/`.
+- **Elixir** units are `defmodule`, `defprotocol` and `defimpl` (each a module) and the functions
+  and macros in them (`def`, `defp`, `defmacro`, `defdelegate`, `defguard`), named with their module
+  (`Booking.CloseTable.close_table`); each clause of a function with several is a unit. A module
+  is followed from an `alias`, `import`, `require` or `use` when it is `lib/<module in snake
+  case>.ex` (`Booking.CloseTable` is `lib/booking/close_table.ex`); a grouped `alias A.{B, C}`
+  is not followed. A `def` head is a call, not a list, so there are no `parameters in` or `call`
+  anchors. Holes have no `type` kind.
+- **R** units are named functions: `f <- function(…)` and `f = function(…)`, not a function
+  passed as an argument. `source("x.R")` is followed (as written, then beside the file); `library(x)`
+  names a package and is not. Holes have no `type` kind.
+- **Elm**: a type signature is not part of its function's lines, and a union type's variants
+  are not units. Functions are curried, so there are no parameter or argument anchors.
+  `import A.B` is followed to `src/A/B.elm`.
+- **Haskell**: a function written as three equations is three units of one name, and a type
+  signature is not part of its equation's lines. A `where` or `let` binding is no unit; the
+  methods of a class or instance are (`Bookable Booking.holds`). Functions are curried, so there
+  are no parameter or argument anchors. `import A.B` is followed to `src/A/B.hs`; where the tests
+  live is up to your project.
+- **OCaml** ships implementation files only: `.ml`. An interface (`.mli`) has no language yet.
+  Units are the `let` bindings at the top of a file or of a `struct … end`, modules, module types,
+  types and classes; a `let … in` inside a body is not a unit. `open M` names a library module,
+  not a file, so conjure follows nothing. Functions are curried, so there are no parameter or
+  argument anchors; where the tests live is up to your project.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres

@@ -1,0 +1,17 @@
+module Booking.{= name|pascal =} exposing (..)
+
+
+{-| {= name|sentence =}.
+-}
+type alias Held =
+    { value : {= ? value_type: type | what value holds =} }
+
+
+{-| The helper.
+-}
+{= ? helper: ident | the helper's name =} held =
+    let
+        limit =
+            {= ? limit: expr | the largest value allowed =}
+    in
+    {= ? body: block | what the helper does with held under limit =}

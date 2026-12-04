@@ -1,0 +1,5 @@
+# This project's own setting: where a file's tests live (no shipped language names one). An
+# R package keeps R/close_table.R's tests in tests/testthat/test-close_table.R.
+[test]
+tests_for = "{= dir =}/test-{= stem =}.R"
+dir_replace = ["R/", "tests/testthat/"]

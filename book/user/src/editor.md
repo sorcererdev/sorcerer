@@ -205,7 +205,7 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>mld` | `ctrl+m l d` | show the diff of the task in this file | lackey |
 | `<leader>mlz` | `ctrl+m l z` | undo the task | lackey |
 | `<leader>mlj` | `ctrl+m l j` | the task's journal | lackey |
-| `<leader>mlo` | `ctrl+m l o` | open the answer: a long answer, beside your code | lackey |
+| `<leader>mlo` | `ctrl+m l o` | open the answer: the note Jev placed an answer in, beside your code | lackey |
 | `<leader>mlx` | `ctrl+m l x` | dismiss lackey's answer or verdict on the line | lackey |
 | `<leader>mll` | `ctrl+m l l` | label what you wrote: a question, a claim, an instruction, or nothing | lackey |
 

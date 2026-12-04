@@ -165,7 +165,7 @@ what is missing instead of guessing.
 |---|---|---|---|
 | `@import.path` | `imports.scm` | what an import names | `imports` |
 | `@definition.function`, `@definition.method`, `@definition.class` (and any `@definition.<kind>` around them), with `@name` | `tags.scm` | definitions by name | `function NAME`, `class NAME`, `Class.method` |
-| `@reference.call` with `@name` | `tags.scm` (Rust adds `calls.scm`) | calls; a struct literal counts as a call of its type | `call NAME` |
+| `@reference.call` with `@name` | `tags.scm` (Rust adds `calls.scm`) | calls; a struct literal counts as a call of its type. The call's `@arguments` list must be a direct child of the node captured, so a grammar that nests the list one level down (Kotlin's `call_suffix`) captures that level | `call NAME` |
 | `@function.inner`, `@class.inner`, `@statement.outer` | `textobjects.scm` | a body, and a block's statements | `start of`/`end of` a function or class |
 | `@parameter.inner` | `textobjects.scm` | one item of a list | `parameters in`, `call` |
 | `@comment.outer` | `textobjects.scm` | a comment (left out of bodies and lists; allow comments are read from it) | all |

@@ -1,0 +1,33 @@
+# The print_endline becomes a hole saying what it did, and the helper module is written beside it.
+patch = "planted.patch"
+at    = "lib/close_table.ml:5"
+
+[[holes]]
+name = "audit_call"
+kind = "expr"
+file = "lib/close_table.ml"
+line = 5
+
+[[holes]]
+name = "body"
+kind = "block"
+file = "lib/audit.ml"
+line = 7
+
+[[holes]]
+name = "helper"
+kind = "ident"
+file = "lib/audit.ml"
+line = 5
+
+[[holes]]
+name = "limit"
+kind = "expr"
+file = "lib/audit.ml"
+line = 6
+
+[[holes]]
+name = "value_type"
+kind = "type"
+file = "lib/audit.ml"
+line = 2

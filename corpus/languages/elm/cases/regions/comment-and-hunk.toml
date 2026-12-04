@@ -1,0 +1,3 @@
+# A question typed as a comment where the stub's body was, and the line of code that replaces it.
+file  = "src/Booking/CloseTable.elm"
+patch = "comment-and-hunk.patch"

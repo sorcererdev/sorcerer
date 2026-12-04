@@ -1,0 +1,27 @@
+# The print() becomes a hole saying what it did, and the helper file is written beside it.
+patch = "planted.patch"
+at    = "R/close_table.R:5"
+
+[[holes]]
+name = "audit_call"
+kind = "stmt"
+file = "R/close_table.R"
+line = 5
+
+[[holes]]
+name = "body"
+kind = "block"
+file = "R/audit.R"
+line = 4
+
+[[holes]]
+name = "helper"
+kind = "ident"
+file = "R/audit.R"
+line = 2
+
+[[holes]]
+name = "limit"
+kind = "expr"
+file = "R/audit.R"
+line = 3

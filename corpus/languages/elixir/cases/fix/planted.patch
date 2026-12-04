@@ -1,0 +1,10 @@
+--- a/lib/booking/close_table.ex
++++ b/lib/booking/close_table.ex
+@@ -4,6 +4,7 @@
+   alias Booking.Models
+ 
+   def close_table(bookings, table) do
++    IO.puts("closing #{table}")
+     raise "not implemented"
+   end
+ end

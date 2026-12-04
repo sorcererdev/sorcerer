@@ -1,0 +1,11 @@
+# Lua: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-lua 0.5.0, git 10fe0054734eec83049514ea2e718b2a56acd0c9. MIT.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/lua/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         tree-sitter-grammars/tree-sitter-lua v0.5.0  10fe0054734eec83049514ea2e718b2a56acd0c9  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-lua)
+lists.scm        sorcerer's own (not vendored): `@parameters` and `@arguments`, the lists anchors put items into.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, a call of `error(…)`.
+imports.scm      sorcerer's own (not vendored): `@import.path`, the name a `require("a.b")` gives.
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   tags.scm: none (byte-for-byte the pinned upstream file).
+#   textobjects.scm: none (byte-for-byte the pinned upstream file).

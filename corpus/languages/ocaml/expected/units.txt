@@ -1,0 +1,9 @@
+lib/close_table.ml:4-5 function close_table stub
+lib/models.ml:4-4 type guests
+lib/models.ml:7-7 type table
+lib/models.ml:10-10 type booking
+lib/models.ml:12-15 module Table
+lib/models.ml:14-14 function Table.same
+lib/models.ml:18-18 function is_for
+lib/modules.ml:2-2 function module_close_table
+lib/modules.ml:3-3 function module_models

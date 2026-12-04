@@ -1,0 +1,33 @@
+# The print becomes a hole saying what it did, and the helper file is written beside it.
+patch = "planted.patch"
+at    = "Sources/Booking/CloseTable.swift:3"
+
+[[holes]]
+name = "audit_call"
+kind = "stmt"
+file = "Sources/Booking/CloseTable.swift"
+line = 3
+
+[[holes]]
+name = "body"
+kind = "block"
+file = "Sources/Booking/Audit.swift"
+line = 4
+
+[[holes]]
+name = "helper"
+kind = "ident"
+file = "Sources/Booking/Audit.swift"
+line = 2
+
+[[holes]]
+name = "limit"
+kind = "expr"
+file = "Sources/Booking/Audit.swift"
+line = 3
+
+[[holes]]
+name = "value_type"
+kind = "type"
+file = "Sources/Booking/Audit.swift"
+line = 2

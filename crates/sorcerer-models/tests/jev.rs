@@ -172,6 +172,27 @@ fn jev_posts_with_the_bearer_key_and_the_pinned_model_and_records_the_call() {
     );
 }
 
+/// lackey records Jev's placement calls under their own verb, so they can be told from
+/// triage in the ledger and still be counted under the same cap.
+#[test]
+fn a_jev_for_a_verb_records_its_calls_under_that_verb() {
+    let mut s = mockito::Server::new();
+    s.mock("POST", "/v1/systemone")
+        .with_body(r#"{"answers": {"a": {"type": "noul", "noul": 0.9}}}"#)
+        .create();
+    let d = tempfile::TempDir::new().unwrap();
+    let ledger = JsonlLedger::at(d.path().join("l.jsonl"));
+    jev(&s.url(), Some(Arc::new(ledger.clone())))
+        .for_verb("place")
+        .ask(&[noul("a", &[])], &Cancel::default())
+        .unwrap();
+    let rows = ledger.read().unwrap().errands;
+    assert_eq!(
+        (rows[0].product.as_str(), rows[0].verb.as_str()),
+        ("scry", "place")
+    );
+}
+
 #[test]
 fn a_529_is_retried() {
     let mut s = mockito::Server::new();
