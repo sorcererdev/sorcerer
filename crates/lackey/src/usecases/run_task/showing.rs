@@ -3,9 +3,10 @@
 //! both change it, so it lives in the task, and every change shows the new line at once.
 
 use chrono::{DateTime, Utc};
+use serde_json::json;
 
 use crate::domain::plan::{Step, StepState};
-use crate::domain::status::{Standing, TaskProgress};
+use crate::domain::status::{Standing, TaskProgress, activity_of};
 use crate::domain::task::TaskState;
 
 use super::task_deps::{LiveTask, TaskDeps, lock};
@@ -20,6 +21,9 @@ const QUIET_REPEATED_SECONDS: i64 = 10;
 pub(super) struct Shown {
     steps: Vec<Step>,
     activity: String,
+    /// A fact about the activity, shown in brackets after it (`212 lines`); gone with the
+    /// activity.
+    detail: Option<String>,
     last_news: DateTime<Utc>,
     quiet_said_at: Option<DateTime<Utc>>,
     waiting_for_the_person: bool,
@@ -30,6 +34,7 @@ impl Shown {
         Shown {
             steps: Vec::new(),
             activity: "starting".to_string(),
+            detail: None,
             last_news: started,
             quiet_said_at: None,
             waiting_for_the_person: false,
@@ -57,9 +62,40 @@ fn show_what_it_does(live: &LiveTask, activity: &str, waiting: Waiting, deps: &T
     {
         let mut shown = lock(&live.shown);
         shown.activity = activity.to_string();
+        shown.detail = None;
         shown.waiting_for_the_person = matches!(waiting, Waiting::ForThePerson);
     }
     show_now(live, deps);
+}
+
+/// The task's line says a file is being written and how far the text has come. The agent's
+/// full call for the file, when it arrives, replaces this with the plain `writing …`.
+///
+/// Example: a `Write` of `src/gen.py` with 42 whole lines so far shows `writing gen.py (42
+/// lines)`; with none yet, `writing gen.py`.
+pub(super) fn show_composing(
+    live: &LiveTask,
+    tool: &str,
+    path: &str,
+    lines: usize,
+    deps: &TaskDeps,
+) {
+    let input = json!({ "path": path, "file_path": path });
+    let activity = activity_of(tool, &input, None, &deps.root);
+    {
+        let mut shown = lock(&live.shown);
+        shown.activity = activity;
+        shown.detail = (lines > 0).then(|| lines_text(lines));
+        shown.waiting_for_the_person = false;
+    }
+    show_now(live, deps);
+}
+
+fn lines_text(lines: usize) -> String {
+    match lines {
+        1 => "1 line".to_string(),
+        _ => format!("{lines} lines"),
+    }
 }
 
 /// The agent's list of steps, as it stands now; the steps it ticked since the last list are
@@ -135,6 +171,7 @@ fn progress_of(live: &LiveTask, deps: &TaskDeps) -> TaskProgress {
     TaskProgress {
         steps: shown.steps.clone(),
         files_written: record.files.len(),
+        detail: shown.detail.clone(),
         spent_usd: live.spent_so_far(deps.price_of),
         cap_usd: deps.config.budget_per_task,
         elapsed_seconds: (now - live.run_started).num_seconds().max(0) as u64,

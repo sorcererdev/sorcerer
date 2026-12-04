@@ -379,6 +379,19 @@ mod tests {
     }
 
     #[test]
+    fn a_file_being_written_shows_its_lines_so_far_in_the_views_text() {
+        let composing = TaskProgress {
+            detail: Some("212 lines".into()),
+            ..progress_at_five_of_sixteen()
+        };
+        let view = task_view_of(&running_record(), &composing, first_run_start(), home());
+        assert_eq!(
+            view.text,
+            "5 of 16 \u{b7} writing invoice.txt (212 lines) \u{b7} $0.61"
+        );
+    }
+
+    #[test]
     fn a_resumed_task_carries_its_earlier_seconds() {
         // ran 10 minutes, waited on its question, and was answered at 23:30
         let answered: DateTime<Utc> = "2026-12-03T23:30:00Z".parse().unwrap();

@@ -19,7 +19,9 @@ use crate::ports::agent::NextEvent;
 use crate::ports::editor::{JournalEntry, TaskReply};
 
 use super::finish::{Ending, finish_task};
-use super::showing::{heard_from_the_agent, show_activity, show_quiet_when_due, show_steps};
+use super::showing::{
+    heard_from_the_agent, show_activity, show_composing, show_quiet_when_due, show_steps,
+};
 use super::start::StartedTask;
 use super::task_deps::{LiveTask, TaskDeps};
 
@@ -119,8 +121,19 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
             model,
             usage,
         } => live.used(message_id, model, *usage),
+        AgentEvent::Thinking => show_activity(live, "thinking", deps),
+        AgentEvent::Trouble { what } => show_activity(live, &trouble_text(what), deps),
+        AgentEvent::Composing { tool, path, lines } => {
+            show_composing(live, tool, path, *lines, deps);
+        }
         AgentEvent::Text { .. } | AgentEvent::Finished(_) | AgentEvent::SessionGone => {}
     }
+}
+
+/// What the line says while the agent waits on Claude: `waiting on Claude (retrying (attempt 2
+/// of 10))`.
+fn trouble_text(what: &str) -> String {
+    format!("waiting on Claude ({what})")
 }
 
 /// Keeps the session's id on the record. A run that finds itself in another session than the
