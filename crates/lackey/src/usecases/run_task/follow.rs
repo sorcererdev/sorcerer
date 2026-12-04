@@ -89,7 +89,7 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
             model,
             usage,
         } => live.used(message_id, model, *usage),
-        AgentEvent::Text { .. } | AgentEvent::Finished(_) => {}
+        AgentEvent::Plan { .. } | AgentEvent::Text { .. } | AgentEvent::Finished(_) => {}
     }
 }
 

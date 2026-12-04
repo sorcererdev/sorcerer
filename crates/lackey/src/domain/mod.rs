@@ -13,6 +13,7 @@ pub mod loopback_message;
 pub mod mediums;
 pub mod paths;
 pub mod permissions;
+pub mod plan;
 pub mod prompt;
 pub mod region;
 pub mod region_record;
