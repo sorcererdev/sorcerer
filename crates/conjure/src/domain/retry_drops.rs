@@ -88,6 +88,8 @@ pub enum DropVerdict {
     Unsure,
     /// Jev was not asked (no key, the call failed, more than 5 drops).
     NotChecked,
+    /// What Jev was asked was larger than it can read, even with its long context.
+    TooLargeForJev,
 }
 
 impl DropVerdict {
@@ -104,6 +106,7 @@ impl DropVerdict {
             DropVerdict::LooksUnintended => "looks unintended",
             DropVerdict::Unsure => "maybe unintended",
             DropVerdict::NotChecked => "not checked",
+            DropVerdict::TooLargeForJev => "not checked: larger than Jev can read",
         }
     }
 }

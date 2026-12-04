@@ -44,8 +44,18 @@ pub struct Look<'a> {
     pub landed_by_tools: &'a [String],
 }
 
+/// What a triage gives back.
+pub struct Triage {
+    /// The records of the regions now in the file that lackey acts on, old and new.
+    pub acted_on: Vec<RegionRecord>,
+    /// Jev was asked and the request was larger than it can read, so nothing it would have
+    /// classified is kept (the person is told, see `Server::triage`).
+    pub too_large_for_jev: bool,
+}
+
 /// Classifies the regions the change makes and keeps them; gives back the records of the
-/// regions now in the file that lackey acts on, old and new.
+/// regions now in the file that lackey acts on, old and new, and whether Jev could not read
+/// the request.
 ///
 /// 1. Cut: the lines the person changed (not a tool's, not reflowed or moved:
 ///    `persons_changed_lines`) over the file's shape (`regions_of`).
@@ -58,7 +68,7 @@ pub struct Look<'a> {
 ///
 /// Example: a new sentence in a docstring is a hunk region; Jev says claim 0.91, addressed 0.82,
 /// and it is kept as a claim to check on save.
-pub fn triage_change(look: &Look, deps: &TriageDeps, cancel: &Cancel) -> Vec<RegionRecord> {
+pub fn triage_change(look: &Look, deps: &TriageDeps, cancel: &Cancel) -> Triage {
     let shape = deps.syntax.shape(Path::new(look.file), look.after);
     let changed = persons_changed_lines(look.before, look.after, look.landed_by_tools);
     let regions = regions_of(look.file, look.after, &changed, &shape);
@@ -84,27 +94,34 @@ pub fn triage_change(look: &Look, deps: &TriageDeps, cancel: &Cancel) -> Vec<Reg
             record(region, triaged)
         })
         .collect();
+    let asked = asked_of_jev(&for_jev, look, deps, cancel);
+    let too_large_for_jev = asked.is_err();
     records.extend(
-        asked_of_jev(&for_jev, look, deps, cancel)
+        asked
+            .unwrap_or_default()
             .into_iter()
             .map(|(region, triaged)| record(region, triaged)),
     );
     let _ = deps.regions.put(&records);
-    acted_on_in(look.file, look.after, deps)
+    Triage {
+        acted_on: acted_on_in(look.file, look.after, deps),
+        too_large_for_jev,
+    }
 }
 
-/// The regions Jev classified, each with its verdict; none when the caps or Jev say no.
+/// The regions Jev classified, each with its verdict; none when the caps or Jev say no. An
+/// error only when the request is larger than Jev can read (`Error::TooLong`).
 fn asked_of_jev(
     regions: &[Region],
     look: &Look,
     deps: &TriageDeps,
     cancel: &Cancel,
-) -> Vec<(Region, Triaged)> {
+) -> Result<Vec<(Region, Triaged)>, TooLargeForJev> {
     let Some(decider) = &deps.decider else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if regions.is_empty() || !triage_affordable(deps) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let session = deps
         .session
@@ -117,15 +134,20 @@ fn asked_of_jev(
             questions_for(region, &context_of(region, look.after, &session, &latest))
         })
         .collect();
-    let Ok(answers) = decider.ask(&questions, cancel) else {
-        return Vec::new();
+    let answers = match decider.ask(&questions, cancel) {
+        Ok(answers) => answers,
+        Err(sorcerer_models::Error::TooLong { .. }) => return Err(TooLargeForJev),
+        Err(_) => return Ok(Vec::new()),
     };
-    regions
+    Ok(regions
         .iter()
         .zip(answers.chunks(4))
         .map(|(region, four)| (region.clone(), verdict_of(four)))
-        .collect()
+        .collect())
 }
+
+/// The request was over what Jev can read, even with its long context.
+struct TooLargeForJev;
 
 fn triage_affordable(deps: &TriageDeps) -> bool {
     let errands = deps

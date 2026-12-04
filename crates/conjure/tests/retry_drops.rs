@@ -242,3 +242,37 @@ fn a_call_is_named_by_its_callee_with_argument_lists_cut_to_their_brackets() {
             .any(|named| named.kind == NameKind::Definition && named.name == "seat")
     );
 }
+
+/// A Jev whose request is over what it can read.
+struct TooLargeJev;
+
+impl sorcerer_models::ports::decider::Decider for TooLargeJev {
+    fn ask(
+        &self,
+        _: &[sorcerer_models::domain::decide::Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<sorcerer_models::domain::decide::Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "larger than Jev can read".into(),
+        })
+    }
+}
+
+#[test]
+fn a_request_larger_than_jev_can_read_is_said_as_such_not_as_no_jev() {
+    let d = cart_project();
+    let rule = ForbiddenWord::error("sqlite3", "commands-use-ports");
+    let rig = Rig::new(d.path(), &then(FIRST, DELETES_THE_SAVE));
+    let deps = ChangeDeps {
+        checker: &rule,
+        decider: Some(&TooLargeJev),
+        ..rig.deps()
+    };
+    let change = conjure_change(&ask_at_total(), &deps).unwrap();
+    assert_eq!(change.retry_drops[0].verdict, DropVerdict::TooLargeForJev);
+    assert_eq!(
+        said_drops_text(&change.retry_drops),
+        "dropped: save_total in cart.py (not checked: larger than Jev can read)"
+    );
+}

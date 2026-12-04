@@ -174,7 +174,7 @@ names `max_tokens_exceeded`) is posted once more by `post_reading_all_it_can` wi
 `TypeSafe-Danger-Zone-Long-Context: true` header (262k); over that too it is `Error::TooLong`,
 which `ask_one_request` hands up like a cancel instead of making the answers `Unsure`, so a caller
 that must not guess about a part of its input hears that Jev could not read it. Nothing is
-trimmed to fit, and the ledger row of that call has `ok` false with the reason as its note. A reply that does not fit a question's shape, or a call
+trimmed to fit, and each caller shows it plainly: lackey's triage warns once (`Triage::too_large_for_jev`), scry skips the pass with `Halt::JevCannotRead` ("the change is larger than Jev can read"), conjure says the drop `TooLargeForJev`; the ledger row of that call has `ok` false with the reason as its note. A reply that does not fit a question's shape, or a call
 that fails, makes that request's answers `Unsure`: a decider never guesses, and a pass that gets
 `Unsure` stops. Each call is a ledger row with verb `decide`.
 

@@ -96,7 +96,10 @@ impl Server {
             after,
             landed_by_tools: &landed_by_tools,
         };
-        triage_change(&look, &deps, cancel);
+        if triage_change(&look, &deps, cancel).too_large_for_jev {
+            self.client
+                .say_once("jev-too-large", MessageType::WARNING, JEV_CANNOT_READ);
+        }
     }
 
     /// The saved file's questions answered and claims checked, each shown on its line while
@@ -412,3 +415,7 @@ mod tests {
         );
     }
 }
+
+/// What the person is told, once a session, when the branch is larger than Jev can read.
+const JEV_CANNOT_READ: &str =
+    "lackey: this branch's changes are larger than Jev can read; no offers until they shrink";

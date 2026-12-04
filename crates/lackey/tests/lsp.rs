@@ -1460,3 +1460,42 @@ fn answered(marks: &[lsp_types::Diagnostic]) -> bool {
             .iter()
             .all(|mark| !mark.message.contains("when you save"))
 }
+
+/// A Jev whose every request is over what it can read.
+struct TooLargeJev;
+
+impl sorcerer_models::ports::decider::Decider for TooLargeJev {
+    fn ask(
+        &self,
+        _: &[sorcerer_models::domain::decide::Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<sorcerer_models::domain::decide::Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "the request is larger than Jev can read, even with the long context".into(),
+        })
+    }
+}
+
+#[test]
+fn a_branch_larger_than_jev_can_read_is_told_once_per_session() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::default()),
+            decider: Some(Arc::new(TooLargeJev)),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.type_text(FILE, &with_claim());
+    assert_eq!(
+        s.shown_message("lackey: this branch"),
+        "lackey: this branch's changes are larger than Jev can read; no offers until they shrink"
+    );
+    s.type_text(FILE, &with_claim().replace("two hours", "three hours"));
+    s.settle(Duration::from_millis(300));
+    assert_eq!(s.shown_count("lackey: this branch"), 0, "told once");
+    s.stop();
+}

@@ -124,7 +124,7 @@ connections answered at once; past that a connection is closed unanswered.
   (`SessionDiffs` in order, every diff whole, then the whole latest change: nothing is cut or left
   out, and no size constant exists. What does not fit Jev's window fails in `Jev::ask`, see the
   models book), `latest_change` and
-  `added_file_diff` (over `similar`). The strategy was chosen on the triage corpus
+  `added_file_diff` (over `similar`). `triage_change` gives back a `Triage { acted_on, too_large_for_jev }`; when Jev says `Error::TooLong`, `Server::triage` shows the warning once with `say_once("jev-too-large")`. The strategy was chosen on the triage corpus
   (below); its report is in the notes (the triage-context report of 2026-11-27).
 - `region_record.rs`: `RegionRecord` (the region, its triage, its `Reply`, dismissed),
   `ReplyVerdict`, `RegionRecords` (`regions.json`, `Versioned`), `Label` (a line of
