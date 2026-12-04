@@ -185,8 +185,8 @@ impl Server {
         self.send_view_of(&task.id);
     }
 
-    /// The view of a finished task that is no longer marked (kept, undone), sent once more so
-    /// the editor sees how it ended.
+    /// The view of a finished task that is no longer marked (kept, undone, or still waiting on
+    /// its question with its files settled), sent once more so the editor sees where it stands.
     pub(super) fn task_view_settled(&self, record: &TaskRecord, files: &[ShownFile]) {
         if !self.client.handles(TASK_METHOD) {
             return;
