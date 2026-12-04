@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **VS Code: do this asks which offer.** Where an instruction may continue a finished task, `ctrl+m a` shows a quick pick of the two offers, as Neovim does; one offer still runs directly.
+
 ## 0.15.0 — 2026-12-04
 
 Fifteen more languages (thirty-one in all), lackey tells you how a long task is going, and Jev reads

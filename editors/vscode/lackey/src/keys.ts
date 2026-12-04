@@ -21,6 +21,8 @@ export interface Key {
   none: string;
   prefix?: boolean;
   choose?: boolean;
+  // what the quick pick says above the matching actions
+  pickPrompt?: string;
   // the action's name the server knows the key by, so a mark can say which key to press
   // (`ctrl+m o opens the whole answer`)
   name?: string;
@@ -38,7 +40,7 @@ export function keysByName(keys: readonly Key[]): Record<string, string> {
 // gives its actions (crates/lackey/src/adapters/lsp/commands.rs). Do this and stop are right
 // under `ctrl+m` and in lackey's own group, `ctrl+m l`.
 export const KEYS: readonly Key[] = [
-  { command: 'lackey.keys.do', keys: ['ctrl+m a', 'ctrl+m l a'], name: 'sendAnswer', title: 'lackey: do this', also: ['lackey: send this answer', 'lackey: send this as your answer to '], prefix: true, none: 'lackey: no offer on this line: it was not read as an instruction. Ask for something new (`# Add a median(prices) function …`) or label it (ctrl+m l l)' },
+  { command: 'lackey.keys.do', keys: ['ctrl+m a', 'ctrl+m l a'], name: 'sendAnswer', title: 'lackey: do this', also: ['lackey: send this answer', 'lackey: send this as your answer to '], prefix: true, choose: true, pickPrompt: 'What should lackey do?', none: 'lackey: no offer on this line: it was not read as an instruction. Ask for something new (`# Add a median(prices) function …`) or label it (ctrl+m l l)' },
   { command: 'lackey.keys.goToQuestion', keys: ['ctrl+m l r'], title: 'lackey: Go to lackey\'s question', none: 'lackey: no question is waiting', name: 'goToQuestion' },
   { command: 'lackey.keys.stop', keys: ['ctrl+m q', 'ctrl+m l q'], title: 'lackey: Stop this task', none: 'lackey: no task is running' },
   { command: 'lackey.keys.showDiff', keys: ['ctrl+m l d'], title: 'lackey: Show diff', none: 'lackey: no task changed this line' },
@@ -46,11 +48,20 @@ export const KEYS: readonly Key[] = [
   { command: 'lackey.keys.journal', keys: ['ctrl+m l j'], title: 'lackey: Show journal', none: 'lackey: no task on this line' },
   { command: 'lackey.keys.openAnswer', keys: ['ctrl+m l o'], title: 'lackey: Open the answer', none: 'lackey: no long answer on this line', name: 'openAnswer' },
   { command: 'lackey.keys.dismiss', keys: ['ctrl+m l x'], title: 'lackey: Dismiss', none: 'lackey: nothing to dismiss on this line' },
-  { command: 'lackey.keys.label', keys: ['ctrl+m l l'], title: 'lackey: this was', prefix: true, choose: true, none: 'lackey: nothing to label on this line' },
+  { command: 'lackey.keys.label', keys: ['ctrl+m l l'], title: 'lackey: this was', prefix: true, choose: true, pickPrompt: 'What was this line?', none: 'lackey: nothing to label on this line' },
 ];
 
 // UNDO_LAST is the command of `ctrl+m u` when lackey changed the code last (undoLast.ts).
 export const UNDO_LAST = 'lackey.keys.undoLast';
+
+// needsPick is whether a key asks which action to run: it chooses and the line has more than
+// one match. One match runs directly.
+//
+// Example: do this on a line offering `lackey: do this · continues "…"` and `lackey: do this
+// as a new task · …` needs a pick; on a line offering only `lackey: do this · ~$0.50` it does not.
+export function needsPick(matching: readonly unknown[], key: Pick<Key, 'choose'>): boolean {
+  return key.choose === true && matching.length > 1;
+}
 
 // actionsFor is the actions a key runs or offers, in the server's order: the one titled exactly
 // `title`, or, for a prefix key, every action whose title starts with it.

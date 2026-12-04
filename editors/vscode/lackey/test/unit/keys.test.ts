@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { actionsFor, KEYS, keysByName } from '../../src/keys';
+import { actionsFor, KEYS, keysByName, needsPick } from '../../src/keys';
 
 const LINE = [
   { title: 'lackey: do this · ~$0.50 · sonnet' },
@@ -65,4 +65,24 @@ test('do_this_runs_either_offer_of_an_instruction_that_may_continue_a_task', () 
     { title: 'lackey: Dismiss' },
   ];
   assert.deepEqual(actionsFor(line, key('lackey.keys.do')), line.slice(0, 2));
+});
+
+test('do_this_asks_which_when_the_line_offers_a_resume_and_a_new_task', () => {
+  const line = [
+    { title: 'lackey: do this · continues “Add median”' },
+    { title: 'lackey: do this as a new task · ~$0.50 · sonnet' },
+    { title: 'lackey: Dismiss' },
+  ];
+  const matching = actionsFor(line, key('lackey.keys.do'));
+  assert.deepEqual(matching, [line[0], line[1]]);
+  assert.equal(needsPick(matching, key('lackey.keys.do')), true);
+});
+
+test('do_this_runs_a_single_offer_without_asking', () => {
+  const matching = actionsFor(LINE, key('lackey.keys.do'));
+  assert.equal(needsPick(matching, key('lackey.keys.do')), false);
+});
+
+test('a_key_that_does_not_choose_never_asks', () => {
+  assert.equal(needsPick([{}, {}], key('lackey.keys.dismiss')), false);
 });
