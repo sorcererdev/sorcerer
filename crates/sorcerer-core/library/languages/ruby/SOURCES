@@ -1,0 +1,16 @@
+# Ruby: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-ruby 0.23.1, git 71bd32fb7607035768799732addba884a37a6210. MIT.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/ruby/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         tree-sitter/tree-sitter-ruby v0.23.1  71bd32fb7607035768799732addba884a37a6210  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-ruby)
+lists.scm        sorcerer's own (not vendored): `@parameters` and `@arguments`, the lists anchors put items into.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `raise NotImplementedError…`.
+imports.scm      sorcerer's own (not vendored): `@import.path`, the string a `require` or `require_relative` names.
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   tags.scm: the method and class patterns lose their `(comment)* @doc` prefix and the `#strip!`
+#   and `#select-adjacent!` directives (the definition stays; only the doc comment is dropped).
+#   The last pattern, a bare identifier or constant as a `@reference.call` guarded by
+#   `#is-not? local`, is removed: it needs locals. The `(call method: …) @reference.call` pattern
+#   is kept: it marks the whole call.
+#   textobjects.scm: added `(body_statement (_) @statement.outer)` and `@function.inner` for the
+#   body of a method written without a `body_statement` (`def f = x`), after the upstream text.

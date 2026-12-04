@@ -27,6 +27,7 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | YAML | `.yml`, `.yaml` | not reviewed | does not run | rules, holes (`expr`), regions `#` | comments |
 | TOML | `.toml` | not reviewed | does not run | rules, holes (`expr`), regions `#` | comments |
 | JSON | `.json` | not reviewed | does not run | rules, holes (`expr`); no regions or allow comments | — |
+| Ruby | `.rb`, `.rake`, `.gemspec`, `Rakefile`, `Gemfile` | reviewed (classes, modules, methods) | `require_relative` and `require` followed (beside the file, under `lib/`) | rules, holes (no `type`), regions `#`, anchors, fixes | comments, stubs (`raise NotImplementedError`) |
 | Lua | `.lua` | reviewed (functions, module functions, methods) | `require("a.b")` followed (`a/b.lua`, `a/b/init.lua`, under `lua/`) | rules, holes (no `type`), regions `--`, anchors, fixes | comments, stubs (`error(…)`) |
 
 What the columns mean:
