@@ -93,6 +93,40 @@ pub fn offer_title(estimate: Option<f64>, model: &str) -> String {
     }
 }
 
+/// The offer for an instruction Jev says carries a finished task on (R12):
+/// `lackey: do this · continues "rename Order to Purchase"`.
+pub fn continues_offer_title(title: &str) -> String {
+    format!("lackey: do this · continues \u{201c}{title}\u{201d}")
+}
+
+/// The offer beside it, or alone when Jev could not say: `lackey: do this as a new task ·
+/// ~$0.50 · sonnet`, and with no word from Jev, `… · continuing needs Jev`.
+pub fn new_task_offer_title(price: &str, needs_jev: ContinuingNeedsJev) -> String {
+    let offer = format!("lackey: do this as a new task · {price}");
+    match needs_jev {
+        ContinuingNeedsJev::No => offer,
+        ContinuingNeedsJev::Yes => format!("{offer} · continuing needs Jev"),
+    }
+}
+
+/// Whether an offer says that continuing the finished task needs Jev.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContinuingNeedsJev {
+    No,
+    Yes,
+}
+
+/// The offer on text Jev takes for the answer to an open question (design 2.6):
+/// `lackey: send this as your answer to "Keep the old table name?"`.
+pub fn send_as_answer_title(question: &str) -> String {
+    format!("lackey: send this as your answer to \u{201c}{question}\u{201d}")
+}
+
+/// The mark on such text: it is offered, never sent unasked.
+pub fn reads_as_answer_text(question: &str) -> String {
+    format!("lackey: this reads as your answer to \u{201c}{question}\u{201d} · its action sends it")
+}
+
 /// How many files, said: `1 file`, `3 files`.
 pub fn files_text(count: usize) -> String {
     match count {

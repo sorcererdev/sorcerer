@@ -300,7 +300,7 @@ impl Server {
     }
 
     /// The answer typed under a question in this text of its file, by the rule of position.
-    fn typed_answer_in(&self, pending: &PendingAsk, text: &str) -> Option<TypedAnswer> {
+    pub(super) fn typed_answer_in(&self, pending: &PendingAsk, text: &str) -> Option<TypedAnswer> {
         let lines = self.question_lines(pending, text)?;
         let marks = self.question_marks_of(pending);
         let form = match &pending.question.placed {

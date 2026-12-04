@@ -11,7 +11,8 @@ use lsp_types::{
 use serde_json::json;
 use sorcerer_lsp::uri_of;
 
-use crate::domain::log_text::{seconds_text, task_mark_text, usd};
+use crate::domain::continuing::{MayContinue, TaskOffer};
+use crate::domain::log_text::{reads_as_answer_text, seconds_text, task_mark_text, usd};
 use crate::domain::mediums::MarkSeverity;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::region_record::{RegionRecord, Reply, ReplyVerdict};
@@ -47,16 +48,17 @@ impl Server {
     }
 
     fn region_mark(&self, record: &RegionRecord, range: Range) -> Option<Diagnostic> {
+        if let Some(answers) = self.answer_it_offers(record) {
+            let message = reads_as_answer_text(&answers.title);
+            return Some(self.region_diagnostic(record, range, message, DiagnosticSeverity::HINT));
+        }
         let kind = record.acting_kind()?;
         let (message, severity) = match (&record.reply, kind) {
             (Some(reply), _) if reply.verdict == ReplyVerdict::Failed => {
                 (failed_text(&reply.text), DiagnosticSeverity::WARNING)
             }
             (Some(reply), _) => self.reply_mark(reply),
-            (None, Kind::Instruction) => (
-                format!("lackey: I can do this · {}", self.offer_price()),
-                DiagnosticSeverity::HINT,
-            ),
+            (None, Kind::Instruction) => (self.offer_mark(record), DiagnosticSeverity::HINT),
             (None, Kind::Question) if !self.answer_is_running(record) => {
                 (question_at_save_text(), DiagnosticSeverity::HINT)
             }
@@ -65,6 +67,33 @@ impl Server {
             }
             (None, _) => return None,
         };
+        Some(self.region_diagnostic(record, range, message, severity))
+    }
+
+    /// The offer's mark: `lackey: I can do this · ~$0.50 · sonnet`, or for an instruction that
+    /// carries a finished task on, `… · continues "…"`, or, when Jev could not say whether it
+    /// does, `… · continuing needs Jev`.
+    fn offer_mark(&self, record: &RegionRecord) -> String {
+        let price = self.offer_price();
+        match record.triaged.continues.as_ref().map(MayContinue::offer) {
+            None | Some(TaskOffer::New) => format!("lackey: I can do this · {price}"),
+            Some(TaskOffer::Continues { title, .. }) => {
+                format!("lackey: I can do this · continues \u{201c}{title}\u{201d}")
+            }
+            Some(TaskOffer::NewSinceContinuingNeedsJev) => {
+                format!("lackey: I can do this · {price} · continuing needs Jev")
+            }
+        }
+    }
+
+    /// A region's mark with this message, its citations related when the editor shows them.
+    fn region_diagnostic(
+        &self,
+        record: &RegionRecord,
+        range: Range,
+        message: String,
+        severity: DiagnosticSeverity,
+    ) -> Diagnostic {
         let related = record.reply.as_ref().map(|reply| {
             reply
                 .citations
@@ -81,7 +110,7 @@ impl Server {
                 })
                 .collect::<Vec<_>>()
         });
-        Some(Diagnostic {
+        Diagnostic {
             range,
             severity: Some(severity),
             code: Some(NumberOrString::String("region".into())),
@@ -91,7 +120,7 @@ impl Server {
                 .filter(|related| !related.is_empty() && self.client.related_information()),
             data: Some(json!({ "region": record.region.id })),
             ..Diagnostic::default()
-        })
+        }
     }
 
     /// Whether the question or claim is being answered now: its line already says so

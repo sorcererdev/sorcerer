@@ -595,8 +595,41 @@ box, no picker (the picker is only for a command's permission).
   your answer as an edit of yours to keep: it gets it as the answer only. When the task's session
   was gone and nothing took your answer, the question and the answer stay too.
 
+- **An answer written somewhere else.** Text you write away from the question (under the
+  instruction while the question is in the note, say) is not the answer by position. While a
+  task waits, Jev is asked one more yes-or-no about each new piece of text: is this the answer
+  to the open question? When it says yes, the text's line says `lackey: this reads as your
+  answer to "…" · its action sends it` and offers *lackey: send this as your answer to "…"*
+  in place of *do this*. It is never sent unasked, and saving sends nothing. Without Jev only
+  the rule of position holds. What you type under the question itself is never read by Jev at
+  all: it is the answer, so it costs no call and is never offered as a new task.
+
 A task from the terminal has no one to type under a question: it is written in the task's note,
 the command prints `asked: … · answer with: lackey answer <task> "…"`, and the task pauses.
+
+### Continuing a finished task
+
+An instruction you write in the file of a task that finished its turn (`done`, or `kept` once
+you saved its files) may carry that task on: *now the tests too*, *also log each refusal*. Jev
+decides, with the earlier instruction, its last words and the files it changed before it. When
+Jev says it carries the task on, the offer reads
+
+```
+lackey: do this · continues "rename Order to Purchase everywhere"
+lackey: do this as a new task · ~$0.50 · sonnet
+```
+
+The first resumes the earlier task's Claude Code session, so the agent remembers what it did
+and why; every permission and fence is passed again, as on any resume. The second starts a
+fresh session, as always. When Jev says the instruction is new work, only the usual *do this*
+is offered. Without Jev nothing decides in its place: only *do this as a new task* is offered,
+and it says `continuing needs Jev`. The task considered is the latest that finished its turn
+in that file; one that failed, was stopped, interrupted or undone is not carried on.
+
+A continuing task is a new task: its own line in `tasks.jsonl` (with `continues` naming the
+earlier one), its own marks, diff and undo, and its own full $2.00, counted from the session's
+total at the moment it starts. What the earlier task spent is not counted against it; the
+day's $5.00 cap holds as for any task.
 
 ## Usage and the caps
 

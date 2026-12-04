@@ -1,7 +1,8 @@
 //! The capabilities, the code actions on a line, and the commands they run.
 //!
 //! On a line: a region's actions (*Show code*, where its answer is: *Open the answer*, *Put
-//! inline*, *Move to a note*; *Dismiss*, the offer, the four labels), a waiting question's options, a finished task's (*Show diff*, *Undo this
+//! inline*, *Move to a note*; *Dismiss*, the offer or the two offers of an instruction that may
+//! continue a finished task, *send this as your answer*, the four labels), a waiting question's options, a finished task's (*Show diff*, *Undo this
 //! task*, *Keep this task*, *Show journal*) and a running task's *Stop this task* and *Show journal*.
 
 use std::path::Path;
@@ -15,6 +16,10 @@ use lsp_types::{
 use serde_json::{Value, json};
 use sorcerer_lsp::path_of;
 
+use crate::domain::continuing::{MayContinue, TaskOffer};
+use crate::domain::log_text::{
+    ContinuingNeedsJev, continues_offer_title, new_task_offer_title, send_as_answer_title,
+};
 use crate::domain::placement::{Placement, ReplyPlace};
 use crate::domain::region_record::{RegionRecord, ReplyVerdict};
 use crate::domain::task::OpenQuestion;
@@ -24,8 +29,10 @@ use sorcerer_core::domain::unit::Span;
 use super::server_state::{Server, lock};
 
 /// The commands the code actions run, and `lackey.taskState`, which an editor asks itself.
-const COMMANDS: [&str; 18] = [
+const COMMANDS: [&str; 20] = [
     "lackey.do",
+    "lackey.continue",
+    "lackey.sendAsAnswer",
     "lackey.openAnswer",
     "lackey.stop",
     "lackey.showDiff",
@@ -89,7 +96,11 @@ impl Server {
             // a question's lines and the answer under it offer no new task, and one Dismiss,
             // the question's: the do-this key sends the answer there and must never start a
             // task with it instead, and the dismiss key must not have two to pick from
-            actions.retain(|action| !runs(action, "lackey.do") && !runs(action, "lackey.dismiss"));
+            actions.retain(|action| {
+                ["lackey.do", "lackey.continue", "lackey.dismiss"]
+                    .iter()
+                    .all(|command| !runs(action, command))
+            });
         }
         actions.extend(self.ask_actions(&path, first, last));
         actions.extend(question_actions);
@@ -129,7 +140,10 @@ impl Server {
     /// The actions of the regions on the lines, each title once, so two regions on one line (a
     /// stub and the comment in it) do not offer two rows a person cannot tell apart:
     ///
-    /// - *do this* for the offering region that spans the most lines (a stub holds its comment);
+    /// - *do this* for the offering region that spans the most lines (a stub holds its comment),
+    ///   or the offers of [`Server::offer_actions`] when it may continue a finished task;
+    /// - *send this as your answer* for a region Jev takes for the answer to an open question,
+    ///   which then offers no task;
     /// - *Show code* for the first region with an answer, and the actions that move its
     ///   answer from where it is ([`placement_actions`]);
     /// - one *Dismiss* and one set of labels, for every region there.
@@ -137,15 +151,25 @@ impl Server {
     /// Each region comes with how many lines it spans beyond its first.
     fn regions_actions(&self, regions: &[(RegionRecord, u32)]) -> Vec<CodeActionOrCommand> {
         let mut actions = Vec::new();
+        let answering = regions
+            .iter()
+            .find_map(|(record, _)| Some((record, self.answer_it_offers(record)?)));
+        if let Some((record, answers)) = &answering {
+            actions.push(action(
+                &send_as_answer_title(&answers.title),
+                "lackey.sendAsAnswer",
+                json!([record.region.id, answers.question]),
+            ));
+        }
         let offering = regions
             .iter()
             .filter(|(record, _)| record.offers_a_task())
+            .filter(|(record, _)| self.answer_it_offers(record).is_none())
             .max_by_key(|(_, extra_lines)| *extra_lines);
         if let Some((record, _)) = offering
             && self.running_task().is_none()
         {
-            let id = json!([record.region.id]);
-            actions.push(action(&self.offer_title(), "lackey.do", id));
+            actions.extend(self.offer_actions(record));
         }
         let answered = regions.iter().find_map(|(record, _)| {
             let reply = record.reply.as_ref()?;
@@ -177,6 +201,31 @@ impl Server {
             actions.extend(label_actions(&all));
         }
         actions
+    }
+
+    /// What an instruction offers: *do this*; when Jev says it carries the finished task of
+    /// its file on, *do this · continues "…"* first and *do this as a new task* beside it (R12);
+    /// when Jev could not be asked, only *do this as a new task*, saying continuing needs Jev.
+    fn offer_actions(&self, record: &RegionRecord) -> Vec<CodeActionOrCommand> {
+        let id = &record.region.id;
+        let as_new = |needs_jev| {
+            let title = new_task_offer_title(&self.offer_price(), needs_jev);
+            action(&title, "lackey.do", json!([id]))
+        };
+        match record.triaged.continues.as_ref().map(MayContinue::offer) {
+            None | Some(TaskOffer::New) => {
+                vec![action(&self.offer_title(), "lackey.do", json!([id]))]
+            }
+            Some(TaskOffer::Continues { task, title }) => vec![
+                action(
+                    &continues_offer_title(&title),
+                    "lackey.continue",
+                    json!([id, task]),
+                ),
+                as_new(ContinuingNeedsJev::No),
+            ],
+            Some(TaskOffer::NewSinceContinuingNeedsJev) => vec![as_new(ContinuingNeedsJev::Yes)],
+        }
     }
 
     fn ask_actions(&self, path: &Path, first: u32, last: u32) -> Vec<CodeActionOrCommand> {
@@ -285,6 +334,12 @@ impl Server {
         };
         match command {
             "lackey.do" => on_a_thread(Box::new(move |server| server.do_region(&first))),
+            "lackey.continue" => on_a_thread(Box::new(move |server| {
+                server.continue_region(&first, &second);
+            })),
+            "lackey.sendAsAnswer" => on_a_thread(Box::new(move |server| {
+                server.send_region_as_answer(&first, &second);
+            })),
             "lackey.openAnswer" => self.open_answer(&first),
             "lackey.stop" => self.stop_task(&first),
             "lackey.showDiff" => self.show_diff(&first, Path::new(&second)),

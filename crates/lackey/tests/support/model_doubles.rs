@@ -13,8 +13,9 @@ use sorcerer_models::ports::researcher::Researcher;
 
 /// Answers `kind` with the chosen kind at its probability, `addressed` with its probability,
 /// `placement` with how likely it finds `inline` when it was told one ([`StubJev::placing`]),
-/// and every other question yes at 0.9 (the claim checker's guards included; a placement asked
-/// of a stub that was told none is so not answered).
+/// `continues` and `answers_open_question` with how likely it finds yes (0 unless told), and
+/// every other question yes at 0.9 (the claim checker's guards included; a placement asked of a
+/// stub that was told none is so not answered).
 pub struct StubJev {
     pub kind: &'static str,
     pub kind_p: f64,
@@ -22,6 +23,10 @@ pub struct StubJev {
     pub inline: Option<f64>,
     /// What it calls a task's final text (`question`, `report`, `nothing`), when told one.
     pub final_text: Option<&'static str>,
+    /// How likely it finds that a new instruction continues the finished task.
+    pub continues: f64,
+    /// How likely it finds that text written elsewhere answers the open question.
+    pub answers: f64,
     pub asked: Mutex<Vec<Question>>,
 }
 
@@ -33,8 +38,21 @@ impl StubJev {
             addressed,
             inline: None,
             final_text: None,
+            continues: 0.0,
+            answers: 0.0,
             asked: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The same stub, finding every new instruction continues the finished task this likely.
+    pub fn continuing(self, continues: f64) -> StubJev {
+        StubJev { continues, ..self }
+    }
+
+    /// The same stub, taking any text written elsewhere for the open question's answer this
+    /// likely.
+    pub fn taking_as_answer(self, answers: f64) -> StubJev {
+        StubJev { answers, ..self }
     }
 
     /// The same stub, finding a reply `inline` this likely (`buffer` the rest).
@@ -97,6 +115,8 @@ impl Decider for StubJev {
                     answer: match kind {
                         "kind" => Answer::Chosen(self.kind.into(), Confidence::Known(self.kind_p)),
                         "addressed" => Answer::Yes(Confidence::Known(self.addressed)),
+                        "continues" => Answer::Yes(Confidence::Known(self.continues)),
+                        "answers_open_question" => Answer::Yes(Confidence::Known(self.answers)),
                         _ => Answer::Yes(Confidence::Known(0.9)),
                     },
                     distribution: Vec::new(),

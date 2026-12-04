@@ -1,6 +1,7 @@
 //! Running one task: start it, follow it, answer its helper processes, finish it.
 //!
-//! - `start.rs`: `start_task` (the day's cap, the record, the first message, the agent).
+//! - `start.rs`: `start_task` (the day's cap, the record, the first message, the agent), and
+//!   `continue_task`, the same on a finished task's session with a cap of its own.
 //! - `follow.rs`: `follow_task` (the status line, the final text, the end).
 //! - `answer_request.rs`: `answer_request`, which routes a helper's request to
 //!   `tool_calls.rs` (`answer_tool_call`, the six mediums), `permissions.rs`
@@ -25,5 +26,5 @@ pub use feed::STOP_EVENT;
 pub use finish::{ANSWER_NOT_TAKEN_NOTE, Ending, SESSION_GONE_NOTE, TASK_VERB, finish_task};
 pub use follow::follow_task;
 pub use resume::{ResumeOrder, ResumeRefused, resume_task};
-pub use start::{StartedTask, TaskOrder, TaskRefused, start_task};
+pub use start::{StartedTask, TaskOrder, TaskRefused, continue_task, start_task};
 pub use task_deps::{LiveTask, TaskDeps};

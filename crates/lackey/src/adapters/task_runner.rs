@@ -8,7 +8,7 @@ use crate::domain::loopback_message::LoopbackReply;
 use crate::domain::task::TaskRecord;
 use crate::usecases::run_task::{
     LiveTask, ResumeOrder, ResumeRefused, StartedTask, TaskDeps, TaskOrder, TaskRefused,
-    answer_request, follow_task, resume_task, start_task,
+    answer_request, continue_task, follow_task, resume_task, start_task,
 };
 
 use super::loopback::{Handler, Loopback};
@@ -55,6 +55,25 @@ impl TaskRunner {
     ) -> Result<StartedTask, TaskRefused> {
         self.findable_while_starting(before_the_agent, |findable| {
             start_task(order, self.loopback.way_back(), &self.deps, findable)
+        })
+    }
+
+    /// Starts a task that carries on the finished task `earlier`, on its session, as
+    /// [`TaskRunner::start_with`] starts one.
+    pub fn continue_with(
+        &self,
+        order: &TaskOrder,
+        earlier: &str,
+        before_the_agent: impl FnOnce(&Arc<LiveTask>),
+    ) -> Result<StartedTask, TaskRefused> {
+        self.findable_while_starting(before_the_agent, |findable| {
+            continue_task(
+                order,
+                earlier,
+                self.loopback.way_back(),
+                &self.deps,
+                findable,
+            )
         })
     }
 

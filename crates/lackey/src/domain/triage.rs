@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 use sorcerer_models::domain::decide::{Answer, Confidence, Question, Shape, UnsureAnswer, Weighed};
 
+use crate::domain::continuing::{AnswersQuestion, MayContinue};
 use crate::domain::region::{Region, RegionPlace};
 use crate::domain::triage_context::TriageContext;
 
@@ -68,6 +69,14 @@ pub struct Triaged {
     pub needs_decision: Option<f64>,
     /// Set by a free rule, not Jev.
     pub by_rule: bool,
+    /// For an instruction written where a finished task was asked: that task, and whether Jev
+    /// says the instruction carries it on. A record written before there was one has none.
+    #[serde(default)]
+    pub continues: Option<MayContinue>,
+    /// For a region written while a task waits on its question: whether Jev says it is the
+    /// answer. A record written before there was one has none.
+    #[serde(default)]
+    pub answers: Option<AnswersQuestion>,
 }
 
 /// The kind a free rule gives, with no call: a stub is an instruction.
@@ -79,6 +88,8 @@ pub fn free_kind(region: &Region) -> Option<Triaged> {
         wants_now: None,
         needs_decision: None,
         by_rule: true,
+        continues: None,
+        answers: None,
     })
 }
 
@@ -213,6 +224,8 @@ pub fn verdict_of(answers: &[Weighed]) -> Triaged {
         wants_now: p(2),
         needs_decision: p(3),
         by_rule: false,
+        continues: None,
+        answers: None,
     }
 }
 

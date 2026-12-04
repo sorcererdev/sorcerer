@@ -19,7 +19,7 @@ use lackey::domain::region_record::{Label, RegionRecord};
 use lackey::domain::triage_context::{FileDiff, SessionDiffs, added_file_diff, latest_change};
 use lackey::ports::region_store::RegionStore;
 use lackey::ports::session_changes::SessionChanges;
-use lackey::usecases::triage_regions::{Look, TriageDeps, triage_change};
+use lackey::usecases::triage_regions::{Look, TasksNow, TriageDeps, triage_change};
 use serde::Deserialize;
 use sorcerer_core::Cancel;
 use sorcerer_core::adapters::env::SystemEnv;
@@ -153,12 +153,14 @@ fn triaged(
         ledger: Arc::new(JsonlLedger::for_project(project).unwrap()),
         clock: Arc::new(FixedClock::thanksgiving()),
         config: LackeyConfig::default(),
+        tasks: TasksNow::default(),
     };
     let look = Look {
         file: &case.file,
         before: &before,
         after: &after,
         landed_by_tools: &[],
+        talk: &[],
     };
     triage_change(&look, &deps, &Cancel::default());
     let kept = regions.of_file(&case.file);

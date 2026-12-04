@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
+
 use sorcerer_core::domain::generated_regions::generated_regions_line;
 
 use crate::domain::budget::{day_allows, spent_today};
@@ -9,7 +11,7 @@ use crate::domain::edits_text::{FileEdit, unsaved_edits_text};
 use crate::domain::log_text::usd;
 use crate::domain::prompt::{TaskPlace, agent_rules, task_prompt};
 use crate::domain::task::{TaskRecord, TaskState, task_id};
-use crate::ports::agent::{Running, Session, TaskRequest, WayBack};
+use crate::ports::agent::{Running, Session, SessionId, TaskRequest, WayBack};
 
 use super::task_deps::{LiveTask, TaskDeps};
 
@@ -43,6 +45,11 @@ pub enum TaskRefused {
     NotStarted(String),
     /// The instruction is in a file the fences keep from every model (`.env`).
     Fenced(String),
+    /// The earlier task cannot be carried on (it is gone, it did not finish its turn, or its
+    /// session is not one claude gives): the person can do the instruction as a new task.
+    CannotContinue {
+        task: String,
+    },
 }
 
 impl TaskRefused {
@@ -57,11 +64,14 @@ impl TaskRefused {
             TaskRefused::Fenced(file) => {
                 format!("lackey: {file} is fenced; no task starts in it")
             }
+            TaskRefused::CannotContinue { task } => {
+                format!("lackey: task {task} cannot be continued · do this as a new task")
+            }
         }
     }
 }
 
-/// Starts a task.
+/// Starts a task on a session of its own.
 ///
 /// 1. Refuses when the day's budget is spent, or the instruction is in a fenced file.
 /// 2. Records it `running` and journals the instruction.
@@ -82,19 +92,112 @@ pub fn start_task(
     deps: &TaskDeps,
     before_the_agent: impl FnOnce(&Arc<LiveTask>),
 ) -> Result<StartedTask, TaskRefused> {
+    begin_task(order, Beginning::Fresh, way_back, deps, before_the_agent)
+}
+
+/// Starts a task that carries on an earlier one (R12): a new task, with its own record and its
+/// own full cap, on the earlier task's session, which it resumes with every fence passed again.
+///
+/// Its spend is counted from the session's running total at the moment it starts (the earlier
+/// task's `SessionSpend`), so what the earlier task spent is not counted against it; the day's
+/// cap holds as for any task. Refused as [`start_task`] is, and when the earlier task is gone,
+/// did not finish its turn (`done` or `kept`), or has no session claude gives.
+///
+/// Example: a task that cost $1.71 left its session's total at $1.71; the instruction that
+/// continues it starts with `--resume <that session> --max-budget-usd 2`, and when its run
+/// reports a session total of $2.21 it has cost $0.50.
+pub fn continue_task(
+    order: &TaskOrder,
+    earlier: &str,
+    way_back: WayBack,
+    deps: &TaskDeps,
+    before_the_agent: impl FnOnce(&Arc<LiveTask>),
+) -> Result<StartedTask, TaskRefused> {
+    let beginning = carried_on(earlier, deps)?;
+    begin_task(order, beginning, way_back, deps, before_the_agent)
+}
+
+/// Whether a task begins its own session or carries an earlier one on.
+enum Beginning {
+    Fresh,
+    Continues {
+        earlier: Box<TaskRecord>,
+        session: SessionId,
+    },
+}
+
+impl Beginning {
+    /// The task's first record: a new task's, and for one that carries another on, the
+    /// earlier task's session and where its spend stands.
+    fn record(&self, order: &TaskOrder, now: DateTime<Utc>) -> TaskRecord {
+        let started = TaskRecord::started(
+            &task_id(now, &order.instruction),
+            &order.instruction,
+            &order.file,
+            order.line,
+            now,
+        )
+        .run_by(std::process::id());
+        match self {
+            Beginning::Fresh => started,
+            Beginning::Continues { earlier, .. } => TaskRecord {
+                session_id: earlier.session_id.clone(),
+                session_spend: earlier.session_spend,
+                continues: Some(earlier.id.clone()),
+                ..started
+            },
+        }
+    }
+
+    fn session(&self) -> Session {
+        match self {
+            Beginning::Fresh => Session::New,
+            Beginning::Continues { session, .. } => Session::Resumed(session.clone()),
+        }
+    }
+}
+
+/// The earlier task to carry on, when it can be: it finished its turn and its session is one
+/// claude gives.
+fn carried_on(earlier: &str, deps: &TaskDeps) -> Result<Beginning, TaskRefused> {
+    let cannot = || TaskRefused::CannotContinue {
+        task: earlier.to_string(),
+    };
+    let tasks = deps
+        .tasks
+        .read()
+        .map_err(|e| TaskRefused::NotStarted(e.to_string()))?
+        .tasks;
+    let task = tasks
+        .into_iter()
+        .find(|task| task.id == earlier)
+        .filter(|task| matches!(task.state, TaskState::Done | TaskState::Kept))
+        .ok_or_else(cannot)?;
+    let session = task
+        .session_id
+        .as_deref()
+        .and_then(SessionId::parse)
+        .ok_or_else(cannot)?;
+    Ok(Beginning::Continues {
+        earlier: Box::new(task),
+        session,
+    })
+}
+
+/// The steps of [`start_task`], for a task on its own session or on an earlier task's.
+fn begin_task(
+    order: &TaskOrder,
+    beginning: Beginning,
+    way_back: WayBack,
+    deps: &TaskDeps,
+    before_the_agent: impl FnOnce(&Arc<LiveTask>),
+) -> Result<StartedTask, TaskRefused> {
     refuse_a_spent_day(deps)?;
     if !deps.fences.allows(&deps.root.join(&order.file)) {
         return Err(TaskRefused::Fenced(order.file.clone()));
     }
     let now = deps.clock.now();
-    let record = TaskRecord::started(
-        &task_id(now, &order.instruction),
-        &order.instruction,
-        &order.file,
-        order.line,
-        now,
-    )
-    .run_by(std::process::id());
+    let record = beginning.record(order, now);
     let live = Arc::new(LiveTask::new(record.clone()));
     let _ = deps.tasks.append(&record);
     let _ = deps
@@ -109,7 +212,7 @@ pub fn start_task(
         max_turns: deps.config.max_turns,
         root: deps.root.clone(),
         way_back,
-        session: Session::New,
+        session: beginning.session(),
     };
     before_the_agent(&live);
     match deps.agent.start(&request) {

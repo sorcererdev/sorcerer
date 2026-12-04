@@ -133,6 +133,10 @@ pub struct TaskRecord {
     /// written before there was one names none.
     #[serde(default)]
     pub runner: Option<u32>,
+    /// The earlier task this one carries on, whose session it resumed; none for a task that
+    /// began its own session, and on a line written before there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<String>,
     /// When its first run started.
     pub started: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
@@ -163,6 +167,7 @@ impl TaskRecord {
             question: None,
             files_settled: None,
             runner: None,
+            continues: None,
             started: at,
             ended: None,
             seconds_run: 0,

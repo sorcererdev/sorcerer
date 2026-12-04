@@ -49,6 +49,14 @@ connections answered at once; past that a connection is closed unanswered.
   `LiveTask::changed_file` clears it on every write, so a resumed run that wrote a file ends
   `done`),
   `TaskRows`, `latest_of_each`, `task_id`.
+- `continuing.rs`: the two questions about tasks that triage asks beside a region's kind.
+  `task_to_continue` (the latest task asked in the file that ended `done` or `kept` with a
+  session), `continues_question` (the instruction, the earlier one, its last words and files),
+  `MayContinue { task, title, jev }` on `Triaged::continues` and its `offer`, a `TaskOffer`
+  (`New`, `Continues` at `CONTINUES_CUT` 0.5 or more, `NewSinceContinuingNeedsJev` when Jev
+  gave no word: nothing decides in its place); `WaitingQuestion`, `answers_question` (the
+  question, the text, `apart_text`) and `AnswersQuestion { question, title, jev }` on
+  `Triaged::answers`, the answer at `ANSWERS_CUT` 0.5 or more.
 - `session_spend.rs`: `CostReported::WholeSession` (what `total_cost_usd` covers: the session
   so far), `SessionSpend { reported_total, counted_since }` (on the record) and its `reported`
   and `estimated`, each giving a `RunCost { cost, spend }`: a run's cost is what the session's
@@ -233,7 +241,13 @@ rules), `syntax.rs` (`Syntax::shape`, `comment_marks`), `region_store.rs` (`Regi
 changed files, the region's first), `clock.rs`.
 
 **Use cases** (`src/usecases/`): `run_task/` (below), `triage_regions.rs` (`triage_change`,
-`TriageDeps`, `Look`, `acted_on_in`), `answer_regions.rs` (`answer_saved`, `AnswerDeps`),
+`TriageDeps` with `TasksNow` (every task, and the `WaitingQuestion` the latest open question
+is), `Look` with `talk` (an open question's lines and the answer typed under it in this file:
+`regions_to_triage` leaves out every region on them, so a typed answer costs no call and is
+never an instruction), `acted_on_in`; `asked_of_jev` adds `answers_open_question` as a fifth
+question per region while a task waits, read by `verdict_with_answer`; `with_continuing` asks
+`continues` of each instruction, in one more batch, when `task_to_continue` finds a task in
+the file, and keeps `MayContinue` with no word from Jev when it cannot be asked), `answer_regions.rs` (`answer_saved`, `AnswerDeps`),
 `label_region.rs` (`label_region`, `dismiss_region`, `label_placement`), `place_reply.rs`
 (`place_reply`: Jev asked within the triage cap (`asked_of_jev`), then `write_as` the placement
 with its origin line; no answer is `WaitsOnItsMark`; it gives back a `PlacedReply`, the `Placed`
@@ -396,6 +410,15 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    with `earlier_seconds` from the record's `seconds_run`, so the line's clock goes on from the
    earlier runs, the wait left out; `finish_task` adds each run's seconds to `seconds_run`), the answer journaled, `before_the_agent`, `Agent::start`. An agent that does
    not start leaves the task waiting. Then it is followed and finished as any task.
+6. **Continue** (`start.rs`, `continue_task`, through `TaskRunner::continue_with`), when the
+   person takes *do this · continues "…"* (R12): `carried_on` finds the earlier task, which
+   must be `done` or `kept` with a session that is a `SessionId` (else
+   `TaskRefused::CannotContinue`); then the steps of a start (`begin_task`, shared with
+   `start_task`) with `Beginning::Continues`: a new record whose `session_id` and
+   `session_spend` are the earlier task's and whose `continues` names it, `cost_usd` 0, the
+   whole `budget_per_task` and `max_turns`, and `Session::Resumed`, so every flag is passed
+   again. Its first run's cost is what the session's total grew by since the earlier task's
+   last report, so it has a full cap of its own; the day's cap is checked as at any start.
 
 `LiveTask` (`task_deps.rs`) is what the follow loop and the loopback threads share: the record
 behind a mutex, when the run started (`run_started`, `run_seconds`), whether the turn spoke, the calls' usage seen (`used`, `cost_seen`), the
@@ -650,8 +673,18 @@ send the answer and the dismiss key has one action),
 *Go to lackey's question* (`lackey.goToQuestion`) on every line while a question waits, a task's reply's (`task_reply_actions`: the same `placement_actions` by where it
 is, and *Dismiss what lackey said*, a title of its own so the dismiss key still means the
 region), a marked task's *Show diff*, *Undo this task*, *Keep this task* (`keep_title`), *Show journal*, and
-*Stop this task* and *Show journal* while one runs. `execute` routes the
-eighteen `lackey.*` commands (`lackey.taskState` is asked by an editor, never offered on a line); the slow ones
+*Stop this task* and *Show journal* while one runs. An instruction's offer is
+`offer_actions`: by its `MayContinue::offer`, *do this* alone, or *do this · continues "…"*
+(`lackey.continue [region, earlier task]` → `continue_region` (`tasks.rs`) → `start_task` with
+`TaskBegins::Continues` → `TaskRunner::continue_with`) and *do this as a new task* beside it,
+or only *as a new task* saying `continuing needs Jev`; `publisher.rs`'s `offer_mark` says the
+same on the line. A region Jev took for the answer to a question still open
+(`answer_it_offers`, `continuing.rs` in the server) offers *send this as your answer to "…"*
+(`lackey.sendAsAnswer [region, question]` → `send_region_as_answer` → `answer_question`, the
+path an option takes) in place of *do this*, and its mark says it reads as the answer; nothing
+sends it but the action. `continuing.rs` also gives triage its `TasksNow` (`tasks_now`) and
+the talk lines (`talk_in`: each question's lines and its typed answer, open or sent). `execute` routes the
+twenty `lackey.*` commands (`lackey.taskState` is asked by an editor, never offered on a line); the slow ones
 (*do this*, *Dismiss*, a label, the overrules) go to a thread. `lackey.putInline` and
 `lackey.moveToNote` run `overrule_placement` (`placed.rs`): an inline answer is taken out
 first (`take_out_inline`, only when the text below the question is still `written`, by
