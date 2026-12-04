@@ -54,7 +54,11 @@ connections answered at once; past that a connection is closed unanswered.
   other line to `events_of_message`. It keeps one `ToolInput` per block `index` (the tool's
   name, the fragments joined, the path once its string has closed, the `\n` escapes counted as
   they arrive in `TextSoFar`) and passes an event on at most every 500 ms; `now`, the time since the run began, is a
-  parameter so the tests move the clock.
+  parameter so the tests move the clock. A block is told only once its text has begun (a `Read`
+  or a `Grep` with a `path` is no file being written); one whose path and text have not both
+  begun within its first 4096 bytes (`KEYS_WITHIN`: a long command, a subagent's prompt) is let
+  go, so no fragment rescans a long input. `told` is set only when an event is passed on, so
+  news the 500 ms held back goes out with the next fragment.
 - `token_cost.rs`: `TokenUsage`, `usage_of` (a message's `usage`, cache writes split 5m / 1h),
   `UsageSeen` (the calls by message id, the last usage of each; `cost` at a model's
   `[input, output]` price, cache reads at 0.1, writes at 1.25 or 2 times the input price;

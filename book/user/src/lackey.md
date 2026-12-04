@@ -187,11 +187,11 @@ says how far along the task is, what it does now, what it has spent and how long
   routes.py`, `getting ready` while the agent loads its own tools. A command says `waiting until
   allowed: uv` until it is allowed (by a line you allowed always, or by you), and one waiting for
   your permission says `waiting for you: ls`, then `running ls`, or `denied: ls` when you said
-  no. While the agent writes a long file the line follows it as it goes, `writing invoice.py
-  (212 lines)`, up to twice a second, instead of standing still until the whole file has been
-  written; `thinking` shows while it waits on the model, and `waiting on Claude (retrying
-  (attempt 2 of 10))` when Claude is retrying or compacting the conversation. A chain is named by its programs, each once and at most three: `ls; cat pyproject.toml` is
-  `denied: ls, cat`.
+  no. A chain is named by its programs, each once and at most three: `ls; cat pyproject.toml` is
+  `denied: ls, cat`. While the agent writes a long file the line follows it as it goes,
+  `writing invoice.py (212 lines)`, up to twice a second, instead of standing still until the
+  whole file has been written; `thinking` shows while it waits on the model, and `waiting on
+  Claude (retrying (attempt 2 of 10))` when Claude is retrying or compacting the conversation.
 - **The spend** is what the calls seen so far would cost at the model's price; from three
   quarters of the task's cap it shows the cap, `$1.52 of $2.00`.
 - **The clock** is the time since the task started. It is redrawn whenever the line changes, so

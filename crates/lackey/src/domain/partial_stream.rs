@@ -26,6 +26,11 @@ const PATH_KEYS: [&str; 2] = ["file_path", "path"];
 /// The keys it names the file's text by: the built-in `Write`'s, then `write_file`'s.
 const TEXT_KEYS: [&str; 2] = ["content", "text"];
 
+/// A call whose path and text have not both begun within its first 4096 bytes of input is
+/// not writing a file the reader can follow (a `Bash` command, a subagent's prompt, an `Edit`)
+/// and is let go, so the keys are never searched for in a long input at every fragment.
+const KEYS_WITHIN: usize = 4096;
+
 /// Reads the stream line by line, one reader per run. A `stream_event` line becomes at most a
 /// `Composing` event; any other line is read as `events_of_line` reads it.
 ///
@@ -76,18 +81,33 @@ impl PartialStreamReader {
         }
     }
 
+    /// News held back because the last was passed on too recently is not lost: it is told
+    /// with the first fragment after the half second, even when that fragment adds no line.
     fn add_fragment(&mut self, index: u64, delta: &Value, now: Duration) -> Option<AgentEvent> {
         let fragment = delta["partial_json"].as_str()?;
         let block = self.blocks.get_mut(&index)?;
-        let news = block.add(fragment)?;
+        if block.add(fragment) == Following::LetGo {
+            self.blocks.remove(&index);
+            return None;
+        }
+        let news = block.news()?;
         let due = self
             .last_passed
             .is_none_or(|passed| now.saturating_sub(passed) >= AT_MOST_EVERY);
-        due.then(|| {
-            self.last_passed = Some(now);
-            news
-        })
+        if !due {
+            return None;
+        }
+        self.last_passed = Some(now);
+        Some(block.tell(news))
     }
+}
+
+/// Whether a tool call is still worth following after a fragment.
+#[derive(Debug, PartialEq, Eq)]
+enum Following {
+    On,
+    /// Its path and text did not both begin within `KEYS_WITHIN` bytes.
+    LetGo,
 }
 
 /// The input JSON of one tool call, as far as its fragments have come.
@@ -111,8 +131,8 @@ impl ToolInput {
         }
     }
 
-    /// Takes one more fragment; what is now known of the file, when that is news.
-    fn add(&mut self, fragment: &str) -> Option<AgentEvent> {
+    /// Takes one more fragment, and says whether the call is still worth following.
+    fn add(&mut self, fragment: &str) -> Following {
         self.json.push_str(fragment);
         if self.path.is_none() {
             self.path = PATH_KEYS
@@ -120,17 +140,29 @@ impl ToolInput {
                 .find_map(|key| string_value(&self.json, key));
         }
         self.text.read_more(&self.json);
-        let path = self.path.clone()?;
-        let now = (path, self.text.lines);
-        if self.told.as_ref() == Some(&now) {
-            return None;
+        let keys_missing = self.path.is_none() || !self.text.began();
+        if keys_missing && self.json.len() > KEYS_WITHIN {
+            Following::LetGo
+        } else {
+            Following::On
         }
-        self.told = Some(now.clone());
-        Some(AgentEvent::Composing {
+    }
+
+    /// The file and its whole lines so far, when its text has begun and that was not told yet.
+    /// A call with a path but no text (`Read`, a `Grep` in a folder) is no file being written.
+    fn news(&self) -> Option<(String, usize)> {
+        let path = self.path.clone().filter(|_| self.text.began())?;
+        let news = (path, self.text.lines);
+        (self.told.as_ref() != Some(&news)).then_some(news)
+    }
+
+    fn tell(&mut self, news: (String, usize)) -> AgentEvent {
+        self.told = Some(news.clone());
+        AgentEvent::Composing {
             tool: self.tool.clone(),
-            path: now.0,
-            lines: now.1,
-        })
+            path: news.0,
+            lines: news.1,
+        }
     }
 }
 
@@ -174,6 +206,10 @@ impl TextSoFar {
         self.counted_to = json.len();
     }
 
+    fn began(&self) -> bool {
+        self.starts_at.is_some()
+    }
+
     /// Whether the text's key and opening quote have come (counting starts just after).
     fn found_the_start(&mut self, json: &str) -> bool {
         if self.starts_at.is_none() {
@@ -205,14 +241,16 @@ fn string_value(json: &str, key: &str) -> Option<String> {
 
 /// Where the first character of the string value of `key` is: after `"key"`, a colon and the
 /// opening quote, with any spaces between. An escaped `\"key\"` inside another string does not
-/// match, since its closing quote is preceded by a backslash.
+/// match, since its closing quote is preceded by a backslash; `"key"` as a value (no colon
+/// after it) is passed over for a later one.
 fn value_starts_at(json: &str, key: &str) -> Option<usize> {
     let name = format!("\"{key}\"");
-    let after_name = json.find(&name)? + name.len();
-    let rest = json[after_name..].trim_start();
-    let rest = rest.strip_prefix(':')?.trim_start();
-    rest.strip_prefix('"')?;
-    Some(json.len() - rest.len() + 1)
+    json.match_indices(&name).find_map(|(at, _)| {
+        let rest = json[at + name.len()..].trim_start();
+        let rest = rest.strip_prefix(':')?.trim_start();
+        rest.strip_prefix('"')?;
+        Some(json.len() - rest.len() + 1)
+    })
 }
 
 #[cfg(test)]
@@ -340,6 +378,60 @@ mod tests {
             .collect();
         assert_eq!(told, [composing("Write", "a.txt", 26)]);
         assert_eq!(reader.events_of(&fragment(1, "x\\n"), at(1100)).len(), 1);
+    }
+
+    #[test]
+    fn a_call_with_a_path_but_no_text_is_not_told() {
+        let lines = [
+            start(1, "Grep"),
+            fragment(1, "{\"pattern\": \"Slot\", \"path\": \"src\"}"),
+            start(2, "Read"),
+            fragment(2, "{\"file_path\": \"a.txt\"}"),
+        ];
+        assert!(read_all(&lines).is_empty());
+    }
+
+    #[test]
+    fn news_held_back_by_the_throttle_is_told_once_due() {
+        let mut reader = PartialStreamReader::default();
+        let at = Duration::from_millis;
+        reader.events_of(&start(1, "Write"), at(0));
+        let one = fragment(1, "{\"file_path\": \"one.txt\", \"content\": \"a\\n\"}");
+        assert_eq!(reader.events_of(&one, at(0)).len(), 1);
+        reader.events_of(&start(2, "Write"), at(100));
+        let two = fragment(2, "{\"file_path\": \"two.txt\", \"content\": \"b");
+        assert!(reader.events_of(&two, at(100)).is_empty());
+        // no new line in this fragment, yet the file it is writing has not been told
+        assert_eq!(
+            reader.events_of(&fragment(2, "c"), at(600)),
+            [composing("Write", "two.txt", 0)]
+        );
+    }
+
+    #[test]
+    fn a_call_whose_path_and_text_have_not_begun_within_4_kb_is_let_go() {
+        let long_command = "x".repeat(KEYS_WITHIN);
+        let lines = [
+            start(1, "Bash"),
+            fragment(1, &format!("{{\"command\": \"{long_command}")),
+            fragment(1, "\", \"path\": \"a.txt\", \"text\": \"b\\n"),
+        ];
+        assert!(read_all(&lines).is_empty());
+    }
+
+    #[test]
+    fn a_key_name_used_as_a_value_is_passed_over_and_an_escaped_quote_kept() {
+        let lines = [
+            start(0, "mcp__lackey__write_file"),
+            fragment(
+                0,
+                "{\"why\": \"path\", \"path\": \"say \\\"hi\\\".txt\", \"text\": \"a\\n",
+            ),
+        ];
+        assert_eq!(
+            read_all(&lines),
+            [composing("mcp__lackey__write_file", "say \"hi\".txt", 1)]
+        );
     }
 
     #[test]
