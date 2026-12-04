@@ -201,8 +201,10 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// task's thread could send both marks first and the main thread then send its older list,
 /// leaving the editor without the `writing…` mark.
 ///
-/// The send must not wait on this lock or on anything that waits on it: lackey's sends only
-/// hand a message to the connection's writer thread, which takes no lock of the server's.
+/// The send must not wait on this lock or on anything that waits on it. Lackey's sends hand a
+/// message to the connection's writer thread and wait until it takes it (the channel holds no
+/// message, so a send waits while the one before is written to the editor); the writer thread
+/// takes no lock of the server's, so the wait always ends while the editor reads.
 pub(super) fn send_newest<T, S>(
     mutex: &Mutex<T>,
     read: impl FnOnce(&T) -> S,

@@ -386,6 +386,9 @@ behind a mutex, when the run started (`run_started`, `run_seconds`), whether the
 person's verdict on each command asked about, what the line is made of (`Shown` in
 `showing.rs`: the steps, the activity, the time of the last news, whether the person is waited
 for), the `Cancel`. `showing.rs` is the one place that turns these into a `TaskProgress`.
+`show_now` builds it and hands it to `Editor::progress` without letting go of `shown`: the
+follow loop and a loopback thread both show, and a line read before the other's change could
+otherwise reach the editor after it (`thinking` over `waiting for you: ls`).
 
 ## The harness: `claude -p` headless
 
