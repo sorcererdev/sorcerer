@@ -21,8 +21,6 @@ pub const INLINE_CUT: f64 = 0.5;
 /// Jev's placement calls are recorded in the ledger with this verb, and counted under the
 /// triage cap.
 pub const PLACE_VERB: &str = "place";
-/// The most of a reply Jev is shown, in characters.
-const REPLY_SHOWN: usize = 2000;
 
 /// What a reply answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,7 +176,8 @@ fn is_list_item(line: &str) -> bool {
 }
 
 /// The one question about a reply: inline or a buffer of its own. For a question of a task's,
-/// it also names its options and how long a discussion is likely (R1).
+/// it also names its options and how long a discussion is likely (R1). The reply goes whole,
+/// however long: its length is what most often decides, and nothing of it is cut.
 pub fn placement_question(reply: &ReplyToPlace) -> Question {
     Question {
         kind: "placement".into(),
@@ -205,10 +204,9 @@ pub fn placement_question(reply: &ReplyToPlace) -> Question {
 
 fn context_of(reply: &ReplyToPlace) -> Vec<(String, String)> {
     let named = |name: &str, text: String| (name.to_string(), text);
-    let shown: String = reply.reply.chars().take(REPLY_SHOWN).collect();
     let mut context = vec![
         named("asked", reply.asked.clone()),
-        named("reply", shown),
+        named("reply", reply.reply.clone()),
         named("reply_shape", ReplyShape::of(&reply.reply).text()),
         named("reply_kind", reply.kind.word().into()),
     ];
@@ -472,6 +470,11 @@ mod tests {
         assert!(said("discussion").starts_with("how long a discussion is likely"));
         assert_eq!(said("reply_kind"), "question");
         assert_eq!(said("asked_in"), "a comment in code");
+        let long = ReplyToPlace {
+            reply: "a".repeat(5000),
+            ..reply(ReplyKind::Report, None)
+        };
+        assert_eq!(placement_question(&long).context[1].1.chars().count(), 5000);
         let answer = placement_question(&reply(ReplyKind::Answer, None));
         assert!(answer.context.iter().all(|(name, _)| name != "discussion"));
         let open = options_text(&QuestionOptions::default());

@@ -13,6 +13,8 @@ use lackey::usecases::run_task::TaskDeps;
 use lackey::usecases::run_task::{TaskOrder, TaskRefused};
 use serde_json::{Value, json};
 use sorcerer_core::domain::errand::Errand;
+use sorcerer_models::domain::decide::{Answer, Confidence, Question, Weighed};
+use sorcerer_models::ports::decider::Decider;
 use support::{RecordingEditor, ScriptedAgent, Step, StubJev, TempProject, tool_use};
 
 const BOOKING: &str = "def handle(self):\n    delete(booking)\n";
@@ -712,7 +714,7 @@ fn finish_saying(text: &str) -> Step {
 
 /// A task that notifies `renamed 16 files`, then ends saying `last`, its final text sorted by
 /// `jev` (none: no Jev).
-fn told_then_ending(last: &str, jev: Option<Arc<StubJev>>) -> Run {
+fn told_then_ending<J: Decider + 'static>(last: &str, jev: Option<Arc<J>>) -> Run {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
     let editor = Arc::new(RecordingEditor::at(&project.root));
     let agent = Arc::new(ScriptedAgent::playing(vec![
@@ -720,7 +722,7 @@ fn told_then_ending(last: &str, jev: Option<Arc<StubJev>>) -> Run {
         finish_saying(last),
     ]));
     let deps = TaskDeps {
-        decider: jev.map(|jev| jev as Arc<dyn sorcerer_models::ports::decider::Decider>),
+        decider: jev.map(|jev| jev as Arc<dyn Decider>),
         ..project.deps(editor.clone(), agent.clone())
     };
     let record = TaskRunner::open(deps).unwrap().run(&order()).unwrap();
@@ -762,9 +764,51 @@ fn a_final_text_jev_calls_nothing_new_is_only_journaled() {
     );
 }
 
+/// A Jev that reads: it calls a final text a question when the `text` it is shown holds a
+/// question mark, else a report.
+struct ReadingJev;
+
+impl Decider for ReadingJev {
+    fn ask(
+        &self,
+        questions: &[Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<Weighed>> {
+        Ok(questions
+            .iter()
+            .map(|question| {
+                let shown = &question.context[0].1;
+                let kind = if shown.contains('?') {
+                    "question"
+                } else {
+                    "report"
+                };
+                Weighed {
+                    answer: Answer::Chosen(kind.into(), Confidence::Known(0.9)),
+                    distribution: Vec::new(),
+                }
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn a_long_report_whose_only_question_is_its_last_line_is_sorted_as_a_question() {
+    let report = "The model is renamed in this file. ".repeat(143);
+    let last = format!("{report}\nShould I also rename the table?");
+    assert!(last.chars().count() > 5000);
+    let run = told_then_ending(&last, Some(Arc::new(ReadingJev)));
+    let shown = run.editor.shown();
+    assert!(
+        shown[1].starts_with("reply (question): refuse late cancellations: The model is renamed"),
+        "{}",
+        &shown[1][..80]
+    );
+}
+
 #[test]
 fn with_no_jev_a_final_text_that_ends_in_a_question_is_kept_after_a_medium() {
-    let asks = told_then_ending("Renamed. Rename the table too?", None);
+    let asks = told_then_ending("Renamed. Rename the table too?", None::<Arc<StubJev>>);
     assert_eq!(
         asks.editor.shown(),
         [
@@ -772,7 +816,7 @@ fn with_no_jev_a_final_text_that_ends_in_a_question_is_kept_after_a_medium() {
             "reply (question): refuse late cancellations: Renamed. Rename the table too?"
         ]
     );
-    let says = told_then_ending("Renamed.", None);
+    let says = told_then_ending("Renamed.", None::<Arc<StubJev>>);
     assert_eq!(says.editor.shown(), ["notify: lackey: renamed 16 files"]);
 }
 

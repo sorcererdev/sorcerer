@@ -131,15 +131,16 @@ connections answered at once; past that a connection is closed unanswered.
   `AskedIn`: a comment in code, a docstring, prose, a note, an empty section; the lines
   `around`), `ReplyShape` (lines, sentences, heading, list, table, fenced block, citations,
   counted by code), `placement_question` (one choice, `inline` or `buffer`; a question also
-  gets `options` and the `discussion` line of R1), `inline_likelihood`, `placement_of` (inline
+  gets `options` and the `discussion` line of R1; the reply is sent whole, never cut),
+  `inline_likelihood`, `placement_of` (inline
   at `INLINE_CUT`, 0.5, or more, when the reply `InlineFit::Fits`), `comment_fit` (a reply
   holding the closing mark of a file whose comments close does not fit), `Placement`
   (`Inline`, `NewBuffer`), `ReplyPlace` (`Inline { written }`, the text as it went in, so it can
   be taken out; `Note { path }`; `WaitsOnItsMark`), `Placed` (with Jev's inline likelihood, for
   the labels), `origin_line_text`, `PLACE_VERB` (`place`).
 - `final_text.rs`: a task's last words (R8): `FinalTextKind` (question, report, nothing),
-  `final_text_question` (the first 2,000 characters of the text and the last 2,000 of what the
-  turn already told the person, so one call stays as cheap as a triage),
+  `final_text_question` (the whole text and everything the turn already told the person,
+  uncut: a question at the end of a long report must reach Jev),
   `final_text_kind_of`, and the rule without Jev, `ends_in_a_question`.
 - `scry_notes.rs`, `rules.rs`: scry's findings file and steering file, read by lackey's own
   readers (copies of conjure's: products never import each other).
