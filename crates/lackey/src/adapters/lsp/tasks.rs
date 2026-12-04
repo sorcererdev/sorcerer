@@ -521,8 +521,8 @@ mod tests {
     #[test]
     fn a_file_written_after_its_save_is_unsaved_again() {
         let written = ShownFile::first_written(
-            "a.py".into(),
-            PathBuf::from("/p/a.py"),
+            "a.txt".into(),
+            PathBuf::from("/p/a.txt"),
             Some("x = 1\n".into()),
             "x = 2\n".into(),
         );

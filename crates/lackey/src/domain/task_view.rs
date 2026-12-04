@@ -5,13 +5,13 @@
 //! ```json
 //! { "task": "t3f9a01c2", "title": "rename Order to Purchase",
 //!   "state": "running", "standing": "working",
-//!   "text": "5 of 16 · writing invoice.py (212 lines) · $0.61",
+//!   "text": "5 of 16 · writing invoice.txt (212 lines) · $0.61",
 //!   "startedAt": "2026-12-03T22:14:05Z", "earlierSeconds": 0,
 //!   "spentUsd": 0.61, "capUsd": 2.0,
-//!   "home": { "uri": "file:///p/models/order.py", "line": 11 },
-//!   "steps": [ { "text": "models/order.py", "state": "done" } ],
+//!   "home": { "uri": "file:///p/models/order.txt", "line": 11 },
+//!   "steps": [ { "text": "models/order.txt", "state": "done" } ],
 //!   "question": null,
-//!   "files": [ { "uri": "file:///p/models/order.py", "relative": "models/order.py",
+//!   "files": [ { "uri": "file:///p/models/order.txt", "relative": "models/order.txt",
 //!                "line": 12, "added": 12, "taken": 12, "unsaved": true, "new": false } ],
 //!   "journal": [ { "seconds": 242, "kind": "said", "text": "Now the billing package." } ] }
 //! ```
@@ -39,7 +39,7 @@ pub struct TaskView {
     pub state: TaskState,
     pub standing: TaskStanding,
     /// What the task does now, without its title or clock, while it runs: `5 of 16 · writing
-    /// invoice.py · $0.61`; once it has ended, its done message.
+    /// invoice.txt · $0.61`; once it has ended, its done message.
     pub text: String,
     /// When this run of the task started; the editor ticks its clock from it.
     pub started_at: DateTime<Utc>,
@@ -155,7 +155,7 @@ impl JournalTail {
 /// [`TaskView::with_journal`] and [`TaskView::asking`].
 ///
 /// Example: a running task at 5 of 16 steps that has spent $0.61 of $2.00 is `state: running`,
-/// `standing: working`, `text: 5 of 16 · writing invoice.py · $0.61`, `spentUsd: 0.61`,
+/// `standing: working`, `text: 5 of 16 · writing invoice.txt · $0.61`, `spentUsd: 0.61`,
 /// `capUsd: 2.0`.
 pub fn task_view_of(record: &TaskRecord, progress: &TaskProgress, home: Place) -> TaskView {
     let ended = record.state.is_over();
@@ -248,7 +248,7 @@ mod tests {
         TaskRecord::started(
             "t7",
             "Rename Order to Purchase.",
-            "models/order.py",
+            "models/order.txt",
             12,
             started,
         )
@@ -256,7 +256,7 @@ mod tests {
 
     fn progress_at_five_of_sixteen() -> TaskProgress {
         let step = |i: usize| Step {
-            text: format!("m{i}.py"),
+            text: format!("m{i}.txt"),
             state: if i < 5 {
                 StepState::Done
             } else {
@@ -268,13 +268,13 @@ mod tests {
             spent_usd: 0.61,
             cap_usd: 2.0,
             elapsed_seconds: 252,
-            ..TaskProgress::of("rename Order to Purchase", "writing invoice.py")
+            ..TaskProgress::of("rename Order to Purchase", "writing invoice.txt")
         }
     }
 
     fn home() -> Place {
         Place {
-            uri: "file:///p/models/order.py".into(),
+            uri: "file:///p/models/order.txt".into(),
             line: 11,
         }
     }
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(sent["state"], "running");
         assert_eq!(sent["standing"], "working");
         assert_eq!(
-            sent["text"], "5 of 16 \u{b7} writing invoice.py \u{b7} $0.61",
+            sent["text"], "5 of 16 \u{b7} writing invoice.txt \u{b7} $0.61",
             "the clock is the editor's"
         );
         assert_eq!(sent["startedAt"], "2026-12-03T22:14:05Z");
@@ -296,11 +296,11 @@ mod tests {
         assert_eq!(sent["capUsd"], 2.0);
         assert_eq!(
             sent["home"],
-            json!({ "uri": "file:///p/models/order.py", "line": 11 })
+            json!({ "uri": "file:///p/models/order.txt", "line": 11 })
         );
         assert_eq!(
             sent["steps"][4],
-            json!({ "text": "m4.py", "state": "done" })
+            json!({ "text": "m4.txt", "state": "done" })
         );
         assert_eq!(sent["steps"][5]["state"], "waiting");
         assert_eq!(sent["question"], json!(null));
@@ -368,8 +368,8 @@ mod tests {
         assert_eq!(lines_added_and_taken(None, "a\nb\n"), (2, 0));
         assert_eq!(lines_added_and_taken(Some("a\n"), "a\n"), (0, 0));
         let file = FileView {
-            uri: "file:///p/models/order.py".into(),
-            relative: "models/order.py".into(),
+            uri: "file:///p/models/order.txt".into(),
+            relative: "models/order.txt".into(),
             line: 12,
             added: 12,
             taken: 12,
@@ -380,7 +380,7 @@ mod tests {
             .with_files(vec![file]);
         assert_eq!(
             serde_json::to_value(&view).unwrap()["files"][0],
-            json!({ "uri": "file:///p/models/order.py", "relative": "models/order.py",
+            json!({ "uri": "file:///p/models/order.txt", "relative": "models/order.txt",
                     "line": 12, "added": 12, "taken": 12, "unsaved": true, "new": false })
         );
     }
