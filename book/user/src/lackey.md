@@ -451,7 +451,8 @@ the question (`2026-12-03-where-is-total-called.md`; a second answer to the same
 Lackey never writes behind what you typed: a reply for a task's note you have open with
 changes not saved is added to the buffer (one undo takes it out) and the file is left alone,
 and text for a file you typed in at that very moment is not written at all; it waits on its
-line with *Put inline* and *Move to a note*. Only `.sorcerer/state/` is fenced, so a note is a file
+line with *Put inline* and *Move to a note*. An answer to a question you reworded while it was
+being researched goes to a note, never under the new wording. Only `.sorcerer/state/` is fenced, so a note is a file
 like any other. Write in one and lackey works on it as it does on your code: what you type
 is triaged (a heading and *Give me the step by step files to update here.* is offered as a task),
 a question is researched when you save (a heading typed with the paragraph under it is that

@@ -1553,6 +1553,103 @@ fn an_answer_the_editor_refuses_because_the_person_typed_waits_on_its_mark() {
 }
 
 #[test]
+fn an_answer_whose_question_changed_while_it_was_researched_goes_to_a_note() {
+    let project = TempProject::with(&[("src/cart.py", CART), ("src/tax.py", "RATE = 2\n")]);
+    let (s, _) = placing_served(
+        &project,
+        Some(0.9),
+        StubResearcher::replying("Tax is added at checkout (src/tax.py:1).")
+            .taking(Duration::from_millis(1000)),
+    );
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", ASKED);
+    state_holds(&project, &s, "regions.json", "why is the tax");
+    s.save("src/cart.py");
+    s.settle(Duration::from_millis(250));
+    let reworded = ASKED.replace("why is the tax not in here?", "where does the tax go?");
+    s.type_text("src/cart.py", &reworded);
+    let note = s.notification("sorcerer/note");
+    assert!(note["uri"].as_str().unwrap().ends_with(NOTE), "{note}");
+    let written = std::fs::read_to_string(project.root.join(NOTE)).unwrap();
+    assert!(
+        written.starts_with("# why is the tax not in here?\n\nTax is added at checkout"),
+        "{written}"
+    );
+    s.settle(Duration::from_millis(300));
+    assert_eq!(
+        s.text("src/cart.py").as_deref(),
+        Some(reworded.as_str()),
+        "never inline under a question that is no longer there"
+    );
+    s.stop();
+}
+
+/// A Jev that holds every placement question until the test lets it go, so the test can act
+/// while an answer is stored and not yet placed.
+struct HeldJev {
+    jev: StubJev,
+    let_go: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl sorcerer_models::ports::decider::Decider for HeldJev {
+    fn ask(
+        &self,
+        questions: &[sorcerer_models::domain::decide::Question],
+        cancel: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<sorcerer_models::domain::decide::Weighed>> {
+        if questions
+            .iter()
+            .any(|question| question.kind == "placement")
+        {
+            let _ = self
+                .let_go
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10));
+        }
+        self.jev.ask(questions, cancel)
+    }
+}
+
+#[test]
+fn an_answer_put_inline_by_hand_while_jev_places_it_is_written_once() {
+    let project = TempProject::with(&[("src/cart.py", CART), ("src/tax.py", "RATE = 2\n")]);
+    let (let_go, held) = std::sync::mpsc::channel();
+    let jev = HeldJev {
+        jev: StubJev::saying("question", 0.95, 0.9).placing(0.9),
+        let_go: std::sync::Mutex::new(held),
+    };
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::default()),
+            decider: Some(Arc::new(jev)),
+            researcher: Some(Arc::new(StubResearcher::replying(
+                "Tax is added at checkout (src/tax.py:1).",
+            ))),
+        },
+    );
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", ASKED);
+    state_holds(&project, &s, "regions.json", "why is the tax");
+    s.save("src/cart.py");
+    state_holds(&project, &s, "regions.json", "Tax is added at checkout");
+    s.run_action("src/cart.py", 2, "lackey: Put inline");
+    s.settle(Duration::from_millis(300));
+    let_go.send(()).unwrap();
+    buffer_becomes(&s, &inline_answer());
+    s.settle(Duration::from_millis(500));
+    assert_eq!(
+        s.text("src/cart.py").as_deref(),
+        Some(inline_answer().as_str()),
+        "written once"
+    );
+    s.stop();
+}
+
+#[test]
 fn a_long_answer_opens_a_dated_note_beside_and_the_cursor_stays() {
     let project = TempProject::with(&[("src/cart.py", CART)]);
     let (s, _) = placing_served(

@@ -390,7 +390,12 @@ waits for the editor's answer (`Landed`, up to `APPLIED_WITHIN`), so an edit the
 because the person typed in between leaves the reply `WaitsOnItsMark`, never recorded as
 written; `write_note` → `NotesDir::write_reply` and `open_note`, which sends
 `sorcerer/note` so the note opens beside with the cursor left where it was), calls
-`place_reply` and keeps the `Placed` on the record's reply. `answer_saved`
+`place_reply` and keeps the `Placed` on the record's reply. Each answer is placed by
+`place_once`, which holds `Server::placing` and reads the record again first
+(`waits_to_be_placed`): the overrules and *Dismiss* hold the same lock, so a click made between
+an answer being stored and placed cannot place it a second time, and a dismissal made then is
+not undone. An answer whose question is no longer in the file as asked (changed during the
+research) is `InlineFit::DoesNotFit`, so Jev's answer sends it to a note. `answer_saved`
 (`usecases/answer_regions.rs`) tells the watch `begins` before each call (`false` when that
 region is already being answered, by an earlier save's job still running: `Jobs` runs two
 `save:<path>` jobs at once) and `ends` after its reply is stored, and re-reads the record

@@ -57,6 +57,9 @@ pub(super) struct Server {
     /// A task's replies, each with where it is: placed by Jev, moved by the person, or waiting
     /// on its instruction's line.
     pub task_replies: Mutex<TaskReplies>,
+    /// Held while one answer is placed, moved or dismissed, so each of those reads the record
+    /// as the one before left it and an answer is placed at most once.
+    pub placing: Mutex<()>,
 }
 
 /// A mark the agent put with `mark`.
@@ -88,6 +91,7 @@ impl Server {
             asks: Mutex::default(),
             asks_put: AtomicU64::new(0),
             task_replies: Mutex::default(),
+            placing: Mutex::default(),
         }
     }
 

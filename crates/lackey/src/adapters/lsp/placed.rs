@@ -35,6 +35,7 @@ use crate::domain::region_record::{PlacementLabel, RegionRecord, Reply, ReplyVer
 use crate::domain::task::TaskRecord;
 use crate::domain::triage_context::{around_text, section_of};
 use crate::ports::editor::TaskReply;
+use crate::ports::region_store::RegionStore;
 use crate::ports::reply_places::ReplyPlaces;
 use crate::ports::syntax::Syntax;
 use crate::usecases::answer_regions::ANSWER_MODEL;
@@ -74,25 +75,44 @@ impl Server {
             return;
         };
         for record in replied.iter().filter(|record| is_an_answer(record)) {
-            let placed = self.place_answer(project, record);
-            let _ = regions.put(&[with_placed(record, placed)]);
+            self.place_once(project, regions.as_ref(), &record.region.id);
         }
     }
 
-    /// One answer placed: Jev asked what it is and where it was asked, then written there.
+    /// One answer placed, unless it no longer waits to be: the record is read again under
+    /// `Server::placing`, which *Put inline*, *Move to a note* and *Dismiss* hold too, so an
+    /// answer the person placed or dismissed in the moment since it was stored is left alone,
+    /// and a click made while Jev is asked waits and then finds it placed.
+    fn place_once(self: &Arc<Self>, project: &Project, regions: &dyn RegionStore, id: &str) {
+        let _one_at_a_time = lock(&self.placing);
+        let Some(record) = regions.get(id).filter(waits_to_be_placed) else {
+            return;
+        };
+        let placed = self.place_answer(project, &record);
+        let _ = regions.put(&[with_placed(&record, placed)]);
+    }
+
+    /// One answer placed: Jev asked what it is and where it was asked, then written there. An
+    /// answer whose question is no longer in the file as it was asked (the person changed it
+    /// during the research) is never written inline: Jev's answer sends it to a note.
     fn place_answer(self: &Arc<Self>, project: &Project, record: &RegionRecord) -> Option<Placed> {
         let reply = record.reply.as_ref()?;
         let text = self.text_now(&self.root.join(&record.region.file));
-        let found = record.region.found_in(&text)?;
+        let found = record.region.found_in(&text);
         let to_place = ReplyToPlace {
             asked: asked_text(&record.region.text),
             reply: reply.text.clone(),
             kind: ReplyKind::Answer,
             options: None,
             asked_in: asked_in_of(record, &text, found),
-            around: around_text(&text, found),
+            around: found
+                .map(|found| around_text(&text, found))
+                .unwrap_or_default(),
         };
-        let fit = self.inline_fit(project, record, &reply.text);
+        let fit = match found {
+            Some(_) => self.inline_fit(project, record, &reply.text),
+            None => InlineFit::DoesNotFit,
+        };
         let deps = self.place_deps(project, record)?;
         place_reply(&to_place, fit, &origin_of(reply), &deps, &Cancel::default())
     }
@@ -133,6 +153,7 @@ impl Server {
     /// *Put inline* and *Move to a note*: the answer moved where the person says, out of where
     /// it was, and a line of `labels.jsonl` saying so.
     pub(super) fn overrule_placement(self: &Arc<Self>, id: &str, to: Placement) {
+        let _one_at_a_time = lock(&self.placing);
         let Some((project, record)) = self.record(id) else {
             return self.overrule_task_reply(id, to);
         };
@@ -697,6 +718,15 @@ fn is_an_answer(record: &RegionRecord) -> bool {
         .is_some_and(|reply| reply.verdict == ReplyVerdict::Answered)
 }
 
+/// Whether a record's answer is still to be placed: not dismissed, and nowhere yet.
+fn waits_to_be_placed(record: &RegionRecord) -> bool {
+    let placed = record
+        .reply
+        .as_ref()
+        .and_then(|reply| reply.placed.as_ref());
+    is_an_answer(record) && !record.dismissed && placed.is_none()
+}
+
 fn with_placed(record: &RegionRecord, placed: Option<Placed>) -> RegionRecord {
     RegionRecord {
         reply: record.reply.clone().map(|reply| Reply { placed, ..reply }),
@@ -714,11 +744,11 @@ fn origin_of(reply: &Reply) -> Origin {
 
 /// Where the question was asked, as Jev is told it. Changed code that is asked about is text
 /// inside code that is not a comment of its own, such as a docstring.
-fn asked_in_of(record: &RegionRecord, text: &str, found: Span) -> AskedIn {
+fn asked_in_of(record: &RegionRecord, text: &str, found: Option<Span>) -> AskedIn {
     match record.region.place {
         _ if is_a_note(&record.region.file) => AskedIn::Note,
         RegionPlace::Comment => AskedIn::CodeComment,
-        RegionPlace::Prose => match section_of(text, found) {
+        RegionPlace::Prose => match found.and_then(|found| section_of(text, found)) {
             Some(section) if section.holds_only_it() => AskedIn::EmptySection,
             _ => AskedIn::Prose,
         },

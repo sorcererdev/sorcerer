@@ -29,7 +29,7 @@ use crate::usecases::label_region::{dismiss_region, label_region};
 use crate::usecases::triage_regions::{Look, TriageDeps, triage_change};
 
 use super::placed::{NOT_MOVED, TakenOut};
-use super::server_state::Server;
+use super::server_state::{Server, lock};
 use super::working::LineWatch;
 
 impl Server {
@@ -181,6 +181,7 @@ impl Server {
 
     /// *Dismiss*: never shown again at this text; an answer written under it is taken out.
     pub(super) fn dismiss(&self, id: &str) {
+        let _one_at_a_time = lock(&self.placing);
         let Some((project, record)) = self.record(id) else {
             return self.dismiss_task_reply(id);
         };
