@@ -76,8 +76,10 @@ connections answered at once; past that a connection is closed unanswered.
   leading `.sorcerer` does not count. `writable` (`tool_calls.rs`) checks it on the path as
   written and on where it resolves (`Fences::relative`), since a write follows a link: a note
   that is a link onto `.claude/settings.json` is refused.
-- `budget.rs` (`spent_today`, `triage_spent_today`, `day_allows`, `triage_allows`),
-  `estimate.rs` (`estimate_usd`: the median after five tasks), `log_text.rs` (`usd`,
+- `budget.rs` (`spent_today`, `triage_spent_today`: Jev's errands under `decide` and `place`
+  together, `day_allows`, `triage_allows`),
+  `estimate.rs` (`estimate_usd`: the median after five tasks), `log_text.rs` (`usd`, `asked_text`
+(the person's words without comment marks: a reply note's heading),
   `title_of`: the first sentence, ended only by `.`, `?` or `!` before a space or the end,
   without the comment marks in front (`without_comment_marks`); `offer_title`, `done_text`,
   `task_mark_text`, `task_line`), `prompt.rs` (`EDITOR_RULES`; `WritesLand` and `agent_rules`,
@@ -112,23 +114,41 @@ connections answered at once; past that a connection is closed unanswered.
 - `triage_context.rs`: what Jev reads beside a region. `TriageContext` (`around`, `section`,
   `session_changes`), `context_of`, `around_text` (20 lines above and 10 below, the region's
   marked `> `), `section_text` (for a paragraph: the heading above it, from the marks in
-  `library/prose.toml`, and whether the section holds anything else), `session_changes_text`
+  `library/prose.toml`, and whether the section holds anything else; `section_of` gives it as a
+`Section`, which placement reads to tell an empty section), `session_changes_text`
   (`SessionDiffs` in order, at most `SESSION_CHARS` (12,000), a diff that does not fit counted
   instead, then the latest change cut at `LATEST_CHARS` (4,000)), `latest_change` and
   `added_file_diff` (over `similar`). The strategy and the cuts were chosen on the triage corpus
   (below); its report is in the notes (the triage-context report of 2026-11-27).
-- `region_record.rs`: `RegionRecord` (the region, its triage, its `Reply`, dismissed),
-  `ReplyVerdict`, `RegionRecords` (`regions.json`, `Versioned`), `Label` (a line of
-  `labels.jsonl`); `offers_a_task` (an instruction, or a claim that does not hold),
+- `region_record.rs`: `RegionRecord` (the region, its triage, its `Reply` with where an answer
+  was `placed`, dismissed), `ReplyVerdict`, `RegionRecords` (`regions.json`, `Versioned`),
+  `Label` (a line of `labels.jsonl`; an overrule of a placement carries a `PlacementLabel`);
+  `offers_a_task` (an instruction, or a claim that does not hold),
   `waits_for_a_reply`.
 - `answer_prompt.rs`: `question_prompt`, `read_answer` (`LONG:`, the `path:line` citations).
+- `placement.rs`: where a reply goes, asked of Jev. `ReplyToPlace` (what was `asked`, the
+  `reply`, its `ReplyKind`: answer, report, question; for a question its `QuestionOptions`;
+  `AskedIn`: a comment in code, a docstring, prose, a note, an empty section; the lines
+  `around`), `ReplyShape` (lines, sentences, heading, list, table, fenced block, citations,
+  counted by code), `placement_question` (one choice, `inline` or `buffer`; a question also
+  gets `options` and the `discussion` line of R1), `inline_likelihood`, `placement_of` (inline
+  at `INLINE_CUT`, 0.5, or more, when the reply `InlineFit::Fits`), `comment_fit` (a reply
+  holding the closing mark of a file whose comments close does not fit), `Placement`
+  (`Inline`, `NewBuffer`), `ReplyPlace` (`Inline { written }`, the text as it went in, so it can
+  be taken out; `Note { path }`; `WaitsOnItsMark`), `Placed` (with Jev's inline likelihood, for
+  the labels), `origin_line_text`, `PLACE_VERB` (`place`).
+- `final_text.rs`: a task's last words (R8): `FinalTextKind` (question, report, nothing),
+  `final_text_question` (the text and what the turn already told the person),
+  `final_text_kind_of`, and the rule without Jev, `ends_in_a_question`.
 - `scry_notes.rs`, `rules.rs`: scry's findings file and steering file, read by lackey's own
   readers (copies of conjure's: products never import each other).
 
 **Ports** (`src/ports/`): `agent.rs` (`Agent::start(&TaskRequest) -> Running`;
 `Running::next_event(wait)`, `close_input`, `stop`; `TaskRequest`, `WayBack`, `NextEvent`),
-`editor.rs` (`Editor`: `notify`, `mark`, `ghost`, `write_file -> Written`, `note`, `ask ->
-Asked`, `edits_since_look`, `progress`, `finished`), `task_store.rs`, `journal.rs`,
+`editor.rs` (`Editor`: `notify`, `mark`, `ghost`, `write_file -> Written`, `reply(&TaskReply)
+-> ReplyPlace` (a task's note or final text, placed by the editor), `ask -> Asked`,
+`edits_since_look`, `progress`, `finished`), `reply_places.rs` (`ReplyPlaces`: `write_inline`,
+`write_note`, the two places one reply can go), `task_store.rs`, `journal.rs`,
 `permission_store.rs`, `project_context.rs` (the unit at a line, scry's notes near it, the
 rules), `syntax.rs` (`Syntax::shape`, `comment_marks`), `region_store.rs` (`RegionStore`:
 `get`, `of_file`, `put`, `label`), `session_changes.rs` (`SessionChanges::diffs`: the branch's
@@ -136,7 +156,9 @@ changed files, the region's first), `clock.rs`.
 
 **Use cases** (`src/usecases/`): `run_task/` (below), `triage_regions.rs` (`triage_change`,
 `TriageDeps`, `Look`, `acted_on_in`), `answer_regions.rs` (`answer_saved`, `AnswerDeps`),
-`label_region.rs` (`label_region`, `dismiss_region`), `offer_task.rs` (`offer_text`),
+`label_region.rs` (`label_region`, `dismiss_region`, `label_placement`), `place_reply.rs`
+(`place_reply`: Jev asked within the triage cap, then `write_as` the placement with its
+origin line; no answer is `WaitsOnItsMark`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_text`),
 `end_task.rs` (`record_task_end`), `report_cost.rs` (a day a row, by verb), `show_log.rs`.
 
 **Adapters** (`src/adapters/`): `claude_agent.rs` (`ClaudeAgent`), `loopback.rs` (`Loopback`,
@@ -145,7 +167,7 @@ changed files, the region's first), `clock.rs`.
 id), `jsonl_task_store.rs`, `markdown_journal.rs`, `json_permissions.rs`, `project_context.rs`
 (`FilesContext`), `scry_files.rs`, `steering_files.rs`, `state_files.rs` (`StateFiles`: every
 path under `.sorcerer/state/lackey/`), `notes_dir.rs` (`NotesDir`: `.sorcerer/notes/`, the
-notes' one writer: `write_task_note`, `write_answer`, each written only when missing (a note already there is the person's and is never rewritten, even by a newer answer), never through a link, and
+notes' one writer: `write_task_note`, written only when missing (a note already there is the person's and is never rewritten); `add_to_task_note` and `add_task_reply`, which append a task's reply to its note; `write_reply`, a placed answer's dated note (`2026-12-03-<question>.md`, `-2` on a clash, made with `create_new` so a taken name is never written over); never through a link, and
 only in the project's own directory; `move_from` moves notes from the old `notes/` under the
 state directory, only when no link stands on its way (`is_inside_as_spelled`), which `LackeyServer::start` and `wiring::notes_dir` call; a new kind of note
 is one more method naming its file), `disk_editor.rs` (`DiskEditor`, the command line's
@@ -192,8 +214,12 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    that follows is not kept (`Verdicts` in `task_deps.rs` counts the calls shown before their
    answer), so a later run of the same command is never shown by an old verdict. A message's `Used` is kept on the
    `LiveTask`; the status line's amount is `LiveTask::cost_seen`. `Finished` closes the agent's input;
-   when the turn used no medium its final text is posted (`notify` when it is one line of at
-   most 200 characters, else `note`).
+   its final text goes to `post_final_text` (R8): `sorted_by_jev` asks `final_text_question`
+   (with `LiveTask::told_so_far`, the turn's notifies and notes) through `TaskDeps::decider`
+   within the triage cap; a question or a report is `Editor::reply`'d (placed), nothing new is
+   journaled. Without Jev's answer, `sorted_without_jev`: a text ending in `?` is a question,
+   one the turn covered with a medium is nothing new, else a `notify` when it is one line of at
+   most 200 characters, a report when longer.
 3. **Helpers' requests**, meanwhile, each on a loopback thread (`answer_request.rs`):
    - `Tool` → `answer_tool_call` (`tool_calls.rs`): the arguments read (`tool_call_of`; a
      missing one is an error result naming it), paths checked (`project_relative`, the fences,
@@ -332,7 +358,8 @@ server found the way back in the environment it inherited, with no `env` in `--m
 `adapters/lsp/lackey_server.rs`: `serve(connection, ServerConfig)` plugs `LackeyServer`
 into the host as a product that tracks text. `ServerConfig` (`server_config.rs`): `open`,
 `cache`, `trust`, `clock`, `agent` (`WireAgent`), `decider` (`WireDecider`: Jev for the project,
-recording under `lackey`, or none), `researcher` (`WireResearcher`), `idle` (1.5 s; the tests
+recording under `lackey` and the verb it is given, `decide` for triage and `place` for
+placement, or none), `researcher` (`WireResearcher`), `idle` (1.5 s; the tests
 use 50 ms). The shared `Server` (`server_state.rs`) holds the client, the root, the `Jobs`, the
 last looks, `.git/HEAD`, the runner, each running task's looks and writes and progress line,
 the finished tasks still marked (`ShownTask`), the agent's marks and the pending questions.
@@ -352,9 +379,14 @@ servers land are told apart through the host's `tool_edits` note: `triage` reads
 leaves those lines out (with moved lines, reflows and blank lines, which is what
 format-on-save makes). `answer_on_save` builds
 `AnswerDeps` (the researcher over core's `FilesView` of the disk, which the save just wrote, and
-a `LineWatch` as its `ReplyWatch` port, `ports/reply_watch.rs`) and writes a long answer as a
-note (`write_note`), which it does not open: *Open the answer* (`open_answer`,
-`lackey.openAnswer`) sends `sorcerer/note` when the person asks. `answer_saved`
+a `LineWatch` as its `ReplyWatch` port, `ports/reply_watch.rs`), then `place_answers`
+(`placed.rs`) places each answer (R4): `place_answer` builds the `ReplyToPlace` (`asked_text`,
+`asked_in_of`, `around_text`), the `InlineFit` (`inline_fit`: the editor applies edits and
+`comment_fit` passes) and `PlaceDeps` with an `AnswerPlaces` (the `ReplyPlaces` port over the
+server: `write_inline` → `write_under`, one `land_text` edit of `inline_block` put in with
+`text_with_block`; `write_note` → `NotesDir::write_reply` and `open_note`, which sends
+`sorcerer/note` so the note opens beside with the cursor left where it was), calls
+`place_reply` and keeps the `Placed` on the record's reply. `answer_saved`
 (`usecases/answer_regions.rs`) tells the watch `begins` before each call (`false` when that
 region is already being answered, by an earlier save's job still running: `Jobs` runs two
 `save:<path>` jobs at once) and `ends` after its reply is stored, and re-reads the record
@@ -374,31 +406,40 @@ only (`⟳ lackey: reading booking.py`; the title and spend are the status line'
 the first changed line, and `task_finished` ends it.
 
 **The marks** (`publisher.rs`): one publish per file joins the regions' marks
-(`region_mark`: an answer or a verdict Information with its cost and time and the citations as
-`relatedInformation`, else in the message, a long answer its first sentence and how to open the
-rest, by the editor's key from `initializationOptions.keys.openAnswer` (`Client::key_for`,
-`open_answer_hint`); a failed one a Warning saying why and `save to ask again` (`failed_text`);
+(`region_mark`, by `reply_mark`: an answer written below a Hint, `answered_below_text`; one in
+a note Information naming it and how to open it, by the editor's key from
+`initializationOptions.keys.openAnswer` (`Client::key_for`, `open_answer_hint`),
+`answered_in_text`; one waiting (no Jev) or a verdict Information with its cost and time
+(`reply_text`, a long answer its first sentence), the citations as `relatedInformation`, else
+in the message; a failed one a Warning saying why and `save to ask again` (`failed_text`);
 an instruction a Hint with the offer's price; a question or claim not yet answered a Hint saying it is
 answered or checked at save (`question_at_save_text`, `claim_at_save_text`), unless its answer is running
 (`answer_is_running`: the key is in `working`; `LineWatch::begins` publishes so the hint goes at once); an
 offer inside a larger offering region, a comment inside a stub, is not drawn:
 `inside_another_offer`), the
 finished tasks' (`task_marks`, code `task`, `data.task`; the file whose relative path is the
-record's `file` gets the count, the others `other file`), the agent's (`said_marks`) and the
-questions' (`ask_marks`). Ranges end at the end of the last line (`lines_of`, UTF-16).
+record's `file` gets the count, the others `other file`), the agent's (`said_marks`), the
+questions' (`ask_marks`) and a task's replies waiting on their instruction's line
+(`waiting_reply_marks`, `lackey said more: …`, `data.reply`). Ranges end at the end of the last line (`lines_of`, UTF-16).
 
 **The actions** (`commands.rs`): `code_actions` gives, per line, the found regions' actions
 once (`regions_actions`: the offer of the offering region spanning the most lines while no task
-runs, *Show code*, *Open the answer* (a long
-one) and *Keep this answer* of the first answered region, one *Dismiss* and the
-four labels carrying every region's id: `lackey.dismiss [ids…]`, `lackey.label [word,
-ids…]`), the pending questions' options (`ask_actions`), a marked task's *Show diff*,
-*Undo this task*, *Show journal*, and *Stop this task* while one runs. `execute` routes the
-eleven `lackey.*` commands; the slow ones (*do this*, *Dismiss*, a label) go to a thread.
-*Keep this answer* (`regions.rs::keep_answer`) writes the answer below the region with
-`kept_answer_text`: as a comment in the language's `CommentMarks` (`answer_as_comment`: each line
-behind a line comment's mark, or one closed comment around the whole answer), or as a paragraph
-for a `Prose` region or a file whose language has no comments.
+runs, *Show code* of the first answered region and what moves its answer
+(`placement_actions`: in a note *Open the answer* and *Put inline*, written below *Move to a
+note*, waiting both), one *Dismiss* and the four labels carrying every region's id:
+`lackey.dismiss [ids…]`, `lackey.label [word, ids…]`), the pending questions' options
+(`ask_actions`), *Put inline* and *Move to a note* on a task's waiting reply
+(`waiting_reply_actions`), a marked task's *Show diff*, *Undo this task*, *Show journal*, and
+*Stop this task* while one runs. `execute` routes the twelve `lackey.*` commands; the slow ones
+(*do this*, *Dismiss*, a label, the overrules) go to a thread. `lackey.putInline` and
+`lackey.moveToNote` run `overrule_placement` (`placed.rs`): an inline answer is taken out
+first (`take_out_inline`, only when the text below the question is still `written`, by
+`text_without_block`), the reply is written where the person said (`write_as`), the record
+keeps the new place and `label_placement` writes the `labels.jsonl` line; an id that is no
+region is a task's waiting reply (`place_waiting_reply`). *Dismiss* takes an inline answer out
+too. An answer goes in as a comment in the language's `CommentMarks` (`answer_as_comment`: each
+line behind a line comment's mark, or one closed comment around the whole answer), or as a
+paragraph for a `Prose` region or a file whose language has no comments.
 
 **A task from the editor** (`tasks.rs`). `do_region` makes a `TaskOrder` (the region's text, its
 place now, the open files' unsaved edits) and `start_task`, holding `Server::runner` from the
@@ -434,8 +475,14 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
   picker and the `say` show its first line (the picker's question said whole first), the mark's
   message is the first line then the rest, for the hover. A line question's id is
   `<task>-<n>` from the `asks_put` counter, never reused.
-- `mark` keeps a `SaidMark`; `ghost` and `note` send `sorcerer/ghost` and `sorcerer/note` to an
-  editor that handles them (`Client::notify_sorcerer`), else a message and `show_document`.
+- `mark` keeps a `SaidMark`; `ghost` sends `sorcerer/ghost` to an editor that handles it
+  (`Client::notify_sorcerer`), else a message.
+- `reply` → `place_task_reply` (`placed.rs`): the reply placed like an answer, with a
+  `TaskPlaces` (`write_inline` under the instruction's lines, found by `instruction_lines`;
+  `write_note` → `NotesDir::add_task_reply`, the task's one note, and `open_note`, which sends
+  `sorcerer/note`, else `show_document`), the origin `task <id>`; `WaitsOnItsMark` keeps it in
+  `Server::replies_waiting` (`RepliesWaiting`, ids `<task>-reply-<n>`) until *Put inline* or
+  *Move to a note*. The runner's `TaskDeps::decider` is Jev under `place`, for the final text.
 - `progress` starts the task's `WorkDone` and reports `status` on it, and moves its working
   text to `activity`;
   `finished` → `task_finished`: the progress line ends, `work_ends`, a `ShownTask` per file it changed (the before-text from
@@ -513,7 +560,11 @@ and reported, pickers answered from a queue), `StubJev` and `StubResearcher`
 (`tests/support/model_doubles.rs`) and the vendored grammars: the design's walk (a claim
 checked on save and offered, a task that writes, asks on a line, asks before a command, then
 *Show diff* and *Undo this task*), keeping on save, a stub offered by rule, a question answered
-and kept, labels and dismissal, an untrusted project, ghost and note. `tests/session_changes.rs`:
+and placed (written below with its origin line, a dated note opened beside, `-2` for a second
+answer, both overrules and their labels, waiting on its mark without Jev, under the triage cap),
+a task's note placed under its instruction or waiting there, labels and dismissal, an untrusted
+project, ghost and note. `tests/place_reply.rs`: `place_reply` over a recording `ReplyPlaces`
+and `StubJev::placing`. `tests/session_changes.rs`:
 `GitSession` over a real git repository (a branch commit, an unsaved-in-git change, a new
 file, and a `.env` that never shows). No test calls a model.
 
@@ -529,6 +580,13 @@ it with the vendored grammars, runs `triage_change` with Jev replayed from `jev/
 unused; `LACKEY_EVAL_VERBOSE=1` prints every case. `tools/measure.py` and `tools/score.py`
 measured the context strategies against live Jev; the corpus's `README.md` says how.
 
+**The placement eval** (`tests/placement_eval.rs`, corpus `corpus/lackey/placement/`): 23
+labelled replies (answers, a task's reports, its quick and open questions; `inline` or
+`buffer`) asked through `placement_question` and decided by `placement_of` at `INLINE_CUT`, and
+6 final texts through `final_text_question` (`question`, `report`, `nothing`), Jev replayed
+from `jev/`. A question with no recording scores nothing, so until the coordinator records the
+corpus by hand (`LACKEY_RECORD=jev`, refused in CI) the passing scores are 0.
+
 The VS Code extension (`editors/vscode/lackey/`): `npm run test:unit` covers the pure
 files (`keys`, `marks`, `ghost`, `diff`, the copies, and `package.test.ts`: the manifest, the
 chords, the version). `npm run test:e2e` (`test/e2e/run.ts`) makes a git
@@ -538,7 +596,8 @@ lsp`. `test/e2e/lackey.test.ts` writes the fake's script (`FAKE_LACKEY_SCRIPT`) 
 each case and answers the notifications with buttons from a queue: a stub typed unsaved is
 offered by rule, `ctrl+m a` runs it, the first `write_file` is refused (unsaved and unseen) and
 the second lands in the buffer, not on disk, with `⟳ lackey: writing…`; the ghost, the
-note beside, the agent's mark, the messages, a closed permission question denied and an
+note waiting on the instruction's line (no Jev in the run) and opened beside by *Move to a
+note*, the agent's mark, the messages, a closed permission question denied and an
 answered one allowed (from the fake's log, `FAKE_LACKEY_LOG`), the task's mark, *Show
 diff* as a diff tab, *Show journal* and *Undo this task*; then a sleeping task stopped with
 `ctrl+m q`. CI's `vscode` job runs it on ubuntu (under `xvfb-run`) and windows.

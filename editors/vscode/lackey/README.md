@@ -26,7 +26,7 @@ path is in [Getting started](https://github.com/sorcererdev/sorcerer/blob/main/b
 The extension is thin: it starts `lackey lsp` for each workspace folder and VS Code does most
 of the rest. **Marks** are diagnostics of source `lackey` (the Problems panel, the squiggles,
 the hover); their **code actions** are the lightbulb's: `lackey: do this · ~$0.50 · sonnet`,
-*Show code*, *Keep this answer*, *Dismiss*, the four labels (`lackey: this was a question` …),
+*Show code*, *Open the answer*, *Put inline*, *Move to a note*, *Dismiss*, the four labels (`lackey: this was a question` …),
 and on a finished task's mark *Show diff*, *Undo this task* and *Show journal*; *Stop this task*
 on any line while one runs. A question the agent asks on a line is a mark there with one action
 per option; a command it wants to run is asked in a notification with buttons. The status bar
@@ -55,7 +55,7 @@ would offer on the cursor's line:
 | `ctrl+m l d` | show the diff of the task in this file |
 | `ctrl+m l z` | undo the task |
 | `ctrl+m l j` | the task's journal |
-| `ctrl+m l o` | open the answer: a long answer, beside your code |
+| `ctrl+m l o` | open the answer: the note Jev placed an answer in, beside your code |
 | `ctrl+m l x` | dismiss lackey's answer or verdict on the line |
 | `ctrl+m l l` | label what you wrote: the four labels, to pick one |
 | `ctrl+m u` | undo the last change, when a lackey task made it |
