@@ -63,7 +63,7 @@ pub struct TaskView {
     pub question: Option<QuestionView>,
     /// Every file it wrote, in the order it first wrote them.
     pub files: Vec<FileView>,
-    /// The last entries of its journal, oldest first (at most 30; the journal file has all).
+    /// Every entry of its journal, oldest first.
     pub journal: Vec<JournalLine>,
 }
 
@@ -140,27 +140,26 @@ pub struct JournalLine {
     pub text: String,
 }
 
-/// How many journal entries the view carries.
-const JOURNAL_TAIL: usize = 30;
-
-/// The last 30 entries of a task's journal, oldest first.
+/// A task's journal as the view carries it: every entry, oldest first. The journal file has
+/// the same entries with more (tool inputs, the question and the answer); an editor that cannot
+/// show them all folds the older ones.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct JournalTail {
+pub struct JournalLines {
     lines: Vec<JournalLine>,
 }
 
-impl JournalTail {
-    /// The tail with one more entry; the oldest goes once there are more than 30.
+impl JournalLines {
+    /// The journal with one more entry, last.
     ///
-    /// Example: a tail of 30 entries `0`…`29` with `30` pushed holds `1`…`30`.
-    pub fn push(&self, line: JournalLine) -> JournalTail {
-        let kept_from = (self.lines.len() + 1).saturating_sub(JOURNAL_TAIL);
-        let lines = self.lines[kept_from..]
+    /// Example: a journal of entries `0`, `1` with `2` pushed holds `0`, `1`, `2`.
+    pub fn push(&self, line: JournalLine) -> JournalLines {
+        let lines = self
+            .lines
             .iter()
             .cloned()
             .chain(std::iter::once(line))
             .collect();
-        JournalTail { lines }
+        JournalLines { lines }
     }
 
     pub fn lines(&self) -> &[JournalLine] {
@@ -214,7 +213,7 @@ impl TaskView {
         TaskView { files, ..self }
     }
 
-    pub fn with_journal(self, journal: &JournalTail) -> TaskView {
+    pub fn with_journal(self, journal: &JournalLines) -> TaskView {
         TaskView {
             journal: journal.lines().to_vec(),
             ..self
@@ -418,16 +417,16 @@ mod tests {
     }
 
     #[test]
-    fn the_journal_tail_keeps_the_last_thirty() {
+    fn the_journal_keeps_every_entry_in_order() {
         let line = |n: u64| JournalLine {
             seconds: n,
             kind: "said".into(),
             text: format!("sentence {n}"),
         };
-        let tail = (0..31).fold(JournalTail::default(), |tail, n| tail.push(line(n)));
-        assert_eq!(tail.lines().len(), 30);
-        assert_eq!(tail.lines()[0], line(1));
-        assert_eq!(tail.lines()[29], line(30));
+        let tail = (0..300).fold(JournalLines::default(), |tail, n| tail.push(line(n)));
+        assert_eq!(tail.lines().len(), 300);
+        assert_eq!(tail.lines()[0], line(0));
+        assert_eq!(tail.lines()[299], line(299));
         let view = task_view_of(
             &running_record(),
             &progress_at_five_of_sixteen(),
@@ -437,8 +436,8 @@ mod tests {
         .with_journal(&tail);
         let sent = serde_json::to_value(&view).unwrap();
         assert_eq!(
-            sent["journal"][29],
-            json!({ "seconds": 30, "kind": "said", "text": "sentence 30" })
+            sent["journal"][299],
+            json!({ "seconds": 299, "kind": "said", "text": "sentence 299" })
         );
     }
 

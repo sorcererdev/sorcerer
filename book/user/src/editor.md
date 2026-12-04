@@ -208,7 +208,7 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>mlo` | `ctrl+m l o` | open the answer: the note Jev placed an answer in, beside your code | lackey |
 | `<leader>mlx` | `ctrl+m l x` | dismiss lackey's answer or verdict on the line | lackey |
 | `<leader>mll` | `ctrl+m l l` | label what you wrote: a question, a claim, an instruction, or nothing | lackey |
-| `<leader>mlt` | | show the task: what the running task (or the last one still marked) does now (Neovim only, for now) | lackey |
+| `<leader>mlt` | | the task buffer: the running task (or the last one still marked) with its steps, files and journal; `s` saves a file, `S` all (Neovim only, for now) | lackey |
 
 **A key with nothing to run on the line says why.** In Neovim, `<leader>mn` and `<leader>mcn` on a
 line conjure cannot work on (a `use` line, say) say `conjure: nothing to do on this line ·

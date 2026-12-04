@@ -241,10 +241,61 @@ editor's diff view), *Undo this task* (every file back to its text before, in on
 a file you edited since is left alone and named; a final newline your editor added, or its line
 endings, are not an edit; the task's marks go with it) and *Show journal*. Review the hunks with your
 usual tools (gitsigns, the SCM view); saving every file it changed keeps the task, and its marks
-go. A task the server was running when it stopped is recorded `interrupted`. If the server ends
+go. In Neovim the task buffer (below) saves them for you: `s` on a file's row, `S` on all of
+them; that is an ordinary save, so saving them all keeps the task as above. A file you closed
+without saving has nothing left to save: the task buffer says so on its row. A task the server was running when it stopped is recorded `interrupted`. If the server ends
 while a task runs (the editor closes or crashes, or its server is killed), the agent stops after
 its next tool call: that call fails, saying the task is over, and nothing more is read, run or
 spent.
+
+**The task buffer** is the task's home: one read-only buffer that shows the task as it goes (the
+editor clients below say how to open it). From the top:
+
+```
+lackey · rename Order to Purchase                          running · 4m12s · $0.61 of $2.00
+  5 of 16 · writing billing/invoice.py (212 lines) · $0.61
+
+Steps  5 of 16
+  ✔ models/order.py
+  ◐ billing/invoice.py
+  ○ billing/refund.py
+  ○ …11 more
+
+Question
+  (none)
+
+Files  6 touched · 5 not saved
+  ● models/order.py        +12 −12
+  ✗ billing/invoice.py     +8 −8   closed unsaved: the task's change is lost, there is nothing to save
+
+Journal
+  4m02s  said: Now the billing package: four files import Order.
+  4m08s  writing billing/invoice.py
+
+  ⏎ open   d diff   s save   S save all   a question   J whole journal   x stop   q close
+```
+
+- **The header** is the task's title, its state (`running`, `waiting for your answer`, `done`,
+  `stopped`, `kept`, …), its clock and what it has spent against its cap; the line under it is the
+  sentence the instruction line shows, or, once the task has ended, its done message.
+- **Steps** are the agent's own list: `✔` done, `◐` doing, `○` waiting. The waiting steps after
+  the next one are folded into `○ …11 more`; `zo` opens the fold. A task that kept no list says
+  `no list kept · 7 files`.
+- **Question** is the open question's first line and where it is (`in models/order.py:12`, or `in
+  the task's note`). You do not answer in this buffer; `a` takes you to it.
+- **Files** are every file the task wrote, with `●` on one whose change is not saved yet and the
+  lines added and taken. A file you closed without saving has lost the task's change, so its row
+  says so (`✗`), it is not counted as not saved and `s` has nothing to write there.
+- **Journal** shows every entry of the task's journal, oldest first, so the newest is last. What
+  does not fit the window beside the rest is folded into `… 47 earlier entries` (`zo` opens it);
+  nothing is cut off. `J` opens the whole journal file, which also holds what the buffer does not
+  (tool inputs, the question and its answer).
+
+The keys act on the row under the cursor: `<CR>` opens the file there at its first changed line
+(on the question, takes you to it), `d` shows that file's diff against before the task, `s`
+saves that file, `S` saves every file of the task that is not saved, `a` goes to the open
+question, `J` opens the whole journal, `x` stops the task and `q` closes the window. The buffer
+is redrawn each time the task changes and keeps the cursor on the same file or step.
 
 The editor clients for Neovim and VS Code are below. Any other editor that speaks LSP
 gets the marks, the code actions, the questions in a list, the edits and the notes (opened over
@@ -285,7 +336,7 @@ are your code-action key's. The keys:
 | `<leader>mlo` | open the answer: the note Jev placed an answer in, beside your code (`lackey: Open the answer`) |
 | `<leader>mlx` | dismiss lackey's answer or verdict on the line (`lackey: Dismiss`) |
 | `<leader>mll` | label what you wrote: the four labels, to pick one |
-| `<leader>mlt` | show the task: what the running task, or the last one still marked, does now; `lackey: no task` when there is none |
+| `<leader>mlt` | the task buffer: the running task, or the last one still marked, in a window at the bottom (`q` closes it); `lackey: no task` when there is none |
 
 `<leader>mu` undoes the last change whichever tool made it, so after a task it is *Undo this
 task* on the task's mark; the whole table is in [Editors](editor.md#keys).
@@ -301,8 +352,9 @@ line in view:
 It is the instruction line's sentence with the task's title in front and the key that shows the
 task behind, and its clock ticks every second. It never takes the cursor, is cut on the left
 when the editor is narrow, turns to the warning colour (`SorcererCornerWaiting`) while the task
-waits for your answer, and is gone when the task ends. `working = { corner = false }` in setup
-turns it off; its highlight is `SorcererCorner`.
+waits for your answer, and is gone when the task ends. A click on it opens the task buffer, as
+`<leader>mlt` does (where Neovim lets a float take a click without the focus: 0.10 and later).
+`working = { corner = false }` in setup turns it off; its highlight is `SorcererCorner`.
 
 The `⟳` at the end of a line being worked on (`SorcererWorking`; scry's `reviewing…` and
 conjure's `writing…` too) spins while the work runs; `working = { animate = false }` in setup
