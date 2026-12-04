@@ -1,0 +1,10 @@
+--- a/src/main/kotlin/booking/service/CloseTable.kt
++++ b/src/main/kotlin/booking/service/CloseTable.kt
+@@ -4,6 +4,7 @@ import booking.model.Booking
+ 
+ class CloseTable {
+     fun closeTable(bookings: List<Booking>, table: Int): List<Booking> {
++        println("closing " + table)
+         TODO("not implemented")
+     }
+ }

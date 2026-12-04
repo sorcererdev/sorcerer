@@ -1,0 +1,26 @@
+# Kotlin: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): fwcd/tree-sitter-kotlin, MAIN branch at d6af96d2e23ef0a8ff5ab512864378cf08fba311 (2026-10-31). MIT.
+#   Pinned to main, not a release: the last release, 0.3.8 (e1a2d5ad, 2024-08), is 166 commits behind and
+#   predates Kotlin 2 syntax that main parses. There is no release since 2024. Fallback: 0.3.8.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/kotlin/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         fwcd/tree-sitter-kotlin main  d6af96d2e23ef0a8ff5ab512864378cf08fba311  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-kotlin)
+calls.scm        sorcerer's own (not vendored): a call marked at its `call_suffix`, with the name from the node before it.
+lists.scm        sorcerer's own (not vendored): `@parameters` and `@arguments`, the lists anchors put items into.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `TODO(…)`.
+preamble.scm     sorcerer's own (not vendored): `@preamble`, the `package` header.
+imports.scm      sorcerer's own (not vendored): `@import.path`, an import's dotted name.
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   tags.scm: upstream has a tags.scm at this commit (the plan expected highlights only). Removed the
+#   property, enum entry and type alias definitions (not units: a unit is a class, object, interface,
+#   function or method) and both call patterns (which mark the whole `call_expression`): calls.scm
+#   marks a call at its `call_suffix` instead, because an anchor reads a call's argument list from the
+#   children of the node marked as the call, and this grammar nests the list one level down.
+#   An interface is a `class_declaration` here, so it is a `@definition.class`.
+#   textobjects.scm: the class capture is each member of the body (so `end of class` lands after the
+#   last member and an empty `{}` reads as empty); the function capture is each statement of a block
+#   body or the expression of an `= x` body (so an empty body reads as empty); `@statement.outer`
+#   and `@parameter.inner` are added at the nodes the lists hold (upstream's `@parameter.inner` was
+#   the parameter's name, not the item); the primary constructor, getter and setter captures, and
+#   the `@parameter.outer` of a `class_parameter`, are dropped.
+# Kotlin `[test]` is left out (a project's choice). `[imports]` follows Gradle's layout.
