@@ -31,7 +31,37 @@ impl Fake {
     fn new(script: Value) -> Fake {
         let dir = TempDir::new().unwrap();
         std::fs::write(dir.path().join("script.json"), script.to_string()).unwrap();
+        std::fs::create_dir(dir.path().join("sessions")).unwrap();
         Fake { dir }
+    }
+
+    /// The next run plays this script instead.
+    fn rescript(&self, script: Value) {
+        std::fs::write(self.file("script.json"), script.to_string()).unwrap();
+    }
+
+    /// Runs the fake by itself with these arguments and one user message: its output lines.
+    fn play(&self, args: &[&str]) -> Vec<Value> {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_lackey-fake-claude"))
+            .args(args)
+            .envs(self.envs())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let line = lackey::adapters::claude_agent::user_message_line("go");
+        std::io::Write::write_all(
+            &mut child.stdin.take().unwrap(),
+            format!("{line}\n").as_bytes(),
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -45,6 +75,7 @@ impl Fake {
             "STDIN:stdin",
             "LOG:log",
             "TOKEN:token",
+            "SESSIONS:sessions",
         ]
         .iter()
         .map(|pair| {
@@ -161,6 +192,43 @@ fn a_task_runs_on_the_fake_claude_through_the_real_mcp_server_and_hooks() {
         .collect();
     assert_eq!(hooks.len(), 4);
     assert!(hooks.iter().all(|hook| hook["output"] == ""), "{hooks:?}");
+}
+
+/// What slice 0 measured of the real `claude`, played by the fake: one session id across
+/// resumes, the session's cost reported as its running total, the turns per run, and no tool
+/// allowed by what the session remembers.
+#[test]
+fn the_fake_claude_keeps_one_session_id_across_resumes() {
+    let write = json!({ "tool": "write_file", "arguments": { "path": "a.txt", "text": "a" } });
+    let fake = Fake::new(json!({ "session": "s-kept", "cost": 0.0032, "steps": [write] }));
+    let allowed = ["--allowedTools", "mcp__lackey__*,Read"];
+    let first = fake.play(&allowed);
+    fake.rescript(
+        json!({ "session": "s-other", "cost": 0.0008, "steps": [write, { "text": "ok" }] }),
+    );
+    let resumed = fake.play(&[&allowed[..], &["--resume", "s-kept"]].concat());
+    let unfenced = fake.play(&["--resume", "s-kept"]);
+
+    let ids = |lines: &[Value]| -> Vec<String> {
+        lines
+            .iter()
+            .filter_map(|line| line["session_id"].as_str().map(String::from))
+            .collect()
+    };
+    let result = |lines: &[Value]| lines.last().unwrap().clone();
+    assert_eq!(ids(&first), ["s-kept", "s-kept"]);
+    assert_eq!(ids(&resumed), ["s-kept", "s-kept"]);
+    assert_eq!(result(&first)["total_cost_usd"], 0.0032);
+    assert!((result(&resumed)["total_cost_usd"].as_f64().unwrap() - 0.0040).abs() < 1e-9);
+    assert_eq!(result(&first)["num_turns"], 1);
+    assert_eq!(result(&resumed)["num_turns"], 2);
+    assert_eq!(result(&resumed)["permission_denials"], json!([]));
+    let denied = &result(&unfenced)["permission_denials"];
+    assert_eq!(
+        denied[0]["tool_name"], "mcp__lackey__write_file",
+        "{denied}"
+    );
+    assert!(fake.play(&["--resume", "s-never"]).is_empty());
 }
 
 #[test]

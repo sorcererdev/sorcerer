@@ -8,10 +8,18 @@
 //! `{"continue": false}`, and it runs a command it counts as read-only (`cat`, `grep`, `git`, …)
 //! without asking the permission tool, unless the settings' `permissions.ask` names `Bash`.
 //!
+//! Its sessions behave as slice 0 measured the real one's (`lackey-claude-measure`): with
+//! `--resume <id>` it keeps that session id; `total_cost_usd` is the whole session's total so
+//! far (each run adds the script's `cost` to it), while `num_turns` counts this run only; a
+//! session it never saw is refused, as a gone one is. Nothing the session holds grants a tool:
+//! a medium that `--allowedTools` does not name is refused and listed in `permission_denials`,
+//! as the real one refused a write on a resume that left the flag out.
+//!
 //! The script (`FAKE_LACKEY_SCRIPT`, JSON): `{"steps": [...], "cost": 0.71, "session":
 //! "s1", "result": "done", "is_error": false, "hang": false}`, each step one of
 //! `{"text": "…"}`, `{"tool": "write_file", "arguments": {…}}`, `{"builtin": "Read", "input":
-//! {…}}`, `{"bash": "uv run pytest"}`, `{"sleep_ms": 100}`.
+//! {…}}`, `{"bash": "uv run pytest"}`, `{"sleep_ms": 100}`. The sessions are kept as files in
+//! `FAKE_LACKEY_SESSIONS`, a directory (none kept without it).
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -35,27 +43,39 @@ fn main() {
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_else(|| json!({}));
-    let session = script["session"]
-        .as_str()
-        .unwrap_or("fake-session")
-        .to_string();
+    let session = match flag(&args, "--resume") {
+        Some(id) if Sessions::total(&id).is_none() => {
+            eprintln!("No conversation found with session ID: {id}");
+            std::process::exit(1);
+        }
+        Some(id) => id,
+        None => script["session"]
+            .as_str()
+            .unwrap_or("fake-session")
+            .to_string(),
+    };
     emit(json!({ "type": "system", "subtype": "init", "session_id": session }));
     let mut mcp = flag(&args, "--mcp-config").and_then(|config| Mcp::start(&config));
     let hooks = flag(&args, "--settings")
         .and_then(|settings| serde_json::from_str::<Value>(&settings).ok())
         .unwrap_or_else(|| json!({}));
+    let allowed = flag(&args, "--allowedTools").unwrap_or_default();
     let steps = script["steps"].as_array().cloned().unwrap_or_default();
+    let mut denials = Vec::new();
     for step in &steps {
-        if play(step, mcp.as_mut(), &hooks) == Go::Stop {
+        if play(step, mcp.as_mut(), &hooks, &allowed, &mut denials) == Go::Stop {
             break;
         }
     }
+    let total = Sessions::total(&session).unwrap_or(0.0) + script["cost"].as_f64().unwrap_or(0.01);
+    Sessions::keep(&session, total);
     emit(json!({
         "type": "result", "subtype": "success",
         "is_error": script["is_error"].as_bool().unwrap_or(false),
         "result": script["result"].as_str().unwrap_or(""),
-        "total_cost_usd": script["cost"].as_f64().unwrap_or(0.01),
+        "total_cost_usd": total,
         "num_turns": steps.len(), "session_id": session,
+        "permission_denials": denials,
     }));
     run_hook(&hooks, "Stop", json!({ "hook_event_name": "Stop" }));
     if script["hang"].as_bool() == Some(true) {
@@ -74,7 +94,13 @@ enum Go {
     Stop,
 }
 
-fn play(step: &Value, mcp: Option<&mut Mcp>, hooks: &Value) -> Go {
+fn play(
+    step: &Value,
+    mcp: Option<&mut Mcp>,
+    hooks: &Value,
+    allowed: &str,
+    denials: &mut Vec<Value>,
+) -> Go {
     if let Some(text) = step["text"].as_str() {
         emit(assistant(json!({ "type": "text", "text": text })));
     } else if let Some(name) = step["tool"].as_str() {
@@ -82,6 +108,11 @@ fn play(step: &Value, mcp: Option<&mut Mcp>, hooks: &Value) -> Go {
         emit(assistant(
             json!({ "type": "tool_use", "id": "u", "name": full, "input": step["arguments"] }),
         ));
+        if !allows(allowed, &full) {
+            log(json!({ "denied": name }));
+            denials.push(json!({ "tool_name": full, "tool_input": step["arguments"] }));
+            return Go::On;
+        }
         let result = mcp.map(|mcp| mcp.call(name, step["arguments"].clone()));
         log(json!({ "tool": name, "result": result }));
         return after_tool(hooks, &full);
@@ -107,6 +138,36 @@ fn play(step: &Value, mcp: Option<&mut Mcp>, hooks: &Value) -> Go {
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
     Go::On
+}
+
+/// Whether `--allowedTools` names the tool, itself or by a `prefix*` pattern.
+fn allows(allowed: &str, tool: &str) -> bool {
+    allowed.split(',').any(|rule| match rule.strip_suffix('*') {
+        Some(prefix) => tool.starts_with(prefix),
+        None => rule == tool,
+    })
+}
+
+/// The sessions the fake has run, one file each in `FAKE_LACKEY_SESSIONS`: the session's
+/// total cost so far.
+struct Sessions;
+
+impl Sessions {
+    fn total(id: &str) -> Option<f64> {
+        let text = std::fs::read_to_string(Sessions::file(id)?).ok()?;
+        text.trim().parse().ok()
+    }
+
+    fn keep(id: &str, total: f64) {
+        if let Some(file) = Sessions::file(id) {
+            let _ = std::fs::write(file, total.to_string());
+        }
+    }
+
+    fn file(id: &str) -> Option<std::path::PathBuf> {
+        let folder = std::env::var("FAKE_LACKEY_SESSIONS").ok()?;
+        Some(std::path::Path::new(&folder).join(format!("{id}.total")))
+    }
 }
 
 /// Whether the settings ask about every call of the tool (`"permissions": {"ask": ["Bash"]}`).
