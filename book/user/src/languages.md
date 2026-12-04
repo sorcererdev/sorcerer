@@ -93,6 +93,19 @@ each grammar got there.
 - **Java** imports are followed under `src/main/java` (Maven's layout).
 - **C#** imports are not followed (`using` names a namespace, not a file). A file-scoped `namespace` does not prefix unit names. In config, the language is
   written `c-sharp` (`language = "c-sharp"` in a generator).
+- **Ruby** methods are named by their own name (`for?`, `self.open?` is `open?`), and a class in a
+  module is named `Booking.CloseTable`. A method written without parentheses or parameters has no
+  parameter list, so `parameters in` cannot add one. `require "a/b"` is looked for under `lib/`
+  and `require_relative "x"` beside the file; a `require` of a gem is not followed.
+- **PHP** reads the grammar with its HTML (a `.php` file may hold markup around `<?php`). A
+  `namespace` is not a unit and does not prefix names. `use` names a namespace, which Composer maps
+  to a folder, so it is not followed; `require`, `include` and their `_once` forms are, when the
+  path is a string or `__DIR__ . '/x.php'`. An interface's methods have no body, so they read as
+  stubs.
+- **Lua** units are functions: `function f`, `local function f`, `function M.f` and
+  `function M:f`, each named by its last word (`f`). A function assigned to a variable
+  (`local f = function() end`) is a unit when it is the whole right-hand side. `require("a.b")`
+  is looked for at `a/b.lua`, `a/b/init.lua` and the same under `lua/`.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres

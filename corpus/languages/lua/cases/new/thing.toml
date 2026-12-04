@@ -6,7 +6,7 @@ inputs    = { name = "audit" }
 name = "body"
 kind = "block"
 file = "booking/audit.lua"
-line = 7
+line = 6
 
 [[holes]]
 name = "helper"
