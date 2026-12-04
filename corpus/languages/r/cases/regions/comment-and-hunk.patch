@@ -1,0 +1,10 @@
+--- a/R/close_table.R
++++ b/R/close_table.R
+@@ -2,5 +2,7 @@
+ 
+ # Closes a table for the night.
+ close_table <- function(bookings, table) {
++  # which bookings stay open?
+   stop("not implemented")
++  kept <- bookings
+ }

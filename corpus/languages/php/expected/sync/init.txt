@@ -1,0 +1,2 @@
+sync (1 file changed)
+  ~ src/Registry.php  (region modules: set up, 2 items)

@@ -1,0 +1,4 @@
+comment 14-14 in CloseTable.closeTable
+  |         // which bookings stay open?
+hunk 16-16 in CloseTable.closeTable
+  |         $kept = count($bookings);

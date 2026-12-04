@@ -1,0 +1,13 @@
+name        = "Thing"
+summary     = "A file with one helper, a hole of every kind the language has"
+description = "src/NAME.zig: a helper whose name, type, value and body are holes"
+language    = "zig"
+examples    = ["spellbook new thing --set name=audit"]
+
+[inputs.name]
+type   = "ident"
+prompt = "The file (audit, report)"
+
+[[edits]]
+create   = "src/{= name|snake =}.zig"
+template = "thing.zig.dt"

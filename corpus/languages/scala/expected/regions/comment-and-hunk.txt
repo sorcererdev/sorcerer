@@ -1,0 +1,4 @@
+comment 7-7 in CloseTable.closeTable
+  |     // which bookings stay open?
+hunk 9-9 in CloseTable.closeTable
+  |     val kept = bookings.size

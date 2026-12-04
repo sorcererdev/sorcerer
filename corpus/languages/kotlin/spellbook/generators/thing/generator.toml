@@ -1,0 +1,13 @@
+name        = "Thing"
+summary     = "An object with one helper, a hole of every kind the language has"
+description = "src/main/kotlin/booking/NAME.kt: a helper whose name, type, value and body are holes"
+language    = "kotlin"
+examples    = ["spellbook new thing --set name=audit"]
+
+[inputs.name]
+type   = "ident"
+prompt = "The object (audit, report)"
+
+[[edits]]
+create   = "src/main/kotlin/booking/{= name|pascal =}.kt"
+template = "thing.kt.dt"

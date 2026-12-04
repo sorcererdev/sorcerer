@@ -1,0 +1,6 @@
+# booking/modules.c names each file of the service (tests left out).
+[regions.modules]
+file    = "booking/modules.c"
+query   = { glob = "booking/*", exclude = ["booking/modules.c", "booking/*_test.c"] }
+item    = "const char *{= stem =}_module = \"{= stem =}\";"
+init_at = "end of imports"

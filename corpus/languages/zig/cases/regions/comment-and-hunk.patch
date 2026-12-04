@@ -1,0 +1,11 @@
+--- a/src/booking.zig
++++ b/src/booking.zig
+@@ -3,6 +3,8 @@
+ 
+ /// Closes a table for the night.
+ pub fn closeTable(bookings: []const models.Booking, table: u32) []const models.Booking {
++    // which bookings stay open?
+     @panic("not implemented");
++    const kept = bookings[0..0];
+ }
+ 

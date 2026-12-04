@@ -1,0 +1,9 @@
+--- a/booking/close_table.c
++++ b/booking/close_table.c
+@@ -3,5 +3,6 @@
+ 
+ /* Closes a table for the night. */
+ int close_table(struct Booking *bookings, int count, int table) {
++    printf("closing %d", table);
+     abort();
+ }

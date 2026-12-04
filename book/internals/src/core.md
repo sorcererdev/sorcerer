@@ -255,6 +255,11 @@ every query file over it once (`Captures::of`, below; `Captured::from` reads the
 5. **Its body** is what `textobjects.scm` captures as `@function.inner` or `@class.inner`
    inside it and no smaller definition holds (`Captures::body_of`): Python's block, Rust's
    items between the braces. A definition with nothing in its body (`fn f() {}`) has none.
+   A trap for a language whose definition node is bigger than its function node: R's tags
+   capture the whole assignment `f <- function(…) …`, so its `textobjects.scm` makes that
+   assignment the `@function.outer` (the upstream query took the `function_definition` inside
+   it), and an outer strictly inside the definition would count as a smaller definition and hide
+   the body (`library/languages/r/queries/textobjects.scm`; Elixir's `def` call is both).
 
 A Rust impl is a unit named by its type (`queries/impls.scm`), so methods of a trait impl
 are still `Type::method`. `unit_at(units, line)` gives the innermost unit holding a line. When the parser has lost a unit, `unit_or_broken_region_at`

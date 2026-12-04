@@ -1,0 +1,8 @@
+Sources/Booking/CloseTable.swift:2-4 function closeTable stub
+Sources/Booking/Models.swift:2-9 class Booking
+Sources/Booking/Models.swift:6-8 method Booking.isFor
+Sources/Booking/Models.swift:12-14 type Closing
+Sources/Booking/Models.swift:16-22 class Booking
+Sources/Booking/Models.swift:17-19 method Booking.init
+Tests/BookingTests/CloseTableTests.swift:4-9 class CloseTableTests
+Tests/BookingTests/CloseTableTests.swift:5-8 method CloseTableTests.testKeepsTheOtherTables

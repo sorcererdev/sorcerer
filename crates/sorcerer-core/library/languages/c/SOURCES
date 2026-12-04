@@ -1,0 +1,25 @@
+# C: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-c 0.24.2, git b780e47fc780ddc8da13afa35a3f4ed5c157823d. MIT.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/c/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         tree-sitter/tree-sitter-c v0.24.2  b780e47fc780ddc8da13afa35a3f4ed5c157823d  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-c)
+calls.scm        sorcerer's own (not vendored): `f(…)` and `x.f(…)`/`x->f(…)` as `@reference.call` (the upstream tags.scm has no calls).
+lists.scm        sorcerer's own (not vendored): `@parameters` and `@arguments`, the lists anchors put items into.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, a call of `abort`.
+imports.scm      sorcerer's own (not vendored): `@import.path`, the path of a quoted `#include "x.h"` (a system `<x.h>` is not captured).
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else; a pattern using another predicate or directive is removed):
+#   textobjects.scm: the three `#offset!` patterns (the `condition:` of `if_statement`,
+#   `while_statement` and `do_statement` as `@conditional.inner`, trimmed by one character each
+#   side) are removed. `@class.outer` is kept for a struct, enum and (added) union that has a
+#   name; one without a name (`typedef struct { … } T;`) captures only its `@class.inner`, so the
+#   typedef around it is the definition and owns the body. A `union_specifier` pattern and a
+#   `type_definition` pattern (a typedef naming a type without a body holds that type as its
+#   `@class.inner`) are added, so neither a union nor `typedef unsigned int u32;` reads as an
+#   empty stub.
+#   tags.scm: upstream tags the `function_declarator` (a prototype too) as the function; here the
+#   whole `function_definition` is the definition, with the declarator wrapped in up to two
+#   `pointer_declarator`s (`char *f()`, `char **f()`); a prototype is no unit. The upstream
+#   `struct`/`union` patterns (class) and `enum`/`typedef` (type) are kept, with `union` and
+#   `enum` also needing a `body`, and a typedef whose type is a struct, union or enum with a body
+#   and a name is left to that definition (a typedef of an unnamed one is the definition).
+# C `[test]` is left out (where tests live is the project's choice).

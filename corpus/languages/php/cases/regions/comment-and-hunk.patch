@@ -1,0 +1,12 @@
+--- a/src/CloseTable.php
++++ b/src/CloseTable.php
+@@ -11,7 +11,9 @@
+     /** @param Reservation[] $bookings */
+     public function closeTable(array $bookings, int $table): array
+     {
++        // which bookings stay open?
+         throw new \LogicException('not implemented');
++        $kept = count($bookings);
+     }
+ 
+     public static function isOpen(?Reservation $booking): bool

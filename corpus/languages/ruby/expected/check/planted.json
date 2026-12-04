@@ -1,0 +1,10 @@
+[
+  {
+    "rule": "no-puts-in-booking",
+    "file": "lib/booking/close_table.rb",
+    "line": 9,
+    "severity": "error",
+    "message": "booking code does not print: write it through a helper",
+    "fingerprint": "2552a91"
+  }
+]

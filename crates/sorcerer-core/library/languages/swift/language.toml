@@ -1,0 +1,36 @@
+# Swift: tree-sitter-swift (alex-pinkus). Core reads the keys in this file; products add their
+# own tables (in their milestones) and core keeps those for them.
+files = ["**/*.swift"]
+# What a unit is, as prompts say it.
+unit_words = "a top-level class, struct, enum, protocol, extension or function name (Name), or a method (Type.method)"
+comment = "//"
+# The grammar: tree-sitter-swift 0.7.3, as the tag `0.7.3-with-generated-files` (the release
+# itself ships no parser.c; that tag adds the generated files), fetched, compiled once into the
+# user's cache and loaded at run time.
+grammar = { git = "https://github.com/alex-pinkus/tree-sitter-swift", rev = "31d17fe7e818a2048c808b5c6fdc2dc792f4f5b5" }
+
+[unit]
+# A unit's display name on its definition line, when the queries don't say: the last group.
+name = [
+  '^[[:space:]]*(@[[:alnum:]_]+[[:space:]]+)*((public|open|internal|fileprivate|private|final|indirect)[[:space:]]+)*(class|struct|enum|protocol|extension|actor)[[:space:]]+([[:alnum:]_]+)',
+  '^[[:space:]]*(@[[:alnum:]_]+[[:space:]]+)*((public|open|internal|fileprivate|private|static|final|override|mutating|nonmutating|class)[[:space:]]+)*func[[:space:]]+([[:alnum:]_]+)',
+]
+
+# `[imports]` is left out: a Swift `import` names a module (a package target), not a file. No
+# `[test]`: SwiftPM keeps a target's tests in `Tests/<Target>Tests/`, which one `dir_replace`
+# cannot make; where tests live is the project's choice, set in its own
+# `.sorcerer/languages/swift/language.toml`.
+
+# The code spellbook writes where a generator leaves a hole: one template per kind, filled with
+# the hole's name and instruction. Every placeholder must parse where its kind belongs.
+[holes]
+ident = "todo_{= name =}"
+type = "Any"
+expr = "fatalError(\"hole {= name =}: {= instruction =}\")"
+block = "fatalError(\"hole {= name =}: {= instruction =}\")"
+stmt = "fatalError(\"hole {= name =}: {= instruction =}\")"
+
+# What spellbook's anchors cannot read from the code: the separator a list of one item, or of
+# none, takes when an item is put into it (a longer list shows its own).
+[syntax]
+list_separator = ","
