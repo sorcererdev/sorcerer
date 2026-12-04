@@ -1,0 +1,6 @@
+# R/modules.R names each file of the package (modules.R itself left out).
+[regions.modules]
+file    = "R/modules.R"
+query   = { glob = "R/*.R", exclude = ["R/modules.R"] }
+item    = "{= stem =}_module <- \"{= stem =}\""
+init_at = "end of imports"

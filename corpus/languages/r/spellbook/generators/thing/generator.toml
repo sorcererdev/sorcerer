@@ -1,0 +1,13 @@
+name        = "Thing"
+summary     = "A file with one helper, a hole of every kind the language has"
+description = "R/NAME.R: a helper whose name, value and body are holes"
+language    = "r"
+examples    = ["spellbook new thing --set name=audit"]
+
+[inputs.name]
+type   = "ident"
+prompt = "The file (audit, report)"
+
+[[edits]]
+create   = "R/{= name|snake =}.R"
+template = "thing.R.dt"
