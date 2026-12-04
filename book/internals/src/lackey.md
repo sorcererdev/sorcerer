@@ -138,7 +138,8 @@ connections answered at once; past that a connection is closed unanswered.
   be taken out; `Note { path }`; `WaitsOnItsMark`), `Placed` (with Jev's inline likelihood, for
   the labels), `origin_line_text`, `PLACE_VERB` (`place`).
 - `final_text.rs`: a task's last words (R8): `FinalTextKind` (question, report, nothing),
-  `final_text_question` (the text and what the turn already told the person),
+  `final_text_question` (the first 2,000 characters of the text and the last 2,000 of what the
+  turn already told the person, so one call stays as cheap as a triage),
   `final_text_kind_of`, and the rule without Jev, `ends_in_a_question`.
 - `scry_notes.rs`, `rules.rs`: scry's findings file and steering file, read by lackey's own
   readers (copies of conjure's: products never import each other).
@@ -384,7 +385,10 @@ a `LineWatch` as its `ReplyWatch` port, `ports/reply_watch.rs`), then `place_ans
 `asked_in_of`, `around_text`), the `InlineFit` (`inline_fit`: the editor applies edits and
 `comment_fit` passes) and `PlaceDeps` with an `AnswerPlaces` (the `ReplyPlaces` port over the
 server: `write_inline` → `write_under`, one `land_text` edit of `inline_block` put in with
-`text_with_block`; `write_note` → `NotesDir::write_reply` and `open_note`, which sends
+`text_with_block`; `land_text` sends the edit at the version of the buffer it was made from and
+waits for the editor's answer (`Landed`, up to `APPLIED_WITHIN`), so an edit the editor refuses
+because the person typed in between leaves the reply `WaitsOnItsMark`, never recorded as
+written; `write_note` → `NotesDir::write_reply` and `open_note`, which sends
 `sorcerer/note` so the note opens beside with the cursor left where it was), calls
 `place_reply` and keeps the `Placed` on the record's reply. `answer_saved`
 (`usecases/answer_regions.rs`) tells the watch `begins` before each call (`false` when that
@@ -419,8 +423,9 @@ offer inside a larger offering region, a comment inside a stub, is not drawn:
 `inside_another_offer`), the
 finished tasks' (`task_marks`, code `task`, `data.task`; the file whose relative path is the
 record's `file` gets the count, the others `other file`), the agent's (`said_marks`), the
-questions' (`ask_marks`) and a task's replies waiting on their instruction's line
-(`waiting_reply_marks`, `lackey said more: …`, `data.reply`). Ranges end at the end of the last line (`lines_of`, UTF-16).
+questions' (`ask_marks`) and a task's replies on their instruction's line, where
+`instruction_lines` finds it now (`task_reply_marks`, `data.reply`: a faint `lackey: said below`,
+`lackey: said in <note> · <key> opens it`, or `lackey said more: …` for one that waits). Ranges end at the end of the last line (`lines_of`, UTF-16).
 
 **The actions** (`commands.rs`): `code_actions` gives, per line, the found regions' actions
 once (`regions_actions`: the offer of the offering region spanning the most lines while no task
@@ -428,16 +433,21 @@ runs, *Show code* of the first answered region and what moves its answer
 (`placement_actions`: in a note *Open the answer* and *Put inline*, written below *Move to a
 note*, waiting both), one *Dismiss* and the four labels carrying every region's id:
 `lackey.dismiss [ids…]`, `lackey.label [word, ids…]`), the pending questions' options
-(`ask_actions`), *Put inline* and *Move to a note* on a task's waiting reply
-(`waiting_reply_actions`), a marked task's *Show diff*, *Undo this task*, *Show journal*, and
+(`ask_actions`), a task's reply's (`task_reply_actions`: the same `placement_actions` by where it
+is, and *Dismiss what lackey said*, a title of its own so the dismiss key still means the
+region), a marked task's *Show diff*, *Undo this task*, *Show journal*, and
 *Stop this task* while one runs. `execute` routes the twelve `lackey.*` commands; the slow ones
 (*do this*, *Dismiss*, a label, the overrules) go to a thread. `lackey.putInline` and
 `lackey.moveToNote` run `overrule_placement` (`placed.rs`): an inline answer is taken out
 first (`take_out_inline`, only when the text below the question is still `written`, by
-`text_without_block`), the reply is written where the person said (`write_as`), the record
-keeps the new place and `label_placement` writes the `labels.jsonl` line; an id that is no
-region is a task's waiting reply (`place_waiting_reply`). *Dismiss* takes an inline answer out
-too. An answer goes in as a comment in the language's `CommentMarks` (`answer_as_comment`: each
+`text_without_block`; `TakenOut::NotNow` when the file is not open or the editor refuses the
+edit, and then nothing moves and the person is told to try again), the reply is written where
+the person said (`write_as`), the record keeps the new place and `label_placement` writes the
+`labels.jsonl` line; an id that is no region is a task's reply (`overrule_task_reply`: the
+`KeptReply` is taken from `Server::task_replies` while it moves, `task_reply_moved` takes its
+inline text out and writes it with `write_as`, and `label_task_reply` writes the label on the
+instruction's region, found by `task_region`). *Dismiss* takes an inline answer out too, and
+with a reply's id runs `dismiss_task_reply`; *Open the answer* with one runs `open_task_reply`. An answer goes in as a comment in the language's `CommentMarks` (`answer_as_comment`: each
 line behind a line comment's mark, or one closed comment around the whole answer), or as a
 paragraph for a `Prose` region or a file whose language has no comments.
 
@@ -479,10 +489,14 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
   (`Client::notify_sorcerer`), else a message.
 - `reply` → `place_task_reply` (`placed.rs`): the reply placed like an answer, with a
   `TaskPlaces` (`write_inline` under the instruction's lines, found by `instruction_lines`;
-  `write_note` → `NotesDir::add_task_reply`, the task's one note, and `open_note`, which sends
-  `sorcerer/note`, else `show_document`), the origin `task <id>`; `WaitsOnItsMark` keeps it in
-  `Server::replies_waiting` (`RepliesWaiting`, ids `<task>-reply-<n>`) until *Put inline* or
-  *Move to a note*. The runner's `TaskDeps::decider` is Jev under `place`, for the final text.
+  as a comment unless the instruction's region is prose, `task_marks_of`;
+  `write_note` → `NotesDir::add_task_reply`, the task's one note, or, when the note is open
+  with typing not saved (`unsaved_note`), one `land_text` edit adding `task_note_entry` to the
+  buffer and leaving the file alone; then `open_note`, which sends `sorcerer/note`, else
+  `show_document`), the origin `task <id>`. Every reply is kept with its place in
+  `Server::task_replies` (`TaskReplies`, `KeptReply`, ids `<task>-reply-<n>`) for its mark and
+  its actions; they are in memory only, so a server that restarts forgets them (the journal
+  keeps the text). The runner's `TaskDeps::decider` is Jev under `place`, for the final text.
 - `progress` starts the task's `WorkDone` and reports `status` on it, and moves its working
   text to `activity`;
   `finished` → `task_finished`: the progress line ends, `work_ends`, a `ShownTask` per file it changed (the before-text from
@@ -562,7 +576,9 @@ checked on save and offered, a task that writes, asks on a line, asks before a c
 *Show diff* and *Undo this task*), keeping on save, a stub offered by rule, a question answered
 and placed (written below with its origin line, a dated note opened beside, `-2` for a second
 answer, both overrules and their labels, waiting on its mark without Jev, under the triage cap),
-a task's note placed under its instruction or waiting there, labels and dismissal, an untrusted
+a task's note placed under its instruction or waiting there, then moved and dismissed, an
+answer the editor refuses left waiting, a reply added in the unsaved buffer of the task's note,
+labels and dismissal, an untrusted
 project, ghost and note. `tests/place_reply.rs`: `place_reply` over a recording `ReplyPlaces`
 and `StubJev::placing`. `tests/session_changes.rs`:
 `GitSession` over a real git repository (a branch commit, an unsaved-in-git change, a new

@@ -42,10 +42,6 @@ pub fn label_placement(
     regions: &dyn RegionStore,
     clock: &dyn Clock,
 ) -> Result<()> {
-    let how = match person {
-        Placement::Inline => "put-inline",
-        Placement::NewBuffer => "move-to-note",
-    };
     let reply = record.reply.as_ref();
     let placement = PlacementLabel {
         asked: record.region.text.clone(),
@@ -54,6 +50,24 @@ pub fn label_placement(
             .and_then(|reply| reply.placed.as_ref())
             .and_then(|placed| placed.jev_inline),
         person,
+    };
+    label_reply_placement(record, placement, regions, clock)
+}
+
+/// Records that the person moved a reply asked at the region: an answer to it
+/// ([`label_placement`]), or a reply of the task its instruction started.
+///
+/// Example: *Move to a note* on a task's reply Jev wrote inline at 0.7 is a line with `how`
+/// `move-to-note` and `placement.jev_inline` 0.7.
+pub fn label_reply_placement(
+    record: &RegionRecord,
+    placement: PlacementLabel,
+    regions: &dyn RegionStore,
+    clock: &dyn Clock,
+) -> Result<()> {
+    let how = match placement.person {
+        Placement::Inline => "put-inline",
+        Placement::NewBuffer => "move-to-note",
     };
     regions.label(&Label {
         placement: Some(placement),

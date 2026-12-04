@@ -27,7 +27,7 @@ use crate::ports::editor::{Asked, Editor, TaskReply, Written};
 use super::server_state::{SaidMark, Server, lock};
 
 /// How long the server waits for the editor to answer an edit, and then to report its text.
-const APPLIED_WITHIN: Duration = Duration::from_secs(10);
+pub(super) const APPLIED_WITHIN: Duration = Duration::from_secs(10);
 const REPORTED_WITHIN: Duration = Duration::from_secs(3);
 
 /// What the editor draws after the unit being written.

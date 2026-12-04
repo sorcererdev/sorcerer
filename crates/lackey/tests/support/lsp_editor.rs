@@ -205,6 +205,16 @@ impl Served {
         );
     }
 
+    /// The person types and the server has not heard of it yet: the buffer is one version on
+    /// with no `didChange` sent, as when an edit of the server's crosses the typing on its way.
+    pub fn type_unheard(&self, relative: &str, text: &str) {
+        let path = self.path(relative);
+        let version = self.buffers.borrow()[&path].0 + 1;
+        self.buffers
+            .borrow_mut()
+            .insert(path, (version, text.to_string()));
+    }
+
     pub fn text(&self, relative: &str) -> Option<String> {
         self.buffers
             .borrow()

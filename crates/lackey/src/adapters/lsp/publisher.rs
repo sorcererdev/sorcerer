@@ -40,7 +40,7 @@ impl Server {
         diagnostics.extend(self.task_marks(path, &line_range));
         diagnostics.extend(self.said_marks(path, &line_range));
         diagnostics.extend(self.ask_marks(path, &line_range));
-        diagnostics.extend(self.waiting_reply_marks(path, &line_range));
+        diagnostics.extend(self.task_reply_marks(path, &line_range));
         self.client.publish(path, diagnostics);
     }
 
@@ -212,27 +212,49 @@ impl Server {
 }
 
 impl Server {
-    /// The marks of a task's replies that wait on their instruction's line (no Jev).
-    fn waiting_reply_marks(
+    /// The marks of a task's replies, each on its instruction's line: where the reply is, or
+    /// its first sentence when it waits there (no Jev).
+    fn task_reply_marks(
         &self,
         path: &Path,
         line_range: &dyn Fn(u32, u32) -> Range,
     ) -> Vec<Diagnostic> {
-        lock(&self.replies_waiting)
-            .waiting
-            .iter()
-            .filter(|reply| self.root.join(&reply.task.file) == path)
-            .map(|reply| Diagnostic {
-                range: line_range(reply.task.line, reply.task.line),
-                severity: Some(DiagnosticSeverity::INFORMATION),
-                code: Some(NumberOrString::String("reply".into())),
-                source: Some(SOURCE.into()),
-                message: said_more_text(&reply.text),
-                data: Some(json!({ "reply": reply.id })),
-                ..Diagnostic::default()
+        self.task_replies_in(path)
+            .into_iter()
+            .map(|(reply, line)| {
+                let (message, severity) = self.task_reply_mark(&reply.placed.place, &reply.text);
+                Diagnostic {
+                    range: line_range(line, line),
+                    severity: Some(severity),
+                    code: Some(NumberOrString::String("reply".into())),
+                    source: Some(SOURCE.into()),
+                    message,
+                    data: Some(json!({ "reply": reply.id })),
+                    ..Diagnostic::default()
+                }
             })
             .collect()
     }
+
+    /// What the instruction's line says of a task's reply, by where it is: a faint `lackey:
+    /// said below`, the note's name, or the reply's first sentence when it waits.
+    fn task_reply_mark(&self, place: &ReplyPlace, text: &str) -> (String, DiagnosticSeverity) {
+        match place {
+            ReplyPlace::Inline { .. } => ("lackey: said below".into(), DiagnosticSeverity::HINT),
+            ReplyPlace::Note { path } => (
+                said_in_text(path, &self.open_answer_hint()),
+                DiagnosticSeverity::INFORMATION,
+            ),
+            ReplyPlace::WaitsOnItsMark => (said_more_text(text), DiagnosticSeverity::INFORMATION),
+        }
+    }
+}
+
+/// The mark over a task's reply in the task's note: `lackey: said in
+/// t3-rename-order-to-purchase.md · <leader>mlo opens it`.
+fn said_in_text(path: &str, open: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    format!("lackey: said in {name} \u{b7} {open}")
 }
 
 /// What a task's reply that waits on its line says: its first sentence, and how to see it all.

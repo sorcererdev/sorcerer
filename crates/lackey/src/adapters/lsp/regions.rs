@@ -28,6 +28,7 @@ use crate::usecases::answer_regions::{AnswerDeps, answer_saved};
 use crate::usecases::label_region::{dismiss_region, label_region};
 use crate::usecases::triage_regions::{Look, TriageDeps, triage_change};
 
+use super::placed::{NOT_MOVED, TakenOut};
 use super::server_state::Server;
 use super::working::LineWatch;
 
@@ -181,14 +182,16 @@ impl Server {
     /// *Dismiss*: never shown again at this text; an answer written under it is taken out.
     pub(super) fn dismiss(&self, id: &str) {
         let Some((project, record)) = self.record(id) else {
-            return;
+            return self.dismiss_task_reply(id);
         };
         let placed = record
             .reply
             .as_ref()
             .and_then(|reply| reply.placed.as_ref());
-        if let Some(ReplyPlace::Inline { written }) = placed.map(|placed| &placed.place) {
-            self.take_out_inline(&project, &record, written);
+        if let Some(ReplyPlace::Inline { written }) = placed.map(|placed| &placed.place)
+            && self.take_out_inline(&project, &record, written) == TakenOut::NotNow
+        {
+            return self.client.say(MessageType::WARNING, NOT_MOVED);
         }
         if let Some(regions) = self.region_store(&project) {
             let _ = dismiss_region(&record, regions.as_ref(), self.cfg.clock.as_ref());

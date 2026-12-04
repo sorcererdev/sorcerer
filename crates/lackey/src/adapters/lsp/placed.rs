@@ -2,7 +2,12 @@
 //! question with its origin line, or a dated note opened beside the code, R4), the overrule
 //! actions (*Put inline*, *Move to a note*), and an inline answer taken out again; a task's
 //! reply (a `note`, its final text) placed under its instruction or in the task's note, or
-//! waiting on the instruction's line when Jev cannot be asked (R6).
+//! waiting on the instruction's line when Jev cannot be asked (R6), and kept with where it is
+//! so it can be moved or dismissed like an answer.
+//!
+//! An edit is sent at the version of the buffer it was made from and its answer waited for: when
+//! the person typed in between, the editor refuses it and the reply waits on its mark instead of
+//! being recorded somewhere it is not.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,25 +23,48 @@ use sorcerer_core::domain::unit::Span;
 use sorcerer_lsp::landing::{FileChange, NewFiles, OpenDocument, Snapshot, workspace_edit};
 use sorcerer_lsp::line_edits::line_edits;
 
-use crate::adapters::notes_dir::NotesDir;
+use crate::adapters::notes_dir::{NotesDir, task_note_entry};
 use crate::domain::config::lackey_config;
 use crate::domain::log_text::asked_text;
 use crate::domain::placement::{
     AskedIn, InlineFit, PLACE_VERB, Placed, Placement, ReplyKind, ReplyPlace, ReplyToPlace,
     comment_fit,
 };
-use crate::domain::region::RegionPlace;
-use crate::domain::region_record::{RegionRecord, Reply, ReplyVerdict};
+use crate::domain::region::{RegionPlace, region_id};
+use crate::domain::region_record::{PlacementLabel, RegionRecord, Reply, ReplyVerdict};
 use crate::domain::task::TaskRecord;
 use crate::domain::triage_context::{around_text, section_of};
 use crate::ports::editor::TaskReply;
 use crate::ports::reply_places::ReplyPlaces;
 use crate::ports::syntax::Syntax;
 use crate::usecases::answer_regions::ANSWER_MODEL;
-use crate::usecases::label_region::label_placement;
+use crate::usecases::label_region::{label_placement, label_reply_placement};
 use crate::usecases::place_reply::{Origin, PlaceDeps, place_reply, write_as};
 
+use super::editor_port::APPLIED_WITHIN;
 use super::server_state::{Server, lock};
+
+/// What is said when a reply cannot be moved or dismissed now.
+pub(super) const NOT_MOVED: &str =
+    "lackey: the file changed while I was taking my text out of it; try again";
+
+/// Whether the editor applied an edit lackey sent it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Landed {
+    Applied,
+    /// The buffer was not at the version the edit was made from (the person typed), or the
+    /// editor did not answer.
+    Refused,
+}
+
+/// What became of a reply's inline text that was to be taken out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TakenOut {
+    /// It is out, or the person changed it since and it is theirs now.
+    Done,
+    /// It is still there as written: the file is not open, or the editor refused the edit.
+    NotNow,
+}
 
 impl Server {
     /// The answers replied on save, each placed where Jev says and kept with where it went;
@@ -106,7 +134,7 @@ impl Server {
     /// it was, and a line of `labels.jsonl` saying so.
     pub(super) fn overrule_placement(self: &Arc<Self>, id: &str, to: Placement) {
         let Some((project, record)) = self.record(id) else {
-            return self.place_waiting_reply(id, to);
+            return self.overrule_task_reply(id, to);
         };
         let Some(reply) = record.reply.as_ref().filter(|_| is_an_answer(&record)) else {
             return;
@@ -116,7 +144,9 @@ impl Server {
             if to == Placement::Inline {
                 return;
             }
-            self.take_out_inline(&project, &record, written);
+            if self.take_out_inline(&project, &record, written) == TakenOut::NotNow {
+                return self.client.say(MessageType::WARNING, NOT_MOVED);
+            }
         }
         let Some(deps) = self.place_deps(&project, &record) else {
             return;
@@ -133,10 +163,10 @@ impl Server {
         self.publish(&self.root.join(&record.region.file));
     }
 
-    /// *Open the answer*: the note an answer was placed in, beside the code.
+    /// *Open the answer*: the note an answer, or a task's reply, was placed in, beside the code.
     pub(super) fn open_answer(&self, id: &str) {
         let Some((_, record)) = self.record(id) else {
-            return;
+            return self.open_task_reply(id);
         };
         let placed = record.reply.and_then(|reply| reply.placed);
         if let Some(ReplyPlace::Note { path }) = placed.map(|placed| placed.place) {
@@ -146,16 +176,32 @@ impl Server {
 
     /// An inline answer taken out of the file (*Move to a note*, *Dismiss*): the lines written
     /// under the question, when they are still there as written.
-    pub(super) fn take_out_inline(&self, project: &Project, record: &RegionRecord, written: &str) {
-        let path = self.root.join(&record.region.file);
-        let Some((version, text)) = self.client.text_of(&path) else {
-            return;
+    pub(super) fn take_out_inline(
+        &self,
+        project: &Project,
+        record: &RegionRecord,
+        written: &str,
+    ) -> TakenOut {
+        let asking = |text: &str| record.region.found_in(text);
+        self.take_out_under(project, &record.region.file, &asking, written)
+    }
+
+    /// The text written under the lines `asking` finds taken out of an open file, when it is
+    /// still there as written; what the person changed since stays, as theirs.
+    fn take_out_under(
+        &self,
+        project: &Project,
+        file: &str,
+        asking: &dyn Fn(&str) -> Option<Span>,
+        written: &str,
+    ) -> TakenOut {
+        let Some((version, text)) = self.client.text_of(&self.root.join(file)) else {
+            return TakenOut::NotNow;
         };
-        let Some(found) = record.region.found_in(&text) else {
-            return;
-        };
-        if let Some(after) = text_without_block(&text, found.end, written) {
-            self.land_text(project, &record.region.file, (version, &text), &after);
+        let without = asking(&text).and_then(|found| text_without_block(&text, found.end, written));
+        match without.map(|after| self.land_text(project, file, (version, &text), &after)) {
+            Some(Landed::Refused) => TakenOut::NotNow,
+            Some(Landed::Applied) | None => TakenOut::Done,
         }
     }
 
@@ -198,19 +244,23 @@ impl Server {
         let found = asking(&text)?;
         let block = inline_block(&text, found.start, answer, marks);
         let after = text_with_block(&text, found.end, &block);
-        self.land_text(project, file, (version, &text), &after);
-        Some(block)
+        match self.land_text(project, file, (version, &text), &after) {
+            Landed::Applied => Some(block),
+            Landed::Refused => None,
+        }
     }
 
-    /// A file's new text sent to the editor as one undoable edit, the lines it lands noted as a
-    /// tool's (so triage leaves them alone).
+    /// A file's new text sent to the editor as one undoable edit at the version it was made
+    /// from, the lines it lands noted as a tool's (so triage leaves them alone); waits up to 10
+    /// seconds for the editor to say whether it applied it. Never called on the thread that
+    /// reads the editor's messages, which is the one that hears the answer.
     fn land_text(
         &self,
         project: &Project,
         file: &str,
         (version, before): (i32, &str),
         after: &str,
-    ) {
+    ) -> Landed {
         let editor_path = self.root.join(file);
         let snapshot = Snapshot {
             root: self.root.clone(),
@@ -233,19 +283,27 @@ impl Server {
             edits: &edits,
         };
         let (edit, _) = workspace_edit(&[change], &snapshot, NewFiles::LeftOut);
+        let (sender, answered) = crossbeam_channel::bounded(1);
         self.client.apply_tool_edit(
             project.state_dir().ok().as_deref(),
             "lackey: place the answer",
             edit,
-            |_| {},
+            move |answer| {
+                let _ = sender.send(answer);
+            },
         );
+        match answered.recv_timeout(APPLIED_WITHIN) {
+            Ok(answer) if answer.applied => Landed::Applied,
+            _ => Landed::Refused,
+        }
     }
 }
 
 impl Server {
     /// A task's reply placed where Jev says: under the task's instruction, or in the task's
     /// note opened beside; without Jev's answer it waits on the instruction's line with both
-    /// actions. `None` when the project does not open.
+    /// actions. Either way it is kept with where it is (`Server::task_replies`), so its line
+    /// says so and it can be moved or dismissed. `None` when the project does not open.
     pub(super) fn place_task_reply(self: &Arc<Self>, reply: &TaskReply) -> Option<ReplyPlace> {
         let project = self.project()?;
         let task = reply.task;
@@ -275,19 +333,28 @@ impl Server {
             &deps,
             &Cancel::default(),
         )?;
-        if placed.place == ReplyPlace::WaitsOnItsMark {
-            self.keep_waiting(reply);
-        }
+        self.keep_reply(reply, placed.clone());
         Some(placed.place)
     }
 
     /// How a task's reply is written in the file it was asked in: as a comment, unless the
-    /// file is a note or its language has no comments.
+    /// instruction is prose (a note, a paragraph of a document) or the language has no
+    /// comments.
     fn task_marks_of(&self, project: &Project, task: &TaskRecord) -> Option<CommentMarks> {
-        if is_a_note(&task.file) {
+        let in_prose = self
+            .task_region(project, task)
+            .is_some_and(|record| record.region.place == RegionPlace::Prose);
+        if is_a_note(&task.file) || in_prose {
             return None;
         }
         self.syntax(project).comment_marks(Path::new(&task.file))
+    }
+
+    /// The region a task was started from (*do this*): the one with the instruction's text in
+    /// its file, since a region's id is its file and text.
+    fn task_region(&self, project: &Project, task: &TaskRecord) -> Option<RegionRecord> {
+        self.region_store(project)?
+            .get(&region_id(&task.file, &task.instruction))
     }
 
     fn task_place_deps(
@@ -309,60 +376,204 @@ impl Server {
         })
     }
 
-    /// The reply kept on its instruction's line until the person places it.
-    fn keep_waiting(&self, reply: &TaskReply) {
+    /// The reply kept with where it is, and its instruction's line marked.
+    fn keep_reply(&self, reply: &TaskReply, placed: Placed) {
         {
-            let mut replies = lock(&self.replies_waiting);
+            let mut replies = lock(&self.task_replies);
             replies.put += 1;
             let id = format!("{}-reply-{}", reply.task.id, replies.put);
-            replies.waiting.push(WaitingReply {
+            replies.kept.push(KeptReply {
                 id,
                 task: reply.task.clone(),
                 title: reply.title.to_string(),
                 text: reply.text.to_string(),
+                placed,
             });
         }
         self.publish(&self.root.join(&reply.task.file));
     }
 
-    /// *Put inline* or *Move to a note* on a task's reply that waits: written there, and its
-    /// mark gone.
-    fn place_waiting_reply(self: &Arc<Self>, id: &str, to: Placement) {
-        let waiting = {
-            let mut replies = lock(&self.replies_waiting);
-            let at = replies.waiting.iter().position(|reply| reply.id == id);
-            at.map(|at| replies.waiting.remove(at))
-        };
-        let (Some(waiting), Some(project)) = (waiting, self.project()) else {
+    /// The kept reply of this id, taken out of the list while it is moved or dismissed, so a
+    /// second click on the same action finds nothing to do twice.
+    fn kept_reply_taken(&self, id: &str) -> Option<KeptReply> {
+        let mut replies = lock(&self.task_replies);
+        let at = replies.kept.iter().position(|reply| reply.id == id)?;
+        Some(replies.kept.remove(at))
+    }
+
+    /// The task's replies kept for a file, each with the line it is marked on now: its
+    /// instruction's first line where that is in the text, else the line it was asked at.
+    pub(super) fn task_replies_in(&self, path: &Path) -> Vec<(KeptReply, u32)> {
+        let kept: Vec<KeptReply> = lock(&self.task_replies)
+            .kept
+            .iter()
+            .filter(|reply| self.root.join(&reply.task.file) == path)
+            .cloned()
+            .collect();
+        let text = self.text_now(path);
+        kept.into_iter()
+            .map(|reply| {
+                let line = instruction_lines(&text, &reply.task)
+                    .map_or(reply.task.line, |lines| lines.start);
+                (reply, line)
+            })
+            .collect()
+    }
+
+    /// *Put inline* or *Move to a note* on a task's reply, whether Jev placed it or it waits:
+    /// moved where the person says, and kept with its new place.
+    fn overrule_task_reply(self: &Arc<Self>, id: &str, to: Placement) {
+        let Some(kept) = self.kept_reply_taken(id) else {
             return;
         };
-        let reply = TaskReply {
-            task: &waiting.task,
-            title: &waiting.title,
-            text: &waiting.text,
-            kind: ReplyKind::Report,
+        let moved = self
+            .project()
+            .and_then(|project| self.task_reply_moved(&project, &kept, to));
+        let file = self.root.join(&kept.task.file);
+        let place = moved.unwrap_or_else(|| kept.placed.place.clone());
+        let placed = Placed {
+            place,
+            jev_inline: kept.placed.jev_inline,
         };
-        if let Some(deps) = self.task_place_deps(&project, &reply) {
-            write_as(to, &waiting.text, &task_origin(&waiting.task), &deps);
+        lock(&self.task_replies)
+            .kept
+            .push(KeptReply { placed, ..kept });
+        self.publish(&file);
+    }
+
+    /// Where a task's reply is once moved, with a line of `labels.jsonl` saying the person
+    /// moved it; `None` when it stays where it is: it is there already, or its text under the
+    /// instruction could not be taken out now (and the person is told).
+    fn task_reply_moved(
+        self: &Arc<Self>,
+        project: &Project,
+        kept: &KeptReply,
+        to: Placement,
+    ) -> Option<ReplyPlace> {
+        let there_already = matches!(
+            (&kept.placed.place, to),
+            (ReplyPlace::Inline { .. }, Placement::Inline)
+                | (ReplyPlace::Note { .. }, Placement::NewBuffer)
+        );
+        if there_already {
+            return None;
         }
-        self.publish(&self.root.join(&waiting.task.file));
+        if let ReplyPlace::Inline { written } = &kept.placed.place
+            && self.take_out_task_reply(project, &kept.task, written) == TakenOut::NotNow
+        {
+            self.client.say(MessageType::WARNING, NOT_MOVED);
+            return None;
+        }
+        let deps = self.task_place_deps(project, &kept.as_task_reply())?;
+        let place = write_as(to, &kept.text, &task_origin(&kept.task), &deps);
+        self.label_task_reply(project, kept, to);
+        Some(place)
+    }
+
+    /// The line of `labels.jsonl` for a task's reply the person moved: the instruction's
+    /// region, the reply, and how likely Jev found it inline. A task whose region is no longer
+    /// kept leaves no line.
+    fn label_task_reply(&self, project: &Project, kept: &KeptReply, person: Placement) {
+        let (Some(regions), Some(record)) = (
+            self.region_store(project),
+            self.task_region(project, &kept.task),
+        ) else {
+            return;
+        };
+        let placement = PlacementLabel {
+            asked: kept.task.instruction.clone(),
+            reply: kept.text.clone(),
+            jev_inline: kept.placed.jev_inline,
+            person,
+        };
+        let _ = label_reply_placement(
+            &record,
+            placement,
+            regions.as_ref(),
+            self.cfg.clock.as_ref(),
+        );
+    }
+
+    /// A task's reply taken out from under its instruction, when it is still there as written.
+    fn take_out_task_reply(&self, project: &Project, task: &TaskRecord, written: &str) -> TakenOut {
+        let asking = |text: &str| instruction_lines(text, task);
+        self.take_out_under(project, &task.file, &asking, written)
+    }
+
+    /// *Dismiss what lackey said*: a task's reply no longer marked on its instruction's line,
+    /// and taken out from under it when it was written there (as an answer's *Dismiss* does).
+    pub(super) fn dismiss_task_reply(&self, id: &str) {
+        let Some(kept) = self.kept_reply_taken(id) else {
+            return;
+        };
+        let still_written = match (&kept.placed.place, self.project()) {
+            (ReplyPlace::Inline { written }, Some(project)) => {
+                self.take_out_task_reply(&project, &kept.task, written) == TakenOut::NotNow
+            }
+            (ReplyPlace::Inline { .. }, None) => true,
+            _ => false,
+        };
+        let file = self.root.join(&kept.task.file);
+        if still_written {
+            self.client.say(MessageType::WARNING, NOT_MOVED);
+            lock(&self.task_replies).kept.push(kept);
+        }
+        self.publish(&file);
+    }
+
+    /// *Open the answer* on a task's reply that is in the task's note.
+    fn open_task_reply(&self, id: &str) {
+        let note = lock(&self.task_replies)
+            .kept
+            .iter()
+            .find(|reply| reply.id == id)
+            .and_then(|reply| match &reply.placed.place {
+                ReplyPlace::Note { path } => Some(self.root.join(path)),
+                _ => None,
+            });
+        if let Some(note) = note {
+            self.open_note(&note);
+        }
+    }
+
+    /// A note as the editor has it, when the person typed in it since it was last saved: the
+    /// disk no longer says what the buffer does, so a reply is added in the buffer and not
+    /// behind it.
+    fn unsaved_note(&self, note: &Path) -> Option<(i32, String)> {
+        let open = self.client.text_of(note)?;
+        let saved = std::fs::read_to_string(note).ok();
+        (saved.as_deref() != Some(open.1.as_str())).then_some(open)
     }
 }
 
-/// A task's replies that wait on their instruction's line, and how many were ever put (each
-/// one's id is `<task>-reply-<count>`, never reused).
+/// A task's replies, each kept with where it is, and how many were ever kept (each one's id is
+/// `<task>-reply-<count>`, never reused). They live as long as the server.
 #[derive(Default)]
-pub(super) struct RepliesWaiting {
+pub(super) struct TaskReplies {
     pub put: u64,
-    pub waiting: Vec<WaitingReply>,
+    pub kept: Vec<KeptReply>,
 }
 
-/// A task's reply Jev could not place.
-pub(super) struct WaitingReply {
+/// A task's reply and where it is: under its instruction, in the task's note, or waiting on the
+/// instruction's line (Jev could not place it).
+#[derive(Clone)]
+pub(super) struct KeptReply {
     pub id: String,
     pub task: TaskRecord,
     pub title: String,
     pub text: String,
+    pub placed: Placed,
+}
+
+impl KeptReply {
+    fn as_task_reply(&self) -> TaskReply<'_> {
+        TaskReply {
+            task: &self.task,
+            title: &self.title,
+            text: &self.text,
+            kind: ReplyKind::Report,
+        }
+    }
 }
 
 /// Where one task's reply can be written: under its instruction, or in the task's note.
@@ -386,13 +597,28 @@ impl ReplyPlaces for TaskPlaces {
         )
     }
 
+    /// The reply added to the task's note. A note the person has typed in and not saved gets
+    /// it in the buffer, as an edit; else the file gets it and the editor reads it again.
     fn write_note(&self, reply: &str, origin: &str) -> Option<String> {
-        let path = NotesDir::for_project(&self.project)
-            .add_task_reply(&self.task, &self.title, &format!("{reply}\n\n{origin}"))
-            .ok()?;
+        let notes = NotesDir::for_project(&self.project);
+        let path = notes.task_note_path(&self.task);
+        let relative = forward_slashes(path.strip_prefix(&self.project.root).ok()?);
+        let text = format!("{reply}\n\n{origin}");
+        match self.server.unsaved_note(&path) {
+            Some((version, typed)) => {
+                let entry = task_note_entry(&self.task, &self.title, &text);
+                let after = format!("{}\n\n{entry}\n", typed.trim_end_matches('\n'));
+                let landed =
+                    self.server
+                        .land_text(&self.project, &relative, (version, &typed), &after);
+                (landed == Landed::Applied).then_some(())?;
+            }
+            None => {
+                notes.add_task_reply(&self.task, &self.title, &text).ok()?;
+            }
+        }
         self.server.open_note(&path);
-        let relative = path.strip_prefix(&self.project.root).ok()?;
-        Some(forward_slashes(relative))
+        Some(relative)
     }
 }
 

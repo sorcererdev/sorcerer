@@ -16,7 +16,7 @@ use crate::adapters::task_runner::TaskRunner;
 use crate::domain::mediums::MarkSeverity;
 
 use super::asks::PendingAsk;
-use super::placed::RepliesWaiting;
+use super::placed::TaskReplies;
 use super::server_config::ServerConfig;
 use super::tasks::ShownTask;
 use super::working::WorkingOn;
@@ -54,8 +54,9 @@ pub(super) struct Server {
     /// How many questions have been put on a line: each one's id is `<task>-<count>`, never
     /// reused, even when two subagents ask at once and an earlier question is gone.
     pub asks_put: AtomicU64,
-    /// A task's replies Jev could not place, each on its instruction's line.
-    pub replies_waiting: Mutex<RepliesWaiting>,
+    /// A task's replies, each with where it is: placed by Jev, moved by the person, or waiting
+    /// on its instruction's line.
+    pub task_replies: Mutex<TaskReplies>,
 }
 
 /// A mark the agent put with `mark`.
@@ -86,7 +87,7 @@ impl Server {
             said: Mutex::default(),
             asks: Mutex::default(),
             asks_put: AtomicU64::new(0),
-            replies_waiting: Mutex::default(),
+            task_replies: Mutex::default(),
         }
     }
 

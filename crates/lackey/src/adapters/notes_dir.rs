@@ -113,12 +113,14 @@ impl NotesDir {
     /// leave `t3-rename-order-to-purchase.md` holding `# rename Order to Purchase`, then
     /// `## Tables` and `Kept.`.
     pub fn add_task_reply(&self, task: &TaskRecord, title: &str, text: &str) -> Result<PathBuf> {
-        let task_title = title_of(&task.instruction);
-        let entry = match title.trim() {
-            same if same == task_title => text.to_string(),
-            own => format!("## {own}\n\n{text}"),
-        };
-        self.add_to_task_note(&task.id, &task_title, &entry)
+        let entry = task_note_entry(task, title, text);
+        self.add_to_task_note(&task.id, &title_of(&task.instruction), &entry)
+    }
+
+    /// Where a task's note is, written or not: `<task>-<the task's title as words>.md`.
+    pub fn task_note_path(&self, task: &TaskRecord) -> PathBuf {
+        let title = title_of(&task.instruction);
+        self.dir.join(format!("{}-{}.md", task.id, slug_of(&title)))
     }
 
     /// The directory made, and refused when it leads out of the project.
@@ -206,6 +208,17 @@ impl NotesDir {
             });
         let _ = std::fs::remove_dir(old);
         moved
+    }
+}
+
+/// A task's reply as it goes into the task's note: the text, under the reply's own title as a
+/// heading when it has one (a `note`); a final text, titled as the task, has none.
+///
+/// Example: the note `Tables` with `Kept.` is `## Tables`, a blank line and `Kept.`.
+pub fn task_note_entry(task: &TaskRecord, title: &str, text: &str) -> String {
+    match title.trim() {
+        same if same == title_of(&task.instruction) => text.to_string(),
+        own => format!("## {own}\n\n{text}"),
     }
 }
 

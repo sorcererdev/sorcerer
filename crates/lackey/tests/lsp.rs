@@ -840,6 +840,145 @@ fn with_no_jev_a_tasks_note_waits_on_the_instruction_line_with_both_actions() {
 }
 
 #[test]
+fn a_tasks_reply_jev_placed_is_moved_and_dismissed_like_an_answer() {
+    let project = TempProject::with(&[(
+        "src/cancel.py",
+        "def handle(booking_id):\n    delete(booking_id)\n",
+    )]);
+    let s = noting_task(
+        &project,
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+    );
+    s.shown_message("lackey: done");
+    let written =
+        |text: &str| text.contains("    # Refused under two hours.\n    # \u{2014} lackey");
+    let cancel_becomes = |wanted: &dyn Fn(&str) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !s.text("src/cancel.py").is_some_and(|text| wanted(&text)) {
+            assert!(Instant::now() < deadline, "{:?}", s.text("src/cancel.py"));
+            s.settle(Duration::from_millis(50));
+        }
+    };
+    cancel_becomes(&written);
+    let marks = s.marks_until("src/cancel.py", |marks| {
+        marks
+            .iter()
+            .any(|mark| mark.message == "lackey: said below")
+    });
+    let said = marks
+        .iter()
+        .find(|mark| mark.message == "lackey: said below")
+        .unwrap();
+    assert_eq!(said.range.start.line, 1, "on the instruction's line");
+    let titles = s.titles("src/cancel.py", 2);
+    assert!(
+        !titles.iter().any(|t| t == "lackey: Put inline"),
+        "it is inline already: {titles:?}"
+    );
+    s.run_action("src/cancel.py", 2, "lackey: Move to a note");
+    cancel_becomes(&|text| text == COMMENTED);
+    let note = s.notification("sorcerer/note");
+    assert!(
+        note["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("-refuse-cancellations-under-two-hours.md"),
+        "{note}"
+    );
+    state_holds(&project, &s, "labels.jsonl", "\"move-to-note\"");
+    let label: serde_json::Value =
+        serde_json::from_str(project.state("labels.jsonl").lines().next().unwrap()).unwrap();
+    assert_eq!(label["placement"]["reply"], "Refused under two hours.");
+    assert!((label["placement"]["jev_inline"].as_f64().unwrap() - 0.9).abs() < 1e-9);
+    s.marks_until("src/cancel.py", |marks| {
+        marks
+            .iter()
+            .any(|mark| mark.message.starts_with("lackey: said in t"))
+    });
+    s.run_action("src/cancel.py", 2, "lackey: Put inline");
+    cancel_becomes(&written);
+    state_holds(&project, &s, "labels.jsonl", "\"put-inline\"");
+    s.run_action("src/cancel.py", 2, "lackey: Dismiss what lackey said");
+    cancel_becomes(&|text| text == COMMENTED);
+    s.marks_until("src/cancel.py", |marks| {
+        marks
+            .iter()
+            .all(|mark| !mark.message.starts_with("lackey: said"))
+    });
+    s.stop();
+}
+
+#[test]
+fn a_tasks_reply_is_added_in_its_notes_buffer_when_the_person_typed_there_unsaved() {
+    let project = TempProject::with(&[(
+        "src/cancel.py",
+        "def handle(booking_id):\n    delete(booking_id)\n",
+    )]);
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool(
+            "note",
+            json!({ "title": "Late cancellations", "text": "Refused under two hours." }),
+        ),
+        Step::Tool(
+            "note",
+            json!({ "title": "Refunds", "text": "Refunded in full." }),
+        ),
+        Step::Finish(0.1),
+    ]));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open("src/cancel.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cancel.py", COMMENTED);
+    s.marks_until("src/cancel.py", |marks| !marks.is_empty());
+    s.run_action("src/cancel.py", 2, "lackey: do this");
+    s.shown_message("lackey: done");
+    let waiting = |marks: &[lsp_types::Diagnostic]| {
+        marks
+            .iter()
+            .filter(|mark| mark.message.starts_with("lackey said more"))
+            .count()
+    };
+    s.marks_until("src/cancel.py", |marks| waiting(marks) == 2);
+    s.run_action("src/cancel.py", 2, "lackey: Move to a note");
+    let uri = s.notification("sorcerer/note")["uri"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let note = &uri[uri.find(".sorcerer/notes/").unwrap()..];
+    s.marks_until("src/cancel.py", |marks| waiting(marks) == 1);
+    s.open(note);
+    let saved = s.text(note).unwrap();
+    assert!(saved.ends_with("2026-11-26\n"), "{saved}");
+    let typed = format!("{saved}\nMy own words, not saved.\n");
+    s.type_text(note, &typed);
+    s.settle(Duration::from_millis(100));
+    s.run_action("src/cancel.py", 2, "lackey: Move to a note");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let added = |text: &str| {
+        text.strip_prefix(typed.as_str()).is_some_and(|under| {
+            under.starts_with("\n## Refunds\n\nRefunded in full.\n\n\u{2014} lackey")
+        })
+    };
+    while !s.text(note).is_some_and(|text| added(&text)) {
+        assert!(Instant::now() < deadline, "{:?}", s.text(note));
+        s.settle(Duration::from_millis(50));
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.root.join(note)).unwrap(),
+        saved,
+        "the file behind the unsaved buffer is left alone"
+    );
+    s.stop();
+}
+
+#[test]
 fn a_fenced_file_open_in_the_editor_never_reaches_the_agent() {
     const JOURNAL: &str = ".sorcerer/state/lackey/tasks/t0/journal.md";
     let project = TempProject::with(&[
@@ -1376,6 +1515,38 @@ fn a_short_answer_is_written_under_its_question_with_an_origin_line() {
         "lackey: Move to a note",
         "lackey: Dismiss",
     ] {
+        assert!(titles.iter().any(|t| t == title), "{title} in {titles:?}");
+    }
+    s.stop();
+}
+
+#[test]
+fn an_answer_the_editor_refuses_because_the_person_typed_waits_on_its_mark() {
+    let project = TempProject::with(&[("src/cart.py", CART), ("src/tax.py", "RATE = 2\n")]);
+    let (s, _) = placing_served(
+        &project,
+        Some(0.9),
+        StubResearcher::replying("Tax is added at checkout (src/tax.py:1)."),
+    );
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", ASKED);
+    state_holds(&project, &s, "regions.json", "why is the tax");
+    s.save("src/cart.py");
+    let typed = format!("{ASKED}x = 1\n");
+    s.type_unheard("src/cart.py", &typed);
+    s.marks_until("src/cart.py", |marks| {
+        marks
+            .iter()
+            .any(|mark| mark.message.starts_with("lackey: Tax is added"))
+    });
+    assert_eq!(
+        s.text("src/cart.py").as_deref(),
+        Some(typed.as_str()),
+        "nothing written over what the person typed"
+    );
+    let titles = s.titles("src/cart.py", 2);
+    for title in ["lackey: Put inline", "lackey: Move to a note"] {
         assert!(titles.iter().any(|t| t == title), "{title} in {titles:?}");
     }
     s.stop();

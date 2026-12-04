@@ -181,8 +181,8 @@ Nothing runs a task by itself: an instruction is only offered, with its price (t
 your finished tasks once there are five, else `estimate_start`). Every classified region also
 offers four labels, `lackey: this was a question / a claim / an instruction / nothing`: a
 pick is a line of `.sorcerer/state/lackey/labels.jsonl`, and so is a *Dismiss*, and so is
-each *Put inline* and *Move to a note* that overrules where Jev put an answer (with how likely
-Jev found inline). That file is lackey's measure of whether lackey understood you.
+each *Put inline* and *Move to a note* that overrules where Jev put an answer or a task's reply
+(with how likely Jev found inline). That file is lackey's measure of whether lackey understood you.
 
 Two regions on one line (a function whose body does nothing yet and the comment in it) show one
 hint and one row of each action: *do this* runs the larger region (the function, comment and
@@ -371,7 +371,7 @@ reading and searching your files, running commands. What it may not do:
 | `mark` | a line in the margin of a file, with hover text |
 | `ghost` | grey lines under a line, not in the buffer: a line you may want to type |
 | `write_file` | the change in your buffer, undoable |
-| `note` | a reply for you, placed by Jev like an answer: written under your instruction (a short one) or added to the task's note beside your code (see [Notes](#notes)); without Jev it waits on the instruction's line, `lackey said more: …`, with *Put inline* and *Move to a note* |
+| `note` | a reply for you, placed by Jev like an answer: written under your instruction (a short one) or added to the task's note beside your code (see [Notes](#notes)); without Jev it waits on the instruction's line, `lackey said more: …`, with *Put inline* and *Move to a note*. Placed, the instruction's line says where (`lackey: said below`, `lackey: said in t3-….md · <key> opens it`) and offers the other place, and *Dismiss what lackey said* (text written under the instruction is taken out with it) |
 | `ask` | a decision to make: choices on a line, or a list to pick from |
 
 When it ends a turn with text, nothing it says is dropped: Jev sorts the text into a
@@ -447,7 +447,11 @@ the task; every reply of the task that goes to a note is added to its end, so it
 task's discussion) and the answers Jev places in a note of their own, named after the day and
 the question (`2026-12-03-where-is-total-called.md`; a second answer to the same question is
 `…-called-2.md`, never written over the first). Each placed reply ends with its origin line,
-`— lackey · sonnet · $0.01 · 2026-12-03` (a task's: `— lackey · task t3 · 2026-12-03`). Only `.sorcerer/state/` is fenced, so a note is a file
+`— lackey · sonnet · $0.01 · 2026-12-03` (a task's: `— lackey · task t3 · 2026-12-03`).
+Lackey never writes behind what you typed: a reply for a task's note you have open with
+changes not saved is added to the buffer (one undo takes it out) and the file is left alone,
+and text for a file you typed in at that very moment is not written at all; it waits on its
+line with *Put inline* and *Move to a note*. Only `.sorcerer/state/` is fenced, so a note is a file
 like any other. Write in one and lackey works on it as it does on your code: what you type
 is triaged (a heading and *Give me the step by step files to update here.* is offered as a task),
 a question is researched when you save (a heading typed with the paragraph under it is that

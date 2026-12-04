@@ -77,7 +77,7 @@ impl Server {
             .collect();
         let mut actions = self.regions_actions(&on_the_lines);
         actions.extend(self.ask_actions(&path, first, last));
-        actions.extend(self.waiting_reply_actions(&path, first, last));
+        actions.extend(self.task_reply_actions(&path, first, last));
         for line in first..=last {
             for task in self.tasks_marked_at(&path, line) {
                 actions.extend(task_actions(&task, &path));
@@ -164,20 +164,23 @@ impl Server {
             .collect()
     }
 
-    /// *Put inline* and *Move to a note* for each task's reply waiting on the lines.
-    fn waiting_reply_actions(
-        &self,
-        path: &Path,
-        first: u32,
-        last: u32,
-    ) -> Vec<CodeActionOrCommand> {
-        lock(&self.replies_waiting)
-            .waiting
-            .iter()
-            .filter(|reply| self.root.join(&reply.task.file) == path)
-            .filter(|reply| first <= reply.task.line && reply.task.line <= last)
-            .flat_map(|reply| {
-                placement_actions(Some(&ReplyPlace::WaitsOnItsMark), &json!([reply.id]))
+    /// For each task's reply marked on the lines: the actions that move it from where it is
+    /// ([`placement_actions`]) and *Dismiss what lackey said*, named apart from a region's
+    /// *Dismiss* on the same line.
+    fn task_reply_actions(&self, path: &Path, first: u32, last: u32) -> Vec<CodeActionOrCommand> {
+        self.task_replies_in(path)
+            .into_iter()
+            .filter(|(_, line)| (first..=last).contains(line))
+            .flat_map(|(reply, _)| {
+                let id = json!([reply.id]);
+                let dismiss = action(
+                    "lackey: Dismiss what lackey said",
+                    "lackey.dismiss",
+                    id.clone(),
+                );
+                placement_actions(Some(&reply.placed.place), &id)
+                    .into_iter()
+                    .chain([dismiss])
             })
             .collect()
     }
