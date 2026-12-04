@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError};
 use serde_json::{Value, json};
@@ -18,9 +18,10 @@ use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::{Error, Result};
 
-use crate::domain::agent_event::{AgentEvent, events_of_line};
+use crate::domain::agent_event::AgentEvent;
 use crate::domain::loopback_message::{PORT_VAR, TASK_VAR, TOKEN_VAR};
 use crate::domain::mediums::{PERMISSION_TOOL, SERVER_NAME, TOOL_PREFIX};
+use crate::domain::partial_stream::PartialStreamReader;
 use crate::ports::agent::{Agent, NextEvent, Running, TaskRequest};
 
 /// The tools the agent may use unasked: the mediums, reading and searching, subagents, the web.
@@ -96,6 +97,7 @@ impl ClaudeAgent {
             "--input-format",
             "stream-json",
             "--verbose",
+            "--include-partial-messages",
             "--model",
             &request.model,
             "--max-budget-usd",
@@ -268,14 +270,16 @@ impl Agent for ClaudeAgent {
     }
 }
 
-/// The agent's output, line by line, as events, on a thread of its own; the channel closes
+/// The agent's output, line by line, as events (the partial messages among them, at most twice a
+/// second), on a thread of its own; the channel closes
 /// when the output does.
 fn read_events(stdout: impl Read + Send + 'static) -> Receiver<AgentEvent> {
     let (sender, receiver) = crossbeam_channel::unbounded();
     std::thread::spawn(move || {
+        let mut reader = PartialStreamReader::default();
         for line in BufReader::new(stdout).lines() {
             let Ok(line) = line else { break };
-            for event in events_of_line(&line) {
+            for event in reader.events_of(&line, Instant::now()) {
                 if sender.send(event).is_err() {
                     return;
                 }

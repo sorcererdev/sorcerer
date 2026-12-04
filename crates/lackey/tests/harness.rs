@@ -176,6 +176,7 @@ fn the_flags_and_the_first_message_are_the_designs() {
     assert_eq!(after("--output-format"), "stream-json");
     assert_eq!(after("--input-format"), "stream-json");
     assert!(args.contains(&"--verbose".to_string()));
+    assert!(args.contains(&"--include-partial-messages".to_string()));
     assert!(args.contains(&"--strict-mcp-config".to_string()));
     assert_eq!(after("--model"), "sonnet");
     assert_eq!(after("--max-budget-usd"), "2");
@@ -208,6 +209,40 @@ fn the_flags_and_the_first_message_are_the_designs() {
             .as_str()
             .unwrap()
             .contains("Refuse late cancellations.")
+    );
+}
+
+#[test]
+fn the_fake_claudes_partial_lines_reach_the_status_line() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let text = "x = 1\n".repeat(40);
+    let fake = Fake::new(json!({
+        "steps": [{
+            "builtin": "Write",
+            "input": { "file_path": "src/gen.py", "content": text },
+            "pause_ms": 30,
+        }],
+    }));
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let runner =
+        TaskRunner::open(project.deps(editor.clone(), Arc::new(agent(&project, &fake)))).unwrap();
+    runner.run(&order()).unwrap();
+    let lines = editor.progress.lock().unwrap().clone();
+    let said = |part: &str| lines.iter().any(|line| line.contains(part));
+    assert!(said("thinking"), "{lines:#?}");
+    // the lines so far, while the file is being written (the fragments take over a second)
+    let counted = lines.iter().find(|line| line.contains("writing gen.py ("));
+    assert!(
+        counted.is_some_and(|line| line.contains(" lines)")),
+        "{lines:#?}"
+    );
+    // the agent's full call replaces them with the plain line
+    let last_write = lines
+        .iter()
+        .rposition(|line| line.contains("writing gen.py"));
+    assert!(
+        last_write.is_some_and(|at| !lines[at].contains("lines)")),
+        "{lines:#?}"
     );
 }
 

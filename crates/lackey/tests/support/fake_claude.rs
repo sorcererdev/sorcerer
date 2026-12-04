@@ -12,6 +12,14 @@
 //! "s1", "result": "done", "is_error": false, "hang": false}`, each step one of
 //! `{"text": "…"}`, `{"tool": "write_file", "arguments": {…}}`, `{"builtin": "Read", "input":
 //! {…}}`, `{"bash": "uv run pytest"}`, `{"sleep_ms": 100}`.
+//!
+//! Given `--include-partial-messages`, a `builtin` or `tool` step whose input has a path
+//! (`file_path` or `path`) and a text (`content` or `text`) first plays what the real `claude`
+//! sends while it writes (measured, claude 2.1.332): `system/status: requesting`, a thinking
+//! block at index 0, then the tool block at index 1: its `content_block_start` naming the
+//! tool, the input JSON in fragments (the path split over four, the text in about a hundred),
+//! its `content_block_stop`; the full `assistant` line follows as always. A step's `pause_ms`
+//! waits that long between fragments. Without the flag, only the full line is sent.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -45,8 +53,12 @@ fn main() {
         .and_then(|settings| serde_json::from_str::<Value>(&settings).ok())
         .unwrap_or_else(|| json!({}));
     let steps = script["steps"].as_array().cloned().unwrap_or_default();
+    let partial = args.iter().any(|arg| arg == "--include-partial-messages");
+    if partial {
+        emit(requesting());
+    }
     for step in &steps {
-        if play(step, mcp.as_mut(), &hooks) == Go::Stop {
+        if play(step, mcp.as_mut(), &hooks, partial) == Go::Stop {
             break;
         }
     }
@@ -74,11 +86,14 @@ enum Go {
     Stop,
 }
 
-fn play(step: &Value, mcp: Option<&mut Mcp>, hooks: &Value) -> Go {
+fn play(step: &Value, mcp: Option<&mut Mcp>, hooks: &Value, partial: bool) -> Go {
     if let Some(text) = step["text"].as_str() {
         emit(assistant(json!({ "type": "text", "text": text })));
     } else if let Some(name) = step["tool"].as_str() {
         let full = format!("mcp__lackey__{name}");
+        if partial {
+            stream_partial(&full, &step["arguments"], step["pause_ms"].as_u64());
+        }
         emit(assistant(
             json!({ "type": "tool_use", "id": "u", "name": full, "input": step["arguments"] }),
         ));
@@ -86,6 +101,9 @@ fn play(step: &Value, mcp: Option<&mut Mcp>, hooks: &Value) -> Go {
         log(json!({ "tool": name, "result": result }));
         return after_tool(hooks, &full);
     } else if let Some(name) = step["builtin"].as_str() {
+        if partial {
+            stream_partial(name, &step["input"], step["pause_ms"].as_u64());
+        }
         emit(assistant(
             json!({ "type": "tool_use", "id": "u", "name": name, "input": step["input"] }),
         ));
@@ -133,6 +151,91 @@ fn after_tool(hooks: &Value, tool: &str) -> Go {
     let stops = serde_json::from_str::<Value>(&output)
         .is_ok_and(|output| output["continue"] == json!(false));
     if stops { Go::Stop } else { Go::On }
+}
+
+fn requesting() -> Value {
+    json!({ "type": "system", "subtype": "status", "status": "requesting" })
+}
+
+/// The `stream_event` lines of a tool call whose input has a path and a text, as measured.
+fn stream_partial(tool: &str, input: &Value, pause_ms: Option<u64>) {
+    let Some(json) = input_json_with_the_path_first(input) else {
+        return;
+    };
+    emit(requesting());
+    emit(stream_event(
+        0,
+        json!({ "type": "content_block_start", "content_block": { "type": "thinking", "thinking": "" } }),
+    ));
+    emit(stream_event(
+        0,
+        json!({ "type": "content_block_delta", "delta": { "type": "thinking_delta", "thinking": "Let me write it." } }),
+    ));
+    emit(stream_event(0, json!({ "type": "content_block_stop" })));
+    emit(stream_event(
+        1,
+        json!({ "type": "content_block_start",
+               "content_block": { "type": "tool_use", "id": "u", "name": tool, "input": {} } }),
+    ));
+    for fragment in fragments_of(&json) {
+        emit(stream_event(
+            1,
+            json!({ "type": "content_block_delta",
+                   "delta": { "type": "input_json_delta", "partial_json": fragment } }),
+        ));
+        if let Some(ms) = pause_ms {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    }
+    emit(stream_event(1, json!({ "type": "content_block_stop" })));
+}
+
+fn stream_event(index: u64, mut event: Value) -> Value {
+    event["index"] = json!(index);
+    json!({ "type": "stream_event", "event": event, "session_id": "fake-session",
+            "parent_tool_use_id": null })
+}
+
+/// The input as JSON text with the path key first, as `claude` writes it (a `Value` sorts its
+/// keys). `None` for an input with no path and no text.
+fn input_json_with_the_path_first(input: &Value) -> Option<String> {
+    let object = input.as_object()?;
+    let path_key = ["file_path", "path"]
+        .into_iter()
+        .find(|key| object.contains_key(*key))?;
+    object
+        .keys()
+        .find(|key| ["content", "text"].contains(&key.as_str()))?;
+    let others = object.iter().filter(|(key, _)| key.as_str() != path_key);
+    let pairs = std::iter::once((path_key, &object[path_key]))
+        .chain(others.map(|(key, value)| (key.as_str(), value)));
+    let pairs: Vec<String> = pairs
+        .map(|(key, value)| format!("\"{key}\": {value}"))
+        .collect();
+    Some(format!("{{{}}}", pairs.join(", ")))
+}
+
+/// The JSON text cut as `claude` sends it: its first part (the opening, the path key and the
+/// start of its value) in four pieces, the rest in about a hundred.
+fn fragments_of(json: &str) -> Vec<String> {
+    let chars: Vec<char> = json.chars().collect();
+    let path_ends = json.find("\", ").unwrap_or(chars.len().min(40));
+    let path_ends = json[..path_ends].chars().count().max(4);
+    let piece = |from: usize, to: usize| chars[from..to].iter().collect::<String>();
+    let mut cuts: Vec<usize> = (1..=4).map(|n| path_ends * n / 4).collect();
+    let rest = chars.len() - path_ends;
+    let step = (rest / 100).max(1);
+    cuts.extend((path_ends + step..chars.len()).step_by(step));
+    cuts.push(chars.len());
+    cuts.dedup();
+    let mut from = 0;
+    cuts.into_iter()
+        .map(|to| {
+            let fragment = piece(from, to);
+            from = to;
+            fragment
+        })
+        .collect()
 }
 
 fn assistant(block: Value) -> Value {
