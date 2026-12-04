@@ -945,7 +945,4 @@ answered one allowed (from the fake's log, `FAKE_LACKEY_LOG`), the task's mark, 
 diff* as a diff tab, *Show journal* and *Undo this task*; then a sleeping task stopped with
 `ctrl+m q`; then a task whose steps and unsaved file are rows of the task view (read through the
 API's `taskRows`), and `lackey.task.save` on the file's row writes the disk, marks the row saved
-and the header `kept`. The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from
-its own environment (`dropModelKeys`) and passes `--force-disable-user-env`: without it VS Code on
-macOS and Linux takes the login shell's environment, and a key exported in a shell profile would
-reach the server. CI's `vscode` job runs it on ubuntu (under `xvfb-run`) and windows.
+and the header `kept`. CI's `vscode` job runs it on ubuntu (under `xvfb-run`) and windows.
