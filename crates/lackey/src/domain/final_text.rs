@@ -6,6 +6,12 @@
 
 use sorcerer_models::domain::decide::{Answer, Question, Shape, UnsureAnswer, Weighed};
 
+/// The most of the final text Jev is shown, in characters, and the most of what the turn told
+/// (its end, the latest). A long report and a turn of many notes would otherwise make one call
+/// cost many times the sixth of a tenth of a cent the triage cap counts on.
+const TEXT_SHOWN: usize = 2000;
+const TOLD_SHOWN: usize = 2000;
+
 /// What a task's final text is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FinalTextKind {
@@ -28,15 +34,17 @@ impl FinalTextKind {
 }
 
 /// The question about a final text, with what the turn already told the person (its notifies
-/// and notes, in order) as context.
+/// and notes, in order) as context: the first 2,000 characters of the text and the last 2,000
+/// of what was told.
 ///
 /// Example: `Done. Should I also rename the table?` after the notify `renamed 16 files` is
 /// likely a question.
 pub fn final_text_question(text: &str, told: &[String]) -> Question {
     let told = match told {
         [] => "nothing yet".to_string(),
-        told => told.join("\n\n"),
+        told => last_chars(&told.join("\n\n"), TOLD_SHOWN),
     };
+    let text: String = text.chars().take(TEXT_SHOWN).collect();
     let kinds = [
         (
             FinalTextKind::Question,
@@ -62,9 +70,15 @@ pub fn final_text_question(text: &str, told: &[String]) -> Question {
                 .map(|(kind, meaning)| (kind.word().to_string(), meaning.to_string()))
                 .collect(),
         ),
-        context: vec![("text".into(), text.into()), ("told".into(), told)],
+        context: vec![("text".into(), text), ("told".into(), told)],
         unsure: UnsureAnswer::NotAllowed,
     }
+}
+
+/// The last `most` characters of a text, or all of it when it is shorter.
+fn last_chars(text: &str, most: usize) -> String {
+    let skipped = text.chars().count().saturating_sub(most);
+    text.chars().skip(skipped).collect()
 }
 
 /// What Jev's answer makes of the final text: its most likely kind; `None` when Jev did not
@@ -133,6 +147,10 @@ mod tests {
             ]
         );
         assert_eq!(final_text_question("x", &[]).context[1].1, "nothing yet");
+        let long = final_text_question(&"a".repeat(5000), &["b".repeat(3000), "the end".into()]);
+        assert_eq!(long.context[0].1.chars().count(), 2000);
+        assert_eq!(long.context[1].1.chars().count(), 2000);
+        assert!(long.context[1].1.ends_with("b\n\nthe end"));
         assert!(ends_in_a_question("Rename the table too?  \n"));
         assert!(!ends_in_a_question("Renamed it."));
     }
