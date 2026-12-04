@@ -18,7 +18,7 @@ pub enum FinalTextKind {
 }
 
 impl FinalTextKind {
-    fn word(self) -> &'static str {
+    pub fn word(self) -> &'static str {
         match self {
             FinalTextKind::Question => "question",
             FinalTextKind::Report => "report",
