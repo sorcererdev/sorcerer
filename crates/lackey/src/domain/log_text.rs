@@ -118,6 +118,7 @@ pub fn done_text(task: &TaskRecord, seconds: f64, not_saved: usize) -> String {
     let word = match task.state {
         TaskState::Failed => "failed",
         TaskState::Stopped => "stopped",
+        TaskState::Waiting => "paused with a question",
         _ => "done",
     };
     let mut parts = vec![
@@ -131,6 +132,48 @@ pub fn done_text(task: &TaskRecord, seconds: f64, not_saved: usize) -> String {
         parts.push(note.clone());
     }
     parts.join(" · ")
+}
+
+/// The message when lackey stops a task at its cap:
+/// `lackey: this task has spent its $2.00 · stopped · 11 files, 11 not saved`.
+pub fn cap_spent_text(task: &TaskRecord, cap: f64, not_saved: usize) -> String {
+    format!(
+        "lackey: this task has spent its {} · stopped · {}",
+        usd(cap),
+        files_and_unsaved_text(task.files.len(), not_saved)
+    )
+}
+
+/// The message when the session a task was to resume is gone.
+pub fn session_gone_text() -> String {
+    "lackey: that session is gone · your answer is offered as a new task".to_string()
+}
+
+/// The message when a resumed run ended before the agent took the answer, with what the agent
+/// said on its way out (its first line; nothing when it said nothing):
+/// `lackey: claude ended before it took your answer (Not logged in) · nothing was spent · the
+/// task still waits; if its session is gone, write a new instruction`.
+pub fn answer_not_taken_text(said: &str) -> String {
+    let said = first_line_said(said);
+    let in_its_words = if said.is_empty() {
+        String::new()
+    } else {
+        format!(" ({said})")
+    };
+    format!(
+        "lackey: claude ended before it took your answer{in_its_words} · nothing was spent · the task still waits; if its session is gone, write a new instruction"
+    )
+}
+
+/// The first line that says something, at most 200 characters of it.
+pub fn first_line_said(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .take(200)
+        .collect()
 }
 
 /// The mark on the first changed line of a file a task changed, saying plainly what it is:
@@ -169,6 +212,7 @@ pub fn state_word(state: TaskState) -> &'static str {
     match state {
         TaskState::Running => "running",
         TaskState::Asking => "asking",
+        TaskState::Waiting => "waiting",
         TaskState::Done => "done",
         TaskState::Failed => "failed",
         TaskState::Stopped => "stopped",
