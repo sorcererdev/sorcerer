@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { actionsFor, KEYS, keysByName, needsPick } from '../../src/keys';
+import { actionsFor, KEYS, keysByName, needsPick, actionToRun } from '../../src/keys';
 
 const LINE = [
   { title: 'lackey: do this · ~$0.50 · sonnet' },
@@ -58,7 +58,7 @@ test('do_this_also_sends_text_jev_took_for_the_answer_to_the_open_question', () 
   assert.deepEqual(actionsFor(line, key('lackey.keys.do')), [line[0]]);
 });
 
-test('do_this_runs_either_offer_of_an_instruction_that_may_continue_a_task', () => {
+test('do_this_matches_both_offers_of_an_instruction_that_may_continue_a_task', () => {
   const line = [
     { title: 'lackey: do this · continues “refuse late cancellations”' },
     { title: 'lackey: do this as a new task · ~$0.50 · sonnet' },
@@ -85,4 +85,21 @@ test('do_this_runs_a_single_offer_without_asking', () => {
 
 test('a_key_that_does_not_choose_never_asks', () => {
   assert.equal(needsPick([{}, {}], key('lackey.keys.dismiss')), false);
+});
+
+test('choosing_an_item_of_the_quick_pick_runs_that_offer', async () => {
+  const offers = [{ title: 'lackey: do this · continues “x”' }, { title: 'lackey: do this as a new task' }];
+  const run = await actionToRun(offers, key('lackey.keys.do'), async actions => actions[1]);
+  assert.equal(run, offers[1]);
+});
+
+test('cancelling_the_quick_pick_runs_nothing', async () => {
+  const offers = [{ title: 'lackey: do this · continues “x”' }, { title: 'lackey: do this as a new task' }];
+  assert.equal(await actionToRun(offers, key('lackey.keys.do'), async () => undefined), undefined);
+});
+
+test('a_single_offer_runs_without_the_quick_pick_being_shown', async () => {
+  const offer = { title: 'lackey: do this · ~$0.50' };
+  const pick = async () => { throw new Error('asked'); };
+  assert.equal(await actionToRun([offer], key('lackey.keys.do'), pick), offer);
 });

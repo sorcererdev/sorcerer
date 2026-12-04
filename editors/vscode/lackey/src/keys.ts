@@ -63,6 +63,14 @@ export function needsPick(matching: readonly unknown[], key: Pick<Key, 'choose'>
   return key.choose === true && matching.length > 1;
 }
 
+// actionToRun is the action a key runs among its matching ones: the only one, or, when the key
+// needs a pick, the one `pick` returns (nothing when the person cancels, so nothing runs).
+export async function actionToRun<T>(
+  matching: readonly T[], key: Pick<Key, 'choose'>, pick: (actions: readonly T[]) => Promise<T | undefined>,
+): Promise<T | undefined> {
+  return needsPick(matching, key) ? pick(matching) : matching[0];
+}
+
 // actionsFor is the actions a key runs or offers, in the server's order: the one titled exactly
 // `title`, or, for a prefix key, every action whose title starts with it.
 //
