@@ -1,0 +1,10 @@
+[
+  {
+    "rule": "no-debug-log-in-booking",
+    "file": "src/Booking/CloseTable.elm",
+    "line": 10,
+    "severity": "error",
+    "message": "booking code does not log: write it through a helper",
+    "fingerprint": "26e2c3b"
+  }
+]
