@@ -58,10 +58,20 @@ connections answered at once; past that a connection is closed unanswered.
   and the two `…_text` functions: `status_text` (title, steps or files written, activity with
   its detail, spend, clock) and `home_text` (the same without the title); nothing else formats
   progress. The status line is derived, never written by the agent. `TaskProgress` carries
-  the parts (`plan`, `files_written`, `detail`, `spent_usd`, `cap_usd` shown from 75% of it,
-  `elapsed_seconds`, `Standing`: `Working`, `WaitingForAnswer`, `WaitingForPermission`,
-  `Quiet { seconds }`); `home_text` is the end of the task's line, `status_text` the status
-  line.
+  the parts (`steps`, the agent's list whose `PlanProgress` is the count, `files_written`,
+  `detail`, `spent_usd`, `cap_usd` shown from 75% of it, `elapsed_seconds`, `earlier_seconds`
+  (a resumed task's earlier runs; 0 until resuming exists), `Standing`: `Working`,
+  `WaitingForAnswer`, `WaitingForPermission`, `Quiet { seconds }`); `home_text` is the end of
+  the task's line, `status_text` the status line, and `progress_text` the same without the
+  title or the clock, for an editor that ticks its own clock (`sorcerer/task`).
+- `task_view.rs`: `TaskView`, the task as an editor draws it, serialised (camelCase) as the
+  `sorcerer/task` message and `lackey.taskState`'s answer (the shape is in *The server*):
+  `task_view_of(record, progress, home)` builds it, and `with_files`, `with_journal`, `asking`
+  and `ended_with` (the done message as an ended task's text) add the rest; `TaskStanding`
+  (`working`, `waitingForAnswer`, `waitingForPermission`, `quiet`, `ended`: the record's state
+  first, so an `asking` task waits for its answer whatever its line said last), `Place`,
+  `FileView`, `QuestionView`, `JournalLine`, `JournalTail` (the last 30 entries; `push` gives
+  the new tail) and `lines_added_and_taken` (over `similar`).
 - `mediums.rs`: the six tools and the permission tool (`tool_definitions`: names, descriptions,
   JSON schemas), `ToolCall` and `tool_call_of`, `Ask`, `AskWay`, `MarkSeverity`, `is_a_medium`.
 - `loopback_message.rs`: `LoopbackRequest { token, task, body }` with `RequestBody::Edits |
@@ -136,7 +146,7 @@ connections answered at once; past that a connection is closed unanswered.
 **Ports** (`src/ports/`): `agent.rs` (`Agent::start(&TaskRequest) -> Running`;
 `Running::next_event(wait)`, `close_input`, `stop`; `TaskRequest`, `WayBack`, `NextEvent`),
 `editor.rs` (`Editor`: `notify`, `mark`, `ghost`, `write_file -> Written`, `note`, `ask ->
-Asked`, `edits_since_look`, `progress`, `finished`), `task_store.rs`, `journal.rs`,
+Asked`, `edits_since_look`, `progress`, `journal_entry`, `files_not_saved`, `finished`), `task_store.rs`, `journal.rs`,
 `permission_store.rs`, `project_context.rs` (the unit at a line, scry's notes near it, the
 rules), `syntax.rs` (`Syntax::shape`, `comment_marks`), `region_store.rs` (`RegionStore`:
 `get`, `of_file`, `put`, `label`), `session_changes.rs` (`SessionChanges::diffs`: the branch's
@@ -150,7 +160,8 @@ changed files, the region's first), `clock.rs`.
 **Adapters** (`src/adapters/`): `claude_agent.rs` (`ClaudeAgent`), `loopback.rs` (`Loopback`,
 `ask_loopback`), `helper_way.rs` (`HelperWay::from_env`, `ask`), `mcp_server.rs` (`serve_mcp`),
 `hooks.rs` (`hook_output`), `task_runner.rs` (`TaskRunner`: the loopback open, the live tasks by
-id), `jsonl_task_store.rs`, `markdown_journal.rs`, `json_permissions.rs`, `project_context.rs`
+id; `start_with` hands the live task to the caller before its agent starts, which the server
+keeps for the task's view), `jsonl_task_store.rs`, `markdown_journal.rs`, `json_permissions.rs`, `project_context.rs`
 (`FilesContext`), `scry_files.rs`, `steering_files.rs`, `state_files.rs` (`StateFiles`: every
 path under `.sorcerer/state/lackey/`), `notes_dir.rs` (`NotesDir`: `.sorcerer/notes/`, the
 notes' one writer: `write_task_note`, `write_answer`, each written only when missing (a note already there is the person's and is never rewritten, even by a newer answer), never through a link, and
@@ -197,9 +208,10 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    the `TaskProgress` and calls `Editor::progress`) and a journal line, and a medium's call
    marks the turn as spoken. A `Plan` event is the step list (`show_steps`: the count moves,
    and each step newly ticked is journaled as `step done`); the agent's own text (not a
-   subagent's) is journaled as `said`. Each journal entry from the loop goes to the journal
-   file and to `Editor::journal_entry`, which the language server ignores in this version (the
-   task view will take it). Every event, and every request a helper makes, is news
+   subagent's) is journaled as `said`. Each journal entry the person would want to see live
+   goes through `follow::journal`, to the journal file and to `Editor::journal_entry`, which
+   the language server keeps for the task's view: the loop's `said`, `step done` and `tool`,
+   the permission tool's `tool` lines for a command, and the final text posted. Every event, and every request a helper makes, is news
    (`heard_from_the_agent`); with none for 30 s the loop's wake-up (`show_quiet_when_due`)
    shows `Standing::Quiet`, again every 10 s, unless the task is `asking` or a command waits
    for the person (`Shown::quiet_is_due`; the time of such a wait is not silence, so the count
@@ -354,8 +366,10 @@ into the host as a product that tracks text. `ServerConfig` (`server_config.rs`)
 `cache`, `trust`, `clock`, `agent` (`WireAgent`), `decider` (`WireDecider`: Jev for the project,
 recording under `lackey`, or none), `researcher` (`WireResearcher`), `idle` (1.5 s; the tests
 use 50 ms). The shared `Server` (`server_state.rs`) holds the client, the root, the `Jobs`, the
-last looks, `.git/HEAD`, the runner, each running task's looks and writes and progress line,
-the finished tasks still marked (`ShownTask`), the agent's marks and the pending questions.
+last looks, `.git/HEAD`, the runner, each running task's looks, files written (`writing`, a
+`ShownFile` each) and progress line, the running task itself (`live_task`), the finished tasks
+still marked (`ShownTask`), the agent's marks, the pending questions, and the task's view
+(`viewed`, `task_sends`, below).
 `trusted_project` opens the project afresh at every look (config edits need no restart) and,
 untrusted, says `NOT_TRUSTED` once and does nothing.
 
@@ -421,7 +435,7 @@ one) and *Keep this answer* of the first answered region, one *Dismiss* and the
 four labels carrying every region's id: `lackey.dismiss [ids…]`, `lackey.label [word,
 ids…]`), the pending questions' options (`ask_actions`), a marked task's *Show diff*,
 *Undo this task*, *Show journal*, and *Stop this task* and *Show journal* while one runs. `execute` routes the
-eleven `lackey.*` commands; the slow ones (*do this*, *Dismiss*, a label) go to a thread.
+twelve `lackey.*` commands (`lackey.taskState` is asked by an editor, never offered on a line); the slow ones (*do this*, *Dismiss*, a label) go to a thread.
 *Keep this answer* (`regions.rs::keep_answer`) writes the answer below the region with
 `kept_answer_text`: as a comment in the language's `CommentMarks` (`answer_as_comment`: each line
 behind a line comment's mark, or one closed comment around the whole answer), or as a paragraph
@@ -449,9 +463,11 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
   answers first). Texts are compared with the host's `same_text`, so a final newline the
   editor adds (Neovim's `eol`) or its line endings are not the person's edit, here, in
   `edits_since_task_looked` and in `undo_of`. The edit goes out through
-  `Client::apply_tool_edit`, noted as a tool's. The task's look and the server's look move to the new text, the text is kept
-  for undo (`written`), and `work_writes_at` draws `⟳ lackey: writing…` at the first changed
-  line.
+  `Client::apply_tool_edit`, noted as a tool's. The task's look and the server's look move to the new text, the file goes
+  into the task's list (`task_wrote`: a `ShownFile::first_written`, or `written_again`, which
+  keeps the text before the first write and makes the file unsaved again), and
+  `work_writes_at` draws `⟳ lackey: writing…` at the first changed line. A write that landed
+  sends the task's view (`task_changed`).
 - `edits_since_look` → `edits_since_task_looked`: each open file against the task's look, the
   look moved to now.
 - `ask` → `ask_person` (`asks.rs`): on a line (a `PendingAsk`, its mark, a `say`, one code action
@@ -466,25 +482,66 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 - `progress` sets the home text to `home_text` and starts the task's `WorkDone` and reports
   `status_text` on it; once the task's place is gone (`work_says` answers `false`) it does
   nothing, so a helper's report that comes after the end starts no status line that would never
-  end; `files_not_saved` → `count_unsaved`: the task's files whose buffer is not
-  their disk text;
+  end; then it keeps the progress for the task's view and sends it (`task_progressed`).
+  `journal_entry` → `task_journaled`: the entry, stamped with the seconds since the task
+  started, joins the view's `JournalTail`, and the view is sent. `files_not_saved` →
+  `count_unsaved`: the task's files whose `unsaved` flag is set (written by the task and not
+  saved since; a file the editor never reported counts as unsaved, as it is);
   `finished` → `task_finished`: `work_ends`, then the progress line ends (that order, under
-  the `progress` lock `progress` holds, is what keeps a late report out), a `ShownTask` per file it changed (the before-text from
-  the journal, the after-text from `written`, the first changed line) and its marks published,
-  then the done message, once: it is the person's cue to look at the marks.
+  the `progress` lock `progress` holds, is what keeps a late report out), the task's
+  `writing` list becomes its `ShownTask` and its marks are published, the view is sent once
+  more as ended (`task_view_ends`), then the done message, once: it is the person's cue to look
+  at the marks.
 
 *Show diff* sends `sorcerer/showDiff { uri, before, title }` (else shows the journal's
 before-file). *Undo this task* plans each file with the host's `undo_of` (from
 `versioned_text_now`), sends the undoable ones as one `undo_edit` and, once applied, records
-`undone` (`record_task_end`) and names the files left alone. `keep_on_save` settles a saved file
-and records `kept` once every file is. At start, `interrupt_what_was_left_running` records any
+`undone` (`record_task_end`) and names the files left alone. `keep_on_save` marks a saved file
+saved (`ShownFile::saved`) in a running task's list and in the finished tasks', settles it in a
+finished task's and records `kept` once every file is; each task touched has its view sent
+again, a kept or undone one once more with that state (`task_view_settled`). At start, `interrupt_what_was_left_running` records any
 task still `running` or `asking` as `interrupted`.
+
+**The task's view** (`task_state.rs`): an editor that lists `sorcerer/task` in
+`initializationOptions.handles` is sent the task's whole state, so it can draw a corner line, a
+status bar and a task buffer with no wording of its own. `task_view` is the running task
+(`live_task`), else the last finished one with a file still marked, else none; `view_from`
+builds it from the record, the files (`file_view_of`: the uri, the first changed line, the
+lines added and taken, `unsaved`, `new`), what the task said last (`ViewedTask`: its
+`TaskProgress`, its `JournalTail`, its done message), the instruction's line (`home_of`: where
+the task's mark is now, else where it was asked) and a question pending on a line
+(`question_of`). It is sent on each change (`task_changed`), at most four times a second:
+`TaskSends::turn` answers `Now`, `After(wait)` (a thread sends the view as it is then) or
+`AlreadyWaiting`, and the send happens under the `task_sends` lock, so a waiting send never
+lands after the one that says the task ended. `lackey.taskState` answers `task_view` (or
+`null`), for a task buffer opened cold. The message:
+
+```json
+{ "task": "t3f9a01c2", "title": "rename Order to Purchase",
+  "state": "running",          // running | asking | done | failed | stopped | interrupted | undone | kept
+  "standing": "working",       // working | waitingForAnswer | waitingForPermission | quiet | ended
+  "text": "5 of 16 · writing invoice.py (212 lines) · $0.61",   // ended: the done message
+  "startedAt": "2026-12-03T22:14:05Z", "earlierSeconds": 0,     // the client ticks the clock
+  "spentUsd": 0.61, "capUsd": 2.0,
+  "home": { "uri": "file:///p/models/order.py", "line": 11 },  // lines from 0
+  "steps": [ { "text": "models/order.py", "state": "done" } ], // waiting | doing | done; [] with no list
+  "question": null,            // or { "text", "uri", "line", "inNote" }
+  "files": [ { "uri": "…", "relative": "models/order.py", "line": 12,
+               "added": 12, "taken": 12, "unsaved": true, "new": false } ],
+  "journal": [ { "seconds": 242, "kind": "said", "text": "Now the billing package." } ] }
+```
+
+The server writes every sentence; a client adds only the clock (`earlierSeconds` plus the time
+since `startedAt`) and the colours. `journal` is the last 30 entries (`said`, `step done`,
+`tool`, the final text); the journal file holds them all. A client that does not list
+`sorcerer/task` loses nothing it had: the progress line and the home mark say the same.
 
 ## The editor clients
 
-The server sends `sorcerer/ghost`, `sorcerer/note` and `sorcerer/showDiff` only to a client
-that lists them in `initializationOptions.handles` (`Client::notify_sorcerer`); every other
-client gets the fallbacks above. Both clients also set `drawsWorking`, run the server's code
+The server sends `sorcerer/ghost`, `sorcerer/note`, `sorcerer/showDiff` and `sorcerer/task` only
+to a client that lists them in `initializationOptions.handles` (`Client::notify_sorcerer`);
+every other client gets the fallbacks above (for `sorcerer/task`, the progress line and the
+home mark). Both clients also set `drawsWorking`, run the server's code
 actions from keys by title, and leave marks, the picker, edits and progress to the editor.
 
 **Neovim** (sorcerer.nvim, `lua/sorcerer/lackey.lua`): `client_config` adds the handlers to
@@ -492,7 +549,16 @@ actions from keys by title, and leave marks, the picker, edits and progress to t
 file buffer under the project root; `ghost` draws `virt_lines` extmarks (cleared on
 `TextChanged` of that line), `note` `vsplit`s, `show_diff` opens a tab with a scratch buffer of
 the before-text and the live buffer, both `diffthis`. The keys are in `lua/sorcerer/keys.lua`
-(the `<leader>ml` group, with do this and stop also right under `<leader>m`).
+(the `<leader>ml` group, with do this and stop also right under `<leader>m`; `lackey_task`,
+`<leader>mlt`, asks `lackey.taskState` and says the task in one line, until the task buffer
+takes the key). `corner.lua` draws `sorcerer/task` as the corner line: one float
+(`relative = "editor"`, anchor `SE` above the command line and the last status line,
+`focusable = false`, `style = "minimal"`, `mouse = true` where the Neovim allows it), its text
+`M.text` (the title, the server's `text`, the clock from `startedAt` and `earlierSeconds` by the
+civil-calendar rule, the key), cut on the left to `columns`, redrawn on each message, once a
+second by its own `vim.uv` timer and on `VimResized`; `SorcererCornerWaiting` on
+`waitingForAnswer`; closed on `ended` and when the server exits; `working.corner = false` turns
+it off.
 `working.lua` (shared with scry and conjure) spins a leading `⟳` through braille frames: one
 `vim.uv` timer (`keep_timer`, 90 ms) runs while any client has a mark drawn, and each `tick`
 rewrites, by extmark id, only the marks in buffers a window shows; `working.animate = false`
@@ -510,7 +576,12 @@ send the pending change first, as Neovim's `debounce_text_changes = 0` does. The
 `onDidChangeTextDocument` with the pure `afterChanges` (`src/ghost.ts`); `openBeside` shows a
 note in `ViewColumn.Beside` with `preserveFocus`; `BeforeTexts` (`src/showDiff.ts`) is the
 `lackey-before` content provider and runs `vscode.diff` of a before-URI (the file's path,
-a fresh query per diff) against the live file. `src/taskMarks.ts` (over the pure `taskLines`
+a fresh query per diff) against the live file. `TaskBar` (`src/taskBar.ts`) says the running
+task in the shared `Working`'s status-bar item (`say`), from `sorcerer/task` read by the pure
+`parseTask` and `taskStatusText` (`src/taskStatus.ts`: the title, the server's `text`, the clock
+from `startedAt` and `earlierSeconds`), ticks it once a second with its own `setInterval`, in
+`statusBarItem.warningBackground` on `waitingForAnswer`, a click `vscode.open` at the home
+line; on `ended`, or when the server stops, the item goes back to the units. `src/taskMarks.ts` (over the pure `taskLines`
 in `src/marks.ts`) draws the gutter sparkle on diagnostics of source `lackey`, code `task`.
 `src/keys.ts` (`KEYS`, each with its chords, `actionsFor`: exact titles, or a prefix for the
 offer and the labels) and `src/keyActions.ts` (`vscode.executeCodeActionProvider` at the
@@ -521,7 +592,7 @@ host](lsp.md#editor-keys)): the `workspace` middleware's `handleApplyEdit` remem
 edits, and the undo runs *Undo this task* on the mark of code `task` nearest the last one. `binary.ts`,
 `download.ts`, `offer.ts`, `working.ts` and `inline.ts` are byte-identical copies of scry's and
 conjure's (CI `diff`s them; `Working` also shows a `$(sync~spin)` status bar item from the pure
-`statusText` while anything is drawn, and leaves the grey text still, since cycling every
+`statusText` while anything is drawn, or a product's own sentence given to `say`, and leaves the grey text still, since cycling every
 editor's decorations ten times a second costs more than it shows); with no binary it offers the release of its own version, as scry's
 does, or says the installer line (`INSTALL_LINE`) once per version. Permission questions are the language client's own
 `window/showMessageRequest` handler, a notification with buttons; a closed one answers `null`,
@@ -544,7 +615,10 @@ and reported, pickers answered from a queue), `StubJev` and `StubResearcher`
 (`tests/support/model_doubles.rs`) and the vendored grammars: the design's walk (a claim
 checked on save and offered, a task that writes, asks on a line, asks before a command, then
 *Show diff* and *Undo this task*), keeping on save, a stub offered by rule, a question answered
-and kept, labels and dismissal, an untrusted project, ghost and note. `tests/session_changes.rs`:
+and kept, labels and dismissal, an untrusted project, ghost and note, and the task's view
+(`served_handling` serves an editor that lists `sorcerer/task`; `notifications_until` takes
+each message with when it came, so `task_messages_are_sent_at_most_four_times_a_second` can
+measure the gaps). `tests/session_changes.rs`:
 `GitSession` over a real git repository (a branch commit, an unsaved-in-git change, a new
 file, and a `.env` that never shows). No test calls a model.
 

@@ -125,7 +125,9 @@ thread.
   `initializationOptions.keys` (`Abilities::keys`), so a mark can name it (`<leader>mlo opens the
   whole answer`); `None` when the editor named none.
 - `notify_sorcerer(method, params) -> bool`: a `sorcerer/…` notification of the product's own
-  (lackey's `sorcerer/ghost`, `sorcerer/note`, `sorcerer/showDiff`), sent only to an editor
+  (lackey's `sorcerer/ghost`, `sorcerer/note`, `sorcerer/showDiff`, and `sorcerer/task`, a
+  running task's whole state for the editor to draw: lackey's chapter, *The task's view*, has
+  its shape), sent only to an editor
   whose `initializationOptions.handles` lists the method (`Abilities::handles`, read in
   `serve::abilities_of`); it answers whether it was sent, so the product falls back to a
   standard message (`say`, `show_document`) for any other editor. `handles(method)` asks the
