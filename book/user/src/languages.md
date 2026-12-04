@@ -31,6 +31,9 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | YAML | `.yml`, `.yaml` | not reviewed | does not run | rules, holes (`expr`), regions `#` | comments |
 | TOML | `.toml` | not reviewed | does not run | rules, holes (`expr`), regions `#` | comments |
 | JSON | `.json` | not reviewed | does not run | rules, holes (`expr`); no regions or allow comments | — |
+| Ruby | `.rb`, `.rake`, `.gemspec`, `Rakefile`, `Gemfile` | reviewed (classes, modules, methods) | `require_relative` and `require` followed (beside the file, under `lib/`) | rules, holes (no `type`), regions `#`, anchors, fixes | comments, stubs (`raise NotImplementedError`) |
+| PHP | `.php` | reviewed (classes, interfaces, traits, enums, functions, methods) | `require` and `include` of a path followed; `use` (a namespace) not | rules, holes, regions `//`, anchors, fixes | comments, stubs (`throw new LogicException`) |
+| Lua | `.lua` | reviewed (functions, module functions, methods) | `require("a.b")` followed (`a/b.lua`, `a/b/init.lua`, under `lua/`) | rules, holes (no `type`), regions `--`, anchors, fixes | comments, stubs (`error(…)`) |
 
 What the columns mean:
 
@@ -113,6 +116,19 @@ each grammar got there.
   file (Scala 3); a `package` is no unit and `val`s, `type`s and enum cases are not either.
   Imports are not followed: the grammar writes `import a.b.C` as separate words, which conjure
   cannot join into a path. A `def` with no body, or `{}`, or only `???`, is a stub.
+- **Ruby** methods are named by their own name (`for?`, `self.open?` is `open?`), and a class in a
+  module is named `Booking.CloseTable`. A method written without parentheses or parameters has no
+  parameter list, so `parameters in` cannot add one. `require "a/b"` is looked for under `lib/`
+  and `require_relative "x"` beside the file; a `require` of a gem is not followed.
+- **PHP** reads the grammar with its HTML (a `.php` file may hold markup around `<?php`). A
+  `namespace` is not a unit and does not prefix names. `use` names a namespace, which Composer maps
+  to a folder, so it is not followed; `require`, `include` and their `_once` forms are, when the
+  path is a string or `__DIR__ . '/x.php'`. An interface's methods have no body, so they read as
+  stubs.
+- **Lua** units are functions: `function f`, `local function f`, `function M.f` and
+  `function M:f`, each named by its last word (`f`). A function assigned to a variable
+  (`local f = function() end`) is a unit when it is the whole right-hand side. `require("a.b")`
+  is looked for at `a/b.lua`, `a/b/init.lua` and the same under `lua/`.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres

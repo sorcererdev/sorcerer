@@ -1,0 +1,6 @@
+# booking/init.lua requires each module of the service (tests left out).
+[regions.modules]
+file    = "booking/init.lua"
+query   = { glob = "booking/*.lua", exclude = ["booking/init.lua", "booking/*_spec.lua"] }
+item    = "local {= stem =} = require(\"booking.{= stem =}\")"
+init_at = "end of imports"

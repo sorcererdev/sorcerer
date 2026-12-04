@@ -1,0 +1,10 @@
+[
+  {
+    "rule": "no-echo-in-booking",
+    "file": "src/CloseTable.php",
+    "line": 14,
+    "severity": "error",
+    "message": "booking code does not print: write it through a helper",
+    "fingerprint": "ee098a4"
+  }
+]
