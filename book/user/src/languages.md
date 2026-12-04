@@ -15,6 +15,9 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | Rust | `.rs` | reviewed | `use` imports | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | TypeScript | `.ts`, `.mts`, `.cts` | reviewed | relative imports | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | TSX | `.tsx` | reviewed | relative imports (`.tsx` and `.ts`) | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| Elm | `.elm` | reviewed | `import A.B` followed under `src/` | rules, holes (no `stmt`), regions `--`, name and import anchors, fixes | comments, stubs (`Debug.todo`) |
+| Haskell | `.hs` | reviewed (one unit per equation) | `import A.B` followed under `src/` | rules, holes (no `stmt`), regions `--`, name and import anchors, fixes | comments, stubs (`undefined`, `error "not implemented"`) |
+| OCaml | `.ml` | reviewed (top-level `let`, modules, types, classes) | the file alone | rules, holes (no `stmt`), regions `(* *)`, name anchors, fixes | comments, stubs (`failwith "not implemented"`, `assert false`) |
 | JavaScript | `.js`, `.jsx`, `.mjs`, `.cjs` | reviewed | relative imports and `require` | rules, holes (no `type`), regions `//`, anchors, fixes | comments, stubs |
 | Go | `.go` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | Java | `.java` | reviewed | imports under `src/main/java` | rules, holes, regions `//`, anchors, fixes | comments, stubs |
@@ -129,6 +132,19 @@ each grammar got there.
   `function M:f`, each named by its last word (`f`). A function assigned to a variable
   (`local f = function() end`) is a unit when it is the whole right-hand side. `require("a.b")`
   is looked for at `a/b.lua`, `a/b/init.lua` and the same under `lua/`.
+- **Elm**: a type signature is not part of its function's lines, and a union type's variants
+  are not units. Functions are curried, so there are no parameter or argument anchors.
+  `import A.B` is followed to `src/A/B.elm`.
+- **Haskell**: a function written as three equations is three units of one name, and a type
+  signature is not part of its equation's lines. A `where` or `let` binding is no unit; the
+  methods of a class or instance are (`Bookable Booking.holds`). Functions are curried, so there
+  are no parameter or argument anchors. `import A.B` is followed to `src/A/B.hs`; where the tests
+  live is up to your project.
+- **OCaml** ships implementation files only: `.ml`. An interface (`.mli`) has no language yet.
+  Units are the `let` bindings at the top of a file or of a `struct … end`, modules, module types,
+  types and classes; a `let … in` inside a body is not a unit. `open M` names a library module,
+  not a file, so conjure follows nothing. Functions are curried, so there are no parameter or
+  argument anchors; where the tests live is up to your project.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres

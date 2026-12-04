@@ -1,0 +1,13 @@
+# One rule, with a fix: the booking service does not log with Debug.log, it writes through a helper.
+[rules.no-debug-log-in-booking]
+files   = "src/Booking/*.elm"
+match   = { kind = "function_call_expr", regex = "^Debug\\.log\\s" }
+message = "booking code does not log: write it through a helper"
+
+[[rules.no-debug-log-in-booking.fixes]]
+generator = "thing"
+label     = "Write it through a new helper"
+with      = { name = "audit" }
+replace   = [
+  { enclosing = ["function_call_expr"], text = "    {= ? audit_call: expr | the same as {= finding =} through the helper =}" },
+]

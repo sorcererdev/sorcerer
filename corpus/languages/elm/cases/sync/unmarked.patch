@@ -1,0 +1,9 @@
+--- a/src/Booking/Modules.elm
++++ b/src/Booking/Modules.elm
+@@ -1,6 +1 @@
+ module Booking.Modules exposing (..)
+-
+--- spellbook:region modules (from src/Booking/*.elm; edit .sorcerer/spellbook/regions.toml, not this block)
+-module_CloseTable = "CloseTable"
+-module_Models = "Models"
+--- spellbook:end modules

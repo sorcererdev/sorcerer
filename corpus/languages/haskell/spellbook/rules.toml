@@ -1,0 +1,13 @@
+# One rule, with a fix: the booking service does not trace, it writes through a helper.
+[rules.no-trace-in-booking]
+files   = "src/Booking/*.hs"
+match   = { kind = "apply", regex = "^traceM\\s" }
+message = "booking code does not trace: write it through a helper"
+
+[[rules.no-trace-in-booking.fixes]]
+generator = "thing"
+label     = "Write it through a new helper"
+with      = { name = "audit" }
+replace   = [
+  { enclosing = ["exp"], text = "  {= ? audit_call: expr | the same as {= finding =} through the helper =}" },
+]

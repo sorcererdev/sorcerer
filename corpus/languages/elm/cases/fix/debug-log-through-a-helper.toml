@@ -1,0 +1,33 @@
+# The Debug.log becomes a hole saying what it did, and the helper module is written beside it.
+patch = "planted.patch"
+at    = "src/Booking/CloseTable.elm:10"
+
+[[holes]]
+name = "audit_call"
+kind = "expr"
+file = "src/Booking/CloseTable.elm"
+line = 10
+
+[[holes]]
+name = "body"
+kind = "block"
+file = "src/Booking/Audit.elm"
+line = 17
+
+[[holes]]
+name = "helper"
+kind = "ident"
+file = "src/Booking/Audit.elm"
+line = 12
+
+[[holes]]
+name = "limit"
+kind = "expr"
+file = "src/Booking/Audit.elm"
+line = 15
+
+[[holes]]
+name = "value_type"
+kind = "type"
+file = "src/Booking/Audit.elm"
+line = 7

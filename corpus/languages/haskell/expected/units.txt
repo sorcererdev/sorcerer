@@ -1,0 +1,11 @@
+src/Booking/CloseTable.hs:7-8 function closeTable stub
+src/Booking/Models.hs:10-10 type Guests
+src/Booking/Models.hs:13-14 type Table
+src/Booking/Models.hs:17-21 type Booking
+src/Booking/Models.hs:24-25 class Bookable
+src/Booking/Models.hs:27-28 instance Bookable Booking
+src/Booking/Models.hs:28-28 method Bookable Booking.holds
+src/Booking/Models.hs:32-32 function isFor
+src/Booking/Modules.hs:4-4 function module_CloseTable
+src/Booking/Modules.hs:5-5 function module_Models
+test/Booking/CloseTableSpec.hs:8-10 function spec

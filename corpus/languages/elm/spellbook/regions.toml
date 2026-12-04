@@ -1,0 +1,6 @@
+# src/Booking/Modules.elm names each module of the service (Modules itself left out).
+[regions.modules]
+file    = "src/Booking/Modules.elm"
+query   = { glob = "src/Booking/*.elm", exclude = ["src/Booking/Modules.elm"] }
+item    = "module_{= stem =} = \"{= stem =}\""
+init_at = "end of imports"

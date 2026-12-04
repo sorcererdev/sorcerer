@@ -145,8 +145,8 @@ files    = "crates/{crate}/src/**.rs"
 # "Bash" is Claude Code's tool name in lackey's permission and status code, not the language.
 exclude  = ["crates/lackey/src/adapters/claude_agent.rs", "crates/lackey/src/domain/status.rs", "crates/lackey/src/usecases/run_task/permissions.rs"]
 match    = { any = [
-  { kind = "string_literal", regex = "(?i)^\"(bash|c-sharp|cpp|go|java|javascript|kotlin|lua|php|python|ruby|rust|scala|sql|tsx|typescript)\"$|\\.(bash|cc|cjs|cpp|cs|cts|cxx|gemspec|go|hh|hpp|hxx|java|js|jsx|kt|kts|lua|mjs|mts|php|py|rake|rb|rs|sc|scala|sh|sql|ts|tsx)\"$" },
-  { kind = "raw_string_literal", regex = "(?i)\\.(bash|cc|cjs|cpp|cs|cts|cxx|gemspec|go|hh|hpp|hxx|java|js|jsx|kt|kts|lua|mjs|mts|php|py|rake|rb|rs|sc|scala|sh|sql|ts|tsx)\"#*$" },
+  { kind = "string_literal", regex = "(?i)^\"(bash|c-sharp|cpp|elm|go|haskell|java|javascript|kotlin|lua|ocaml|php|python|ruby|rust|scala|sql|tsx|typescript)\"$|\\.(bash|cc|cjs|cpp|cs|cts|cxx|elm|gemspec|go|hh|hpp|hs|hxx|java|js|jsx|kt|kts|lua|mjs|ml|mts|php|py|rake|rb|rs|sc|scala|sh|sql|ts|tsx)\"$" },
+  { kind = "raw_string_literal", regex = "(?i)\\.(bash|cc|cjs|cpp|cs|cts|cxx|elm|gemspec|go|hh|hpp|hs|hxx|java|js|jsx|kt|kts|lua|mjs|ml|mts|php|py|rake|rb|rs|sc|scala|sh|sql|ts|tsx)\"#*$" },
 ] }
 message  = "the engine names no language or file extension: a language is files under crates/sorcerer-core/library/languages/<name>/"
 severity = "error"
