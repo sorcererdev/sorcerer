@@ -2462,6 +2462,242 @@ fn closing_a_tasks_file_unsaved_says_its_write_is_lost() {
     s.stop();
 }
 
+const TEST_FILE: &str = "src/cancel_booking__test.py";
+const TEST_BEFORE: &str = "def test_nothing():\n    pass\n";
+const TEST_AFTER: &str =
+    "def test_nothing():\n    pass\n\n\ndef test_too_late():\n    assert True\n";
+
+/// A task that changed `FILE` and `TEST_FILE` and is done, nothing saved, on an editor that
+/// lists `handles`.
+fn two_files_changed(handles: &[&str]) -> (TempProject, Served) {
+    let project = TempProject::with(&[(FILE, BEFORE), (TEST_FILE, TEST_BEFORE)]);
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool(
+            "write_file",
+            json!({ "path": TEST_FILE, "text": TEST_AFTER }),
+        ),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Finish(0.1),
+    ]));
+    let s = served_handling(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+        handles,
+    );
+    s.open(FILE);
+    s.open(TEST_FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    s.marks_until(FILE, |marks| {
+        marks.iter().any(|m| m.message.starts_with("\u{2726}"))
+    });
+    (project, s)
+}
+
+/// The uris of the files a `sorcerer/save` names, sorted.
+fn saved_uris(save: &serde_json::Value) -> Vec<String> {
+    let mut uris: Vec<String> = save["uris"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|uri| uri.as_str().unwrap().to_string())
+        .collect();
+    uris.sort();
+    uris
+}
+
+/// 2026-12-04 (R9, design section 6 point 4): *Keep this task (save its N files)* on the
+/// task's mark asks the editor, with `sorcerer/save`, to save the files the task wrote; the
+/// editor's saves then keep the task like any save.
+#[test]
+fn keep_this_task_sends_save_with_its_unsaved_files() {
+    let (project, s) = two_files_changed(&["sorcerer/save"]);
+    let mut wanted = vec![s.uri(FILE), s.uri(TEST_FILE)];
+    wanted.sort();
+    assert!(
+        s.titles(FILE, 7)
+            .contains(&"lackey: Keep this task (save its 2 files)".to_string()),
+        "{:?}",
+        s.titles(FILE, 7)
+    );
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    let save = s.notification("sorcerer/save");
+    assert_eq!(saved_uris(&save), wanted, "both files, nothing else");
+    assert_eq!(
+        project.read(FILE),
+        BEFORE,
+        "lackey asked; it saved nothing itself"
+    );
+    // the editor does what it was asked
+    s.save(FILE);
+    s.save(TEST_FILE);
+    state_holds(&project, &s, "tasks.jsonl", r#""state":"kept""#);
+    s.stop();
+}
+
+#[test]
+fn a_client_without_save_gets_the_list_as_a_message() {
+    let (_project, s) = two_files_changed(&["sorcerer/ghost"]);
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    let said = s.shown_message("lackey: save these");
+    assert!(
+        said.contains(FILE) && said.contains(TEST_FILE),
+        "the list: {said}"
+    );
+    assert!(s.notifications("sorcerer/save").is_empty());
+    s.stop();
+}
+
+/// R9: lackey never saves by itself: not at the task's end, not on a save of one file, not
+/// when the action is not run.
+#[test]
+fn lackey_never_saves_unasked() {
+    let (project, s) = two_files_changed(&["sorcerer/save"]);
+    s.save(FILE);
+    s.settle(Duration::from_millis(300));
+    assert!(s.notifications("sorcerer/save").is_empty());
+    assert_eq!(
+        project.read(TEST_FILE),
+        TEST_BEFORE,
+        "the other is not saved"
+    );
+    s.stop();
+}
+
+/// 2026-12-04: keeping a task that waits on its question asks for its files to be saved and
+/// ends nothing: the task is still `waiting`, with its question, so its answer still resumes
+/// it. (That the saves that follow end nothing either is `fix-kept-waiting`'s.)
+#[test]
+fn keeping_a_waiting_task_saves_its_files_without_ending_its_wait() {
+    use lackey::adapters::jsonl_task_store::JsonlTaskStore;
+    use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
+    use lackey::ports::task_store::TaskStore;
+
+    let (project, s) = two_files_changed(&["sorcerer/save"]);
+    // the turn ended with a question nobody answered yet: the task waits on it
+    let store = JsonlTaskStore::at(project.root.join(".sorcerer/state/lackey/tasks.jsonl"));
+    let ended = store.read().unwrap().tasks.pop().unwrap();
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Refuse at two hours, or at one?".into(),
+            options: Vec::new(),
+            default: None,
+            placed: Default::default(),
+        }),
+        ..ended
+    };
+    store.append(&waiting).unwrap();
+
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    let save = s.notification("sorcerer/save");
+    assert_eq!(saved_uris(&save).len(), 2, "its files are asked for");
+    s.settle(Duration::from_millis(300));
+    let after = store.read().unwrap().tasks.pop().unwrap();
+    assert_eq!(after.state, TaskState::Waiting);
+    assert_eq!(after.question, waiting.question);
+    s.stop();
+}
+
+/// 2026-12-04: the whole of *Keep* on a task that waits on its question: the action asks for
+/// the files, the editor saves them, and the task is still `waiting` with its question, its
+/// view says so, and a second save records nothing more.
+#[test]
+fn keeping_a_waiting_task_then_the_editors_saves_leave_it_waiting() {
+    use lackey::adapters::jsonl_task_store::JsonlTaskStore;
+    use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
+    use lackey::ports::task_store::TaskStore;
+
+    let (project, s) = two_files_changed(&["sorcerer/save"]);
+    let store = JsonlTaskStore::at(project.root.join(".sorcerer/state/lackey/tasks.jsonl"));
+    let ended = store.read().unwrap().tasks.pop().unwrap();
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Refuse at two hours, or at one?".into(),
+            options: Vec::new(),
+            default: None,
+            placed: Default::default(),
+        }),
+        ..ended
+    };
+    store.append(&waiting).unwrap();
+
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    assert_eq!(saved_uris(&s.notification("sorcerer/save")).len(), 2);
+    // what the editor does with the request
+    s.save(FILE);
+    s.save(TEST_FILE);
+    s.settle(Duration::from_millis(500));
+
+    let after = store.read().unwrap().tasks.pop().unwrap();
+    assert_eq!(after.state, TaskState::Waiting);
+    assert_eq!(after.question, waiting.question);
+    let view = task_state(&s);
+    assert_eq!(
+        (view["state"].as_str(), view["standing"].as_str()),
+        (Some("waiting"), Some("waitingForAnswer"))
+    );
+    s.stop();
+}
+
+/// 2026-12-04: a file the person closed unsaved has lost the task's write: the action says
+/// so, saves what can be saved, and never lists the closed file as saved.
+#[test]
+fn a_file_closed_unsaved_is_not_listed_and_the_action_says_so() {
+    let (_project, s) = two_files_changed(&["sorcerer/save"]);
+    s.close(TEST_FILE);
+    let title = "lackey: Keep this task (save its 1 file; 1 closed unsaved)";
+    let mut seen = Vec::new();
+    for _ in 0..50 {
+        seen = s.titles(FILE, 7);
+        if seen.iter().any(|t| t == title) {
+            break;
+        }
+        s.settle(Duration::from_millis(100));
+    }
+    assert!(seen.iter().any(|t| t == title), "{seen:?}");
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    assert_eq!(saved_uris(&s.notification("sorcerer/save")), [s.uri(FILE)]);
+    let said = s.shown_message("lackey: closed without saving");
+    assert!(said.contains(TEST_FILE), "{said}");
+    s.stop();
+}
+
+/// 2026-12-04: when every file the task wrote was closed unsaved, nothing can be saved and the
+/// action says that, sending no `sorcerer/save`.
+#[test]
+fn a_task_whose_files_are_all_closed_unsaved_has_nothing_to_save() {
+    let (_project, s) = two_files_changed(&["sorcerer/save"]);
+    s.close(FILE);
+    s.close(TEST_FILE);
+    s.open(FILE);
+    let title = "lackey: Keep this task (its 2 files were closed unsaved)";
+    let mut seen = Vec::new();
+    for _ in 0..50 {
+        seen = s.titles(FILE, 7);
+        if seen.iter().any(|t| t == title) {
+            break;
+        }
+        s.settle(Duration::from_millis(100));
+    }
+    assert!(seen.iter().any(|t| t == title), "{seen:?}");
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    s.shown_message("lackey: closed without saving");
+    assert!(s.notifications("sorcerer/save").is_empty());
+    s.stop();
+}
+
 /// A task parked with its question costs nothing and waits for the answer, however long: a
 /// server that starts again leaves it waiting, while a task it finds running is interrupted.
 #[test]

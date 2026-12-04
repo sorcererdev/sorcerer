@@ -2,7 +2,7 @@
 //!
 //! On a line: a region's actions (*Show code*, where its answer is: *Open the answer*, *Put
 //! inline*, *Move to a note*; *Dismiss*, the offer, the four labels), a waiting question's options, a finished task's (*Show diff*, *Undo this
-//! task*, *Show journal*) and a running task's *Stop this task* and *Show journal*.
+//! task*, *Keep this task*, *Show journal*) and a running task's *Stop this task* and *Show journal*.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -24,12 +24,13 @@ use sorcerer_core::domain::unit::Span;
 use super::server_state::{Server, lock};
 
 /// The commands the code actions run, and `lackey.taskState`, which an editor asks itself.
-const COMMANDS: [&str; 17] = [
+const COMMANDS: [&str; 18] = [
     "lackey.do",
     "lackey.openAnswer",
     "lackey.stop",
     "lackey.showDiff",
     "lackey.undo",
+    "lackey.keep",
     "lackey.journal",
     "lackey.answer",
     "lackey.showCode",
@@ -96,6 +97,11 @@ impl Server {
         for line in first..=last {
             for task in self.tasks_marked_at(&path, line) {
                 actions.extend(task_actions(&task, &path));
+                actions.push(action(
+                    &self.keep_title(&task),
+                    "lackey.keep",
+                    json!([task]),
+                ));
             }
         }
         if !self.open_questions().is_empty() {
@@ -283,6 +289,7 @@ impl Server {
             "lackey.stop" => self.stop_task(&first),
             "lackey.showDiff" => self.show_diff(&first, Path::new(&second)),
             "lackey.undo" => self.undo_task(&first),
+            "lackey.keep" => self.keep_task(&first),
             "lackey.journal" => self.show_journal(&first),
             "lackey.answer" => self.answered(&first, &second),
             "lackey.showCode" => self.show_code(&first),
