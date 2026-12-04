@@ -2,9 +2,10 @@
 //! opening text.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sorcerer_core::domain::fences::Fences;
+use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::versioned::Snapshot;
 use sorcerer_core::{Error, Result};
@@ -73,7 +74,9 @@ pub fn review_change(
     let report = match pass.run(&scope, req.fresh) {
         Ok(report) => report,
         Err(Halt::JevDidNotAnswer) => return Ok(ReviewOutcome::Skipped(JEV_DID_NOT_ANSWER.into())),
-        Err(Halt::JevCannotRead) => return Ok(ReviewOutcome::Skipped(JEV_CANNOT_READ.into())),
+        Err(Halt::JevCannotRead(file)) => {
+            return Ok(ReviewOutcome::Skipped(jev_cannot_read_text(&file)));
+        }
         Err(Halt::Failed(e)) => return Err(e),
     };
     (deps.progress)(&Progress::Stored);
@@ -156,7 +159,17 @@ const SCRY_IS_OFF: &str = "scry is off ([scry] enabled = false)";
 
 const JEV_DID_NOT_ANSWER: &str = "Jev did not answer";
 
-const JEV_CANNOT_READ: &str = "the change is larger than Jev can read";
+/// Why a pass was skipped when what it asked Jev about a finding was over Jev's window: the
+/// finding's code is its whole unit, or the whole file when no unit holds it.
+///
+/// Example: `the code of a finding in src/schema.rs (its whole unit, or the whole file) is
+/// larger than Jev can read`.
+fn jev_cannot_read_text(file: &Path) -> String {
+    format!(
+        "the code of a finding in {} (its whole unit, or the whole file) is larger than Jev can read",
+        forward_slashes(file)
+    )
+}
 
 /// The line for findings resolved outside the scope: `- put back outside the change, resolved:
 /// 3fa9c0, 0e41bd`.

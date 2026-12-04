@@ -136,9 +136,20 @@ pub fn finding_text(
 
 /// The question Jev is asked to tell whether two findings are the same
 /// problem. It shows both findings (as [`finding_text`] writes them) and the
-/// code each one cites. The wording is the one the eval measured; changing
-/// it means measuring again.
-pub fn same_problem(a: &str, b: &str, code_a: &str, code_b: &str) -> Question {
+/// code each one is in ([`same_problem_code`]): one copy with both marked
+/// when they are in the same lines, else each. The wording is the one the
+/// eval measured; changing it means measuring again.
+pub fn same_problem(a: &str, b: &str, code: &SameProblemCode) -> Question {
+    let code = match code {
+        SameProblemCode::Shared(both) => vec![(
+            "code at A and B (their first lines marked A> and B>)".into(),
+            both.clone(),
+        )],
+        SameProblemCode::Apart { a, b } => vec![
+            ("code at A".into(), a.clone()),
+            ("code at B".into(), b.clone()),
+        ],
+    };
     Question {
         kind: "same".into(),
         instructions: "Do these two code review findings describe the same problem?".into(),
@@ -146,13 +157,62 @@ pub fn same_problem(a: &str, b: &str, code_a: &str, code_b: &str) -> Question {
             yes: "one fix would fix both: the same defect or rule break at the same code, however it is worded".into(),
             no: "they need separate fixes: different defects, or the same kind of defect at different code".into(),
         },
-        context: vec![
-            ("finding A".into(), a.into()),
-            ("finding B".into(), b.into()),
-            ("code at A".into(), code_a.into()),
-            ("code at B".into(), code_b.into()),
-        ],
+        context: [
+            vec![("finding A".into(), a.into()), ("finding B".into(), b.into())],
+            code,
+        ]
+        .concat(),
         unsure: UnsureAnswer::NotAllowed,
+    }
+}
+
+/// The code of the two findings of a same-problem question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SameProblemCode {
+    /// Both are in the same lines of one file (the same unit, or the same
+    /// whole file): one copy, each finding's first line marked `A>` or `B>`
+    /// (`AB>` when they start on the same line).
+    Shared(String),
+    /// Each finding's own code, as [`cited_code`] writes it.
+    Apart { a: String, b: String },
+}
+
+/// One finding's side of a same-problem question: its file, that file's
+/// text and units as they are now, and the finding's first line.
+pub struct FindingAt<'a> {
+    pub file: &'a Path,
+    pub text: &'a str,
+    pub units: &'a [Unit],
+    pub line: u32,
+}
+
+/// The code Jev reads for two findings: when both are in the same lines of
+/// one file, that code once, numbered, with a three-column mark before each
+/// number; else each finding's code apart, as [`cited_code`] writes it.
+///
+/// Example: findings at lines 12 and 15 of `orders.py`, both in
+/// `Order.cancel` (lines 10 to 20), share one copy of lines 10 to 20:
+/// ```text
+///      10     def cancel(self):
+///      11         order = self.repo.get(self.id)
+/// A>   12         if order is None:
+/// ```
+/// and so on, line 15 marked `B> `.
+pub fn same_problem_code(a: &FindingAt, b: &FindingAt) -> SameProblemCode {
+    let shown_a = shown_lines(a.text, a.units, a.line);
+    let shown_b = shown_lines(b.text, b.units, b.line);
+    if a.file == b.file && shown_a == shown_b {
+        let mark = |n: u32| match (n == a.line, n == b.line) {
+            (true, true) => "AB>",
+            (true, false) => "A> ",
+            (false, true) => "B> ",
+            (false, false) => "   ",
+        };
+        return SameProblemCode::Shared(numbered(a.text, shown_a, mark));
+    }
+    SameProblemCode::Apart {
+        a: numbered(a.text, shown_a, |_| ""),
+        b: numbered(b.text, shown_b, |_| ""),
     }
 }
 
@@ -289,16 +349,28 @@ pub fn asked_on(unit_fp: Option<&Fingerprint>, rule_text: &str) -> String {
 /// ```
 /// and so on to line 20.
 pub fn cited_code(text: &str, units: &[Unit], line: u32) -> String {
-    let lines: Vec<&str> = text.lines().collect();
+    numbered(text, shown_lines(text, units, line), |_| "")
+}
+
+/// The lines shown for a finding whose first line is `line`: the narrowest
+/// unit holding it, else the whole file.
+fn shown_lines(text: &str, units: &[Unit], line: u32) -> Span {
     let whole_file = Span {
         start: 1,
-        end: lines.len() as u32,
+        end: text.lines().count() as u32,
     };
-    let shown = unit_at(units, line).map_or(whole_file, |unit| unit.span);
+    unit_at(units, line).map_or(whole_file, |unit| unit.span)
+}
+
+/// The `shown` lines of `text`, each as its mark (`mark` of its number),
+/// its number right-aligned in four columns, a space, and the code. A line
+/// past the end of the text is left out.
+fn numbered<'m>(text: &str, shown: Span, mark: impl Fn(u32) -> &'m str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
     (shown.start..=shown.end)
         .filter_map(|n| {
             let code = lines.get((n as usize).checked_sub(1)?)?;
-            Some(format!("{n:>4} {code}"))
+            Some(format!("{}{n:>4} {code}", mark(n)))
         })
         .collect::<Vec<_>>()
         .join("\n")

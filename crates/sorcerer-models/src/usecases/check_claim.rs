@@ -357,31 +357,101 @@ fn words_of(name: &str) -> Vec<&str> {
         .collect()
 }
 
-/// What the guards see as evidence: every citation, each labelled
-/// `path:Unit line N` and followed by the whole code it stands on: the
-/// named unit; when no unit is named or the file has none by that name,
-/// the narrowest unit holding the cited line; with neither, the whole
-/// file. Nothing is cut to a size: evidence over Jev's window fails the
-/// call (see `Jev::ask`).
+/// What the guards see as evidence: every citation's whole code, each
+/// stretch of code once, numbered, under the labels (`path:Unit line N`) of
+/// every citation that stands on it. A citation stands on the named unit;
+/// when no unit is named or the file has none by that name, on the
+/// narrowest unit holding the cited line; with neither, on the whole file.
+/// Code inside code already shown (the same unit cited twice, a unit and
+/// its whole file) is not shown again: its label joins the wider one.
+/// Nothing is cut to a size: evidence over Jev's window fails the call
+/// (see `Jev::ask`).
 ///
-/// Example: a citation of `orders.py:cancel line 41`, where `cancel` is
-/// lines 38 to 60, shows lines 38 to 60; a citation of `orders.py line 3`,
-/// a line outside every unit, shows the whole file.
+/// Example: citations of `orders.py:cancel line 41` and `orders.py line
+/// 45`, where `cancel` is lines 38 to 60, show lines 38 to 60 once:
+/// ```text
+/// orders.py:cancel line 41; orders.py line 45
+///   38 def cancel(repo, id):
+/// ```
+/// and so on to line 60.
 fn guard_evidence(raw: &[RawCitation], view: &dyn CodebaseView, fences: &Fences) -> String {
-    raw.iter()
+    let cited: Vec<EvidenceBlock> = raw
+        .iter()
         .filter_map(|cited| {
             let file = CitedFile::open(cited, view, fences)?;
-            let lines = evidence_lines(cited, &file, view);
-            Some(format!(
-                "{}\n{}",
-                evidence_label(cited, &file),
-                lines_of(&file.text, lines)
-            ))
+            Some(EvidenceBlock {
+                lines: evidence_lines(cited, &file, view),
+                cited_as: vec![evidence_label(cited, &file)],
+                path: file.path,
+                text: file.text,
+            })
         })
+        .collect();
+    each_code_once(&cited)
+        .iter()
+        .map(EvidenceBlock::text)
         .collect::<Vec<_>>()
-        .join("\n\n")
+        .join("\n")
 }
 
+/// One stretch of cited code, with the label of every citation on it.
+#[derive(Clone)]
+struct EvidenceBlock {
+    path: PathBuf,
+    text: String,
+    lines: Span,
+    cited_as: Vec<String>,
+}
+
+impl EvidenceBlock {
+    /// The labels joined by `; `, then the lines, each as its number
+    /// right-aligned in four columns, a space, and the code.
+    fn text(&self) -> String {
+        let code: String = self
+            .text
+            .lines()
+            .enumerate()
+            .map(|(index, line)| (index as u32 + 1, line))
+            .filter(|(n, _)| (self.lines.start..=self.lines.end).contains(n))
+            .map(|(n, line)| format!("{n:>4} {line}\n"))
+            .collect();
+        format!("{}\n{code}", self.cited_as.join("; "))
+    }
+
+    fn holds(&self, other: &EvidenceBlock) -> bool {
+        self.path == other.path
+            && self.lines.start <= other.lines.start
+            && other.lines.end <= self.lines.end
+    }
+}
+
+/// The blocks with each stretch of code once, in the order first cited: a
+/// block inside another of the same file joins the widest one holding it.
+fn each_code_once(cited: &[EvidenceBlock]) -> Vec<EvidenceBlock> {
+    let widest_holding = |block: &EvidenceBlock| {
+        cited
+            .iter()
+            .filter(|wider| wider.holds(block))
+            .max_by_key(|wider| wider.lines.end - wider.lines.start)
+            .map_or(block.lines, |wider| wider.lines)
+    };
+    cited.iter().fold(Vec::new(), |mut blocks, block| {
+        let lines = widest_holding(block);
+        match blocks
+            .iter_mut()
+            .find(|shown: &&mut EvidenceBlock| shown.path == block.path && shown.lines == lines)
+        {
+            Some(shown) => shown.cited_as.extend(block.cited_as.iter().cloned()),
+            None => blocks.push(EvidenceBlock {
+                lines,
+                ..block.clone()
+            }),
+        }
+        blocks
+    })
+}
+
+/// The lines a citation stands on (see [`guard_evidence`]).
 fn evidence_lines(cited: &RawCitation, file: &CitedFile, view: &dyn CodebaseView) -> Span {
     let units = view.units(&file.path).unwrap_or_default();
     let named = cited
@@ -405,14 +475,6 @@ fn evidence_label(cited: &RawCitation, file: &CitedFile) -> String {
         .map(|line| format!(" line {line}"))
         .unwrap_or_default();
     format!("{}{unit}{line}", forward_slashes(&file.path))
-}
-
-fn lines_of(text: &str, lines: Span) -> String {
-    text.lines()
-        .skip(lines.start as usize - 1)
-        .take((lines.end - lines.start + 1) as usize)
-        .map(|line| format!("{line}\n"))
-        .collect()
 }
 
 #[allow(clippy::too_many_lines)]

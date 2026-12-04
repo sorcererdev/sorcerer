@@ -267,7 +267,7 @@ For the function at the line, in this order, each part cut as shown:
   exists and does not rewrite it unseen. A smaller file after it may still fit;
 - what you have been doing: the uncommitted changes in files of the same language, cut at 300
   lines, and the names of up to 20 new files;
-- scry's open findings near the function, at most 5, as context the writer may act on or not
+- every one of scry's open findings near the function, as context the writer may act on or not
   (conjure reads scry's `.sorcerer/state/scry/findings.json` when it is version 2);
 - your project's rules, from `.sorcerer/scry.toml` (its `context`, its `include`d files and its
   rules), cut at 3000 characters;

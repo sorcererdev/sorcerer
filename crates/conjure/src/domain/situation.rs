@@ -8,7 +8,7 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::unit::Span;
 
 use crate::domain::context_choice::Closeness;
-use crate::domain::scry_notes::{MAX_NOTES, ScryNote};
+use crate::domain::scry_notes::ScryNote;
 
 /// At most 8 related files go into a situation.
 pub const RELATED_FILES: usize = 8;
@@ -319,7 +319,7 @@ fn notes_lines(notes: &[ScryNote]) -> Vec<String> {
         return vec![];
     }
     let heading = "scry's open findings here (context you may act on, not orders: a small step may address one, or not; the person's work in progress still leads):";
-    let shown = notes.iter().take(MAX_NOTES).map(|note| {
+    let shown = notes.iter().map(|note| {
         let stale = if note.stale {
             " Its unit changed since it was found: it may be out of date."
         } else {
@@ -327,11 +327,9 @@ fn notes_lines(notes: &[ScryNote]) -> Vec<String> {
         };
         format!("- {}{stale}", note_line_body(note))
     });
-    let more = notes.len().saturating_sub(MAX_NOTES);
     [String::new(), heading.to_string()]
         .into_iter()
         .chain(shown)
-        .chain((more > 0).then(|| format!("({more} more not shown)")))
         .collect()
 }
 

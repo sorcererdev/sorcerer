@@ -174,7 +174,7 @@ names `max_tokens_exceeded`) is posted once more by `post_reading_all_it_can` wi
 `TypeSafe-Danger-Zone-Long-Context: true` header (262k); over that too it is `Error::TooLong`,
 which `ask_one_request` hands up like a cancel instead of making the answers `Unsure`, so a caller
 that must not guess about a part of its input hears that Jev could not read it. Nothing is
-trimmed to fit, and each caller shows it plainly: lackey's triage warns once (`Triage::too_large_for_jev`), scry skips the pass with `Halt::JevCannotRead` ("the change is larger than Jev can read"), conjure says the drop `TooLargeForJev`; the ledger row of that call has `ok` false with the reason as its note. A reply that does not fit a question's shape, or a call
+trimmed to fit, and each caller shows it plainly: lackey's triage warns once (`Triage::too_large_for_jev`), scry skips the pass with `Halt::JevCannotRead(file)` ("the code of a finding in <file> (its whole unit, or the whole file) is larger than Jev can read"), conjure says the drop `TooLargeForJev`; the ledger row of that call has `ok` false with the reason as its note. A reply that does not fit a question's shape, or a call
 that fails, makes that request's answers `Unsure`: a decider never guesses, and a pass that gets
 `Unsure` stops. Each call is a ledger row with verb `decide`.
 
@@ -212,10 +212,15 @@ corpus measured, in the neutral wording (its claim points at no file), with one 
    `unit_named` reads `.` and `::` alike, since a model may join a method either way whatever
    the prompt said, and takes a bare name that ends exactly one qualified name. Each
    confirmed citation carries the fingerprint of its lines, so a later change to the cited
-   code shows. `guard_evidence` (with `evidence_lines`, `evidence_label`, `lines_of`) shows the guards every
-   citation with the whole code it stands on: the named unit; else the narrowest unit holding
-   the cited line (`unit_at`); else the whole file. Evidence larger than Jev can read fails
-   the call with `Error::TooLong`, which `check_claim` hands up; nothing is cut.
+   code shows. `guard_evidence` (with `evidence_lines`, `evidence_label`, `each_code_once` and
+   `EvidenceBlock`) shows the guards every citation with the whole code it stands on: the
+   named unit; else the narrowest unit holding the cited line (`unit_at`); else the whole
+   file. Each stretch of code goes once, its lines numbered (`{:>4} {line}`), under the labels
+   (`path:Unit line N`, joined by `; `) of every citation on it: a block inside a wider block
+   of the same file (one unit cited twice, a unit and its whole file) joins the widest.
+   Evidence larger than Jev can read fails the call with `Error::TooLong`, which
+   `check_claim` hands up (the first verdict is dropped and the strong model is not asked:
+   `guards_larger_than_jev_can_read_fail_the_check_as_too_long`); nothing is cut.
 
 `Checked` carries the confirmed `citations` (empty when any failed) and `cited`: every
 `RawCitation` of the reply the verdict came from, each a `Cited` with its `CitationCheck` (`Confirmed`, `ConfirmedOnTheLineOnly` or

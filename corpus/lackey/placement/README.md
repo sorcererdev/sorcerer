@@ -9,7 +9,7 @@ scores nothing.
 
 | path | what it is |
 |---|---|
-| `cases.toml` | 23 replies (`[[case]]`): answers to saved questions, a task's reports, and a task's questions, quick ones and open ones; each with what was asked, where (`asked_in`), the lines around, and its `label` (`inline` or `buffer`). 6 final texts (`[[final_text]]`), each with what the turn already told the person and its `label` (`question`, `report`, `nothing`) |
+| `cases.toml` | 23 replies (`[[case]]`): answers to saved questions, a task's reports, and a task's questions, quick ones and open ones; each with what was asked, where (`asked_in`), its file (`around`: the whole file, as lackey sends it, the asking line marked `> `; each case's file is short and written for the corpus, so there is nothing to regenerate from code), and its `label` (`inline` or `buffer`). 6 final texts (`[[final_text]]`), each with what the turn already told the person and its `label` (`question`, `report`, `nothing`) |
 | `jev/<key>.json` | Jev's recorded answers, one per question, by `question_key` (none yet) |
 | `corpus.toml` | the passing scores, 0 until the first recording |
 

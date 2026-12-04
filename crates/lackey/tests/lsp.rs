@@ -3727,7 +3727,7 @@ impl sorcerer_models::ports::decider::Decider for TooLargeJev {
 }
 
 #[test]
-fn a_branch_larger_than_jev_can_read_is_told_once_per_session() {
+fn a_file_and_branch_larger_than_jev_can_read_are_told_once_per_session_naming_the_file() {
     let project = TempProject::with(&[(FILE, BEFORE)]);
     let s = served(
         &project.root,
@@ -3740,12 +3740,16 @@ fn a_branch_larger_than_jev_can_read_is_told_once_per_session() {
     s.open(FILE);
     s.type_text(FILE, &with_claim());
     assert_eq!(
-        s.shown_message("lackey: this branch"),
-        "lackey: this branch's changes are larger than Jev can read; no offers until they shrink"
+        s.shown_message("lackey: src/cancel_booking.py and"),
+        "lackey: src/cancel_booking.py and this branch's changes are larger than Jev can read together; no offers in src/cancel_booking.py until one of them is smaller"
     );
     s.type_text(FILE, &with_claim().replace("two hours", "three hours"));
     s.settle(Duration::from_millis(300));
-    assert_eq!(s.shown_count("lackey: this branch"), 0, "told once");
+    assert_eq!(
+        s.shown_count("lackey: src/cancel_booking.py and"),
+        0,
+        "told once"
+    );
     s.stop();
 }
 

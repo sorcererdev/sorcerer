@@ -133,10 +133,12 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   the whole file it is in (the region's lines marked), for a paragraph the heading it sits under and whether
   that section holds anything else, and your session's changes (everything changed since the
   branch split off `origin/HEAD`, else `main` or `master`, your file first, all of it, never
-  cut), then what you typed since the last look. When the branch's changes are larger than Jev can
-  read (over 262,000 tokens, which only a very large branch reaches), nothing Jev would classify
-  is offered for that look, and you are told once a session (`lackey: this branch's changes are
-  larger than Jev can read; no offers until they shrink`); the failed call's row in the
+  cut), then what you typed since the last look. When the file and the branch's changes together
+  are larger than Jev can read (over 262,000 tokens: a very large branch, or a very large file
+  such as a generated one), nothing Jev would classify in that file is offered for that look,
+  and you are told once a session for each file (`lackey: src/schema.rs and this branch's
+  changes are larger than Jev can read together; no offers in src/schema.rs until one of them
+  is smaller`); the failed call's row in the
   project's ledger (`.sorcerer/state/ledger.jsonl`) says why. So `Fill this in` under an empty
   `## Example` heading is offered, and the same words in a finished section, or `TODO(ada):
   later`, are not. A fenced file never goes, as a region or in the session's changes. It acts

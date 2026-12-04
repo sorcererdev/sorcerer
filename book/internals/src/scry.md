@@ -53,7 +53,8 @@ Scry is in five layers (see [Architecture](architecture.md)); a dependency only 
   `Holds::Still` or `Holds::NoLonger`), `review_prompt`,
   `parse_review`, `batch_units`, `batch_by_lines`, `REVIEW_TIMEOUT`.
 - `judging.rs`: `place`, `candidates`, `same_problem`, `finding_text`, `SAME_THRESHOLD`,
-  `Placement`, `Match`, `match_stored`, `nitpick`, `confidence_of`, `asked_on`, `cited_code`.
+  `Placement`, `Match`, `match_stored`, `nitpick`, `confidence_of`, `asked_on`, `cited_code`,
+  `same_problem_code` (`SameProblemCode`, `FindingAt`).
 - `budget.rs`: `Caps`, `Budget`, `review_estimate`, `check_estimate`, `cost_of`.
 - `verification.rs`: `needs_claim`, `claim_of`, `verdict_word`.
 - `placing.rs`: `Placed`, `placed`: where a stored finding sits in its file now.
@@ -310,7 +311,11 @@ side as `bug at a.py:41; rule: none; cancel() returns None`. The question, `same
 - yes: "one fix would fix both: the same defect or rule break at the same code, however it is
   worded"; no: "they need separate fixes: different defects, or the same kind of defect at
   different code"; unsure not allowed.
-- context `finding A`, `finding B`, `code at A`, `code at B` (each `cited_code`).
+- context `finding A`, `finding B`, then the code from `same_problem_code` (a `SameProblemCode`,
+  built by `Pass::same_problem_question` from each side's `FindingAt`): when both findings are in
+  the same lines of one file (one unit, or one whole file), `Shared`, sent once as `code at A and B
+  (their first lines marked A> and B>)`, numbered with a three-column mark (`A> `, `B> `, `AB>`);
+  else `Apart`, `code at A` and `code at B`, each `cited_code`.
 
 `match_stored(stored, new_unit)` is the merge table (`Match::MergeInto`, `Drop`, `AddAsNew`): open, unverified, withheld, refuted, unsure
 and elsewhere merge; dismissed-here drops in the unit it was dismissed in and is new in any
@@ -438,7 +443,9 @@ by saving it and making the report (`Pass::report`). The steps, in
    again when `asked_on` changed (`asked_again_if_changed`), a refuted or unsure one is unverified again when its evidence prints
    moved (`unverified_again_if_evidence_moved`); each returns the finding rather than changing it in place, and `Finding::seen_again` counts the sighting. Any `Unsure` (or error) from Jev ends the pass as `Skipped("Jev did not answer")`
    with nothing written (`Halt::JevDidNotAnswer`); `Error::TooLong` ends it as
-   `Skipped("the change is larger than Jev can read")` (`Halt::JevCannotRead`).
+   `Skipped("the code of a finding in <file> (its whole unit, or the whole file) is larger than Jev
+   can read")` (`Halt::JevCannotRead(file)`: `Pass::ask` takes the file of the finding it asks
+   about; `jev_cannot_read_text` in `run_review.rs` words it).
 5. **Remember.** The reply's `open` answers count only for ids that call was shown in its
    `ask.open` (a mistyped or invented id is ignored). Those it said *no longer holds* (open or
    unverified) are `resolved` (`resolve_what_no_longer_holds`); those it said *still holds* go into `still_hold`,

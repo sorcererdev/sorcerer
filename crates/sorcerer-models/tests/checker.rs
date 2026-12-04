@@ -173,7 +173,7 @@ fn all_guards_pass_keeps_the_first_verdict() {
     assert_eq!(kinds, vec!["why-fits", "evidence-fits", "verdict-follows"]);
     let ctx: HashMap<_, _> = asked[0][0].context.iter().cloned().collect();
     assert!(
-        ctx["evidence"].starts_with("src/orders.py:cancel\ndef cancel(repo, id):"),
+        ctx["evidence"].starts_with("src/orders.py:cancel\n   1 def cancel(repo, id):"),
         "{}",
         ctx["evidence"]
     );
@@ -189,10 +189,10 @@ fn all_guards_pass_keeps_the_first_verdict() {
     assert!(c.citations[0].print.is_some());
 }
 
-/// The guards read every citation, each with the whole unit it stands on (or, for a line in
-/// no unit, the whole file), however many there are and however long the unit.
+/// The guards read every citation with the whole unit it stands on (or, for a line in
+/// no unit, the whole file), however many and however long, each stretch of code once, numbered.
 #[test]
-fn the_guards_see_every_citation_and_each_whole_unit() {
+fn the_guards_see_every_citations_whole_code_once_numbered() {
     let w = world();
     let body: String = (1..=30).map(|n| format!("    step_{n} = {n}\n")).collect();
     support::write(
@@ -201,10 +201,11 @@ fn the_guards_see_every_citation_and_each_whole_unit() {
         &format!("TOP = 1\n\n\ndef long():\n{body}    return step_30\n"),
     );
     let cited = [
-        r#"{"path": "src/long.py", "unit": "long", "line": 5}"#,
-        r#"{"path": "src/long.py", "unit": null, "line": 1}"#,
         r#"{"path": "src/orders.py", "unit": "cancel", "line": null}"#,
         r#"{"path": "src/orders.py", "unit": null, "line": 7}"#,
+        r#"{"path": "src/orders.py", "unit": "cancel", "line": 2}"#,
+        r#"{"path": "src/long.py", "unit": "long", "line": 5}"#,
+        r#"{"path": "src/long.py", "unit": null, "line": 1}"#,
     ]
     .join(", ");
     let r = stub(&[("haiku", reply("right", &cited))]);
@@ -212,23 +213,59 @@ fn the_guards_see_every_citation_and_each_whole_unit() {
     check_claim(&claim(), &deps(&w, &r, Some(&g)), &Cancel::default()).unwrap();
     let asked = g.1.lock().unwrap();
     let ctx: HashMap<_, _> = asked[0][0].context.iter().cloned().collect();
-    let evidence = &ctx["evidence"];
-    // the whole 32-line unit, its last line included
-    assert!(
-        evidence.contains("src/long.py:long line 5\ndef long():\n    step_1 = 1\n")
-            && evidence.contains("    step_30 = 30\n    return step_30\n"),
-        "{evidence}"
+    // `cancel` cited twice is shown once, under both labels; the fifth citation is shown;
+    // `long` (lines 4 to 35, longer than any old window) sits inside the whole file a line
+    // in no unit stands on, so the whole file is shown once, under both labels
+    let long_file: String = ["TOP = 1", "", "", "def long():"]
+        .into_iter()
+        .map(String::from)
+        .chain((1..=30).map(|n| format!("    step_{n} = {n}")))
+        .chain(["    return step_30".to_string()])
+        .enumerate()
+        .map(|(index, line)| format!("{:>4} {line}\n", index + 1))
+        .collect();
+    assert_eq!(
+        ctx["evidence"],
+        format!(
+            "src/orders.py:cancel; src/orders.py:cancel line 2\n   1 def cancel(repo, id):\n   2     order = repo.get(id)\n   3     return order\n\n\
+             src/orders.py line 7\n   6 def other():\n   7     pass\n\n\
+             src/long.py:long line 5; src/long.py line 1\n{long_file}"
+        )
     );
-    // a line in no unit shows the whole file
-    assert!(
-        evidence.contains("src/long.py line 1\nTOP = 1\n\n\ndef long():\n"),
-        "{evidence}"
+}
+
+/// Guards that are larger than Jev can read.
+struct TooLongGuards;
+
+impl Decider for TooLongGuards {
+    fn ask(&self, _: &[Question], _: &Cancel) -> sorcerer_models::Result<Vec<Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "the request is larger than Jev can read, even with the long context".into(),
+        })
+    }
+}
+
+/// Evidence larger than Jev can read reaches the caller as `TooLong`: the check fails (the
+/// first verdict is not kept, and the strong model is not asked) rather than being cut.
+#[test]
+fn guards_larger_than_jev_can_read_fail_the_check_as_too_long() {
+    let w = world();
+    let r = stub(&[
+        ("haiku", reply("right", GOOD)),
+        ("sonnet", reply("wrong", GOOD)),
+    ]);
+    let outcome = check_claim(
+        &claim(),
+        &deps(&w, &r, Some(&TooLongGuards)),
+        &Cancel::default(),
     );
-    // the fourth citation is shown too: the unit holding line 7
     assert!(
-        evidence.ends_with("src/orders.py line 7\ndef other():\n    pass\n"),
-        "{evidence}"
+        matches!(outcome, Err(sorcerer_models::Error::TooLong { .. })),
+        "{:?}",
+        outcome.map(|c| c.verdict)
     );
+    assert_eq!(*r.asked.lock().unwrap(), vec!["haiku"]);
 }
 
 #[test]

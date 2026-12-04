@@ -175,7 +175,7 @@ fn handle_unit() -> sorcerer_core::domain::unit::Unit {
 }
 
 #[test]
-fn notes_keep_open_and_unverified_near_the_unit_at_most_five() {
+fn notes_keep_every_open_and_unverified_finding_near_the_unit() {
     let mut all = vec![
         finding(
             "a",
@@ -217,7 +217,8 @@ fn notes_keep_open_and_unverified_near_the_unit_at_most_five() {
         Some(std::path::Path::new("src/cancel__test.py")),
         |_, _| Some("aaaaaaa".into()),
     );
-    assert_eq!(notes.len(), 5);
+    // a, b, t and the six x: every one, however many
+    assert_eq!(notes.len(), 9);
     let statements: Vec<&str> = notes.iter().map(|n| n.statement.as_str()).collect();
     assert!(statements[..2].contains(&"statement a") && statements[..2].contains(&"statement b"));
     assert!(
