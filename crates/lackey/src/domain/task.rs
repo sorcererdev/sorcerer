@@ -95,6 +95,11 @@ pub struct TaskRecord {
     /// The question the task waits on, if any; a line written before there were any has none.
     #[serde(default)]
     pub question: Option<OpenQuestion>,
+    /// The process that follows the task's run and writes its end (its process id), so a task
+    /// left `running` by a process that was killed is not taken as running for ever. A line
+    /// written before there was one names none.
+    #[serde(default)]
+    pub runner: Option<u32>,
     pub started: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
     /// A short remark: why it failed, what the agent said last.
@@ -117,19 +122,29 @@ impl TaskRecord {
             turns: 0,
             session_spend: SessionSpend::default(),
             question: None,
+            runner: None,
             started: at,
             ended: None,
             note: None,
         }
     }
 
-    /// What a server that ended while the task ran leaves it as, found at the next start;
-    /// `None` when it is to be left as it is.
+    /// The record with the process that follows its run named.
+    pub fn run_by(self, runner: u32) -> Self {
+        TaskRecord {
+            runner: Some(runner),
+            ..self
+        }
+    }
+
+    /// What a process that ended while the task ran leaves it as: a server's task, found at
+    /// the next start, or a killed command's, found by the next answer. `None` when it is to
+    /// be left as it is.
     ///
     /// A running task is `interrupted`. One asking with its question kept and a session to
     /// resume is `waiting`, so the answer still resumes it; an asking task without both is
     /// `interrupted`. A waiting task stays waiting: nothing ran.
-    pub fn after_its_server_ended(&self) -> Option<TaskState> {
+    pub fn after_its_runner_ended(&self) -> Option<TaskState> {
         let resumable = self.session_id.is_some() && self.question.is_some();
         match self.state {
             TaskState::Running => Some(TaskState::Interrupted),
@@ -243,7 +258,7 @@ mod tests {
             question,
             ..TaskRecord::started("t", "do it", "a.txt", 1, at(0))
         };
-        let after = |task: TaskRecord| task.after_its_server_ended();
+        let after = |task: TaskRecord| task.after_its_runner_ended();
         assert_eq!(
             after(task(TaskState::Running, Some("s"), None)),
             Some(TaskState::Interrupted)

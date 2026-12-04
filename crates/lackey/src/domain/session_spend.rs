@@ -43,10 +43,21 @@ pub struct RunCost {
 impl SessionSpend {
     /// A run that ended with `claude`'s report: it cost what the session's total grew by,
     /// less what was counted already, never below nothing.
+    ///
+    /// A total below the last one reported is not this session's count going on (a total
+    /// never falls): the count began again, so the whole of it is the run's cost. Counting the
+    /// difference there would count nothing, and the task would spend past its cap unseen.
+    ///
+    /// Example: after a report of $1.12, a report of $0.30 is a run of $0.30, not of $0.
     pub fn reported(self, reported: CostReported) -> RunCost {
         let CostReported::WholeSession(total) = reported;
+        let counted_before = if total < self.reported_total {
+            0.0
+        } else {
+            self.reported_total + self.counted_since
+        };
         RunCost {
-            cost: (total - self.reported_total - self.counted_since).max(0.0),
+            cost: (total - counted_before).max(0.0),
             spend: SessionSpend {
                 reported_total: total,
                 counted_since: 0.0,
@@ -98,6 +109,14 @@ mod tests {
         assert!(close(third.cost, 0.0013), "{third:?}");
         assert!(close(first.cost + stopped.cost + third.cost, 0.0050));
         assert_eq!(third.spend.counted_since, 0.0);
+    }
+
+    #[test]
+    fn a_total_that_fell_is_a_count_begun_again_and_is_counted_whole() {
+        let first = SessionSpend::default().reported(CostReported::WholeSession(1.12));
+        let again = first.spend.reported(CostReported::WholeSession(0.30));
+        assert!(close(again.cost, 0.30), "{again:?}");
+        assert!(close(again.spend.reported_total, 0.30));
     }
 
     #[test]

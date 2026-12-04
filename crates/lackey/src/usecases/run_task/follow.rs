@@ -12,6 +12,7 @@ use crate::domain::final_text::{
 };
 use crate::domain::mediums::is_a_medium;
 use crate::domain::placement::ReplyKind;
+use crate::domain::session_spend::SessionSpend;
 use crate::domain::status::{CommandVerdict, activity_of, command_activity};
 use crate::domain::task::{TaskRecord, TaskState};
 use crate::ports::agent::NextEvent;
@@ -44,6 +45,7 @@ const SHORT_TEXT: usize = 200;
 pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
     let StartedTask { live, mut running } = started;
     show_activity(&live, "starting", deps);
+    let mut anything_came = false;
     let ending = loop {
         if live.cancel.is_cancelled() {
             running.stop();
@@ -51,13 +53,16 @@ pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
         }
         match running.next_event(LOOK) {
             NextEvent::Waiting => show_quiet_when_due(&live, deps),
-            NextEvent::Ended => break Ending::EndedEarly,
+            NextEvent::Ended => {
+                break ended_with_no_result(&live, anything_came, running.error_output());
+            }
             NextEvent::Event(AgentEvent::SessionGone) => break Ending::SessionGone,
             NextEvent::Event(AgentEvent::Finished(finished)) => {
                 running.close_input();
                 break Ending::Finished(finished);
             }
             NextEvent::Event(event) => {
+                anything_came = true;
                 saw(&live, &event, deps);
                 if live.spent_so_far(deps.price_of) >= deps.config.budget_per_task {
                     running.stop();
@@ -72,6 +77,21 @@ pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
     finish_task(&live, ending, deps)
 }
 
+/// How a run ended whose agent ended with no result, having `said` this on its error output.
+///
+/// A resumed run that nothing at all came from never took its answer: `claude` prints its
+/// first line (`system/init`) before it calls a model, so nothing was spent, and the task
+/// waits on its question again. Every other run ended early.
+fn ended_with_no_result(live: &LiveTask, anything_came: bool, said: String) -> Ending {
+    match &live.answering {
+        Some(question) if !anything_came => Ending::AnswerNotTaken {
+            question: question.clone(),
+            said,
+        },
+        _ => Ending::EndedEarly { said },
+    }
+}
+
 /// One thing the agent did: the session's id kept, a tool call shown on the status line and
 /// journaled, its list of steps counted, its own words journaled. A command is journaled by
 /// the permission tool, which every command goes through, so the journal never says `running
@@ -80,7 +100,7 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
     heard_from_the_agent(live, deps);
     match event {
         AgentEvent::Started { session_id } => {
-            let record = live.update(|record| record.session_id = Some(session_id.clone()));
+            let record = live.update(|record| in_session(record, session_id));
             let _ = deps.tasks.append(&record);
         }
         AgentEvent::ToolUse {
@@ -101,6 +121,21 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
         } => live.used(message_id, model, *usage),
         AgentEvent::Text { .. } | AgentEvent::Finished(_) | AgentEvent::SessionGone => {}
     }
+}
+
+/// Keeps the session's id on the record. A run that finds itself in another session than the
+/// record's (not seen from `claude`, which keeps the id on resume) starts that session's count
+/// of money from nothing: its total is not the earlier session's going on, and the difference
+/// of the two would count too little.
+fn in_session(record: &mut TaskRecord, session_id: &str) {
+    if record
+        .session_id
+        .as_deref()
+        .is_some_and(|known| known != session_id)
+    {
+        record.session_spend = SessionSpend::default();
+    }
+    record.session_id = Some(session_id.to_string());
 }
 
 /// A tool call: shown on the status line, and journaled unless it is a command.
@@ -215,7 +250,8 @@ pub(super) fn state_after(ending: &Ending, record: &TaskRecord) -> TaskState {
             TaskState::Waiting
         }
         Ending::Finished(finished) if !finished.is_error => TaskState::Done,
-        Ending::Finished(_) | Ending::EndedEarly => TaskState::Failed,
+        Ending::Finished(_) | Ending::EndedEarly { .. } => TaskState::Failed,
+        Ending::AnswerNotTaken { .. } => TaskState::Waiting,
         Ending::Stopped | Ending::CapReached => TaskState::Stopped,
         Ending::SessionGone => TaskState::Done,
     }

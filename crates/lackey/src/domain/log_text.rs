@@ -149,6 +149,33 @@ pub fn session_gone_text() -> String {
     "lackey: that session is gone · your answer is offered as a new task".to_string()
 }
 
+/// The message when a resumed run ended before the agent took the answer, with what the agent
+/// said on its way out (its first line; nothing when it said nothing):
+/// `lackey: claude ended before it took your answer (Not logged in) · nothing was spent · the
+/// task still waits; if its session is gone, write a new instruction`.
+pub fn answer_not_taken_text(said: &str) -> String {
+    let said = first_line_said(said);
+    let in_its_words = if said.is_empty() {
+        String::new()
+    } else {
+        format!(" ({said})")
+    };
+    format!(
+        "lackey: claude ended before it took your answer{in_its_words} · nothing was spent · the task still waits; if its session is gone, write a new instruction"
+    )
+}
+
+/// The first line that says something, at most 200 characters of it.
+pub fn first_line_said(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .take(200)
+        .collect()
+}
+
 /// The mark on the first changed line of a file a task changed, saying plainly what it is:
 /// `✦ lackey changed this line in task "refuse late cancellations" · 3 files · $0.84`, or
 /// `… · asked in another file · …` on a file other than the one the task was asked in.

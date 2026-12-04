@@ -674,3 +674,38 @@ fn a_session_claude_no_longer_has_is_gone() {
     assert_eq!(record.note.as_deref(), Some("session gone"));
     assert!((record.cost_usd - 0.40).abs() < 1e-9);
 }
+
+/// The words of a gone session are not measured. If the real `claude` says it another way, the
+/// resumed run ends having said nothing on its output: the task keeps waiting with its
+/// question, nothing is charged, and claude's own words are in the note and the message.
+#[test]
+fn a_gone_session_claude_words_another_way_leaves_the_task_waiting_in_claudes_words() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let fake = Fake::new(json!({ "session": "s-old", "cost": 0.40, "steps": [] }));
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let runner =
+        TaskRunner::open(project.deps(editor.clone(), Arc::new(agent(&project, &fake)))).unwrap();
+    let first = runner.run(&order()).unwrap();
+    park(&runner, first.clone());
+    std::fs::remove_file(fake.file("sessions").join("s-old.total")).unwrap();
+    std::fs::write(
+        fake.file("sessions").join("gone.text"),
+        "Error: session s-old was not found\n",
+    )
+    .unwrap();
+    let record = runner.answer(&answer(&first.id, "at two hours")).unwrap();
+    assert_eq!(record.state, TaskState::Waiting);
+    assert!(record.question.is_some());
+    assert_eq!(
+        record.note.as_deref(),
+        Some("answer not taken: Error: session s-old was not found")
+    );
+    assert!((record.cost_usd - 0.40).abs() < 1e-9, "{}", record.cost_usd);
+    let finished = editor.finished.lock().unwrap().clone();
+    assert!(
+        finished.last().unwrap().1.starts_with(
+            "lackey: claude ended before it took your answer (Error: session s-old was not found) · nothing was spent"
+        ),
+        "{finished:?}"
+    );
+}

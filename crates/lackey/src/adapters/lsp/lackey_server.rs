@@ -64,7 +64,7 @@ impl Server {
         let store = JsonlTaskStore::at(state.tasks());
         let Ok(rows) = store.read() else { return };
         for task in &rows.tasks {
-            if let Some(state) = task.after_its_server_ended() {
+            if let Some(state) = task.after_its_runner_ended() {
                 record_task_end(task, state, &store, self.cfg.clock.as_ref());
             }
         }

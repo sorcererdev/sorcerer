@@ -21,6 +21,8 @@ use sorcerer_core::{Error, Result};
 use crate::domain::agent_event::{AgentEvent, events_of_line, says_the_session_is_gone};
 use crate::domain::loopback_message::{PORT_VAR, TASK_VAR, TOKEN_VAR};
 use crate::domain::mediums::{PERMISSION_TOOL, SERVER_NAME, TOOL_PREFIX};
+#[cfg(test)]
+use crate::ports::agent::SessionId;
 use crate::ports::agent::{Agent, NextEvent, Running, Session, TaskRequest};
 
 /// The tools the agent may use unasked: the mediums, reading and searching, subagents, the web.
@@ -89,11 +91,11 @@ impl ClaudeAgent {
     /// A resumed session gets every flag a new one gets, then `--resume <id>`. The session
     /// file keeps the conversation and none of the launch settings (measured: a resume without
     /// `--allowedTools` refused a write the first run was allowed), so a fence left out here
-    /// would be a fence gone.
+    /// would be a fence gone. The id cannot be read as a flag: a `SessionId` is plain.
     pub fn args(&self, request: &TaskRequest) -> Vec<String> {
         let resumed = match &request.session {
             Session::New => Vec::new(),
-            Session::Resumed(id) => vec!["--resume".to_string(), id.clone()],
+            Session::Resumed(id) => vec!["--resume".to_string(), id.as_str().to_string()],
         };
         self.flags(request).into_iter().chain(resumed).collect()
     }
@@ -281,6 +283,7 @@ impl Agent for ClaudeAgent {
             stdin: Some(stdin),
             events,
             errors,
+            error_output: String::new(),
         }))
     }
 }
@@ -322,22 +325,35 @@ struct ClaudeRunning {
     stdin: Option<ChildStdin>,
     events: Receiver<AgentEvent>,
     errors: Receiver<String>,
+    /// What `claude` wrote on its error output, kept once its output has ended.
+    error_output: String,
 }
 
 impl Running for ClaudeRunning {
     /// The next event; when the output has ended, a gone session is reported once before the
-    /// end, from what `claude` wrote on its error output.
+    /// end, from what `claude` wrote on its error output. Whatever it wrote there is kept for
+    /// `error_output`, so an end lackey does not know the words of is still told in claude's.
     fn next_event(&mut self, wait: Duration) -> NextEvent {
         match self.events.recv_timeout(wait) {
             Ok(event) => NextEvent::Event(event),
             Err(RecvTimeoutError::Timeout) => NextEvent::Waiting,
-            Err(RecvTimeoutError::Disconnected) => match self.errors.recv_timeout(ERRORS_WAIT) {
-                Ok(errors) if says_the_session_is_gone(&errors) => {
+            Err(RecvTimeoutError::Disconnected) => {
+                let Ok(errors) = self.errors.recv_timeout(ERRORS_WAIT) else {
+                    return NextEvent::Ended;
+                };
+                let gone = says_the_session_is_gone(&errors);
+                self.error_output = errors;
+                if gone {
                     NextEvent::Event(AgentEvent::SessionGone)
+                } else {
+                    NextEvent::Ended
                 }
-                _ => NextEvent::Ended,
-            },
+            }
         }
+    }
+
+    fn error_output(&mut self) -> String {
+        self.error_output.clone()
     }
 
     fn close_input(&mut self) {
@@ -469,7 +485,7 @@ mod tests {
         let agent = agent(root.path());
         let new = agent.args(&request(root.path()));
         let resumed = agent.args(&TaskRequest {
-            session: Session::Resumed("s-kept".into()),
+            session: Session::Resumed(SessionId::parse("s-kept").unwrap()),
             ..request(root.path())
         });
         let at = resumed.iter().position(|a| a == "--resume").unwrap();

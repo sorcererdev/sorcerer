@@ -45,7 +45,8 @@ fn main() {
         .unwrap_or_else(|| json!({}));
     let session = match flag(&args, "--resume") {
         Some(id) if Sessions::total(&id).is_none() => {
-            eprintln!("No conversation found with session ID: {id}");
+            let default = format!("No conversation found with session ID: {id}");
+            eprintln!("{}", Sessions::words_for_a_gone_one().unwrap_or(default));
             std::process::exit(1);
         }
         Some(id) => id,
@@ -153,6 +154,12 @@ fn allows(allowed: &str, tool: &str) -> bool {
 struct Sessions;
 
 impl Sessions {
+    /// What a test wants said of a session that is gone (the file `gone.text` beside the
+    /// sessions), for a `claude` that words it another way.
+    fn words_for_a_gone_one() -> Option<String> {
+        std::fs::read_to_string(Sessions::file("gone")?.with_extension("text")).ok()
+    }
+
     fn total(id: &str) -> Option<f64> {
         let text = std::fs::read_to_string(Sessions::file(id)?).ok()?;
         text.trim().parse().ok()

@@ -10,7 +10,7 @@ use lackey::domain::agent_event::{AgentEvent, Finished};
 use lackey::domain::plan::{Step as PlanStep, StepState};
 use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
 use lackey::domain::token_cost::TokenUsage;
-use lackey::ports::agent::Session;
+use lackey::ports::agent::{Session, SessionId};
 use lackey::usecases::run_task::TaskDeps;
 use lackey::usecases::run_task::{ResumeOrder, ResumeRefused, TaskOrder, TaskRefused};
 use serde_json::{Value, json};
@@ -1324,7 +1324,10 @@ fn an_answer_to_a_waiting_task_resumes_its_session_with_what_is_left_of_the_cap(
     assert_eq!(requests.len(), 2);
     let resumed = &requests[1];
     assert_eq!(resumed.task, parked.task);
-    assert_eq!(resumed.session, Session::Resumed("s1".into()));
+    assert_eq!(
+        resumed.session,
+        Session::Resumed(SessionId::parse("s1").unwrap())
+    );
     assert!(close(resumed.budget_usd, 0.88), "{}", resumed.budget_usd);
     assert_eq!(resumed.max_turns, 57);
     assert!(
@@ -1498,6 +1501,153 @@ fn a_gone_session_offers_the_answer_as_a_new_task() {
         "lackey: that session is gone · your answer is offered as a new task"
     );
     assert_eq!(parked.ledger_rows(), [0.3, 0.0]);
+}
+
+/// The wording of a gone session is not measured. A resumed run that ends with nothing at all
+/// from the agent, whatever it said, never took the answer: nothing ran and nothing is
+/// charged, the task waits on its question still, and the next answer resumes it.
+#[test]
+fn an_answer_the_agent_never_took_leaves_the_task_waiting_and_costs_nothing() {
+    let parked = parked(
+        vec![Step::Finish(0.3)],
+        vec![Vec::new(), vec![Step::Finish(0.5)]],
+    );
+    let record = parked.answer("keep the table").unwrap();
+    assert_eq!(record.state, TaskState::Waiting);
+    assert_eq!(record.question, Some(open_question()));
+    assert_eq!(record.note.as_deref(), Some("answer not taken"));
+    assert!(close(record.cost_usd, 0.3), "{}", record.cost_usd);
+    let finished = parked.editor.finished.lock().unwrap().clone();
+    assert_eq!(
+        finished.last().unwrap().1,
+        "lackey: claude ended before it took your answer · nothing was spent · the task still waits; if its session is gone, write a new instruction"
+    );
+    assert_eq!(parked.ledger_rows(), [0.3, 0.0]);
+
+    let again = parked.answer("keep the table").unwrap();
+    assert_eq!(again.state, TaskState::Done);
+    assert!(close(again.cost_usd, 0.5), "{}", again.cost_usd);
+    assert_eq!(parked.ledger_rows(), [0.3, 0.0, 0.2]);
+}
+
+/// A run that began and then ended with no result did run: it is `failed` and charged what was
+/// left of the cap, as before.
+#[test]
+fn a_resumed_run_that_began_and_ended_early_is_failed_and_charged_the_rest() {
+    let parked = parked(
+        vec![Step::Finish(0.3)],
+        vec![vec![tool_use(
+            "Read",
+            json!({ "file_path": "src/cancel.txt" }),
+        )]],
+    );
+    let record = parked.answer("keep the table").unwrap();
+    assert_eq!(record.state, TaskState::Failed);
+    assert!(close(record.cost_usd, 2.0), "{}", record.cost_usd);
+    assert_eq!(parked.ledger_rows(), [0.3, 1.7]);
+}
+
+/// The session id comes back from a file other programs can write, and goes on claude's
+/// command line: one that could be read as a flag is never passed.
+#[test]
+fn a_session_id_that_could_be_a_flag_is_never_passed_to_the_agent() {
+    let parked = parked(vec![Step::Finish(0.3)], vec![vec![Step::Finish(0.5)]]);
+    let tampered = TaskRecord {
+        session_id: Some("--dangerously-skip-permissions".into()),
+        ..parked.record()
+    };
+    parked.runner.deps().tasks.append(&tampered).unwrap();
+    let refused = parked.answer("go on").unwrap_err();
+    assert_eq!(
+        refused,
+        ResumeRefused::SessionUnusable {
+            task: parked.task.clone()
+        }
+    );
+    assert_eq!(parked.agent.requests.lock().unwrap().len(), 1);
+    assert_eq!(parked.record().state, TaskState::Waiting);
+}
+
+/// A resumed run that finds itself in another session reports that session's total, which is
+/// not the earlier one's going on: it is counted whole ($0.30 + $0.40), not as a difference.
+#[test]
+fn a_run_in_another_session_is_counted_whole() {
+    let parked = parked(
+        vec![Step::Finish(0.3)],
+        vec![vec![
+            Step::Event(AgentEvent::Started {
+                session_id: "s-another".into(),
+            }),
+            Step::Finish(0.4),
+        ]],
+    );
+    let record = parked.answer("go on").unwrap();
+    assert!(close(record.cost_usd, 0.7), "{}", record.cost_usd);
+    assert_eq!(parked.ledger_rows(), [0.3, 0.4]);
+}
+
+/// A process id no process has: a child that ran and was waited for.
+fn a_process_that_ended() -> u32 {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let id = child.id();
+    child.wait().unwrap();
+    id
+}
+
+fn another_task_run_by(process: u32) -> TaskRecord {
+    TaskRecord::started(
+        "t-other",
+        "Rename Order to Purchase everywhere.",
+        "src/a.txt",
+        1,
+        "2026-11-26T20:00:00Z".parse().unwrap(),
+    )
+    .run_by(process)
+}
+
+/// A command killed mid-run never writes its task's end. Its record says `running`, but no
+/// process runs it: it is recorded `interrupted` and keeps no answer out.
+#[test]
+fn a_task_whose_process_is_gone_keeps_no_answer_out() {
+    let parked = parked(vec![Step::Finish(0.3)], vec![vec![Step::Finish(0.5)]]);
+    let tasks = parked.runner.deps().tasks.clone();
+    tasks
+        .append(&another_task_run_by(a_process_that_ended()))
+        .unwrap();
+    let record = parked.answer("go on").unwrap();
+    assert_eq!(record.state, TaskState::Done);
+    let other = tasks.read().unwrap().tasks;
+    let other = other.iter().find(|task| task.id == "t-other").unwrap();
+    assert_eq!(other.state, TaskState::Interrupted);
+    assert!(other.ended.is_some());
+}
+
+#[test]
+fn a_task_whose_process_still_runs_keeps_an_answer_out() {
+    let parked = parked(vec![Step::Finish(0.3)], Vec::new());
+    let tasks = parked.runner.deps().tasks.clone();
+    tasks
+        .append(&another_task_run_by(std::process::id()))
+        .unwrap();
+    assert!(matches!(
+        parked.answer("go on").unwrap_err(),
+        ResumeRefused::Busy { .. }
+    ));
+}
+
+/// A task records the process that follows it, at its start and at each resume.
+#[test]
+fn a_running_task_names_the_process_that_follows_it() {
+    let parked = parked(vec![Step::Finish(0.3)], vec![vec![Step::Finish(0.5)]]);
+    assert_eq!(parked.record().runner, Some(std::process::id()));
+    assert_eq!(
+        parked.answer("go on").unwrap().runner,
+        Some(std::process::id())
+    );
 }
 
 #[test]

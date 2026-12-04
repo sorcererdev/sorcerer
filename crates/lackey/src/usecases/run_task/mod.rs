@@ -22,7 +22,7 @@ mod tool_calls;
 
 pub use answer_request::answer_request;
 pub use feed::STOP_EVENT;
-pub use finish::{Ending, TASK_VERB, finish_task};
+pub use finish::{ANSWER_NOT_TAKEN_NOTE, Ending, SESSION_GONE_NOTE, TASK_VERB, finish_task};
 pub use follow::follow_task;
 pub use resume::{ResumeOrder, ResumeRefused, resume_task};
 pub use start::{StartedTask, TaskOrder, TaskRefused, start_task};

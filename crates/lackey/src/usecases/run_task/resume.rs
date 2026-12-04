@@ -7,7 +7,8 @@ use crate::domain::edits_text::FileEdit;
 use crate::domain::log_text::{state_word, title_of, usd};
 use crate::domain::prompt::{ResumePlace, agent_rules, answer_message_text};
 use crate::domain::task::{OpenQuestion, TaskRecord, TaskState};
-use crate::ports::agent::{Session, TaskRequest, WayBack};
+use crate::ports::agent::{Session, SessionId, TaskRequest, WayBack};
+use crate::usecases::end_task::record_task_end;
 
 use super::start::{StartedTask, TaskRefused, refuse_a_spent_day};
 use super::task_deps::{LiveTask, TaskDeps};
@@ -39,6 +40,9 @@ pub enum ResumeRefused {
     Busy { title: String },
     /// Less than $0.05 is left of the task's cap.
     CapSpent { cap: f64 },
+    /// The session id on the task's record is not an id (it could be read as a flag), so it is
+    /// never passed to the agent.
+    SessionUnusable { task: String },
     /// The day's cap is spent, or the agent did not start.
     Refused(TaskRefused),
 }
@@ -58,6 +62,9 @@ impl ResumeRefused {
                 "lackey: this task has spent its {} · write a new instruction",
                 usd(*cap)
             ),
+            ResumeRefused::SessionUnusable { task } => format!(
+                "lackey: task {task}'s session id is not one claude gives · write a new instruction"
+            ),
             ResumeRefused::Refused(refused) => refused.text(),
         }
     }
@@ -65,8 +72,9 @@ impl ResumeRefused {
 
 /// Resumes a waiting task with the person's answer.
 ///
-/// 1. Refuses when the task is not waiting, when another task runs, when the day's cap is
-///    spent, or when the task has less than $0.05 of its own cap left.
+/// 1. Refuses when the task is not waiting, when another task runs (one whose process is gone
+///    does not run: it is recorded `interrupted` first), when the day's cap is spent, or when
+///    the task has less than $0.05 of its own cap left.
 /// 2. Builds the request: a new task's, on the task's session (`Session::Resumed`), with what
 ///    is left of the cap and of the turns.
 /// 3. Builds the first message: the question, the answer in the person's words, the task's
@@ -96,8 +104,9 @@ pub fn resume_task(
         way_back,
         session: Session::Resumed(session),
     };
-    let live = Arc::new(LiveTask::running_from(
+    let live = Arc::new(LiveTask::answering(
         running_again(waiting.clone()),
+        question,
         deps.clock.now(),
     ));
     let _ = deps.tasks.append(&live.record());
@@ -119,12 +128,8 @@ pub fn resume_task(
 fn refuse_what_cannot_resume(
     order: &ResumeOrder,
     deps: &TaskDeps,
-) -> Result<(TaskRecord, OpenQuestion, String), ResumeRefused> {
-    let tasks = deps
-        .tasks
-        .read()
-        .map_err(|e| ResumeRefused::Refused(TaskRefused::NotStarted(e.to_string())))?
-        .tasks;
+) -> Result<(TaskRecord, OpenQuestion, SessionId), ResumeRefused> {
+    let tasks = tasks_no_dead_process_runs(deps)?;
     let task = tasks
         .iter()
         .find(|task| task.id == order.task)
@@ -148,7 +153,44 @@ fn refuse_what_cannot_resume(
             cap: deps.config.budget_per_task,
         });
     }
-    Ok((task.clone(), question.clone(), session.clone()))
+    let session = SessionId::parse(session).ok_or_else(|| ResumeRefused::SessionUnusable {
+        task: task.id.clone(),
+    })?;
+    Ok((task.clone(), question.clone(), session))
+}
+
+/// The tasks as they stand, once none is taken as running that no process runs.
+///
+/// A record says `running` until the process that follows the task writes its end. A process
+/// that was killed never does, and its task would keep every answer out for ever (`busy`). So
+/// a running or asking task whose process is gone is recorded as a server's start records one:
+/// `interrupted`, or `waiting` when it was asking with its question kept. A record that names
+/// no process (an older lackey wrote it) is left as it is: it may still run.
+///
+/// Example: `lackey src/a.py:3 "…"` is killed mid-run and leaves its task `running`; the next
+/// `lackey answer` finds process 4242 gone, records that task `interrupted` and goes on.
+fn tasks_no_dead_process_runs(deps: &TaskDeps) -> Result<Vec<TaskRecord>, ResumeRefused> {
+    let tasks = deps
+        .tasks
+        .read()
+        .map_err(|e| ResumeRefused::Refused(TaskRefused::NotStarted(e.to_string())))?
+        .tasks;
+    let as_it_stands = |task: TaskRecord| match left_by_a_dead_process(&task, deps) {
+        Some(state) => record_task_end(&task, state, deps.tasks.as_ref(), deps.clock.as_ref()),
+        None => task,
+    };
+    Ok(tasks.into_iter().map(as_it_stands).collect())
+}
+
+/// The state a task is left in by a process that is gone; `None` when its process runs or
+/// cannot be looked up, when it names none, or when no agent was running it.
+fn left_by_a_dead_process(task: &TaskRecord, deps: &TaskDeps) -> Option<TaskState> {
+    let runner = task.runner.filter(|_| task.state.agent_runs())?;
+    if (deps.process_ended)(runner) {
+        task.after_its_runner_ended()
+    } else {
+        None
+    }
 }
 
 /// What is left of the task's cap after its earlier runs, in dollars.
@@ -181,10 +223,12 @@ fn resume_place(
     }
 }
 
-/// The task as it stands once it runs again: its question answered, no end yet.
+/// The task as it stands once it runs again, followed by this process: its question answered,
+/// no end yet.
 fn running_again(task: TaskRecord) -> TaskRecord {
     TaskRecord {
         state: TaskState::Running,
+        runner: Some(std::process::id()),
         question: None,
         ended: None,
         note: None,

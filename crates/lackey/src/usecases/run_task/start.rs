@@ -93,7 +93,8 @@ pub fn start_task(
         &order.file,
         order.line,
         now,
-    );
+    )
+    .run_by(std::process::id());
     let live = Arc::new(LiveTask::new(record.clone()));
     let _ = deps.tasks.append(&record);
     let _ = deps

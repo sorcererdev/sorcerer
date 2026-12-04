@@ -16,7 +16,7 @@ use sorcerer_models::ports::decider::Decider;
 use crate::domain::config::LackeyConfig;
 use crate::domain::log_text::title_of;
 use crate::domain::status::CommandVerdict;
-use crate::domain::task::{TaskFile, TaskRecord, TaskState};
+use crate::domain::task::{OpenQuestion, TaskFile, TaskRecord, TaskState};
 use crate::domain::token_cost::{TokenUsage, UsageSeen};
 use crate::ports::agent::Agent;
 use crate::ports::clock::Clock;
@@ -47,6 +47,10 @@ pub struct TaskDeps {
     /// A model's price, `[input, output]` dollars per million tokens, for what a stopped task
     /// is charged; `None` for a model with no known price.
     pub price_of: fn(&str) -> Option<[f64; 2]>,
+    /// Whether the process with this id is known to have ended: a task whose record says
+    /// `running` while the process that followed it has ended is not running. A process that
+    /// cannot be looked up has not ended, as far as this says.
+    pub process_ended: fn(u32) -> bool,
     /// Jev, which sorts a task's final text (R8), recording its calls under `place`; none
     /// without its key, and then the final text follows the rule without Jev.
     pub decider: Option<Arc<dyn Decider>>,
@@ -61,6 +65,9 @@ pub struct LiveTask {
     /// When this run started: the task's start for its first run, the answer's for a resumed
     /// one. The clock on the task's line and the ledger's seconds count from here.
     pub run_started: DateTime<Utc>,
+    /// The question this run answers, for a resumed run: if the agent ends before it takes the
+    /// answer, the task waits on this question again.
+    pub answering: Option<OpenQuestion>,
     /// Whether the agent spoke through a medium in this turn: if it did not, its final text is
     /// posted so nothing it said is lost.
     spoke: AtomicBool,
@@ -81,12 +88,26 @@ impl LiveTask {
     /// A task's first run, starting at the record's start.
     pub fn new(record: TaskRecord) -> LiveTask {
         let started = record.started;
-        LiveTask::running_from(record, started)
+        LiveTask::of_a_run(record, started, None)
     }
 
-    /// A run of the task that starts at `run_started`: a resumed run's clock starts again.
-    pub fn running_from(record: TaskRecord, run_started: DateTime<Utc>) -> LiveTask {
+    /// A resumed run of the task, which answers `question` and starts at `run_started`: its
+    /// clock starts again.
+    pub fn answering(
+        record: TaskRecord,
+        question: OpenQuestion,
+        run_started: DateTime<Utc>,
+    ) -> LiveTask {
+        LiveTask::of_a_run(record, run_started, Some(question))
+    }
+
+    fn of_a_run(
+        record: TaskRecord,
+        run_started: DateTime<Utc>,
+        answering: Option<OpenQuestion>,
+    ) -> LiveTask {
         LiveTask {
+            answering,
             id: record.id.clone(),
             title: title_of(&record.instruction),
             shown: Mutex::new(Shown::starting_at(run_started)),

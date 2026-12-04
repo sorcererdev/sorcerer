@@ -174,7 +174,7 @@ fn lackey_answer_resumes_a_waiting_task_from_the_terminal() {
     use lackey::adapters::jsonl_task_store::JsonlTaskStore;
     use lackey::domain::session_spend::SessionSpend;
     use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
-    use lackey::ports::agent::Session;
+    use lackey::ports::agent::{Session, SessionId};
     use lackey::ports::task_store::TaskStore;
 
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
@@ -221,7 +221,10 @@ fn lackey_answer_resumes_a_waiting_task_from_the_terminal() {
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(project.read("src/cancel.txt"), "refuse_within(hours=2)\n");
     let request = agent.requests.lock().unwrap()[0].clone();
-    assert_eq!(request.session, Session::Resumed("s-kept".into()));
+    assert_eq!(
+        request.session,
+        Session::Resumed(SessionId::parse("s-kept").unwrap())
+    );
     assert!(request.prompt.contains("two hours"), "{}", request.prompt);
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "wrote src/cancel.txt");
