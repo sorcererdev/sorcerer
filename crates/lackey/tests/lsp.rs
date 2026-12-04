@@ -1701,7 +1701,9 @@ fn notes_in_the_old_place_move_when_the_server_starts() {
         },
     );
     s.open("src/cart.py");
-    s.settle(Duration::from_millis(100));
+    // The server moves the notes before it reads what the editor sent, and answers in order:
+    // once it answers a request, the move is done, however slow the machine.
+    s.actions("src/cart.py", 1);
     let moved = project.root.join(".sorcerer/notes/t1-why.md");
     assert_eq!(
         std::fs::read_to_string(&moved).unwrap(),
