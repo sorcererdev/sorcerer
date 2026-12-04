@@ -13,7 +13,8 @@ use sorcerer_lsp::uri_of;
 
 use crate::domain::log_text::{seconds_text, task_mark_text, usd};
 use crate::domain::mediums::MarkSeverity;
-use crate::domain::region_record::{RegionRecord, ReplyVerdict};
+use crate::domain::placement::ReplyPlace;
+use crate::domain::region_record::{RegionRecord, Reply, ReplyVerdict};
 use crate::domain::triage::Kind;
 
 use super::asks::Question;
@@ -48,16 +49,7 @@ impl Server {
             (Some(reply), _) if reply.verdict == ReplyVerdict::Failed => {
                 (failed_text(&reply.text), DiagnosticSeverity::WARNING)
             }
-            (Some(reply), _) => (
-                reply_text(
-                    reply.verdict,
-                    &reply.text,
-                    reply.long.then(|| self.open_answer_hint()),
-                    reply.cost_usd,
-                    reply.seconds,
-                ),
-                DiagnosticSeverity::INFORMATION,
-            ),
+            (Some(reply), _) => self.reply_mark(reply),
             (None, Kind::Instruction) => (
                 format!("lackey: I can do this · {}", self.offer_price()),
                 DiagnosticSeverity::HINT,
@@ -120,12 +112,32 @@ impl Server {
         }
     }
 
-    /// How the person opens a long answer: the editor's key when it named one
-    /// (`<leader>mlo opens the whole answer`), else the action's title.
+    /// What a replied region's line says, by where its answer is: a faint `answered below`
+    /// over an inline answer, the note's name over one in a note, and the answer itself (its
+    /// first sentence when long) over one that waits on its mark or is a verdict.
+    fn reply_mark(&self, reply: &Reply) -> (String, DiagnosticSeverity) {
+        let spent = spent_text(reply.cost_usd, reply.seconds);
+        match reply.placed.as_ref().map(|placed| &placed.place) {
+            Some(ReplyPlace::Inline { .. }) => {
+                (answered_below_text(&spent), DiagnosticSeverity::HINT)
+            }
+            Some(ReplyPlace::Note { path }) => (
+                answered_in_text(path, &self.open_answer_hint(), &spent),
+                DiagnosticSeverity::INFORMATION,
+            ),
+            Some(ReplyPlace::WaitsOnItsMark) | None => (
+                reply_text(reply.verdict, &reply.text, reply.long, &spent),
+                DiagnosticSeverity::INFORMATION,
+            ),
+        }
+    }
+
+    /// How the person opens an answer's note: the editor's key when it named one
+    /// (`<leader>mlo opens it`), else the action's title.
     fn open_answer_hint(&self) -> String {
         match self.client.key_for("openAnswer") {
-            Some(key) => format!("{key} opens the whole answer"),
-            None => "\u{201c}lackey: Open the answer\u{201d} opens the whole answer".into(),
+            Some(key) => format!("{key} opens it"),
+            None => "\u{201c}lackey: Open the answer\u{201d} opens it".into(),
         }
     }
 
@@ -198,31 +210,41 @@ impl Server {
     }
 }
 
-/// What a replied region says: `lackey: holds`, `lackey: does not hold: <why>`,
-/// `lackey: cannot tell: <why>`, or the answer (only its first sentence and how to open the
-/// rest when it is long), then its cost and time.
+/// What a replied region that waits on its mark says: `lackey: holds`, `lackey: does not
+/// hold: <why>`, `lackey: cannot tell: <why>`, or the answer (only its first sentence and how
+/// to see the rest when it is long), then its cost and time.
 ///
-/// Example: a long answer reads `lackey: Tax is added at checkout. · <leader>mlo opens the
-/// whole answer` and below it `$0.09 · 15s`.
-fn reply_text(
-    verdict: ReplyVerdict,
-    text: &str,
-    long: Option<String>,
-    cost: f64,
-    seconds: f64,
-) -> String {
+/// Example: a long answer reads `lackey: Tax is added at checkout. · “lackey: Move to a note”
+/// shows the whole answer` and below it `$0.09 · 15s`.
+fn reply_text(verdict: ReplyVerdict, text: &str, long: bool, spent: &str) -> String {
     let said = match (verdict, long) {
         (ReplyVerdict::Holds, _) => "holds".to_string(),
         (ReplyVerdict::DoesNotHold, _) => format!("does not hold: {}", text.trim()),
         (ReplyVerdict::CannotTell, _) => format!("cannot tell: {}", text.trim()),
-        (ReplyVerdict::Answered, Some(open)) => format!("{} \u{b7} {open}", first_sentence(text)),
-        (ReplyVerdict::Answered, None) | (ReplyVerdict::Failed, _) => text.trim().to_string(),
+        (ReplyVerdict::Answered, true) => format!(
+            "{} \u{b7} \u{201c}lackey: Move to a note\u{201d} shows the whole answer",
+            first_sentence(text)
+        ),
+        (ReplyVerdict::Answered, false) | (ReplyVerdict::Failed, _) => text.trim().to_string(),
     };
-    format!(
-        "lackey: {said}\n{} \u{b7} {}",
-        usd(cost),
-        seconds_text(seconds)
-    )
+    format!("lackey: {said}\n{spent}")
+}
+
+/// The faint mark over an answer written under its question: `lackey: answered below`.
+fn answered_below_text(spent: &str) -> String {
+    format!("lackey: answered below\n{spent}")
+}
+
+/// The mark over an answer placed in a note: `lackey: answered in
+/// 2026-12-03-where-is-total-called.md · <leader>mlo opens it`.
+fn answered_in_text(path: &str, open: &str, spent: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    format!("lackey: answered in {name} \u{b7} {open}\n{spent}")
+}
+
+/// What a reply cost and how long it took: `$0.02 · 3s`.
+fn spent_text(cost: f64, seconds: f64) -> String {
+    format!("{} \u{b7} {}", usd(cost), seconds_text(seconds))
 }
 
 /// What a failed answer or check says: why, and that saving asks again.

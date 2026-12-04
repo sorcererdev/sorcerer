@@ -18,6 +18,7 @@ mod asks;
 mod commands;
 mod editor_port;
 mod lackey_server;
+mod placed;
 mod publisher;
 mod regions;
 mod server_config;

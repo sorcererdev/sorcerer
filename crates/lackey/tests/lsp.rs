@@ -515,7 +515,7 @@ fn a_stub_and_its_comment_on_one_line_offer_one_row_of_each() {
 }
 
 #[test]
-fn a_question_is_answered_on_save_and_its_answer_kept_as_a_comment() {
+fn a_question_answered_on_save_with_no_placement_is_put_inline_by_its_action() {
     let text = "def total(cart):\n    return sum(cart)\n";
     let asked = "def total(cart):\n    # why is the tax not in here?\n    return sum(cart)\n";
     let project = TempProject::with(&[("src/cart.py", text), ("src/tax.py", "RATE = 2\n")]);
@@ -544,12 +544,12 @@ fn a_question_is_answered_on_save_and_its_answer_kept_as_a_comment() {
     );
     let related = marks[0].related_information.as_ref().unwrap();
     assert_eq!(related[0].message, "src/tax.py:1");
-    s.run_action("src/cart.py", 2, "lackey: Keep this answer");
+    s.run_action("src/cart.py", 2, "lackey: Put inline");
     s.settle(Duration::from_millis(300));
     assert_eq!(
         s.text("src/cart.py").as_deref(),
         Some(
-            "def total(cart):\n    # why is the tax not in here?\n    # Tax is added at checkout (src/tax.py:1).\n    return sum(cart)\n"
+            "def total(cart):\n    # why is the tax not in here?\n    # Tax is added at checkout (src/tax.py:1).\n    # \u{2014} lackey \u{b7} sonnet \u{b7} $0.02 \u{b7} 2026-11-26\n    return sum(cart)\n"
         )
     );
     s.stop();
@@ -954,13 +954,15 @@ const CART: &str = "def total(cart):\n    return sum(cart)\n";
 const ASKED: &str = "def total(cart):\n    # why is the tax not in here?\n    return sum(cart)\n";
 
 /// 2026-11-27: the person saved a question and a note window opened 15 s later with no sign that
-/// anything ran. Now its line says `researching…` from the start of the call to its end, the
-/// status line says what is researched, and a long answer waits behind a key: no window opens.
+/// anything ran. Now its line says `researching…` from the start of the call to its end, and the
+/// status line says what is researched. Since R4 (2026-12-03) a long answer Jev places in a note
+/// opens beside the code by itself, and its line says where it is.
 #[test]
-fn a_question_being_researched_says_so_on_its_line_and_a_long_answer_opens_only_when_asked() {
+fn a_question_being_researched_says_so_on_its_line_and_a_long_answer_opens_beside_by_itself() {
     let project = TempProject::with(&[("src/cart.py", CART)]);
-    let (s, _) = question_served(
+    let (s, _) = placing_served(
         &project,
+        Some(0.1),
         StubResearcher::replying("LONG: Tax is added at checkout (src/cart.py:1). Then more.")
             .taking(Duration::from_millis(400)),
     );
@@ -971,9 +973,9 @@ fn a_question_being_researched_says_so_on_its_line_and_a_long_answer_opens_only_
     s.save("src/cart.py");
     let marks = s.marks_until("src/cart.py", answered);
     assert!(
-        marks[0]
-            .message
-            .contains("<leader>mo opens the whole answer"),
+        marks[0].message.starts_with(
+            "lackey: answered in 2026-11-26-why-is-the-tax-not-in-here.md \u{b7} <leader>mo opens it"
+        ),
         "{}",
         marks[0].message
     );
@@ -990,13 +992,14 @@ fn a_question_being_researched_says_so_on_its_line_and_a_long_answer_opens_only_
         .filter_map(|p| p["value"]["title"].as_str().map(str::to_string))
         .collect();
     assert_eq!(progress, vec!["lackey"]);
-    assert!(
-        s.notifications("sorcerer/note").is_empty(),
-        "no window opens unasked"
-    );
-    s.run_action("src/cart.py", 2, "lackey: Open the answer");
     let note = s.notification("sorcerer/note");
-    assert!(note["uri"].as_str().unwrap().ends_with(".md"), "{note}");
+    assert!(
+        note["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("2026-11-26-why-is-the-tax-not-in-here.md"),
+        "{note}"
+    );
     s.stop();
 }
 
@@ -1155,6 +1158,286 @@ fn notes_in_the_old_place_move_when_the_server_starts() {
         "# Why\n\nIt reads twice.\n"
     );
     assert!(!project.root.join(OLD).exists());
+    s.stop();
+}
+
+/// A served lackey whose Jev reads the cart's question as a question and finds its answer
+/// `inline` this likely (`None`: Jev gives no placement, as when it cannot be asked).
+fn placing_served(
+    project: &TempProject,
+    inline: Option<f64>,
+    researcher: StubResearcher,
+) -> (Served, Arc<StubJev>) {
+    let jev = StubJev::saying("question", 0.95, 0.9);
+    let jev = Arc::new(match inline {
+        Some(inline) => jev.placing(inline),
+        None => jev,
+    });
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::default()),
+            decider: Some(jev.clone()),
+            researcher: Some(Arc::new(researcher)),
+        },
+    );
+    (s, jev)
+}
+
+const ORIGIN: &str = "\u{2014} lackey \u{b7} sonnet \u{b7} $0.02 \u{b7} 2026-11-26";
+const NOTE: &str = ".sorcerer/notes/2026-11-26-why-is-the-tax-not-in-here.md";
+
+/// Asks the cart's question and saves it; gives back the marks once it is answered.
+fn ask_and_save(project: &TempProject, s: &Served) -> Vec<lsp_types::Diagnostic> {
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", ASKED);
+    state_holds(project, s, "regions.json", "why is the tax");
+    s.save("src/cart.py");
+    s.marks_until("src/cart.py", answered)
+}
+
+/// Waits until the cart's buffer is `wanted`.
+fn buffer_becomes(s: &Served, wanted: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while s.text("src/cart.py").as_deref() != Some(wanted) {
+        assert!(
+            Instant::now() < deadline,
+            "the buffer never became {wanted:?}: {:?}",
+            s.text("src/cart.py")
+        );
+        s.settle(Duration::from_millis(50));
+    }
+}
+
+fn inline_answer() -> String {
+    ASKED.replace(
+        "here?\n",
+        &format!("here?\n    # Tax is added at checkout (src/tax.py:1).\n    # {ORIGIN}\n"),
+    )
+}
+
+#[test]
+fn a_short_answer_is_written_under_its_question_with_an_origin_line() {
+    let project = TempProject::with(&[("src/cart.py", CART), ("src/tax.py", "RATE = 2\n")]);
+    let (s, jev) = placing_served(
+        &project,
+        Some(0.9),
+        StubResearcher::replying("Tax is added at checkout (src/tax.py:1)."),
+    );
+    let marks = ask_and_save(&project, &s);
+    buffer_becomes(&s, &inline_answer());
+    assert!(
+        marks[0].message.starts_with("lackey: answered below"),
+        "{}",
+        marks[0].message
+    );
+    let placement = &jev.placements_asked()[0];
+    let said: Vec<&str> = placement
+        .context
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "asked",
+            "reply",
+            "reply_shape",
+            "reply_kind",
+            "asked_in",
+            "around"
+        ]
+    );
+    assert!(
+        s.notifications("sorcerer/note").is_empty(),
+        "no note for an inline answer (R7)"
+    );
+    assert!(!project.root.join(NOTE).exists());
+    let titles = s.titles("src/cart.py", 2);
+    for title in [
+        "lackey: Show code",
+        "lackey: Move to a note",
+        "lackey: Dismiss",
+    ] {
+        assert!(titles.iter().any(|t| t == title), "{title} in {titles:?}");
+    }
+    s.stop();
+}
+
+#[test]
+fn a_long_answer_opens_a_dated_note_beside_and_the_cursor_stays() {
+    let project = TempProject::with(&[("src/cart.py", CART)]);
+    let (s, _) = placing_served(
+        &project,
+        Some(0.2),
+        StubResearcher::replying("LONG: Tax is added at checkout.\n\n- first\n- second"),
+    );
+    ask_and_save(&project, &s);
+    let note = s.notification("sorcerer/note");
+    assert!(note["uri"].as_str().unwrap().ends_with(NOTE), "{note}");
+    assert_eq!(
+        std::fs::read_to_string(project.root.join(NOTE)).unwrap(),
+        format!(
+            "# why is the tax not in here?\n\nTax is added at checkout.\n\n- first\n- second\n\n{ORIGIN}\n"
+        )
+    );
+    assert_eq!(
+        s.text("src/cart.py").as_deref(),
+        Some(ASKED),
+        "nothing written in"
+    );
+    assert!(
+        s.notifications("window/showDocument").is_empty(),
+        "the note opens beside; the cursor stays in the code"
+    );
+    let titles = s.titles("src/cart.py", 2);
+    assert!(
+        titles.iter().any(|t| t == "lackey: Open the answer"),
+        "{titles:?}"
+    );
+    assert!(
+        titles.iter().any(|t| t == "lackey: Put inline"),
+        "{titles:?}"
+    );
+    s.stop();
+}
+
+#[test]
+fn put_inline_and_move_to_a_note_swap_the_placement_and_record_a_label() {
+    let project = TempProject::with(&[("src/cart.py", CART), ("src/tax.py", "RATE = 2\n")]);
+    let (s, _) = placing_served(
+        &project,
+        Some(0.9),
+        StubResearcher::replying("Tax is added at checkout (src/tax.py:1)."),
+    );
+    ask_and_save(&project, &s);
+    buffer_becomes(&s, &inline_answer());
+    s.run_action("src/cart.py", 2, "lackey: Move to a note");
+    buffer_becomes(&s, ASKED);
+    let note = s.notification("sorcerer/note");
+    assert!(note["uri"].as_str().unwrap().ends_with(NOTE), "{note}");
+    state_holds(&project, &s, "labels.jsonl", "\"move-to-note\"");
+    s.marks_until("src/cart.py", |marks| {
+        marks
+            .iter()
+            .any(|mark| mark.message.starts_with("lackey: answered in"))
+    });
+    s.run_action("src/cart.py", 2, "lackey: Put inline");
+    buffer_becomes(&s, &inline_answer());
+    state_holds(&project, &s, "labels.jsonl", "\"put-inline\"");
+    let label = project
+        .state("labels.jsonl")
+        .lines()
+        .next()
+        .unwrap()
+        .to_string();
+    let label: serde_json::Value = serde_json::from_str(&label).unwrap();
+    assert_eq!(label["placement"]["person"], "new-buffer");
+    assert!((label["placement"]["jev_inline"].as_f64().unwrap() - 0.9).abs() < 1e-9);
+    s.stop();
+}
+
+#[test]
+fn with_no_jev_the_reply_waits_on_its_mark_with_both_actions() {
+    let project = TempProject::with(&[("src/cart.py", CART)]);
+    let (s, _) = placing_served(&project, None, StubResearcher::replying("Tax is added."));
+    let marks = ask_and_save(&project, &s);
+    assert!(
+        marks[0].message.starts_with("lackey: Tax is added."),
+        "{}",
+        marks[0].message
+    );
+    s.settle(Duration::from_millis(300));
+    assert_eq!(s.text("src/cart.py").as_deref(), Some(ASKED));
+    assert!(s.notifications("sorcerer/note").is_empty());
+    let titles = s.titles("src/cart.py", 2);
+    assert!(
+        titles.iter().any(|t| t == "lackey: Put inline"),
+        "{titles:?}"
+    );
+    assert!(
+        titles.iter().any(|t| t == "lackey: Move to a note"),
+        "{titles:?}"
+    );
+    s.stop();
+}
+
+#[test]
+fn a_second_answer_to_the_same_question_gets_a_second_note() {
+    let project = TempProject::with(&[("src/cart.py", CART), ("src/shop.py", CART)]);
+    let (s, _) = placing_served(
+        &project,
+        Some(0.1),
+        StubResearcher::replying("LONG: Tax is added at checkout.\n\n- first"),
+    );
+    ask_and_save(&project, &s);
+    s.notification("sorcerer/note");
+    s.open("src/shop.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/shop.py", ASKED);
+    s.marks_until("src/shop.py", |marks| !marks.is_empty());
+    s.save("src/shop.py");
+    let second = s.notification("sorcerer/note");
+    assert!(
+        second["uri"]
+            .as_str()
+            .unwrap()
+            .ends_with("2026-11-26-why-is-the-tax-not-in-here-2.md"),
+        "{second}"
+    );
+    assert!(project.root.join(NOTE).exists());
+    s.stop();
+}
+
+#[test]
+fn a_placement_is_a_ledger_row_under_the_triage_cap() {
+    use sorcerer_core::adapters::jsonl_ledger::JsonlLedger;
+    use sorcerer_core::ports::ledger::Ledger;
+    let project = TempProject::with(&[("src/cart.py", CART)]);
+    let (s, jev) = placing_served(
+        &project,
+        Some(0.9),
+        StubResearcher::replying("Tax is added."),
+    );
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", ASKED);
+    state_holds(&project, &s, "regions.json", "why is the tax");
+    let ledger =
+        JsonlLedger::for_project(&support::open_with_vendored_grammars(&s.root).unwrap()).unwrap();
+    ledger
+        .append(&sorcerer_core::domain::errand::Errand {
+            at: "2026-11-26T15:00:00Z".parse().unwrap(),
+            product: "lackey".into(),
+            verb: "place".into(),
+            model: "jev".into(),
+            provider: "jev".into(),
+            cost_usd: Some(0.20),
+            input_tokens: 0,
+            output_tokens: 0,
+            seconds: 1.0,
+            ok: true,
+            note: None,
+        })
+        .unwrap();
+    s.save("src/cart.py");
+    let marks = s.marks_until("src/cart.py", answered);
+    assert!(
+        marks[0].message.starts_with("lackey: Tax is added."),
+        "the cap is spent: it waits on its mark: {}",
+        marks[0].message
+    );
+    assert!(jev.placements_asked().is_empty());
+    assert!(
+        s.jev_verbs
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|verb| verb == "place"),
+        "{:?}",
+        s.jev_verbs
+    );
     s.stop();
 }
 

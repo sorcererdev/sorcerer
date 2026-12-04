@@ -59,11 +59,6 @@ impl NotesDir {
         self.write(&format!("{task}-{}.md", slug_of(title)), title, text)
     }
 
-    /// A long answer kept for its region: `<region>.md`, headed by the question.
-    pub fn write_answer(&self, region: &str, title: &str, text: &str) -> Result<PathBuf> {
-        self.write(&format!("{region}.md"), title, text)
-    }
-
     /// A reply placed in a note of its own: `<day>-<question as words>.md`, headed by the
     /// question; a name already taken gets `-2`, then `-3`, so a second answer to the same
     /// question never hides behind the first.
@@ -247,17 +242,13 @@ mod tests {
     fn writing_a_note_again_keeps_what_the_person_added() {
         let d = tempfile::TempDir::new().unwrap();
         let notes = notes_in(d.path());
-        let path = notes.write_answer("r1", "Why?", "Because.").unwrap();
+        let path = notes.write_task_note("t1", "Why?", "Because.").unwrap();
         let mut typed = std::fs::read_to_string(&path).unwrap();
         typed.push_str("\nFollow-up: and then?\n");
         std::fs::write(&path, &typed).unwrap();
-        let again = notes.write_answer("r1", "Why?", "A newer answer.").unwrap();
+        let again = notes.write_task_note("t1", "Why?", "A newer answer.").unwrap();
         assert_eq!(again, path);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), typed);
-        let task = notes.write_task_note("t1", "Why", "x").unwrap();
-        std::fs::write(&task, "mine\n").unwrap();
-        notes.write_task_note("t1", "Why", "y").unwrap();
-        assert_eq!(std::fs::read_to_string(&task).unwrap(), "mine\n");
     }
 
     #[test]
@@ -358,8 +349,8 @@ mod tests {
         std::fs::write(&target, "keep me\n").unwrap();
         let notes = notes_in(d.path());
         std::fs::create_dir_all(notes.dir()).unwrap();
-        link_to(&target, &notes.dir().join("r1.md")).unwrap();
-        let path = notes.write_answer("r1", "Why?", "Because.").unwrap();
+        link_to(&target, &notes.dir().join("t1-why.md")).unwrap();
+        let path = notes.write_task_note("t1", "Why?", "Because.").unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep me\n");
         assert_eq!(
             std::fs::read_to_string(path).unwrap(),

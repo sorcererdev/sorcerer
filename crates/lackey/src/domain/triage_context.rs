@@ -92,12 +92,36 @@ pub fn around_text(text: &str, span: Span) -> String {
         .collect()
 }
 
+/// The heading above a paragraph, and how many other lines its section holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    pub heading: String,
+    pub other_lines: usize,
+}
+
+impl Section {
+    /// Whether the paragraph is all its section holds (`Fill this in` under an empty heading).
+    pub fn holds_only_it(&self) -> bool {
+        self.other_lines == 0
+    }
+}
+
 /// For a paragraph: the heading above it and whether its section holds anything else, which
 /// is what tells `Fill this in` under an empty heading from a note in a full one.
 ///
 /// Example: `TBD` under `## Limits` with the next heading right after it is "`text` is alone
 /// under the heading `## Limits`: the section holds nothing else".
 pub fn section_text(text: &str, span: Span) -> Option<String> {
+    let section = section_of(text, span)?;
+    let title = &section.heading;
+    Some(match section.other_lines {
+        0 => format!("`text` is alone under the heading `{title}`: the section holds nothing else"),
+        n => format!("under the heading `{title}`, whose section holds {n} other lines"),
+    })
+}
+
+/// The section a paragraph is in; `None` when no heading is above it.
+pub fn section_of(text: &str, span: Span) -> Option<Section> {
     let lines: Vec<&str> = text.lines().collect();
     let (start, end) = (
         span.start as usize - 1,
@@ -107,13 +131,12 @@ pub fn section_text(text: &str, span: Span) -> Option<String> {
     let section_end = (end..lines.len())
         .find(|&n| is_heading(lines[n]))
         .unwrap_or(lines.len());
-    let others = (heading + 1..section_end)
+    let other_lines = (heading + 1..section_end)
         .filter(|n| !(start..end).contains(n) && !lines[*n].trim().is_empty())
         .count();
-    let title = lines[heading].trim();
-    Some(match others {
-        0 => format!("`text` is alone under the heading `{title}`: the section holds nothing else"),
-        n => format!("under the heading `{title}`, whose section holds {n} other lines"),
+    Some(Section {
+        heading: lines[heading].trim().to_string(),
+        other_lines,
     })
 }
 

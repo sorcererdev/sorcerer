@@ -48,6 +48,8 @@ pub struct Served {
     /// An editor that ends every buffer it edits with a newline (Neovim's `eol`).
     pub adds_final_newline: std::cell::Cell<bool>,
     pub trust: TrustList,
+    /// The verb each Jev the server wired was asked to record its calls under, in order.
+    pub jev_verbs: Arc<std::sync::Mutex<Vec<String>>>,
     _trust_home: TempDir,
 }
 
@@ -59,13 +61,18 @@ pub fn served(dir: &Path, doubles: Doubles) -> Served {
         decider,
         researcher,
     } = doubles;
+    let jev_verbs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let verbs = jev_verbs.clone();
     let cfg = ServerConfig {
         open: Box::new(open_with_vendored_grammars),
         cache: test_cache(),
         trust: Some(trust.clone()),
         clock: Arc::new(FixedClock::thanksgiving()),
         agent: Arc::new(move |_| Ok(agent.clone())),
-        decider: Box::new(move |_| decider.clone()),
+        decider: Box::new(move |_, verb| {
+            verbs.lock().unwrap().push(verb.to_string());
+            decider.clone()
+        }),
         researcher: Box::new(move |_, _| researcher.clone()),
         idle: Duration::from_millis(50),
     };
@@ -84,6 +91,7 @@ pub fn served(dir: &Path, doubles: Doubles) -> Served {
         no_picker: std::cell::Cell::new(false),
         adds_final_newline: std::cell::Cell::new(false),
         trust,
+        jev_verbs,
         _trust_home: trust_home,
     };
     let capabilities = json!({

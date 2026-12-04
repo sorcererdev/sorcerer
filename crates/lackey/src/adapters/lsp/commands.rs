@@ -1,7 +1,7 @@
 //! The capabilities, the code actions on a line, and the commands they run.
 //!
-//! On a line: a region's actions (*Show code*, *Open the answer*, *Keep this answer*,
-//! *Dismiss*, the offer, the four labels), a waiting question's options, a finished task's (*Show diff*, *Undo this
+//! On a line: a region's actions (*Show code*, where its answer is: *Open the answer*, *Put
+//! inline*, *Move to a note*; *Dismiss*, the offer, the four labels), a waiting question's options, a finished task's (*Show diff*, *Undo this
 //! task*, *Show journal*) and a running task's *Stop this task*.
 
 use std::path::Path;
@@ -15,13 +15,14 @@ use lsp_types::{
 use serde_json::{Value, json};
 use sorcerer_lsp::path_of;
 
+use crate::domain::placement::{Placement, ReplyPlace};
 use crate::domain::region_record::{RegionRecord, ReplyVerdict};
 use crate::domain::triage::Kind;
 
 use super::server_state::{Server, lock};
 
 /// The commands the code actions run.
-const COMMANDS: [&str; 11] = [
+const COMMANDS: [&str; 12] = [
     "lackey.do",
     "lackey.openAnswer",
     "lackey.stop",
@@ -30,7 +31,8 @@ const COMMANDS: [&str; 11] = [
     "lackey.journal",
     "lackey.answer",
     "lackey.showCode",
-    "lackey.keep",
+    "lackey.putInline",
+    "lackey.moveToNote",
     "lackey.dismiss",
     "lackey.label",
 ];
@@ -94,8 +96,8 @@ impl Server {
     /// stub and the comment in it) do not offer two rows a person cannot tell apart:
     ///
     /// - *do this* for the offering region that spans the most lines (a stub holds its comment);
-    /// - *Show code*, *Open the answer* (a long one) and *Keep this answer* for the first region
-    ///   with such an answer;
+    /// - *Show code* for the first region with an answer, and the actions that move its
+    ///   answer from where it is ([`placement_actions`]);
     /// - one *Dismiss* and one set of labels, for every region there.
     ///
     /// Each region comes with how many lines it spans beyond its first.
@@ -120,15 +122,9 @@ impl Server {
             if !reply.citations.is_empty() {
                 actions.push(action("lackey: Show code", "lackey.showCode", id.clone()));
             }
-            if reply.long {
-                actions.push(action(
-                    "lackey: Open the answer",
-                    "lackey.openAnswer",
-                    id.clone(),
-                ));
-            }
             if reply.verdict == ReplyVerdict::Answered {
-                actions.push(action("lackey: Keep this answer", "lackey.keep", id));
+                let place = reply.placed.as_ref().map(|placed| &placed.place);
+                actions.extend(placement_actions(place, &id));
             }
         }
         let acting: Vec<&str> = regions
@@ -197,7 +193,12 @@ impl Server {
             "lackey.journal" => self.show_journal(&first),
             "lackey.answer" => self.answered(&first, &second),
             "lackey.showCode" => self.show_code(&first),
-            "lackey.keep" => self.keep_answer(&first),
+            "lackey.putInline" => on_a_thread(Box::new(move |server| {
+                server.overrule_placement(&first, Placement::Inline);
+            })),
+            "lackey.moveToNote" => on_a_thread(Box::new(move |server| {
+                server.overrule_placement(&first, Placement::NewBuffer);
+            })),
             "lackey.dismiss" => on_a_thread(Box::new(move |server| {
                 all_strings.iter().for_each(|id| server.dismiss(id));
             })),
@@ -229,6 +230,19 @@ fn task_actions(task: &str, path: &Path) -> Vec<CodeActionOrCommand> {
         action("lackey: Undo this task", "lackey.undo", json!([task])),
         action("lackey: Show journal", "lackey.journal", json!([task])),
     ]
+}
+
+/// What moves an answer from where it is: a note's answer opens or goes inline, an inline
+/// one goes to a note, and one that waits on its mark (no Jev) goes either way.
+fn placement_actions(place: Option<&ReplyPlace>, id: &Value) -> Vec<CodeActionOrCommand> {
+    let open = || action("lackey: Open the answer", "lackey.openAnswer", id.clone());
+    let inline = || action("lackey: Put inline", "lackey.putInline", id.clone());
+    let to_note = || action("lackey: Move to a note", "lackey.moveToNote", id.clone());
+    match place {
+        Some(ReplyPlace::Note { .. }) => vec![open(), inline()],
+        Some(ReplyPlace::Inline { .. }) => vec![to_note()],
+        Some(ReplyPlace::WaitsOnItsMark) | None => vec![inline(), to_note()],
+    }
 }
 
 /// The four labels of the regions on a line: what the person says they were.
