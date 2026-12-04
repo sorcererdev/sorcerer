@@ -31,6 +31,13 @@ pub(super) enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Answer a task that waits on its question: resumes its session with your answer
+    Answer {
+        /// The task's id (`lackey log` lists them)
+        task: String,
+        /// Your answer, in your words
+        answer: String,
+    },
     /// The last tasks, newest first
     Log {
         /// How many (10 by default)

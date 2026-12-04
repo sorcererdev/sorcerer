@@ -133,31 +133,42 @@ fn shell_words_here(_unix: &str, windows: &str) -> Vec<String> {
 /// A process that has exited but not been collected yet (a zombie on Unix) is not running.
 #[doc(hidden)]
 pub fn is_running(pid: u32) -> bool {
-    process_listed(pid)
+    process_listed(pid) == Some(true)
 }
 
-/// Asks `ps` for the process's state: no line means no process, `Z` means a zombie.
+/// Whether the process with this id is known to have ended. When the system cannot be asked
+/// (no `ps`, as in a bare container), nothing is known and the answer is no: the caller takes
+/// a process it cannot see as one that may still run.
+///
+/// Example: lackey asks this of the process that followed a task still recorded as running;
+/// only a yes lets another run start.
+pub fn has_ended(pid: u32) -> bool {
+    process_listed(pid) == Some(false)
+}
+
+/// Asks `ps` for the process's state: no line means no process, `Z` means a zombie. `None`
+/// when `ps` could not be run.
 #[cfg(unix)]
-fn process_listed(pid: u32) -> bool {
-    Command::new("ps")
+fn process_listed(pid: u32) -> Option<bool> {
+    let out = Command::new("ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])
         .output()
-        .map(|out| {
-            let state = String::from_utf8_lossy(&out.stdout);
-            let state = state.trim();
-            !state.is_empty() && !state.starts_with('Z')
-        })
-        .unwrap_or(false)
+        .ok()?;
+    let state = String::from_utf8_lossy(&out.stdout);
+    let state = state.trim();
+    Some(!state.is_empty() && !state.starts_with('Z'))
 }
 
 /// Asks `tasklist` for the process: it prints a row naming the id while the process exists.
+/// `None` when `tasklist` could not be run or failed.
 #[cfg(windows)]
-fn process_listed(pid: u32) -> bool {
-    Command::new("tasklist")
+fn process_listed(pid: u32) -> Option<bool> {
+    let out = Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
         .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
-        .unwrap_or(false)
+        .ok()
+        .filter(|out| out.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
 }
 
 #[cfg(test)]
@@ -171,6 +182,17 @@ mod tests {
         assert!(is_running(pid));
         running.stop();
         assert!(!is_running(pid));
+    }
+
+    #[test]
+    fn a_process_has_ended_only_once_it_is_gone() {
+        assert!(!has_ended(std::process::id()));
+        let mut exited = start(quick_exit()).unwrap();
+        let id = exited.id();
+        while exited.try_wait().unwrap().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(has_ended(id));
     }
 
     #[test]
