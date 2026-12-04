@@ -2360,7 +2360,7 @@ fn the_task_state_command_answers_with_the_current_task_or_null() {
 /// The view is sent at most once a quarter second (here, once an hour, so no wall clock
 /// decides what is seen): the first change is sent at once, the 60 sentences after it wait for
 /// their turn and ride together, and the end is sent at once, dropping the send that waits; the
-/// ended view still carries the last 30 entries of the journal.
+/// ended view carries every entry of the journal, not a tail: 60 sentences and the final text.
 #[test]
 fn task_messages_are_sent_at_most_four_times_a_second() {
     let project = TempProject::with(&[(FILE, BEFORE)]);
@@ -2390,10 +2390,11 @@ fn task_messages_are_sent_at_most_four_times_a_second() {
     assert_eq!(standings, [&json!("working"), &json!("ended")], "{sent:?}");
     let (_, ended) = sent.last().unwrap();
     let journal = ended["journal"].as_array().unwrap();
-    assert_eq!(journal.len(), 30);
+    assert_eq!(journal.len(), 61);
+    assert_eq!(journal[0]["text"], "sentence 0");
     // the agent's last sentence, then the final text it ended its turn with
-    assert_eq!(journal[28]["text"], "sentence 59");
-    assert_eq!(journal[29]["kind"], "notify (final text)");
+    assert_eq!(journal[59]["text"], "sentence 59");
+    assert_eq!(journal[60]["kind"], "notify (final text)");
     s.stop();
 }
 
@@ -2459,6 +2460,61 @@ fn closing_a_tasks_file_unsaved_says_its_write_is_lost() {
         done.contains(" \u{b7} 1 file \u{b7} "),
         "lost, so not counted as not saved: {done}"
     );
+    s.stop();
+}
+
+/// 2026-12-04: a finished task that is not the last one the server heard keeps its done message
+/// and its journal, so the task buffer can draw it whole when its save sends its view again.
+#[test]
+fn an_older_finished_tasks_view_keeps_its_done_message_and_journal() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let agent = ScriptedAgent::playing(vec![
+        said("The first task's sentence."),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Finish(0.1),
+    ])
+    .then(vec![said("The second task's sentence."), Step::Finish(0.1)]);
+    let s = served_handling(
+        &project.root,
+        Doubles {
+            agent: Arc::new(agent),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+        &["sorcerer/task"],
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    let first = task_state(&s)["task"].as_str().unwrap().to_string();
+    // another instruction, so another task: the one the server heard last
+    s.type_text(FILE, &AFTER.replace("less than", "more than"));
+    let patience = Instant::now() + Duration::from_secs(10);
+    while s.actions(FILE, 5).is_empty() && Instant::now() < patience {
+        s.settle(Duration::from_millis(100));
+    }
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    s.save(FILE);
+    let sent = s.notifications_until("sorcerer/task", |view| {
+        view["task"] == first.as_str() && view["state"] == "kept"
+    });
+    let (_, view) = sent.last().unwrap();
+    assert!(
+        view["text"].as_str().unwrap().starts_with("lackey: done"),
+        "the done message, not an empty sentence: {view}"
+    );
+    let said: Vec<&str> = view["journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["text"].as_str())
+        .collect();
+    assert!(said.contains(&"The first task's sentence."), "{said:?}");
     s.stop();
 }
 
@@ -3763,6 +3819,8 @@ fn a_waiting_task_whose_files_are_all_saved_is_still_answered_and_resumed() {
         (Some("waiting"), Some("waitingForAnswer"))
     );
     assert_eq!(view["files"][0]["saved"], "saved");
+    // and with its question, though nobody waits on the line any more: the task buffer says it
+    assert_eq!(view["question"]["text"], "Refuse at two hours, or at one?");
     let lines = || {
         std::fs::read_to_string(project.root.join(".sorcerer/state/lackey/tasks.jsonl"))
             .unwrap()

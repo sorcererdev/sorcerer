@@ -16,13 +16,13 @@ use crate::domain::placement::ReplyPlace;
 use crate::domain::status::TaskProgress;
 use crate::domain::task::{TaskRecord, TaskState};
 use crate::domain::task_view::{
-    FileView, JournalLine, JournalTail, Place, QuestionView, TaskView, lines_added_and_taken,
+    FileView, JournalLine, JournalLines, Place, QuestionView, TaskView, lines_added_and_taken,
     task_view_of,
 };
 use crate::ports::editor::JournalEntry;
 
 use super::server_state::{Server, lock};
-use super::tasks::ShownFile;
+use super::tasks::{ShownFile, ShownTask};
 
 /// The notification an editor lists in `initializationOptions.handles` to be sent the view.
 const TASK_METHOD: &str = "sorcerer/task";
@@ -32,18 +32,18 @@ const TASK_METHOD: &str = "sorcerer/task";
 pub(super) struct ViewedTask {
     id: String,
     progress: TaskProgress,
-    journal: JournalTail,
+    journal: JournalLines,
     done_text: Option<String>,
 }
 
 impl ViewedTask {
     /// A task the server has heard nothing from yet (one finished before the server started
     /// hearing it): its title, nothing else.
-    fn of(record: &TaskRecord) -> ViewedTask {
+    pub(super) fn of(record: &TaskRecord) -> ViewedTask {
         ViewedTask {
             id: record.id.clone(),
             progress: TaskProgress::of(&title_of(&record.instruction), ""),
-            journal: JournalTail::default(),
+            journal: JournalLines::default(),
             done_text: None,
         }
     }
@@ -170,13 +170,19 @@ impl Server {
         }
     }
 
-    /// The task ended: its view says so, sent at once (`standing: ended`), with its done
-    /// message as its text. A send still waiting is dropped.
-    pub(super) fn task_view_ends(&self, task: &TaskRecord, done_text: &str) {
-        self.change_viewed(&task.id, |viewed| ViewedTask {
+    /// What the task said about itself, with the done message that ended its run, for the
+    /// finished task to keep: a view sent later (its save, its being kept) still has them when
+    /// another task has run since.
+    pub(super) fn viewed_at_end(&self, task: &TaskRecord, done_text: &str) -> ViewedTask {
+        ViewedTask {
             done_text: Some(done_text.to_string()),
-            ..viewed
-        });
+            ..self.viewed_of(task)
+        }
+    }
+
+    /// The task ended and is now among the shown tasks: its view says so, sent at once
+    /// (`standing: ended`). A send still waiting is dropped.
+    pub(super) fn task_view_ends(&self, task: &TaskRecord) {
         if !self.client.handles(TASK_METHOD) {
             return;
         }
@@ -187,7 +193,7 @@ impl Server {
 
     /// The view of a finished task that is no longer marked (kept, undone, or still waiting on
     /// its question with its files settled), sent once more so the editor sees where it stands.
-    pub(super) fn task_view_settled(&self, record: &TaskRecord, files: &[ShownFile]) {
+    pub(super) fn task_view_settled(&self, shown: &ShownTask) {
         if !self.client.handles(TASK_METHOD) {
             return;
         }
@@ -195,7 +201,12 @@ impl Server {
         sends.sent(Instant::now());
         self.client.notify_sorcerer(
             TASK_METHOD,
-            json!(self.view_from(record, record.started, files)),
+            json!(self.view_from(
+                &shown.record,
+                shown.record.started,
+                &shown.files,
+                &shown.viewed
+            )),
         );
     }
 
@@ -218,30 +229,53 @@ impl Server {
     fn view_of(&self, id: &str) -> Option<TaskView> {
         let live = lock(&self.live_task).clone().filter(|live| live.id == id);
         if let Some(live) = live {
-            return Some(self.view_from(&live.record(), live.run_started, &self.files_of_task(id)));
+            let record = live.record();
+            let viewed = self.viewed_of(&record);
+            return Some(self.view_from(
+                &record,
+                live.run_started,
+                &self.files_of_task(id),
+                &viewed,
+            ));
         }
         let shown = lock(&self.shown)
             .iter()
             .find(|task| task.record.id == id)
             .cloned()?;
-        Some(self.view_from(&shown.record, shown.record.started, &shown.files))
+        Some(self.view_from(
+            &shown.record,
+            shown.record.started,
+            &shown.files,
+            &shown.viewed,
+        ))
     }
 
-    /// The view of a task from its record, when its run started and its files.
+    /// What the running task last said about itself; for a task the server has heard nothing
+    /// from, its title.
+    fn viewed_of(&self, record: &TaskRecord) -> ViewedTask {
+        lock(&self.viewed)
+            .clone()
+            .filter(|viewed| viewed.id == record.id)
+            .unwrap_or_else(|| ViewedTask::of(record))
+    }
+
+    /// The view of a task from its record, when its run started, its files and what it said
+    /// about itself.
     fn view_from(
         &self,
         record: &TaskRecord,
         run_started: DateTime<Utc>,
         files: &[ShownFile],
+        viewed: &ViewedTask,
     ) -> TaskView {
-        let viewed = lock(&self.viewed)
-            .clone()
-            .filter(|viewed| viewed.id == record.id)
-            .unwrap_or_else(|| ViewedTask::of(record));
-        let view = task_view_of(record, &viewed.progress, run_started, self.home_of(record))
+        let home = self.home_of(record);
+        let question = self
+            .question_of(&record.id)
+            .or_else(|| QuestionView::parked(record, &home));
+        let view = task_view_of(record, &viewed.progress, run_started, home)
             .with_files(files.iter().map(file_view_of).collect())
             .with_journal(&viewed.journal)
-            .asking(self.question_of(&record.id));
+            .asking(question);
         match &viewed.done_text {
             Some(done_text) if !record.state.agent_runs() => view.ended_with(done_text),
             _ => view,
@@ -286,7 +320,7 @@ impl Server {
             .unwrap_or_else(|| ViewedTask {
                 id: task.to_string(),
                 progress: TaskProgress::of("", ""),
-                journal: JournalTail::default(),
+                journal: JournalLines::default(),
                 done_text: None,
             });
         *viewed = Some(change(now));
