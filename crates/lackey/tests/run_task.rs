@@ -752,7 +752,7 @@ fn a_stopped_task_that_showed_its_tokens_is_charged_them() {
 fn a_result_without_a_cost_is_charged_the_cap() {
     let run = run(
         vec![Step::Event(AgentEvent::Finished(Finished {
-            cost_usd: None,
+            cost: None,
             session_id: Some("s1".into()),
             is_error: false,
             text: "done".into(),

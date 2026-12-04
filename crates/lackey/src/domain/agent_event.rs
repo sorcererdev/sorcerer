@@ -5,6 +5,7 @@
 use serde_json::Value;
 
 use crate::domain::plan::{Step, steps_of_todo_write};
+use crate::domain::session_spend::CostReported;
 use crate::domain::token_cost::{TokenUsage, usage_of};
 
 /// One thing the agent did.
@@ -40,8 +41,9 @@ pub enum AgentEvent {
 /// The end of a turn, as the agent reports it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finished {
-    /// The turn's total cost in dollars, as the agent estimates it.
-    pub cost_usd: Option<f64>,
+    /// What the agent says it cost: the whole session's total so far, in dollars (an estimate
+    /// on a subscription).
+    pub cost: Option<CostReported>,
     pub session_id: Option<String>,
     /// Whether the agent says the turn failed (a cap reached, an error).
     pub is_error: bool,
@@ -117,7 +119,9 @@ fn used(message: &Value) -> Option<AgentEvent> {
 
 fn finished(message: &Value) -> Finished {
     Finished {
-        cost_usd: message["total_cost_usd"].as_f64(),
+        cost: message["total_cost_usd"]
+            .as_f64()
+            .map(CostReported::WholeSession),
         session_id: message["session_id"].as_str().map(String::from),
         is_error: message["is_error"].as_bool().unwrap_or(false),
         text: message["result"].as_str().unwrap_or_default().to_string(),
@@ -232,7 +236,7 @@ mod tests {
         assert_eq!(
             events_of_line(&line),
             [AgentEvent::Finished(Finished {
-                cost_usd: Some(0.71),
+                cost: Some(CostReported::WholeSession(0.71)),
                 session_id: Some("s1".into()),
                 is_error: false,
                 text: "done".into(),

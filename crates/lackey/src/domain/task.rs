@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use sorcerer_core::domain::fnv::fnv64;
 
+use crate::domain::session_spend::SessionSpend;
+
 /// The record's shape; a line of another version is skipped when read.
 pub const TASK_RECORD_VERSION: u32 = 1;
 
@@ -60,9 +62,14 @@ pub struct TaskRecord {
     pub session_id: Option<String>,
     pub state: TaskState,
     pub files: Vec<TaskFile>,
-    /// What the agent reported spending, in dollars (an estimate on a subscription).
+    /// What the task spent over all its runs, in dollars (an estimate on a subscription).
     pub cost_usd: f64,
+    /// The agent's turns over all its runs.
     pub turns: u32,
+    /// Where the task's session stands in money, so the next run counts only its own cost.
+    /// A line written before there was one reads as a session with nothing reported.
+    #[serde(default)]
+    pub session_spend: SessionSpend,
     pub started: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
     /// A short remark: why it failed, what the agent said last.
@@ -83,6 +90,7 @@ impl TaskRecord {
             files: Vec::new(),
             cost_usd: 0.0,
             turns: 0,
+            session_spend: SessionSpend::default(),
             started: at,
             ended: None,
             note: None,

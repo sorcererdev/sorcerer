@@ -9,6 +9,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError};
 use lackey::adapters::loopback::ask_loopback;
 use lackey::domain::agent_event::{AgentEvent, Finished};
 use lackey::domain::loopback_message::{LoopbackReply, LoopbackRequest, RequestBody};
+use lackey::domain::session_spend::CostReported;
 use lackey::ports::agent::{Agent, NextEvent, Running, TaskRequest};
 use serde_json::{Value, json};
 
@@ -109,7 +110,7 @@ impl Agent for ScriptedAgent {
                     Step::Do(run) => run(),
                     Step::Finish(cost) => {
                         let _ = sender.send(AgentEvent::Finished(Finished {
-                            cost_usd: Some(cost),
+                            cost: Some(CostReported::WholeSession(cost)),
                             session_id: Some("s1".into()),
                             is_error: false,
                             text: "done".into(),

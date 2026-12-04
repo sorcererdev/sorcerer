@@ -5,6 +5,7 @@ use sorcerer_core::domain::errand::Errand;
 use crate::domain::agent_event::Finished;
 use crate::domain::config::PRODUCT;
 use crate::domain::log_text::done_text;
+use crate::domain::session_spend::RunCost;
 use crate::domain::task::TaskRecord;
 
 use super::follow::state_after;
@@ -24,38 +25,46 @@ pub enum Ending {
 /// The ledger's verb for a task.
 pub const TASK_VERB: &str = "task";
 
-/// Records the task's end, its errand and tells the editor.
+/// Records the end of the task's run, its errand and tells the editor.
 ///
-/// 1. The record: the state (`done`, `failed`, `stopped`), the cost, the turns, the end time.
-///    A stopped task is charged what its stream showed (the tokens of the calls seen, at the
-///    model's price); one that showed none, one that ended early, and a result without a cost
-///    are charged the whole cap, as every call the suite cannot see the end of is.
-/// 2. The ledger: one errand, product `lackey`, verb `task`.
+/// 1. The record: the state (`done`, `failed`, `stopped`), the end time, the turns and the
+///    cost, each added to what the task's earlier runs spent and took. The run's cost comes
+///    from claude's report, which is the whole session's so far (`run_cost`). A stopped run is
+///    charged what its stream showed (the tokens of the calls seen, at the model's price); one
+///    that showed none, one that ended early, and a result without a cost are charged what was
+///    left of the cap, as every call the suite cannot see the end of is.
+/// 2. The ledger: one errand for this run, product `lackey`, verb `task`, at the run's cost, so
+///    the rows of a task's runs add up to its record.
 /// 3. The editor: the done message and the marks on the files it changed.
+///
+/// Example: a task whose first run reported $0.0032 and whose resumed run reports $0.0040
+/// ends with $0.0040 on its record and two ledger rows, $0.0032 and $0.0008.
 pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskRecord {
     let now = deps.clock.now();
-    let cap = deps.config.budget_per_task;
+    let run = run_cost(live, &ending, deps);
     let record = live.update(|record| {
         record.state = state_after(&ending);
         record.ended = Some(now);
+        record.cost_usd += run.cost;
+        record.session_spend = run.spend;
         match &ending {
             Ending::Finished(finished) => {
-                record.cost_usd = finished.cost_usd.unwrap_or(cap);
-                record.turns = finished.turns;
+                record.turns += finished.turns;
                 record.session_id = finished.session_id.clone().or(record.session_id.take());
                 if finished.is_error {
                     record.note = Some(first_line(&finished.text));
                 }
             }
             Ending::EndedEarly => {
-                record.cost_usd = cap;
                 record.note = Some("the agent ended without finishing its turn".into());
             }
-            Ending::Stopped => record.cost_usd = live.cost_seen(deps.price_of).unwrap_or(cap),
+            Ending::Stopped => {}
         }
     });
     let _ = deps.tasks.append(&record);
-    let _ = deps.ledger.append(&errand_of(&record, &deps.config.model));
+    let _ = deps
+        .ledger
+        .append(&errand_of(&record, run.cost, &deps.config.model));
     let done = done_text(
         &record,
         record.seconds(now),
@@ -66,14 +75,30 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
     record
 }
 
-fn errand_of(record: &TaskRecord, model: &str) -> Errand {
+/// What this run cost and the session's spend after it: claude's report when the run ended with
+/// one, else the stream's estimate for a stop, else what was left of the cap.
+fn run_cost(live: &LiveTask, ending: &Ending, deps: &TaskDeps) -> RunCost {
+    let before = live.record();
+    let cap_left = (deps.config.budget_per_task - before.cost_usd).max(0.0);
+    let spend = before.session_spend;
+    match ending {
+        Ending::Finished(Finished {
+            cost: Some(reported),
+            ..
+        }) => spend.reported(*reported),
+        Ending::Finished(_) | Ending::EndedEarly => spend.estimated(cap_left),
+        Ending::Stopped => spend.estimated(live.cost_seen(deps.price_of).unwrap_or(cap_left)),
+    }
+}
+
+fn errand_of(record: &TaskRecord, run_cost: f64, model: &str) -> Errand {
     Errand {
         at: record.ended.unwrap_or(record.started),
         product: PRODUCT.into(),
         verb: TASK_VERB.into(),
         model: model.into(),
         provider: "claude".into(),
-        cost_usd: Some(record.cost_usd),
+        cost_usd: Some(run_cost),
         input_tokens: 0,
         output_tokens: 0,
         seconds: record.seconds(record.ended.unwrap_or(record.started)),
