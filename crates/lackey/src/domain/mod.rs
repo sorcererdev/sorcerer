@@ -11,6 +11,7 @@ pub mod estimate;
 pub mod log_text;
 pub mod loopback_message;
 pub mod mediums;
+pub mod partial_stream;
 pub mod paths;
 pub mod permissions;
 pub mod plan;
