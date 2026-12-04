@@ -16,6 +16,9 @@ pub enum Error {
     Transport { provider: String, why: String },
     #[error("{provider}: timed out after {seconds} s")]
     Timeout { provider: String, seconds: u64 },
+    /// The request is over the model's context window even with the long-context header.
+    #[error("{provider}: {why}")]
+    TooLong { provider: String, why: String },
     #[error("cancelled")]
     Cancelled,
     #[error("{provider}: unknown model alias `{alias}`; {hint}")]

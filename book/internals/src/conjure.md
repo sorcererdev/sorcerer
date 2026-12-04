@@ -35,9 +35,10 @@ Conjure is in five layers (see [Architecture](architecture.md)).
 - `conjure_change/retry_drops.rs`: `drops_of_retry(TwoAnswers, deps)`: `names_of_the_change`
   reads each touched file before, after the first answer and after the retry
   (`ProjectContext::names_in`), `dropped_by_retry` finds what the first added and the retry lost,
-  and `verdicts_of` asks `ChangeDeps::decider` (Jev; `None` gives `DropVerdict::NotChecked`) with
+  and `verdicts_of` asks `ChangeDeps::decider` (Jev; `None` or a failed call gives
+  `DropVerdict::NotChecked`, `Error::TooLong` gives `DropVerdict::TooLargeForJev`) with
   `drop_questions` over `retry_asked` (the broken rules, the retry's goal, both answers as unified
-  diffs). Never holds a change back.
+  diffs, each whole: nothing is cut to fit). Never holds a change back.
 - `conjure_change/rules_check.rs`: `rules_broken_by(files, deps)`: the new texts through
   `ChangeDeps::checker`; only when they have an error, the old texts too; `rules_broken` between
   them. Texts that cannot be checked break nothing.
