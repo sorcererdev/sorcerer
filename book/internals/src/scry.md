@@ -328,8 +328,11 @@ other (or none); dismissed-everywhere drops; resolved and gone are new.
 `confidence_of` turns the answer into confidence = 1 − P(nitpick): `Yes(Unknown)` is 0, `No(Unknown)` and
 `Unsure` are 1. `asked_on(unit_fp, rule_text)` is seven hex digits of FNV-1a over the
 unit's fingerprint, the rule text the question carried and the two sides; a withheld finding is
-asked again only when it changes. `cited_code(text, line)` is eight lines either side, each
-`{:>4} {text}`.
+asked again only when it changes. `cited_code(text, units, line)` is the whole unit holding the
+line (the narrowest, by `unit_at`), or the whole file when no unit holds it, each line
+`{:>4} {text}`; `Pass::cited_code_at` (`judge.rs`) gives it the file's text and units now.
+Nothing is cut to a size: code over Jev's window fails the call (`Error::TooLong`), which halts
+the pass like any failed Jev call.
 
 `citations(view, fences, evidence)` checks each cited range by its first line: a relative path,
 allowed by `Fences::allows` (so not `.env*`, not `.sorcerer/state/`, not outside the root), readable

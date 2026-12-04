@@ -204,7 +204,7 @@ pub const NITPICK_IS: &str = "it is about taste or polish: naming, wording, form
 pub const WORTH_SAYING_IS: &str = "ignoring it leaves wrong behaviour, a failure, lost data, a security hole, or a real maintenance cost";
 
 /// The question Jev is asked to tell whether a finding is only a nitpick.
-/// It shows the finding, where it is, the code around it (`cited`, as
+/// It shows the finding, where it is, the code it is in (`cited`, as
 /// [`cited_code`] writes it) and the project's rules: the one rule the
 /// finding cites, or all of them when it cites none (or a rule the project
 /// does not have).
@@ -275,26 +275,31 @@ pub fn asked_on(unit_fp: Option<&Fingerprint>, rule_text: &str) -> String {
     fnv64_hex(joined.as_bytes())[..7].to_string()
 }
 
-/// How many lines of code Jev sees either side of a finding's first line.
-const CITED_LINES_EITHER_SIDE: u32 = 8;
-
-/// The code around a line, numbered: up to 8 lines either side of it, each
-/// as its line number right-aligned in four columns, a space, and the text.
-/// Near the top or bottom of the file there are fewer lines.
+/// The code a finding's line is in, numbered: the whole unit that holds the
+/// line (the narrowest, when units nest), or the whole file when no unit
+/// holds it. Each line is its number right-aligned in four columns, a
+/// space, and the text. Nothing is cut to a size: code over Jev's window
+/// fails the call (see `Jev::ask`).
 ///
-/// Example: around line 3 of a 30-line file, lines 1 to 11:
+/// Example: for line 12 of `orders.py`, where the class `Order` is lines 1
+/// to 30 and its method `Order.cancel` lines 10 to 20, lines 10 to 20:
 /// ```text
-///    1 import os
-///    2
-///    3 def cancel(order):
+///   10     def cancel(self):
+///   11         order = self.repo.get(self.id)
 /// ```
-/// and so on to line 11.
-pub fn cited_code(text: &str, line: u32) -> String {
+/// and so on to line 20.
+pub fn cited_code(text: &str, units: &[Unit], line: u32) -> String {
     let lines: Vec<&str> = text.lines().collect();
-    let first = line.saturating_sub(CITED_LINES_EITHER_SIDE).max(1) as usize;
-    let last = line as usize + CITED_LINES_EITHER_SIDE as usize;
-    (first..=last.min(lines.len()))
-        .filter_map(|n| lines.get(n - 1).map(|code| format!("{n:>4} {code}")))
+    let whole_file = Span {
+        start: 1,
+        end: lines.len() as u32,
+    };
+    let shown = unit_at(units, line).map_or(whole_file, |unit| unit.span);
+    (shown.start..=shown.end)
+        .filter_map(|n| {
+            let code = lines.get((n as usize).checked_sub(1)?)?;
+            Some(format!("{n:>4} {code}"))
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }

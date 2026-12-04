@@ -185,8 +185,8 @@ connections answered at once; past that a connection is closed unanswered.
   read; `of_failure` maps `Error::TooLong` to `Exceeded`. Triage, placement and the final text
   each give it back or act on it, so a request too large for Jev is said, never cut.
 - `triage_context.rs`: what Jev reads beside a region. `TriageContext` (`around`, `section`,
-  `session_changes`), `context_of`, `around_text` (20 lines above and 10 below, the region's
-  marked `> `), `section_text` (for a paragraph: the heading above it, from the marks in
+  `session_changes`), `context_of`, `around_text` (the whole file, the region's lines
+  marked `> `, never cut), `section_text` (for a paragraph: the heading above it, from the marks in
   `library/prose.toml`, and whether the section holds anything else; `section_of` gives it as a
   `Section`, which placement reads to tell an empty section), `session_changes_text`
   (`SessionDiffs` in order, every diff whole, then the whole latest change: nothing is cut or left

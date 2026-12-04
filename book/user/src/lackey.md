@@ -130,7 +130,7 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   [Adding a language](adding-a-language.md#what-lackey-reads)) and each new one is asked of
   Jev: is it a question, a claim, an instruction or an aside (the file's own content), and do
   you want it answered, checked or done now? Jev reads the region with its context, not alone:
-  the 20 lines above it and 10 below, for a paragraph the heading it sits under and whether
+  the whole file it is in (the region's lines marked), for a paragraph the heading it sits under and whether
   that section holds anything else, and your session's changes (everything changed since the
   branch split off `origin/HEAD`, else `main` or `master`, your file first, all of it, never
   cut), then what you typed since the last look. When the branch's changes are larger than Jev can
@@ -168,7 +168,7 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   three sentences) or a note of its own (steps, a list, a table, code, several paragraphs). Jev
   reads what you asked, the answer, its shape as code counts it (lines, sentences, a heading, a
   list, a table, a fenced block, how many `path:line` citations), where you asked (a comment, a
-  docstring, prose, a note, an empty section) and the lines around; lackey writes it inline
+  docstring, prose, a note, an empty section) and the whole file; lackey writes it inline
   when Jev gives inline at least 0.5. Either way it lands by itself, with no keypress: inline
   is real text written under the question in one undoable edit, as a comment in the file's
   language (`<!-- … -->` around it all where comments close; a paragraph in prose or a file

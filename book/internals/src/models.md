@@ -197,8 +197,8 @@ corpus measured, in the neutral wording (its claim points at no file), with one 
 1. **With a decider**, the cheap model (`haiku`) checks first through the researcher. Jev
    then asks three yes/no guards in one call: does the reason speak to the claim
    (`why-fits`), is the cited code what the claim is about (`evidence-fits`), and does the
-   verdict follow from the reason (`verdict-follows`). The guards see up to three
-   citations with twelve lines of code each. If any guard is under the threshold (0.60,
+   verdict follow from the reason (`verdict-follows`). The guards see every citation, each
+   with the whole code it stands on, never cut to a size. If any guard is under the threshold (0.60,
    where the prose corpus met every passing score), or unsure, or the first verdict is
    `cannot_tell`, or the first check failed, the strong model (`sonnet`) checks again and
    its verdict stands (`Escalation::ToTheStrongModel`).
@@ -212,8 +212,10 @@ corpus measured, in the neutral wording (its claim points at no file), with one 
    `unit_named` reads `.` and `::` alike, since a model may join a method either way whatever
    the prompt said, and takes a bare name that ends exactly one qualified name. Each
    confirmed citation carries the fingerprint of its lines, so a later change to the cited
-   code shows. `guard_evidence` (with `evidence_start`, `evidence_label`, `twelve_lines_from`) agrees: it shows the guards the cited line when it is inside
-   the file, else the unit's start.
+   code shows. `guard_evidence` (with `evidence_lines`, `evidence_label`, `lines_of`) shows the guards every
+   citation with the whole code it stands on: the named unit; else the narrowest unit holding
+   the cited line (`unit_at`); else the whole file. Evidence larger than Jev can read fails
+   the call with `Error::TooLong`, which `check_claim` hands up; nothing is cut.
 
 `Checked` carries the confirmed `citations` (empty when any failed) and `cited`: every
 `RawCitation` of the reply the verdict came from, each a `Cited` with its `CitationCheck` (`Confirmed`, `ConfirmedOnTheLineOnly` or

@@ -189,6 +189,48 @@ fn all_guards_pass_keeps_the_first_verdict() {
     assert!(c.citations[0].print.is_some());
 }
 
+/// The guards read every citation, each with the whole unit it stands on (or, for a line in
+/// no unit, the whole file), however many there are and however long the unit.
+#[test]
+fn the_guards_see_every_citation_and_each_whole_unit() {
+    let w = world();
+    let body: String = (1..=30).map(|n| format!("    step_{n} = {n}\n")).collect();
+    support::write(
+        w._d.path(),
+        "src/long.py",
+        &format!("TOP = 1\n\n\ndef long():\n{body}    return step_30\n"),
+    );
+    let cited = [
+        r#"{"path": "src/long.py", "unit": "long", "line": 5}"#,
+        r#"{"path": "src/long.py", "unit": null, "line": 1}"#,
+        r#"{"path": "src/orders.py", "unit": "cancel", "line": null}"#,
+        r#"{"path": "src/orders.py", "unit": null, "line": 7}"#,
+    ]
+    .join(", ");
+    let r = stub(&[("haiku", reply("right", &cited))]);
+    let g = Guards(vec![Some(0.9), Some(0.9), Some(0.9)], Mutex::new(vec![]));
+    check_claim(&claim(), &deps(&w, &r, Some(&g)), &Cancel::default()).unwrap();
+    let asked = g.1.lock().unwrap();
+    let ctx: HashMap<_, _> = asked[0][0].context.iter().cloned().collect();
+    let evidence = &ctx["evidence"];
+    // the whole 32-line unit, its last line included
+    assert!(
+        evidence.contains("src/long.py:long line 5\ndef long():\n    step_1 = 1\n")
+            && evidence.contains("    step_30 = 30\n    return step_30\n"),
+        "{evidence}"
+    );
+    // a line in no unit shows the whole file
+    assert!(
+        evidence.contains("src/long.py line 1\nTOP = 1\n\n\ndef long():\n"),
+        "{evidence}"
+    );
+    // the fourth citation is shown too: the unit holding line 7
+    assert!(
+        evidence.ends_with("src/orders.py line 7\ndef other():\n    pass\n"),
+        "{evidence}"
+    );
+}
+
 #[test]
 fn one_guard_below_threshold_escalates_to_strong() {
     let w = world();

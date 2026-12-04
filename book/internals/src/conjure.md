@@ -98,7 +98,7 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   the first answer has more of than the files before and than the retry, over the whole change,
   so a move between files is no drop; `one_per_line` keeps the earliest, then shortest, name per
   line), `drop_questions` (one `Choice` per drop, `rule_asked_for_removal`, `moved_elsewhere`,
-  `behaviour_lost`, at most `MAX_DROPS_ASKED` 5, shared context `goal`, `rules`, `first_answer`,
+  `behaviour_lost`, every drop however many, shared context `goal`, `rules`, `first_answer`,
   `retry` and its own `dropped-N`, so all go as one Jev call), `verdict_of` (the mass on the two
   legitimate options summed, as the guard pattern does: at least 0.7 `Legitimate(WhyRemoved)`, at
   most 0.3 `LooksUnintended`, else `Unsure`), `CheckedDrop`, `retry_step_text`,

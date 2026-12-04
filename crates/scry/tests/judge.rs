@@ -310,17 +310,21 @@ fn asked_on_changes_with_the_unit_and_the_rule_text() {
 }
 
 #[test]
-fn cited_code_is_eight_lines_either_side_numbered_to_four() {
-    let text: String = (1..=30).map(|n| format!("line {n}\n")).collect();
-    let c = cited_code(&text, 12);
+fn cited_code_is_the_whole_unit_numbered_to_four() {
+    let text: String = (1..=300).map(|n| format!("line {n}\n")).collect();
+    let class = unit("Order", UnitKind::Class, 1, 280);
+    let method = unit("Order.cancel", UnitKind::Method, 10, 250);
+    let units = [class, method];
+    // the narrowest unit holding the line, whole, however long
+    let c = cited_code(&text, &units, 12);
     let ls: Vec<&str> = c.lines().collect();
-    assert_eq!(ls.len(), 17);
-    assert_eq!(ls[0], "   4 line 4");
-    assert_eq!(ls[16], "  20 line 20");
-    // clamped at both ends
-    let c = cited_code(&text, 3);
-    assert!(c.starts_with("   1 line 1\n"));
-    assert!(cited_code(&text, 28).ends_with("  30 line 30"));
+    assert_eq!(ls.len(), 241);
+    assert_eq!(ls[0], "  10 line 10");
+    assert_eq!(ls[240], " 250 line 250");
+    assert_eq!(cited_code(&text, &units, 260).lines().count(), 280);
+    // a line no unit holds: the whole file
+    let c = cited_code(&text, &units, 290);
+    assert!(c.starts_with("   1 line 1\n") && c.ends_with(" 300 line 300"));
 }
 
 fn fixture() -> tempfile::TempDir {

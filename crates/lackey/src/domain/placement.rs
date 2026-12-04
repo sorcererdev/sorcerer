@@ -2,7 +2,7 @@
 //! question saved in a file, a task's report, or a question a task asks. Jev chooses between
 //! `inline` (text written under what was asked, in that file) and `buffer` (a note of its own,
 //! opened beside the code), seeing what was asked, the reply, its shape counted by code, its
-//! kind, where it was asked and the lines around. Code decides from the distribution: inline
+//! kind, where it was asked and its whole file. Code decides from the distribution: inline
 //! when Jev gives it at least 0.5. Two guards are about what is possible, not about intent: a
 //! reply that cannot be written as a comment in its file is never inline, and an empty reply is
 //! nothing (it is never asked about).
@@ -86,7 +86,7 @@ pub struct ReplyToPlace {
     /// For a question, its options; `None` for an answer or a report.
     pub options: Option<QuestionOptions>,
     pub asked_in: AskedIn,
-    /// The lines around where it was asked (`triage_context::around_text`).
+    /// The whole file it was asked in, where it was asked marked (`triage_context::around_text`).
     pub around: String,
 }
 

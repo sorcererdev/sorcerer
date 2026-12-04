@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Jev reads whole code, never a window of lines.** Lackey's triage and placement show Jev the
+  whole file a region is in (was 20 lines above and 10 below), scry's same-problem and nitpick
+  questions the whole unit a finding is in (was 8 lines either side), the claim checker's guards
+  every citation with its whole unit (was the first 3, 12 lines each), and conjure asks about
+  every dropped call or definition after a rules retry (was at most 5). A request too large for
+  Jev is said as such, never cut.
+
 ## 0.15.0 — 2026-12-04
 
 Fifteen more languages (thirty-one in all), lackey tells you how a long task is going, and Jev reads

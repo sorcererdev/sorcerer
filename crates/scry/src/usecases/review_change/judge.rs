@@ -115,7 +115,7 @@ impl Pass<'_, '_> {
             Placement::InReviewedUnit(place) => place,
         };
         self.log(&placed_text(&placed));
-        let code = cited_code(&self.text(&raw.file), raw.lines.start);
+        let code = self.cited_code_at(&raw.file, raw.lines.start);
         let same = self.same_problem_as_stored(&raw, &code)?;
         match WhatToDo::given(same, placed.unit.as_deref()) {
             WhatToDo::Drop(stored) => {
@@ -154,6 +154,13 @@ impl Pass<'_, '_> {
         }
     }
 
+    /// The code Jev reads for a finding on `line` of `file`, as it is now:
+    /// the whole unit holding the line, or the whole file (`cited_code`).
+    fn cited_code_at(&mut self, file: &Path, line: u32) -> String {
+        let text = self.text(file);
+        cited_code(&text, &self.units_now(file), line)
+    }
+
     /// Stores a finding that is in no reviewed unit as "elsewhere". Jev is
     /// not asked: scry does not show it, it only remembers it.
     fn add_elsewhere(&mut self, raw: &RawFinding, placed: Place) {
@@ -182,7 +189,7 @@ impl Pass<'_, '_> {
         let questions: Vec<Question> = stored
             .iter()
             .map(|s| {
-                let code_b = cited_code(&self.text(&s.place.file), s.place.lines.start);
+                let code_b = self.cited_code_at(&s.place.file, s.place.lines.start);
                 same_problem(
                     &raw_finding_text(raw),
                     &stored_finding_text(s),
@@ -379,7 +386,7 @@ impl Pass<'_, '_> {
     /// new confidence reaches the threshold, else still withheld. Not
     /// asked again when nothing changed.
     fn asked_again_if_changed(&mut self, f: Finding) -> std::result::Result<Finding, Halt> {
-        let code = cited_code(&self.text(&f.place.file), f.place.lines.start);
+        let code = self.cited_code_at(&f.place.file, f.place.lines.start);
         let q = nitpick(self.steering, &raw_of(&f), &code);
         let asked_on = asked_on(f.place.fingerprint.as_ref(), rule_context(&q));
         if f.scores.asked_on.as_deref() == Some(asked_on.as_str()) {

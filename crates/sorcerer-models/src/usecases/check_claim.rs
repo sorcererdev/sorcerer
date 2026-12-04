@@ -28,7 +28,7 @@ use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::domain::fingerprint::fingerprint;
 use sorcerer_core::domain::language::Languages;
 use sorcerer_core::domain::paths::forward_slashes;
-use sorcerer_core::domain::unit::{Span, Unit};
+use sorcerer_core::domain::unit::{Span, Unit, unit_at};
 use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::claim::{
@@ -357,39 +357,41 @@ fn words_of(name: &str) -> Vec<&str> {
         .collect()
 }
 
-/// What the guards see as evidence: the first three citations, each
-/// labelled `path:Unit line N` and followed by 12 lines of its code.
+/// What the guards see as evidence: every citation, each labelled
+/// `path:Unit line N` and followed by the whole code it stands on: the
+/// named unit; when no unit is named or the file has none by that name,
+/// the narrowest unit holding the cited line; with neither, the whole
+/// file. Nothing is cut to a size: evidence over Jev's window fails the
+/// call (see `Jev::ask`).
 ///
-/// The 12 lines start 4 before the cited line when the file has it, else
-/// at the named unit's start, else at the top of the file. Example: a
-/// citation of `orders.py:cancel line 41` shows lines 37 to 48.
+/// Example: a citation of `orders.py:cancel line 41`, where `cancel` is
+/// lines 38 to 60, shows lines 38 to 60; a citation of `orders.py line 3`,
+/// a line outside every unit, shows the whole file.
 fn guard_evidence(raw: &[RawCitation], view: &dyn CodebaseView, fences: &Fences) -> String {
     raw.iter()
-        .take(3)
         .filter_map(|cited| {
             let file = CitedFile::open(cited, view, fences)?;
-            let start = evidence_start(cited, &file, view);
+            let lines = evidence_lines(cited, &file, view);
             Some(format!(
                 "{}\n{}",
                 evidence_label(cited, &file),
-                twelve_lines_from(&file.text, start)
+                lines_of(&file.text, lines)
             ))
         })
         .collect::<Vec<_>>()
         .join("\n\n")
 }
 
-fn evidence_start(cited: &RawCitation, file: &CitedFile, view: &dyn CodebaseView) -> u32 {
-    let unit_start = cited
+fn evidence_lines(cited: &RawCitation, file: &CitedFile, view: &dyn CodebaseView) -> Span {
+    let units = view.units(&file.path).unwrap_or_default();
+    let named = cited
         .unit
         .as_deref()
-        .and_then(|name| file.unit_named(name, view))
-        .map(|unit| unit.span.start);
-    match (cited.line, unit_start) {
-        (Some(line), _) if line >= 1 && line <= file.line_count() => line.saturating_sub(4).max(1),
-        (_, Some(start)) => start,
-        _ => 1,
-    }
+        .and_then(|name| unit_named(&units, name));
+    let holding_the_line = cited.line.and_then(|line| unit_at(&units, line));
+    named
+        .or(holding_the_line)
+        .map_or_else(|| file.every_line(), |unit| unit.span)
 }
 
 fn evidence_label(cited: &RawCitation, file: &CitedFile) -> String {
@@ -405,10 +407,10 @@ fn evidence_label(cited: &RawCitation, file: &CitedFile) -> String {
     format!("{}{unit}{line}", forward_slashes(&file.path))
 }
 
-fn twelve_lines_from(text: &str, start: u32) -> String {
+fn lines_of(text: &str, lines: Span) -> String {
     text.lines()
-        .skip(start as usize - 1)
-        .take(12)
+        .skip(lines.start as usize - 1)
+        .take((lines.end - lines.start + 1) as usize)
         .map(|line| format!("{line}\n"))
         .collect()
 }
