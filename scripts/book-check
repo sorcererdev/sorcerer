@@ -7,6 +7,8 @@ base=${1:?usage: book-check BASE}
 changed=$(git diff --name-only "$base"...HEAD)
 if ! grep -qE '^crates/' <<<"$changed"; then exit 0; fi
 if grep -qE '^book/' <<<"$changed"; then exit 0; fi
-if git log --format=%B "$base"..HEAD | grep -qE '^Book: .+'; then exit 0; fi
+# read whole first: `git log | grep -q` under pipefail fails when grep stops reading early
+messages=$(git log --format=%B "$base"..HEAD)
+if grep -qE '^Book: .+' <<<"$messages"; then exit 0; fi
 echo 'crates/ changed with no book/ change; add one or a "Book: <reason>" trailer'
 exit 1
