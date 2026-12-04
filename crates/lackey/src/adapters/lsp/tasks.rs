@@ -22,11 +22,12 @@ use crate::adapters::wiring::task_deps;
 use crate::domain::config::lackey_config;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::log_text::title_of;
+use crate::domain::placement::PLACE_VERB;
 use crate::domain::task::{TaskRecord, TaskState};
 use crate::ports::journal::Journal;
 use crate::usecases::end_task::record_task_end;
 use crate::usecases::offer_task::offer_text;
-use crate::usecases::run_task::TaskOrder;
+use crate::usecases::run_task::{TaskDeps, TaskOrder};
 
 use super::editor_port::LspEditor;
 use super::server_state::{Server, lock};
@@ -202,13 +203,16 @@ impl Server {
             server: Arc::downgrade(self),
         });
         let agent = (self.cfg.agent)(project)?;
-        let deps = task_deps(
-            project,
-            self.cfg.cache.clone(),
-            editor,
-            agent,
-            self.cfg.clock.clone(),
-        )?;
+        let deps = TaskDeps {
+            decider: (self.cfg.decider)(project, PLACE_VERB),
+            ..task_deps(
+                project,
+                self.cfg.cache.clone(),
+                editor,
+                agent,
+                self.cfg.clock.clone(),
+            )?
+        };
         Ok(Arc::new(TaskRunner::open(deps)?))
     }
 

@@ -148,12 +148,20 @@ describe('lackey (fake claude)', () => {
     const status = api.everStatus();
     assert.ok(status.some(text => text.startsWith('$(sync~spin) lackey: ') && text.includes(' · 0 of 2 · ')), JSON.stringify(status));
 
-    // the ghost hung under line 6 (5 from 0), the note opened beside the code
+    // the ghost hung under line 6 (5 from 0)
     // stored as VS Code spells the document (on Windows the server's drive letter is not)
     assert.deepEqual(api.ghosts().map(g => g.uri), [uri.toString()]);
     assert.deepEqual(api.everGhosts().map(g => [vscode.Uri.parse(g.uri).toString(), g.line, g.lines]), [[uri.toString(), 5, ['    # rounded to cents?']]]);
+    // with no Jev to place it, the note waits on the instruction's line (R6); Move to a note
+    // writes it in the task's note, opened beside the code
+    const waiting = await until('the note waiting on its line', () => vscode.languages.getDiagnostics(uri)
+      .find(d => d.source === 'lackey' && d.code === 'reply'))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    assert.match(waiting.message, /^lackey said more: Tax is 20%/);
+    const move = await until('Move to a note', () => actionStarting(uri, 'lackey: Move to a note', waiting.range.start.line));
+    await vscode.commands.executeCommand(move.command!.command, ...(move.command!.arguments ?? []));
     const note = await until('the note beside', () => vscode.window.visibleTextEditors.find(e => e.document.uri.fsPath.includes('notes')));
-    assert.match(note.document.getText(), /^# Why tax/);
+    assert.match(note.document.getText(), /## Why tax\n\nTax is 20% \(cart\.py:6\)\./);
     assert.notEqual(note.viewColumn, vscode.ViewColumn.One);
 
     // permissions fail closed: the closed question denied the command, the answered one allowed it

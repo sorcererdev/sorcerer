@@ -17,6 +17,7 @@ use crate::domain::mediums::MarkSeverity;
 use crate::usecases::run_task::LiveTask;
 
 use super::asks::PendingAsk;
+use super::placed::TaskReplies;
 use super::server_config::ServerConfig;
 use super::task_state::{TaskSends, ViewedTask};
 use super::tasks::{ShownFile, ShownTask};
@@ -62,6 +63,12 @@ pub(super) struct Server {
     pub viewed: Mutex<Option<ViewedTask>>,
     /// When the view was last sent, so it is sent at most four times a second.
     pub task_sends: Mutex<TaskSends>,
+    /// A task's replies, each with where it is: placed by Jev, moved by the person, or waiting
+    /// on its instruction's line.
+    pub task_replies: Mutex<TaskReplies>,
+    /// Held while one answer is placed, moved or dismissed, so each of those reads the record
+    /// as the one before left it and an answer is placed at most once.
+    pub placing: Mutex<()>,
 }
 
 /// A mark the agent put with `mark`.
@@ -95,6 +102,8 @@ impl Server {
             live_task: Mutex::default(),
             viewed: Mutex::default(),
             task_sends: Mutex::default(),
+            task_replies: Mutex::default(),
+            placing: Mutex::default(),
         }
     }
 

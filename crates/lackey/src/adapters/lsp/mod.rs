@@ -6,6 +6,8 @@
 //!   `server_state.rs`: what it is built from and what its threads share.
 //! - `watch.rs`: the last looks, the idle clock, the save.
 //! - `regions.rs`: triage, answers, and a region's actions.
+//! - `placed.rs`: where a reply is placed (an answer on save, a task's note or last words), the
+//!   overrule actions, a task's reply waiting on its instruction's line.
 //! - `tasks.rs`: a task from the editor, its end, its marks and their actions.
 //! - `editor_port.rs`: `LspEditor`, the `Editor` port over the protocol (`write_file` as
 //!   `workspace/applyEdit`, `ghost`, `note`, `progress`, the person's edits since a look).
@@ -18,6 +20,7 @@ mod asks;
 mod commands;
 mod editor_port;
 mod lackey_server;
+mod placed;
 mod publisher;
 mod regions;
 mod server_config;

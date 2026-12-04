@@ -17,18 +17,18 @@ use sorcerer_lsp::landing::{
 use sorcerer_lsp::line_edits::{first_changed_line, in_base_line_endings, line_edits, same_text};
 use sorcerer_lsp::uri_of;
 
-use crate::adapters::notes_dir::NotesDir;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::mediums::{Ask, MarkSeverity};
+use crate::domain::placement::ReplyPlace;
 use crate::domain::status::{TaskProgress, home_text, status_text};
 use crate::domain::task::TaskRecord;
-use crate::ports::editor::{Asked, Editor, JournalEntry, Written};
+use crate::ports::editor::{Asked, Editor, JournalEntry, TaskReply, Written};
 
 use super::server_state::{SaidMark, Server, lock};
 use super::tasks::ShownFile;
 
 /// How long the server waits for the editor to answer an edit, and then to report its text.
-const APPLIED_WITHIN: Duration = Duration::from_secs(10);
+pub(super) const APPLIED_WITHIN: Duration = Duration::from_secs(10);
 const REPORTED_WITHIN: Duration = Duration::from_secs(3);
 
 /// The editor, as a task's mediums see it.
@@ -93,12 +93,10 @@ impl Editor for LspEditor {
         written
     }
 
-    fn note(&self, task: &str, title: &str, text: &str) -> sorcerer_core::Result<PathBuf> {
+    /// The reply placed by Jev (`Server::place_task_reply`), so it lands with no keypress.
+    fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace> {
         let server = self.server().ok_or_else(stopped_error)?;
-        let project = server.project().ok_or_else(stopped_error)?;
-        let path = NotesDir::for_project(&project).write_task_note(task, title, text)?;
-        server.open_note(&path);
-        Ok(path)
+        server.place_task_reply(reply).ok_or_else(stopped_error)
     }
 
     fn ask(&self, task: &str, ask: &Ask, wait: Duration) -> Asked {

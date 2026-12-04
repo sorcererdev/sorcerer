@@ -36,7 +36,7 @@ pub const ANSWER_VERB: &str = "answer";
 const ANSWER_CAP: f64 = 0.25;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 /// The model a question is answered on.
-const ANSWER_MODEL: &str = "sonnet";
+pub const ANSWER_MODEL: &str = "sonnet";
 
 /// What answering runs with.
 pub struct AnswerDeps {
@@ -145,6 +145,7 @@ fn answered(record: &RegionRecord, researcher: &dyn Researcher, cancel: &Cancel)
                 cost_usd: researched.errand.cost_usd.unwrap_or(0.0),
                 seconds: started.elapsed().as_secs_f64(),
                 long,
+                placed: None,
             }
         }
         Err(why) => failed(why.to_string(), started),
@@ -201,6 +202,7 @@ fn checked(
                 .sum(),
             seconds: started.elapsed().as_secs_f64(),
             long: false,
+            placed: None,
         },
         Err(why) => failed(why.to_string(), started),
     }
@@ -218,5 +220,6 @@ fn failed(why: String, started: Instant) -> Reply {
         cost_usd: 0.0,
         seconds: started.elapsed().as_secs_f64(),
         long: false,
+        placed: None,
     }
 }

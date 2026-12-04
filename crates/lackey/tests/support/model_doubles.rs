@@ -12,11 +12,16 @@ use sorcerer_models::ports::decider::Decider;
 use sorcerer_models::ports::researcher::Researcher;
 
 /// Answers `kind` with the chosen kind at its probability, `addressed` with its probability,
-/// and every other yes-or-no question yes at 0.9 (the claim checker's guards included).
+/// `placement` with how likely it finds `inline` when it was told one ([`StubJev::placing`]),
+/// and every other question yes at 0.9 (the claim checker's guards included; a placement asked
+/// of a stub that was told none is so not answered).
 pub struct StubJev {
     pub kind: &'static str,
     pub kind_p: f64,
     pub addressed: f64,
+    pub inline: Option<f64>,
+    /// What it calls a task's final text (`question`, `report`, `nothing`), when told one.
+    pub final_text: Option<&'static str>,
     pub asked: Mutex<Vec<Question>>,
 }
 
@@ -26,8 +31,48 @@ impl StubJev {
             kind,
             kind_p,
             addressed,
+            inline: None,
+            final_text: None,
             asked: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The same stub, finding a reply `inline` this likely (`buffer` the rest).
+    pub fn placing(self, inline: f64) -> StubJev {
+        StubJev {
+            inline: Some(inline),
+            ..self
+        }
+    }
+
+    /// The same stub, calling every task's final text this kind.
+    pub fn sorting(self, kind: &'static str) -> StubJev {
+        StubJev {
+            final_text: Some(kind),
+            ..self
+        }
+    }
+
+    /// The questions of a kind it was asked, in order.
+    pub fn asked_of_kind(&self, kind: &str) -> Vec<Question> {
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|question| question.kind == kind)
+            .cloned()
+            .collect()
+    }
+
+    /// The placement questions it was asked, in order.
+    pub fn placements_asked(&self) -> Vec<Question> {
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|question| question.kind == "placement")
+            .cloned()
+            .collect()
     }
 }
 
@@ -36,16 +81,26 @@ impl Decider for StubJev {
         self.asked.lock().unwrap().extend(questions.iter().cloned());
         Ok(questions
             .iter()
-            .map(|question| {
-                let answer = match question.kind.as_str() {
-                    "kind" => Answer::Chosen(self.kind.into(), Confidence::Known(self.kind_p)),
-                    "addressed" => Answer::Yes(Confidence::Known(self.addressed)),
-                    _ => Answer::Yes(Confidence::Known(0.9)),
-                };
-                Weighed {
-                    answer,
+            .map(|question| match (question.kind.as_str(), self.inline) {
+                ("placement", Some(inline)) => Weighed {
+                    answer: Answer::Chosen("inline".into(), Confidence::Known(inline)),
+                    distribution: vec![("inline".into(), inline), ("buffer".into(), 1.0 - inline)],
+                },
+                ("final_text", _) if self.final_text.is_some() => Weighed {
+                    answer: Answer::Chosen(
+                        self.final_text.unwrap_or_default().into(),
+                        Confidence::Known(0.9),
+                    ),
                     distribution: Vec::new(),
-                }
+                },
+                (kind, _) => Weighed {
+                    answer: match kind {
+                        "kind" => Answer::Chosen(self.kind.into(), Confidence::Known(self.kind_p)),
+                        "addressed" => Answer::Yes(Confidence::Known(self.addressed)),
+                        _ => Answer::Yes(Confidence::Known(0.9)),
+                    },
+                    distribution: Vec::new(),
+                },
             })
             .collect())
     }
