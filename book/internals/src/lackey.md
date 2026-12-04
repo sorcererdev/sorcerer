@@ -233,7 +233,7 @@ server, below).
 **Command line** (`src/cli/`): `run_cli.rs` (`main`, `main_with`, `Wiring`), `arguments.rs`,
 `run.rs` (`lackey FILE:LINE "…"`, `terminal_runner`), `answer.rs` (`lackey answer TASK "…"`,
 `answer_here`), `mcp.rs`, `hook.rs`, `cost.rs`, `log.rs`, `doctor.rs`
-(`doctor_rows`, a `DoctorRow` each with a `Finding`: `Ok`, `Warn` or `Fail`; no provider and
+(`doctor_rows`, a `DoctorRow` each with a `Finding` (core's `domain/doctor.rs`, shared with conjure): `Ok`, `Warn` or `Fail`; no provider and
 no `JEV_API_KEY` are `Warn`, printed `warn`, and only a `Fail` makes the exit code 2),
 `trust.rs`, `lsp.rs` (`lackey lsp`), `console.rs`, `format.rs`.
 
