@@ -22,9 +22,10 @@ use crate::domain::edits_text::FileEdit;
 use crate::domain::mediums::{Ask, MarkSeverity};
 use crate::domain::status::{TaskProgress, home_text, status_text};
 use crate::domain::task::{TaskFile, TaskRecord};
-use crate::ports::editor::{Asked, Editor, Written};
+use crate::ports::editor::{Asked, Editor, JournalEntry, Written};
 
 use super::server_state::{SaidMark, Server, lock};
+use super::tasks::ShownFile;
 
 /// How long the server waits for the editor to answer an edit, and then to report its text.
 const APPLIED_WITHIN: Duration = Duration::from_secs(10);
@@ -82,10 +83,14 @@ impl Editor for LspEditor {
     }
 
     fn write_file(&self, task: &str, file: &Path, text: &str) -> Written {
-        match self.server() {
-            Some(server) => server.write_for_task(task, file, text),
-            None => Written::Refused("the editor's server has stopped".into()),
+        let Some(server) = self.server() else {
+            return Written::Refused("the editor's server has stopped".into());
+        };
+        let written = server.write_for_task(task, file, text);
+        if matches!(written, Written::Landed { .. }) {
+            server.task_changed(task);
         }
+        written
     }
 
     fn note(&self, task: &str, title: &str, text: &str) -> sorcerer_core::Result<PathBuf> {
@@ -128,6 +133,15 @@ impl Editor for LspEditor {
                 let line = server.client.work_done("lackey", &status);
                 progress.insert(task.to_string(), line);
             }
+        }
+        drop(progress);
+        server.task_progressed(task, now);
+    }
+
+    /// The entry goes into the task's view: its journal holds the last 30.
+    fn journal_entry(&self, task: &str, entry: &JournalEntry) {
+        if let Some(server) = self.server() {
+            server.task_journaled(task, entry);
         }
     }
 
@@ -244,14 +258,35 @@ impl Server {
         }
         self.wait_until_reported(&path, &after);
         self.task_looked_at(task, file, &after);
-        lock(&self.written)
-            .entry(task.to_string())
-            .or_default()
-            .insert(file.to_path_buf(), after.clone());
+        self.task_wrote(task, file, &path, before.clone(), &after);
         self.looked_at_own_edit(&path, &after);
         let line = first_changed_line(before.as_deref().unwrap_or(""), &after).unwrap_or(1);
         self.work_writes_at(task, path, line, &after);
         Written::Landed { before }
+    }
+
+    /// The task's list of files gains the file, or its new text: the text before stays the one
+    /// before its first write.
+    fn task_wrote(
+        &self,
+        task: &str,
+        file: &Path,
+        path: &Path,
+        before: Option<String>,
+        after: &str,
+    ) {
+        let relative = forward_slashes(file);
+        let mut writing = lock(&self.writing);
+        let files = writing.entry(task.to_string()).or_default();
+        match files.iter().position(|known| known.relative == relative) {
+            Some(at) => files[at] = files[at].clone().written_again(after.to_string()),
+            None => files.push(ShownFile::first_written(
+                relative,
+                path.to_path_buf(),
+                before,
+                after.to_string(),
+            )),
+        }
     }
 
     /// How many of a task's files the editor holds with text the disk does not have.
@@ -279,9 +314,10 @@ impl Server {
         let seen = |known: &HashMap<String, HashSet<PathBuf>>| {
             known.get(task).is_some_and(|files| files.contains(file))
         };
-        let written = lock(&self.written)
+        let relative = forward_slashes(file);
+        let written = lock(&self.writing)
             .get(task)
-            .is_some_and(|files| files.contains_key(file));
+            .is_some_and(|files| files.iter().any(|known| known.relative == relative));
         !same_text(&disk, editor_text) && !written && !seen(&lock(&self.told_unsaved))
     }
 

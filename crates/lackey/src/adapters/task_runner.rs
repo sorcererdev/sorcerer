@@ -45,19 +45,19 @@ impl TaskRunner {
         self.start_with(order, |_| {})
     }
 
-    /// [`TaskRunner::start`], and `before_the_agent` gets the task's id once it is findable and
+    /// [`TaskRunner::start`], and `before_the_agent` gets the task once it is findable and
     /// before the agent starts, for what else the agent's calls need in place (the editor's
-    /// first look).
+    /// first look, the task its view reads).
     pub fn start_with(
         &self,
         order: &TaskOrder,
-        before_the_agent: impl FnOnce(&str),
+        before_the_agent: impl FnOnce(&Arc<LiveTask>),
     ) -> Result<StartedTask, TaskRefused> {
         let mut findable: Option<String> = None;
         let started = start_task(order, self.loopback.way_back(), &self.deps, |live| {
             lock(&self.live).insert(live.id.clone(), live.clone());
             findable = Some(live.id.clone());
-            before_the_agent(&live.id);
+            before_the_agent(live);
         });
         // an agent that did not start leaves no live task: the next one must not see it running
         if started.is_err()

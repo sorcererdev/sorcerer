@@ -20,8 +20,8 @@ use crate::domain::triage::Kind;
 
 use super::server_state::{Server, lock};
 
-/// The commands the code actions run.
-const COMMANDS: [&str; 11] = [
+/// The commands the code actions run, and `lackey.taskState`, which an editor asks itself.
+const COMMANDS: [&str; 12] = [
     "lackey.do",
     "lackey.openAnswer",
     "lackey.stop",
@@ -33,6 +33,7 @@ const COMMANDS: [&str; 11] = [
     "lackey.keep",
     "lackey.dismiss",
     "lackey.label",
+    "lackey.taskState",
 ];
 
 pub(super) fn capabilities() -> ServerCapabilities {
@@ -206,6 +207,7 @@ impl Server {
             "lackey.dismiss" => on_a_thread(Box::new(move |server| {
                 all_strings.iter().for_each(|id| server.dismiss(id));
             })),
+            "lackey.taskState" => return Ok(self.task_state()),
             "lackey.label" => {
                 // the word, then the regions it labels
                 let kind = Kind::of_word(&first);

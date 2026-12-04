@@ -14,10 +14,12 @@ use sorcerer_lsp::{Client, Jobs, WorkDone};
 
 use crate::adapters::task_runner::TaskRunner;
 use crate::domain::mediums::MarkSeverity;
+use crate::usecases::run_task::LiveTask;
 
 use super::asks::PendingAsk;
 use super::server_config::ServerConfig;
-use super::tasks::ShownTask;
+use super::task_state::{TaskSends, ViewedTask};
+use super::tasks::{ShownFile, ShownTask};
 use super::working::WorkingOn;
 
 /// The server, shared by the main loop, the idle jobs, the task's thread and its helpers'.
@@ -36,8 +38,9 @@ pub(super) struct Server {
     pub runner: Mutex<Option<Arc<TaskRunner>>>,
     /// Each running task's look at each file (relative): what it last saw or wrote.
     pub task_looks: Mutex<HashMap<String, HashMap<PathBuf, String>>>,
-    /// What each task last wrote to each file (relative), for its undo.
-    pub written: Mutex<HashMap<String, HashMap<PathBuf, String>>>,
+    /// The files each running task has written, in the order it first wrote them: its text
+    /// before and after, for its undo, its diff and its view.
+    pub writing: Mutex<HashMap<String, Vec<ShownFile>>>,
     /// The files (relative) each running task was sent the editor's unsaved text of, so its
     /// next `write_file` there may land.
     pub told_unsaved: Mutex<HashMap<String, HashSet<PathBuf>>>,
@@ -53,6 +56,12 @@ pub(super) struct Server {
     /// How many questions have been put on a line: each one's id is `<task>-<count>`, never
     /// reused, even when two subagents ask at once and an earlier question is gone.
     pub asks_put: AtomicU64,
+    /// The running task, as its view reads it (its record, its start).
+    pub live_task: Mutex<Option<Arc<LiveTask>>>,
+    /// What the latest task said about itself, for its view (`sorcerer/task`).
+    pub viewed: Mutex<Option<ViewedTask>>,
+    /// When the view was last sent, so it is sent at most four times a second.
+    pub task_sends: Mutex<TaskSends>,
 }
 
 /// A mark the agent put with `mark`.
@@ -75,7 +84,7 @@ impl Server {
             head: Mutex::default(),
             runner: Mutex::default(),
             task_looks: Mutex::default(),
-            written: Mutex::default(),
+            writing: Mutex::default(),
             told_unsaved: Mutex::default(),
             progress: Mutex::default(),
             working: Mutex::default(),
@@ -83,6 +92,9 @@ impl Server {
             said: Mutex::default(),
             asks: Mutex::default(),
             asks_put: AtomicU64::new(0),
+            live_task: Mutex::default(),
+            viewed: Mutex::default(),
+            task_sends: Mutex::default(),
         }
     }
 

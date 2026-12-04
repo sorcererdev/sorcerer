@@ -39,12 +39,13 @@ pub(super) struct ShownTask {
     pub files: Vec<ShownFile>,
 }
 
-/// One file a finished task changed.
+/// One file a task changed, while it runs and once it has finished.
 #[derive(Debug, Clone)]
 pub(super) struct ShownFile {
     pub relative: String,
     pub editor_path: PathBuf,
     pub new: bool,
+    /// Its text before the task's first write; none for a file the task created.
     pub before: Option<String>,
     /// What the task last wrote.
     pub after: String,
@@ -52,6 +53,40 @@ pub(super) struct ShownFile {
     pub first_changed_line: u32,
     /// Saved, or undone: its mark is gone.
     pub settled: bool,
+}
+
+impl ShownFile {
+    /// A file the task has just written for the first time.
+    pub fn first_written(
+        relative: String,
+        editor_path: PathBuf,
+        before: Option<String>,
+        after: String,
+    ) -> ShownFile {
+        ShownFile {
+            relative,
+            editor_path,
+            new: before.is_none(),
+            first_changed_line: changed_line(before.as_deref(), &after),
+            before,
+            after,
+            settled: false,
+        }
+    }
+
+    /// The same file written again: its text before stays the one before the first write.
+    pub fn written_again(self, after: String) -> ShownFile {
+        ShownFile {
+            first_changed_line: changed_line(self.before.as_deref(), &after),
+            after,
+            ..self
+        }
+    }
+}
+
+/// The first line (from 1) where `after` differs from `before`; 1 when none does.
+fn changed_line(before: Option<&str>, after: &str) -> u32 {
+    first_changed_line(before.unwrap_or(""), after).unwrap_or(1)
 }
 
 const BUSY: &str = "lackey: a task is running; stop it first (lackey: Stop this task)";
@@ -124,17 +159,19 @@ impl Server {
         let first_look = self.open_texts();
         let asked_at = self.editor_path(Path::new(&order.file));
         let mut begun = None;
-        let started = runner.start_with(&order, |id| {
-            lock(&self.task_looks).insert(id.to_string(), first_look);
-            self.work_begins(id, &asked_at, order.line, TASK_WORKING, None);
-            begun = Some(id.to_string());
+        let started = runner.start_with(&order, |live| {
+            lock(&self.task_looks).insert(live.id.clone(), first_look);
+            *lock(&self.live_task) = Some(live.clone());
+            self.work_begins(&live.id, &asked_at, order.line, TASK_WORKING, None);
+            begun = Some(live.id.clone());
         });
         let started = match started {
             Ok(started) => started,
             Err(refused) => {
-                // an agent that did not start shows no work
+                // an agent that did not start shows no work, and has no view
                 if let Some(id) = begun {
                     self.work_ends(&id);
+                    *lock(&self.live_task) = None;
                 }
                 return self.client.say(MessageType::WARNING, &refused.text());
             }
@@ -202,34 +239,14 @@ impl Server {
         }
         lock(&self.task_looks).remove(&task.id);
         lock(&self.told_unsaved).remove(&task.id);
-        let written = lock(&self.written).remove(&task.id).unwrap_or_default();
-        let journal = self.journal();
-        let files: Vec<ShownFile> = task
-            .files
-            .iter()
-            .filter_map(|file| {
-                let after = written.get(Path::new(&file.path))?.clone();
-                let before = journal
-                    .as_ref()
-                    .and_then(|journal| journal.before(&task.id, &file.path))
-                    .flatten();
-                Some(ShownFile {
-                    relative: file.path.clone(),
-                    editor_path: self.root.join(&file.path),
-                    new: file.new,
-                    first_changed_line: first_changed_line(before.as_deref().unwrap_or(""), &after)
-                        .unwrap_or(1),
-                    before,
-                    after,
-                    settled: false,
-                })
-            })
-            .collect();
+        let files = lock(&self.writing).remove(&task.id).unwrap_or_default();
         let paths: Vec<PathBuf> = files.iter().map(|file| file.editor_path.clone()).collect();
         lock(&self.shown).push(ShownTask {
             record: task.clone(),
             files,
         });
+        *lock(&self.live_task) = None;
+        self.task_view_ends(task, done_text);
         for path in paths {
             self.publish(&path);
         }

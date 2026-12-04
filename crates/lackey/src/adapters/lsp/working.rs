@@ -129,6 +129,11 @@ impl Server {
         self.send_working();
     }
 
+    /// The line (from 1) the work `key` is drawn on now, if it is being worked on.
+    pub(super) fn work_line(&self, key: &str) -> Option<u32> {
+        lock(&self.working).get(key).map(|on| on.place.line)
+    }
+
     fn send_working(&self) {
         let mut places: Vec<(String, WorkingPlace)> = lock(&self.working)
             .iter()

@@ -51,7 +51,15 @@ pub struct Served {
     _trust_home: TempDir,
 }
 
+/// The notifications of sorcerer's own the editor says it handles, unless a test says others.
+const HANDLED: [&str; 3] = ["sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff"];
+
 pub fn served(dir: &Path, doubles: Doubles) -> Served {
+    served_handling(dir, doubles, &HANDLED)
+}
+
+/// A served lackey whose editor says it handles these `sorcerer/…` notifications.
+pub fn served_handling(dir: &Path, doubles: Doubles, handles: &[&str]) -> Served {
     let trust_home = TempDir::new().unwrap();
     let trust = TrustList::at(trust_home.path());
     let Doubles {
@@ -96,7 +104,7 @@ pub fn served(dir: &Path, doubles: Doubles) -> Served {
     });
     let options = json!({
         "drawsWorking": true,
-        "handles": ["sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff"],
+        "handles": handles,
         "keys": { "openAnswer": "<leader>mo" }
     });
     let id = s.request(
@@ -304,6 +312,11 @@ impl Served {
     /// run a little; they are taken.
     pub fn notifications(&self, method: &str) -> Vec<Value> {
         self.settle(Duration::from_millis(300));
+        self.taken_from_the_inbox(method)
+    }
+
+    /// The notifications of a method already pulled and not yet taken; they are taken.
+    fn taken_from_the_inbox(&self, method: &str) -> Vec<Value> {
         let mut inbox = self.inbox.borrow_mut();
         let (taken, kept): (Vec<Message>, Vec<Message>) = inbox
             .drain(..)
@@ -316,6 +329,37 @@ impl Served {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Every notification of a method, with when it came, until one `until` says is the last;
+    /// they are taken.
+    pub fn notifications_until(
+        &self,
+        method: &str,
+        until: impl Fn(&Value) -> bool,
+    ) -> Vec<(Instant, Value)> {
+        let mut seen = Vec::new();
+        for params in self.taken_from_the_inbox(method) {
+            let last = until(&params);
+            seen.push((Instant::now(), params));
+            if last {
+                return seen;
+            }
+        }
+        let deadline = Instant::now() + WAIT;
+        while let Some(message) = self.pull(deadline) {
+            match message {
+                Message::Notification(n) if n.method == method => {
+                    let last = until(&n.params);
+                    seen.push((Instant::now(), n.params));
+                    if last {
+                        return seen;
+                    }
+                }
+                other => self.inbox.borrow_mut().push_back(other),
+            }
+        }
+        panic!("the last {method} never came; came: {seen:?}");
     }
 
     /// The next notification of a method.

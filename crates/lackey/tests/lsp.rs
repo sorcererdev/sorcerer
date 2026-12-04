@@ -13,7 +13,8 @@ use lackey::domain::agent_event::AgentEvent;
 use lackey::domain::plan::{Step as PlanStep, StepState};
 use serde_json::json;
 use support::{
-    Doubles, ScriptedAgent, Served, Step, StubJev, StubResearcher, TempProject, served, tool_use,
+    Doubles, ScriptedAgent, Served, Step, StubJev, StubResearcher, TempProject, served,
+    served_handling, tool_use,
 };
 
 const FILE: &str = "src/cancel_booking.py";
@@ -1459,4 +1460,252 @@ fn answered(marks: &[lsp_types::Diagnostic]) -> bool {
         && marks
             .iter()
             .all(|mark| !mark.message.contains("when you save"))
+}
+
+/// What `lackey.taskState` answers now.
+fn task_state(s: &Served) -> serde_json::Value {
+    let id = s.request(
+        "workspace/executeCommand",
+        json!({ "command": "lackey.taskState", "arguments": [] }),
+    );
+    s.response(id).response_result.unwrap()
+}
+
+/// A served lackey whose editor handles `sorcerer/task`, running an instruction on `FILE`'s
+/// claim with the agent playing `script`.
+fn task_handled(project: &TempProject, script: Vec<Step>) -> Served {
+    let s = served_handling(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::playing(script)),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+        &["sorcerer/task"],
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s
+}
+
+fn plan_of(states: &[(&str, StepState)]) -> Step {
+    let steps = states
+        .iter()
+        .map(|(text, state)| PlanStep {
+            text: text.to_string(),
+            state: *state,
+        })
+        .collect();
+    Step::Event(AgentEvent::Plan { steps })
+}
+
+fn said(text: &str) -> Step {
+    Step::Event(AgentEvent::Text {
+        text: text.into(),
+        parent: None,
+    })
+}
+
+/// 2026-12-03 (R5): an editor that handles `sorcerer/task` is sent the task's whole state, to
+/// draw its corner line and task buffer from: the steps, the files with their saved state, the
+/// journal's tail; once more when it ends.
+#[test]
+fn a_client_that_handles_task_gets_steps_files_and_journal() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = task_handled(
+        &project,
+        vec![
+            plan_of(&[
+                ("add the check", StepState::Doing),
+                ("run the tests", StepState::Waiting),
+            ]),
+            said("Reading the booking first."),
+            // the first write is refused with the buffer's unsaved text, the second lands
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            plan_of(&[
+                ("add the check", StepState::Done),
+                ("run the tests", StepState::Doing),
+            ]),
+            Step::Hang,
+        ],
+    );
+    s.run_action(FILE, 5, "lackey: do this");
+    let sent = s.notifications_until("sorcerer/task", |view| {
+        view["steps"][0]["state"] == "done"
+            && view["files"].as_array().is_some_and(|f| !f.is_empty())
+    });
+    let (_, view) = sent.last().unwrap();
+    assert!(view["task"].as_str().unwrap().starts_with('t'), "{view}");
+    assert_eq!(
+        view["title"],
+        "cancelling less than two hours before the slot\u{2026}"
+    );
+    assert_eq!(view["state"], "running");
+    assert_eq!(view["standing"], "working");
+    assert_eq!(view["startedAt"], "2026-11-26T20:00:00Z");
+    assert_eq!(view["earlierSeconds"], 0);
+    assert_eq!(view["capUsd"], 2.0);
+    assert_eq!(view["home"], json!({ "uri": s.uri(FILE), "line": 4 }));
+    assert!(
+        view["text"].as_str().unwrap().starts_with("1 of 2 \u{b7} "),
+        "{view}"
+    );
+    assert_eq!(
+        view["steps"],
+        json!([{ "text": "add the check", "state": "done" }, { "text": "run the tests", "state": "doing" }])
+    );
+    let file = &view["files"][0];
+    assert_eq!(file["uri"], s.uri(FILE));
+    assert_eq!(file["relative"], FILE);
+    // the claim was in the buffer before: the task added the two lines of the check under it
+    assert_eq!(file["line"], 6);
+    assert_eq!(
+        (file["added"].as_u64(), file["taken"].as_u64()),
+        (Some(2), Some(0)),
+        "{file}"
+    );
+    assert_eq!(
+        (file["unsaved"].as_bool(), file["new"].as_bool()),
+        (Some(true), Some(false))
+    );
+    let journal: Vec<(String, String)> = view["journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["kind"].as_str().unwrap().into(),
+                entry["text"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    for wanted in [
+        ("said", "Reading the booking first."),
+        ("step done", "add the check"),
+    ] {
+        assert!(
+            journal.contains(&(wanted.0.to_string(), wanted.1.to_string())),
+            "{wanted:?} in {journal:?}"
+        );
+    }
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    let sent = s.notifications_until("sorcerer/task", |view| view["standing"] == "ended");
+    let (_, ended) = sent.last().unwrap();
+    assert_eq!(ended["state"], "stopped");
+    assert!(
+        ended["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("lackey: stopped"),
+        "{ended}"
+    );
+    assert_eq!(ended["files"][0]["relative"], FILE);
+    s.stop();
+}
+
+/// An editor that does not list `sorcerer/task` is never sent it: it has the progress line and
+/// the marks, as before.
+#[test]
+fn a_client_that_does_not_handle_task_gets_no_task_message() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::playing(vec![
+                said("Reading the booking first."),
+                Step::Hang,
+            ])),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    s.settle(Duration::from_millis(500));
+    assert!(s.notifications("sorcerer/task").is_empty());
+    assert_eq!(task_state(&s)["state"], "running", "it can still ask");
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    s.shown_message("lackey: stopped");
+    assert!(s.notifications("sorcerer/task").is_empty());
+    s.stop();
+}
+
+/// A task buffer opened cold asks for the task: the running one, else the last one still
+/// marked, else `null`.
+#[test]
+fn the_task_state_command_answers_with_the_current_task_or_null() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = task_handled(
+        &project,
+        vec![
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Hang,
+        ],
+    );
+    assert_eq!(task_state(&s), json!(null), "before any task");
+    s.run_action(FILE, 5, "lackey: do this");
+    s.notifications_until("sorcerer/task", |view| {
+        view["files"].as_array().is_some_and(|f| !f.is_empty())
+    });
+    let running = task_state(&s);
+    assert_eq!(running["state"], "running");
+    assert_eq!(running["files"][0]["relative"], FILE);
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    s.shown_message("lackey: stopped");
+    let stopped = task_state(&s);
+    assert_eq!(
+        (stopped["state"].as_str(), stopped["standing"].as_str()),
+        (Some("stopped"), Some("ended"))
+    );
+    assert_eq!(stopped["task"], running["task"]);
+    // saving its one file keeps it: nothing is marked, so there is no task to show
+    s.save(FILE);
+    s.settle(Duration::from_millis(300));
+    assert_eq!(task_state(&s), json!(null));
+    s.stop();
+}
+
+/// A task that says something every 10 ms is not sent 100 messages a second: at most one in a
+/// quarter of a second, the latest state always arriving, and the end at once.
+#[test]
+fn task_messages_are_sent_at_most_four_times_a_second() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let mut script = Vec::new();
+    for n in 0..60 {
+        script.push(said(&format!("sentence {n}")));
+        script.push(Step::Sleep(10));
+    }
+    script.push(Step::Finish(0.1));
+    let s = task_handled(&project, script);
+    s.run_action(FILE, 5, "lackey: do this");
+    let sent = s.notifications_until("sorcerer/task", |view| view["standing"] == "ended");
+    let running: Vec<Instant> = sent
+        .iter()
+        .filter(|(_, view)| view["standing"] != "ended")
+        .map(|(at, _)| *at)
+        .collect();
+    assert!(running.len() >= 2, "{}", running.len());
+    for pair in running.windows(2) {
+        let apart = pair[1] - pair[0];
+        // a quarter of a second apart when sent; a little less is the receiving thread's jitter
+        assert!(apart >= Duration::from_millis(150), "{apart:?} apart");
+    }
+    let (_, ended) = sent.last().unwrap();
+    let journal = ended["journal"].as_array().unwrap();
+    assert_eq!(journal.len(), 30);
+    assert_eq!(journal[29]["text"], "sentence 59");
+    assert_eq!(
+        sent.iter()
+            .filter(|(_, view)| view["standing"] == "ended")
+            .count(),
+        1
+    );
+    s.stop();
 }
