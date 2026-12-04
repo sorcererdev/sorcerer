@@ -8,7 +8,7 @@ use std::sync::Arc;
 use lackey::adapters::task_runner::TaskRunner;
 use lackey::domain::agent_event::{AgentEvent, Finished};
 use lackey::domain::plan::{Step as PlanStep, StepState};
-use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
+use lackey::domain::task::{FilesSettled, OpenQuestion, TaskRecord, TaskState};
 use lackey::domain::token_cost::TokenUsage;
 use lackey::ports::agent::{Session, SessionId};
 use lackey::usecases::run_task::TaskDeps;
@@ -824,6 +824,44 @@ fn with_no_jev_a_final_text_that_ends_in_a_question_is_kept_after_a_medium() {
     assert_eq!(says.editor.shown(), ["notify: lackey: renamed 16 files"]);
 }
 
+/// A Jev whose every request is over what it can read.
+struct TooLargeJev;
+
+impl Decider for TooLargeJev {
+    fn ask(
+        &self,
+        _: &[Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "the request is larger than Jev can read, even with the long context".into(),
+        })
+    }
+}
+
+#[test]
+fn a_final_text_larger_than_jev_can_read_is_sorted_by_the_rule_and_the_journal_says_so() {
+    let run = told_then_ending(
+        "Renamed. Rename the table too?",
+        Some(Arc::new(TooLargeJev)),
+    );
+    assert_eq!(
+        run.editor.shown(),
+        [
+            "notify: lackey: renamed 16 files",
+            "reply (question): refuse late cancellations: Renamed. Rename the table too?"
+        ]
+    );
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert!(
+        journal.contains("## final text larger than Jev can read; sorted without Jev\n\njev: the request is larger than Jev can read"),
+        "{journal}"
+    );
+}
+
 #[test]
 fn a_stopped_task_that_showed_nothing_is_charged_its_cap() {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
@@ -1363,6 +1401,63 @@ fn an_answer_to_a_waiting_task_resumes_its_session_with_what_is_left_of_the_cap(
             .state(&format!("tasks/{}/journal.md", parked.task))
             .contains("keep the table, but add a TODO")
     );
+}
+
+impl Parked {
+    /// Records that the person saved, or took back, every file while the task waited.
+    fn settle(&self, settled: FilesSettled) {
+        let settled = self
+            .record()
+            .with_files_settled(settled, self.runner.deps().clock.now());
+        assert_eq!(settled.state, TaskState::Waiting);
+        self.runner.deps().tasks.append(&settled).unwrap();
+    }
+}
+
+/// 2026-12-04: saving a waiting task's files leaves it waiting; its end, once answered, keeps
+/// them when the resumed run wrote nothing more.
+#[test]
+fn a_task_whose_files_were_saved_while_it_waited_ends_kept() {
+    let parked = parked(vec![Step::Finish(0.3)], vec![vec![Step::Finish(0.4)]]);
+    parked.settle(FilesSettled::Kept);
+    let record = parked.answer("keep the table").unwrap();
+    assert_eq!(record.state, TaskState::Kept);
+    assert_eq!(parked.record().state, TaskState::Kept);
+}
+
+/// A resumed run that writes a file has a file not yet saved: it ends `done`, and saving that
+/// file keeps it.
+#[test]
+fn a_resumed_run_that_writes_again_ends_done_with_nothing_settled() {
+    let parked = parked(
+        vec![Step::Finish(0.3)],
+        vec![vec![
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/cancel.txt", "text": "cancel\n" }),
+            ),
+            Step::Finish(0.4),
+        ]],
+    );
+    parked.settle(FilesSettled::Kept);
+    let record = parked.answer("rename the table").unwrap();
+    assert_eq!(record.state, TaskState::Done);
+    assert_eq!(record.files_settled, None);
+}
+
+/// Undo on a waiting task takes its writes back and leaves it waiting; the answer tells the
+/// agent so, so it does not write the same edits again.
+#[test]
+fn an_undone_waiting_task_is_told_its_writes_were_taken_back_and_ends_undone() {
+    let parked = parked(vec![Step::Finish(0.3)], vec![vec![Step::Finish(0.4)]]);
+    parked.settle(FilesSettled::Undone);
+    let record = parked.answer("do it the other way").unwrap();
+    let prompt = parked.agent.requests.lock().unwrap()[1].prompt.clone();
+    assert!(
+        prompt.contains("took back every file you wrote"),
+        "{prompt}"
+    );
+    assert_eq!(record.state, TaskState::Undone);
 }
 
 #[test]

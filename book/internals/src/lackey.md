@@ -41,7 +41,13 @@ connections answered at once; past that a connection is closed unanswered.
   process id of the lackey that follows the run, set by `run_by` at a start and at a resume,
   also read as none from an older line;
   `after_its_runner_ended`: running is `interrupted`, asking with a session and a question kept
-  is `waiting`, waiting stays), `TaskRows`, `latest_of_each`, `task_id`.
+  is `waiting`, waiting stays; `with_files_settled`: every file saved or undone ends a task that
+  is over `kept` or `undone`, and leaves one that is not (waiting) in its state with
+  `files_settled` (`FilesSettled`, read as none from an older line) set for its later end;
+  `ends_in`: a run's end that is over takes that `kept` or `undone`, and
+  `LiveTask::changed_file` clears it on every write, so a resumed run that wrote a file ends
+  `done`),
+  `TaskRows`, `latest_of_each`, `task_id`.
 - `session_spend.rs`: `CostReported::WholeSession` (what `total_cost_usd` covers: the session
   so far), `SessionSpend { reported_total, counted_since }` (on the record) and its `reported`
   and `estimated`, each giving a `RunCost { cost, spend }`: a run's cost is what the session's
@@ -166,14 +172,20 @@ connections answered at once; past that a connection is closed unanswered.
   is an instruction), `questions_for` (the four questions, sharing the region's `text`,
   `where` and its context through `state_of`, so Jev takes them as one request), `verdict_of`
   (the likeliest kind other than aside, from the choice's distribution: `likeliest_ask`).
+- `jev_window.rs`: `JevWindow` (`Fitted`, `Exceeded`): whether a request fitted in what Jev can
+  read; `of_failure` maps `Error::TooLong` to `Exceeded`. Triage, placement and the final text
+  each give it back or act on it, so a request too large for Jev is said, never cut.
 - `triage_context.rs`: what Jev reads beside a region. `TriageContext` (`around`, `section`,
   `session_changes`), `context_of`, `around_text` (20 lines above and 10 below, the region's
   marked `> `), `section_text` (for a paragraph: the heading above it, from the marks in
   `library/prose.toml`, and whether the section holds anything else; `section_of` gives it as a
-`Section`, which placement reads to tell an empty section), `session_changes_text`
-  (`SessionDiffs` in order, at most `SESSION_CHARS` (12,000), a diff that does not fit counted
-  instead, then the latest change cut at `LATEST_CHARS` (4,000)), `latest_change` and
-  `added_file_diff` (over `similar`). The strategy and the cuts were chosen on the triage corpus
+  `Section`, which placement reads to tell an empty section), `session_changes_text`
+  (`SessionDiffs` in order, every diff whole, then the whole latest change: nothing is cut or left
+  out, and no size constant exists; what does not fit Jev's window fails in `Jev::ask`, see the
+  models book), `latest_change` and `added_file_diff` (over `similar`). `triage_change` gives
+  back a `Triage { acted_on, jev_window }`; when Jev says `Error::TooLong` it is
+  `JevWindow::Exceeded`, and `Server::triage` shows the warning once with
+  `say_once("jev-too-large")`. The strategy was chosen on the triage corpus
   (below); its report is in the notes (the triage-context report of 2026-11-27).
 - `region_record.rs`: `RegionRecord` (the region, its triage, its `Reply` with where an answer
   was `placed`, dismissed), `ReplyVerdict`, `RegionRecords` (`regions.json`, `Versioned`),
@@ -219,9 +231,11 @@ changed files, the region's first), `clock.rs`.
 **Use cases** (`src/usecases/`): `run_task/` (below), `triage_regions.rs` (`triage_change`,
 `TriageDeps`, `Look`, `acted_on_in`), `answer_regions.rs` (`answer_saved`, `AnswerDeps`),
 `label_region.rs` (`label_region`, `dismiss_region`, `label_placement`), `place_reply.rs`
-(`place_reply`: Jev asked within the triage cap, then `write_as` the placement with its
-origin line; no answer is `WaitsOnItsMark`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_text`),
-`end_task.rs` (`record_task_end`), `report_cost.rs` (a day a row, by verb), `show_log.rs`.
+(`place_reply`: Jev asked within the triage cap (`asked_of_jev`), then `write_as` the placement
+with its origin line; no answer is `WaitsOnItsMark`; it gives back a `PlacedReply`, the `Placed`
+and its `JevWindow`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_text`),
+`end_task.rs` (`record_task_end`; `record_files_settled`, applied to the task's latest record,
+not the editor's copy from its end), `report_cost.rs` (a day a row, by verb), `show_log.rs`.
 
 **Adapters** (`src/adapters/`): `claude_agent.rs` (`ClaudeAgent`), `loopback.rs` (`Loopback`,
 `ask_loopback`), `helper_way.rs` (`HelperWay::from_env`, `ask`), `mcp_server.rs` (`serve_mcp`),
@@ -244,7 +258,7 @@ after it, a leading byte-order mark not counted), units from `units_of`, stubs f
 `body_empty`; a file whose grammar does not load or parse is `Shape::default()`, prose throughout), `git_session.rs`
 (`GitSession`: the merge base with `origin/HEAD`, `main` or `master` through core's
 `CodebaseView`, `changed_since` less what the `Fences` refuse, each file's `diff`, a file git
-does not track as `added_file_diff`, until the budget), `json_region_store.rs`,
+does not track as `added_file_diff`, all of them), `json_region_store.rs`,
 `system_clock.rs`, `wiring.rs` (`live_agents`: the agent builder, holding one core
 `FencedLinksCache` per project root for the server's life; `task_deps`, `WireAgent`), and `lsp/` (the
 server, below).
@@ -302,7 +316,8 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    its final text goes to `post_final_text` (R8): `sorted_by_jev` asks `final_text_question`
    (with `LiveTask::told_so_far`, the turn's notifies and notes) through `TaskDeps::decider`
    within the triage cap; a question or a report is `Editor::reply`'d (placed), nothing new is
-   journaled. Without Jev's answer, `sorted_without_jev`: a text ending in `?` is a question,
+   journaled; an `Error::TooLong` (`JevWindow::of_failure`) is journaled as
+   `FINAL_TEXT_TOO_LARGE`. Without Jev's answer, `sorted_without_jev`: a text ending in `?` is a question,
    one the turn covered with a medium is nothing new, else a `notify` when it is one line of at
    most 200 characters, a report when longer.
 3. **Helpers' requests**, meanwhile, each on a loopback thread (`answer_request.rs`):
@@ -327,7 +342,8 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
      is `waiting until allowed: ls` (`activity_of`), never `running`.
    - `Edits` → `edits_for_agent` (`feed.rs`): `Editor::edits_since_look` (which moves the look
      to now) as `edits_context_text`, journaled; at `stop` only journaled.
-4. **Finish** (`finish.rs`, `finish_task`): the state (`state_after` in `follow.rs`: `done`,
+4. **Finish** (`finish.rs`, `finish_task`): the state (`TaskRecord::ends_in` over
+   `state_after` in `follow.rs`: `done`,
    or `waiting` when the turn ended well with an `OpenQuestion` on the record; `failed`,
    `stopped`; a gone session is `done` with the note `session gone`; an answer never taken is
    `waiting` again with its question put back and the note `answer not taken: <claude's first
@@ -355,7 +371,9 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    record with no `runner`, or one whose process cannot be looked up, is left: it may be live); a `TaskRequest` as a start's but `Session::Resumed(session_id)`, a budget of
    what is left of `budget_per_task` and the turns left of `max_turns` (at least 1); the first
    message `answer_message_text` (`prompt.rs`, `ResumePlace`: the question, the answer in the
-   person's words, `Editor::files_not_saved_named` as the writes Read cannot see, and the
+   person's words, `Editor::files_not_saved_named` as the writes Read cannot see, what the
+   person did with every file while the task waited (`files_settled_text`: an undo tells the
+   agent not to write the same edits again), and the
    person's edits since the stop as diffs when `edits_since` is known, less a fenced file's,
    else "read before you write"); the record `running` again with its question cleared (on a
    `LiveTask::answering` from the answer's time, so the ledger's seconds count the run, and
@@ -542,7 +560,8 @@ waits for the editor's answer (`Landed`, up to `APPLIED_WITHIN`), so an edit the
 because the person typed in between leaves the reply `WaitsOnItsMark`, never recorded as
 written; `write_note` → `NotesDir::write_reply` and `open_note`, which sends
 `sorcerer/note` so the note opens beside with the cursor left where it was), calls
-`place_reply` and keeps the `Placed` on the record's reply. Each answer is placed by
+`place_reply` and keeps the `Placed` on the record's reply; a `JevWindow::Exceeded` is told once
+a session by `say_when_jev_cannot_read` (`REPLY_TOO_LARGE`), for answers and task replies alike. Each answer is placed by
 `place_once`, which holds `Server::placing` and reads the record again first
 (`waits_to_be_placed`): the overrules and *Dismiss* hold the same lock, so a click made between
 an answer being stored and placed cannot place it a second time, and a dismissal made then is
@@ -686,10 +705,15 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 *Show diff* sends `sorcerer/showDiff { uri, before, title }` (else shows the journal's
 before-file). *Undo this task* plans each file with the host's `undo_of` (from
 `versioned_text_now`), sends the undoable ones as one `undo_edit` and, once applied, records
-`undone` (`record_task_end`) and names the files left alone. `keep_on_save` marks a saved file
-saved (`ShownFile::saved`) in a running task's list and in the finished tasks', settles it in a
-finished task's and records `kept` once every file is; each task touched has its view sent
-again, a kept or undone one once more with that state (`task_view_settled`). `file_closed`
+`undone` (`record_files_settled`) and names the files left alone. `keep_on_save` marks a saved
+file saved (`ShownFile::saved`) in a running task's list and in the finished tasks', settles it in
+a finished task's and records `kept` once every file is (`record_files_settled`: a task waiting on
+its question stays `waiting`, so only an answer, a dismiss or a stop ends a wait). Both go
+through `Server::files_settled`: a task that is over leaves `shown`; a waiting one stays there
+with its files settled and its record updated, so `task_view` still shows it waiting and
+`ShownTask::settles_now` does not record it twice; each task
+touched has its view sent again, a kept or undone one once more with that state
+(`task_view_settled`). `file_closed`
 (the host's `closed`) marks a file whose task write was not saved `FileSaved::ClosedUnsaved`
 (`ShownFile::closed`, through `lost_on_close`): the write is gone, so it is no longer counted
 as not saved and a task buffer has nothing to save there; the next write of the task makes it

@@ -73,6 +73,7 @@ pub fn review_change(
     let report = match pass.run(&scope, req.fresh) {
         Ok(report) => report,
         Err(Halt::JevDidNotAnswer) => return Ok(ReviewOutcome::Skipped(JEV_DID_NOT_ANSWER.into())),
+        Err(Halt::JevCannotRead) => return Ok(ReviewOutcome::Skipped(JEV_CANNOT_READ.into())),
         Err(Halt::Failed(e)) => return Err(e),
     };
     (deps.progress)(&Progress::Stored);
@@ -154,6 +155,8 @@ fn findings_on_disk(store: &dyn FindingStore) -> Result<Findings> {
 const SCRY_IS_OFF: &str = "scry is off ([scry] enabled = false)";
 
 const JEV_DID_NOT_ANSWER: &str = "Jev did not answer";
+
+const JEV_CANNOT_READ: &str = "the change is larger than Jev can read";
 
 /// The line for findings resolved outside the scope: `- put back outside the change, resolved:
 /// 3fa9c0, 0e41bd`.

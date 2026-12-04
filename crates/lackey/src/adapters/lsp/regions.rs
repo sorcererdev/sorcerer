@@ -19,6 +19,7 @@ use crate::adapters::json_region_store::JsonRegionStore;
 use crate::adapters::state_files::StateFiles;
 use crate::domain::budget::TRIAGE_VERB;
 use crate::domain::config::{LackeyConfig, lackey_config};
+use crate::domain::jev_window::JevWindow;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::region_record::RegionRecord;
 use crate::domain::triage::Kind;
@@ -93,7 +94,10 @@ impl Server {
             after,
             landed_by_tools: &landed_by_tools,
         };
-        triage_change(&look, &deps, cancel);
+        if triage_change(&look, &deps, cancel).jev_window == JevWindow::Exceeded {
+            self.client
+                .say_once("jev-too-large", MessageType::WARNING, JEV_CANNOT_READ);
+        }
     }
 
     /// The saved file's questions answered and claims checked, each shown on its line while
@@ -226,3 +230,7 @@ impl Server {
         }
     }
 }
+
+/// What the person is told, once a session, when the branch is larger than Jev can read.
+const JEV_CANNOT_READ: &str =
+    "lackey: this branch's changes are larger than Jev can read; no offers until they shrink";

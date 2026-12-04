@@ -138,9 +138,11 @@ impl LiveTask {
         record.clone()
     }
 
-    /// Counts a file as changed by the task (once).
+    /// Counts a file as changed by the task (once). The write is not saved yet, so the task no
+    /// longer has every file settled, whatever the person did with them while it waited.
     pub fn changed_file(&self, path: &str, new: bool) {
         self.update(|record| {
+            record.files_settled = None;
             if !record.files.iter().any(|file| file.path == path) {
                 record.files.push(TaskFile {
                     path: path.to_string(),

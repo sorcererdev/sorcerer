@@ -291,7 +291,6 @@ impl ScenarioSession {
         ScenarioSession {
             diffs: SessionDiffs {
                 files: own.into_iter().chain(others).collect(),
-                left_out: 0,
             },
         }
     }

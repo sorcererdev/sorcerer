@@ -1506,6 +1506,7 @@ fn a_tasks_line_shows_working_from_the_start() {
     s.settle(Duration::from_millis(200));
     s.run_action("NOTES.md", 5, "lackey: do this");
     s.shown_message("lackey: done");
+    assert!(working_cleared(&s), "the task's line was never cleared");
     let working = working_sent(&s);
     assert_eq!(
         working.first(),
@@ -1517,8 +1518,23 @@ fn a_tasks_line_shows_working_from_the_start() {
         working.contains(&vec![(4, reading.to_string())]),
         "{working:?}"
     );
-    assert_eq!(working.last(), Some(&vec![]));
+    assert!(
+        !working.contains(&vec![]),
+        "cleared once, at the end: {working:?}"
+    );
     s.stop();
+}
+
+/// Whether the editor was told to clear the task's line (a `sorcerer/working` with no lines),
+/// waiting for it: the done message can reach the editor first, so a test that reads the lines
+/// as soon as it sees "done" can miss the clear on a slow machine.
+fn working_cleared(s: &Served) -> bool {
+    s.wait_for(support::WAIT, |message| {
+        matches!(message, lsp_server::Message::Notification(note)
+            if note.method == "sorcerer/working"
+                && note.params["units"].as_array().is_some_and(|units| units.is_empty()))
+    })
+    .is_some()
 }
 
 /// 2026-12-03 review: once the mark stayed home, it stayed at a line number: lines added above
@@ -2486,4 +2502,152 @@ fn a_waiting_task_is_still_waiting_after_the_server_restarts() {
     assert_eq!(state_of("t-waiting"), TaskState::Waiting);
     assert_eq!(tasks[1].question, waiting.question);
     s.stop();
+}
+
+/// A Jev whose every request is over what it can read.
+struct TooLargeJev;
+
+impl sorcerer_models::ports::decider::Decider for TooLargeJev {
+    fn ask(
+        &self,
+        _: &[sorcerer_models::domain::decide::Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<sorcerer_models::domain::decide::Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "the request is larger than Jev can read, even with the long context".into(),
+        })
+    }
+}
+
+#[test]
+fn a_branch_larger_than_jev_can_read_is_told_once_per_session() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::default()),
+            decider: Some(Arc::new(TooLargeJev)),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.type_text(FILE, &with_claim());
+    assert_eq!(
+        s.shown_message("lackey: this branch"),
+        "lackey: this branch's changes are larger than Jev can read; no offers until they shrink"
+    );
+    s.type_text(FILE, &with_claim().replace("two hours", "three hours"));
+    s.settle(Duration::from_millis(300));
+    assert_eq!(s.shown_count("lackey: this branch"), 0, "told once");
+    s.stop();
+}
+
+/// 2026-12-04: saving every file of a task that waits on its question recorded it `kept`, so its
+/// answer could no longer resume it and its question was lost. Saving keeps the files; the task
+/// waits on, and only an answer, a dismiss or a stop ends the wait.
+#[test]
+fn a_waiting_task_whose_files_are_all_saved_is_still_answered_and_resumed() {
+    use lackey::adapters::jsonl_task_store::JsonlTaskStore;
+    use lackey::adapters::task_runner::TaskRunner;
+    use lackey::domain::task::{FilesSettled, OpenQuestion, TaskRecord, TaskState};
+    use lackey::ports::agent::{Session, SessionId};
+    use lackey::ports::task_store::TaskStore;
+    use lackey::usecases::run_task::ResumeOrder;
+    use support::RecordingEditor;
+
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let agent = Arc::new(
+        ScriptedAgent::playing(vec![
+            // the instruction is unsaved: the first write is refused with the buffer
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Finish(0.1),
+        ])
+        .then(vec![Step::Finish(0.1)]),
+    );
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: agent.clone(),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.starts_with("lackey: I can do this"))
+    });
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    s.marks_until(FILE, |marks| {
+        marks.iter().any(|m| m.message.starts_with("\u{2726}"))
+    });
+
+    // the turn ended with a question nobody answered yet: the task waits on it
+    let store = JsonlTaskStore::at(project.root.join(".sorcerer/state/lackey/tasks.jsonl"));
+    let ended = store.read().unwrap().tasks.pop().unwrap();
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Refuse at two hours, or at one?".into(),
+            options: Vec::new(),
+            default: None,
+        }),
+        ..ended
+    };
+    store.append(&waiting).unwrap();
+
+    s.save(FILE);
+    s.marks_until(FILE, |marks| {
+        !marks.iter().any(|m| m.message.starts_with("\u{2726}"))
+    });
+    // its marks are gone, but the editor still shows it waiting for its answer
+    let view = task_state(&s);
+    assert_eq!(
+        (view["state"].as_str(), view["standing"].as_str()),
+        (Some("waiting"), Some("waitingForAnswer"))
+    );
+    assert_eq!(view["files"][0]["saved"], "saved");
+    let lines = || {
+        std::fs::read_to_string(project.root.join(".sorcerer/state/lackey/tasks.jsonl"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let before_second_save = lines();
+    s.save(FILE);
+    s.settle(Duration::from_millis(200));
+    s.stop();
+    assert_eq!(
+        lines(),
+        before_second_save,
+        "a second save records nothing more"
+    );
+    let saved = store.read().unwrap().tasks.pop().unwrap();
+    assert_eq!(saved.state, TaskState::Waiting);
+    assert_eq!(saved.question, waiting.question);
+    assert_eq!(saved.files_settled, Some(FilesSettled::Kept));
+
+    let runner =
+        TaskRunner::open(project.deps(Arc::new(RecordingEditor::at(&project.root)), agent.clone()))
+            .unwrap();
+    let resumed = runner
+        .answer(&ResumeOrder {
+            task: saved.id.clone(),
+            answer: "at two hours".into(),
+            edits_since: None,
+        })
+        .unwrap();
+    // the resumed run wrote nothing more, so its end keeps the files saved while it waited
+    assert_eq!(resumed.state, TaskState::Kept);
+    assert_eq!(
+        agent.requests.lock().unwrap()[1].session,
+        Session::Resumed(SessionId::parse("s1").unwrap())
+    );
 }
