@@ -5,5 +5,5 @@
  /// Closes a table for the night.
  List<Booking> closeTable(List<Booking> bookings, int table) {
 +  print('closing $table');
-   throw UnimplementedError('not implemented');
+   throw UnimplementedError();
  }

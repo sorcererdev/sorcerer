@@ -4,7 +4,7 @@
 textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/dart/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
 tags.scm         sorcerer's own (not vendored; upstream's queries/tags.scm, MIT, queries/LICENSE-tree-sitter-dart, was read and replaced, see below): classes, mixins, extensions and enums as `@definition.class`; functions and methods as `@definition.function`/`@definition.method`; calls.
 lists.scm        sorcerer's own (not vendored): `@arguments`, the `( … )` of a call. There is no `@parameters` (see below).
-placeholders.scm sorcerer's own (not vendored): `@placeholder`, `throw UnimplementedError('hole …')` and `throw UnimplementedError('not implemented')`, as a statement or an `=>` body.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `throw UnimplementedError(…)` with any message or none, as a statement or an `=>` body.
 imports.scm      sorcerer's own (not vendored): `@import.path`, the string of an import, quotes included (`[imports] separator = "'"` takes them off).
 preamble.scm     sorcerer's own (not vendored): `@preamble`, the `library` line.
 # changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and

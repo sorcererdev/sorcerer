@@ -5,6 +5,6 @@
  /// Closes a table for the night.
  List<Booking> closeTable(List<Booking> bookings, int table) {
 +  // which bookings stay open?
-   throw UnimplementedError('not implemented');
+   throw UnimplementedError();
 +  final kept = bookings.take(0);
  }
