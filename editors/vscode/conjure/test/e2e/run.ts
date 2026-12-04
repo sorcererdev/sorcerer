@@ -13,6 +13,7 @@ const EXE = process.platform === 'win32' ? '.exe' : '';
 // CONJURE_E2E_BINARY and CONJURE_E2E_FAKE_CLAUDE name the programs when they are not the
 // workspace's target/debug builds.
 async function main(): Promise<void> {
+  dropModelKeys();
   const conjure = process.env.CONJURE_E2E_BINARY ?? join(TARGET, `conjure${EXE}`);
   const fake = process.env.CONJURE_E2E_FAKE_CLAUDE ?? join(TARGET, `fake-claude${EXE}`);
   for (const [name, path] of [['conjure', conjure], ['fake-claude', fake]]) {
@@ -25,6 +26,16 @@ async function main(): Promise<void> {
   } finally {
     rmSync(base, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+// A key exported in the person's shell must not reach a server (no test calls a model): this
+// process's environment is passed on to VS Code and from it to the server, so the known keys
+// are dropped here, and --force-disable-user-env keeps VS Code (on macOS and Linux) from
+// running the login shell and taking the keys back from its profile.
+const MODEL_KEYS = ['JEV_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+
+function dropModelKeys(): void {
+  for (const key of MODEL_KEYS) delete process.env[key];
 }
 
 function write(path: string, text: string): void {
@@ -75,7 +86,7 @@ async function run(base: string, conjure: string, fake: string): Promise<void> {
     extensionTestsPath: join(__dirname, 'index.js'),
     // a name short enough for the socket VS Code puts in the user data directory
     launchArgs: [ws, '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes',
-      `--user-data-dir=${join(base, 'ud')}`],
+      '--force-disable-user-env', `--user-data-dir=${join(base, 'ud')}`],
     extensionTestsEnv: {
       CONJURE_E2E_WS: ws,
       FAKE_CLAUDE_REPLY: reply(),

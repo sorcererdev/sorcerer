@@ -72,7 +72,6 @@ async function run(base: string, lackey: string, fake: string): Promise<void> {
     ? { APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local') }
     : { XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache') };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
-  // VS Code passes this process's environment on (dropModelKeys took the model keys out of it)
   execFileSync(lackey, ['trust'], { cwd: ws, env: { ...process.env, ...dirs } });
   await runTests({
     version: process.env.VSCODE_VERSION ?? 'stable',
