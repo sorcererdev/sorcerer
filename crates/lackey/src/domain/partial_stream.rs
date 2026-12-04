@@ -410,10 +410,10 @@ mod tests {
 
     #[test]
     fn a_call_whose_path_and_text_have_not_begun_within_4_kb_is_let_go() {
-        let long_command = "x".repeat(KEYS_WITHIN);
+        let long_prompt = "x".repeat(KEYS_WITHIN);
         let lines = [
-            start(1, "Bash"),
-            fragment(1, &format!("{{\"command\": \"{long_command}")),
+            start(1, "Agent"),
+            fragment(1, &format!("{{\"prompt\": \"{long_prompt}")),
             fragment(1, "\", \"path\": \"a.txt\", \"text\": \"b\\n"),
         ];
         assert!(read_all(&lines).is_empty());
