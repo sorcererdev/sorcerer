@@ -1,0 +1,152 @@
+# Cases for the two questions about tasks that triage asks beside a region's kind (design 2.6,
+# R12): `continues` (does a new instruction carry on the task that finished in its file?) and
+# `answers_open_question` (is text written away from the open question its answer?).
+#
+# A `continues` case gives the earlier task (`earlier`, what it said last in `earlier_said`, the
+# line it was asked at) and the new instruction (`file`, `line`, `text`). An
+# `answers_open_question` case gives the question (`asked`, the file and line it stands at) and
+# the text written elsewhere. `label` is `yes` or `no`, the author's.
+
+# ---------------------------------------------------------------- continues
+
+[[case]]
+id = "c01"
+question = "continues"
+earlier = "# Rename the Order model to Purchase everywhere."
+earlier_said = "Renamed Order to Purchase in 16 files. The database table is still named orders."
+earlier_line = 3
+file = "models/order.py"
+line = 5
+text = "# now rename the table too"
+label = "yes"
+why = "the next step of the same rename, named by what the task said last"
+
+[[case]]
+id = "c02"
+question = "continues"
+earlier = "# Refuse cancellations under two hours."
+earlier_said = "handle now raises TooLateToCancel under two hours; tests added."
+earlier_line = 2
+file = "src/cancel_booking.py"
+line = 9
+text = "# and log each refusal"
+label = "yes"
+
+[[case]]
+id = "c03"
+question = "continues"
+earlier = "# Refuse cancellations under two hours."
+earlier_said = "handle now raises TooLateToCancel under two hours; tests added."
+earlier_line = 2
+file = "src/cancel_booking.py"
+line = 9
+text = "# that broke test_cancel_twice, fix it"
+label = "yes"
+why = "a correction of the earlier work"
+
+[[case]]
+id = "c04"
+question = "continues"
+earlier = "# Refuse cancellations under two hours."
+earlier_said = "handle now raises TooLateToCancel under two hours; tests added."
+earlier_line = 2
+file = "src/cancel_booking.py"
+line = 30
+text = "# add a docstring to list_bookings"
+label = "no"
+why = "same file, unrelated work"
+
+[[case]]
+id = "c05"
+question = "continues"
+earlier = "Fill this in"
+earlier_said = "Wrote the Example section: a rename asked in Neovim, step by step."
+earlier_line = 14
+file = "crates/lackey/README.md"
+line = 40
+text = "TBD: the configuration keys"
+label = "no"
+why = "a new placeholder under another heading"
+
+[[case]]
+id = "c06"
+question = "continues"
+earlier = "Fill this in"
+earlier_said = "Wrote the Example section: a rename asked in Neovim, step by step."
+earlier_line = 14
+file = "crates/lackey/README.md"
+line = 22
+text = "shorter please, and show the VS Code keys as well"
+label = "yes"
+
+# ---------------------------------------------------------------- answers_open_question
+
+[[case]]
+id = "a01"
+question = "answers_open_question"
+asked = "The table is named orders. Rename it to purchases, or keep it?"
+asked_in = "notes/lackey/t3-rename-order.md"
+asked_line = 3
+file = "models/order.py"
+line = 4
+text = "# keep the table name for now"
+label = "yes"
+why = "typed under the instruction while the question is in the note"
+
+[[case]]
+id = "a02"
+question = "answers_open_question"
+asked = "Should a refused cancellation still send the customer an email?"
+asked_in = "src/cancel_booking.py"
+asked_line = 3
+file = "src/cancel_booking.py"
+line = 20
+text = "# yes, send the email, with the slot's time in it"
+label = "yes"
+
+[[case]]
+id = "a03"
+question = "answers_open_question"
+asked = "Should a refused cancellation still send the customer an email?"
+asked_in = "src/cancel_booking.py"
+asked_line = 3
+file = "src/notify.py"
+line = 8
+text = "# TODO: batch these emails"
+label = "no"
+why = "about emails, but a note for later in another file"
+
+[[case]]
+id = "a04"
+question = "answers_open_question"
+asked = "Inject a clock port, or call datetime.now() in handle?"
+asked_in = "notes/lackey/t5-late-cancel.md"
+asked_line = 3
+file = "src/cancel_booking.py"
+line = 2
+text = "# inject the clock"
+label = "yes"
+
+[[case]]
+id = "a05"
+question = "answers_open_question"
+asked = "Inject a clock port, or call datetime.now() in handle?"
+asked_in = "notes/lackey/t5-late-cancel.md"
+asked_line = 3
+file = "src/cancel_booking.py"
+line = 30
+text = "# Why does list_bookings sort by id?"
+label = "no"
+why = "a question of the person's own"
+
+[[case]]
+id = "a06"
+question = "answers_open_question"
+asked = "The table is named orders. Rename it to purchases, or keep it?"
+asked_in = "notes/lackey/t3-rename-order.md"
+asked_line = 3
+file = "docs/schema.md"
+line = 12
+text = "Rename the users table to accounts."
+label = "no"
+why = "an instruction about another table"
