@@ -19,7 +19,7 @@ use crate::domain::task::{OpenQuestion, TaskRecord, TaskState};
 use crate::ports::agent::NextEvent;
 use crate::ports::editor::{JournalEntry, TaskReply};
 
-use super::finish::{Ending, finish_task};
+use super::finish::{Ending, NotContinued, finish_task};
 use super::showing::{
     heard_from_the_agent, show_activity, show_composing, show_quiet_when_due, show_steps,
 };
@@ -60,7 +60,7 @@ pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
             NextEvent::Ended => {
                 break ended_with_no_result(&live, anything_came, running.error_output());
             }
-            NextEvent::Event(AgentEvent::SessionGone) => break Ending::SessionGone,
+            NextEvent::Event(AgentEvent::SessionGone) => break session_gone(&live),
             NextEvent::Event(AgentEvent::Finished(finished)) => {
                 running.close_input();
                 break Ending::Finished(finished);
@@ -85,15 +85,36 @@ pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
 ///
 /// A resumed run that nothing at all came from never took its answer: `claude` prints its
 /// first line (`system/init`) before it calls a model, so nothing was spent, and the task
-/// waits on its question again. Every other run ended early.
+/// waits on its question again. The same holds for the run of a task that was to carry an
+/// earlier one on: nothing ran, so it is not charged what was left of its cap. Every other
+/// run ended early.
 fn ended_with_no_result(live: &LiveTask, anything_came: bool, said: String) -> Ending {
     match &live.answering {
         Some(question) if !anything_came => Ending::AnswerNotTaken {
             question: question.clone(),
             said,
         },
+        None if !anything_came && begins_on_an_earlier_session(live) => {
+            Ending::NotContinued(NotContinued::NothingCame { said })
+        }
         _ => Ending::EndedEarly { said },
     }
+}
+
+/// How a run ended whose session `claude` said is gone: the answer's, or the session of the
+/// earlier task this one was to carry on.
+fn session_gone(live: &LiveTask) -> Ending {
+    if begins_on_an_earlier_session(live) {
+        Ending::NotContinued(NotContinued::SessionGone)
+    } else {
+        Ending::SessionGone
+    }
+}
+
+/// Whether this is the first run of a task that carries an earlier one on (R12): it resumes a
+/// session that is not its own yet, and answers no question.
+fn begins_on_an_earlier_session(live: &LiveTask) -> bool {
+    live.answering.is_none() && live.record().continues.is_some()
 }
 
 /// One thing the agent did: the session's id kept, a tool call shown on the status line and
@@ -313,6 +334,7 @@ pub(super) fn state_after(ending: &Ending, record: &TaskRecord) -> TaskState {
         Ending::AnswerNotTaken { .. } => TaskState::Waiting,
         Ending::Stopped | Ending::CapReached => TaskState::Stopped,
         Ending::SessionGone => TaskState::Done,
+        Ending::NotContinued(_) => TaskState::Failed,
     }
 }
 

@@ -183,6 +183,23 @@ pub fn session_gone_text() -> String {
     "lackey: that session is gone · your answer is offered as a new task".to_string()
 }
 
+/// The message when a task that was to carry an earlier one on got nothing from the agent,
+/// with why (that the session is gone, or the first line the agent said on its way out;
+/// nothing when it said nothing):
+/// `lackey: the earlier task could not be continued (its session is gone) · nothing was spent ·
+/// do this as a new task`.
+pub fn not_continued_text(why: &str) -> String {
+    let why = first_line_said(why);
+    let in_words = if why.is_empty() {
+        String::new()
+    } else {
+        format!(" ({why})")
+    };
+    format!(
+        "lackey: the earlier task could not be continued{in_words} · nothing was spent · do this as a new task"
+    )
+}
+
 /// The message when a resumed run ended before the agent took the answer, with what the agent
 /// said on its way out (its first line; nothing when it said nothing):
 /// `lackey: claude ended before it took your answer (Not logged in) · nothing was spent · the

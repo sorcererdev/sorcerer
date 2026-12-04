@@ -417,8 +417,21 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    `start_task`) with `Beginning::Continues`: a new record whose `session_id` and
    `session_spend` are the earlier task's and whose `continues` names it, `cost_usd` 0, the
    whole `budget_per_task` and `max_turns`, and `Session::Resumed`, so every flag is passed
-   again. Its first run's cost is what the session's total grew by since the earlier task's
-   last report, so it has a full cap of its own; the day's cap is checked as at any start.
+   again. Its first run's cost is what the session's total grew by since the session's last
+   run, so it has a full cap of its own; the day's cap is checked as at any start.
+   `SessionNow::of` reads where the session stands over every task that ran on it (the
+   finished task and each task that carried it on): `Gone` when one of them found it gone,
+   `HeldByATask` while one of them is not over (a task that waits on its question resumes
+   that session and counts from its own record), else `Free` at the spend of the task that
+   ran on it last. Only `Free` is carried on; the last task's spend and not the finished
+   task's, because a task that carried it on and was then stopped, failed or undone spent on
+   the session too, and counted from the older figure that spend would be charged twice and
+   taken out of the next task's cap. A first run that gets nothing from the agent
+   (`begins_on_an_earlier_session` in `follow.rs`: claude says the session is gone, or the
+   process ends before its first line) is `Ending::NotContinued`: the task is `failed`, $0 is
+   charged (not the rest of the cap an early end is charged), the note is `session gone` or
+   `not continued: <claude's first line>`, and the message is `lackey: the earlier task could
+   not be continued (…) · nothing was spent · do this as a new task` (`not_continued_text`).
 
 `LiveTask` (`task_deps.rs`) is what the follow loop and the loopback threads share: the record
 behind a mutex, when the run started (`run_started`, `run_seconds`), whether the turn spoke, the calls' usage seen (`used`, `cost_seen`), the
@@ -682,7 +695,9 @@ same on the line. A region Jev took for the answer to a question still open
 (`answer_it_offers`, `continuing.rs` in the server) offers *send this as your answer to "…"*
 (`lackey.sendAsAnswer [region, question]` → `send_region_as_answer` → `answer_question`, the
 path an option takes) in place of *do this*, and its mark says it reads as the answer; nothing
-sends it but the action. `continuing.rs` also gives triage its `TasksNow` (`tasks_now`) and
+sends it but the action. Such a region (`RegionRecord::was_taken_for_an_answer`) never offers a
+task and is never answered or checked on save, also once its question is closed, when it has
+no mark: Jev often calls an answer (`# keep the table as it is`) an instruction as well. `continuing.rs` also gives triage its `TasksNow` (`tasks_now`) and
 the talk lines (`talk_in`: each question's lines and its typed answer, open or sent). `execute` routes the
 twenty `lackey.*` commands (`lackey.taskState` is asked by an editor, never offered on a line); the slow ones
 (*do this*, *Dismiss*, a label, the overrules) go to a thread. `lackey.putInline` and

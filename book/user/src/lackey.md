@@ -630,7 +630,9 @@ box, no picker (the picker is only for a command's permission).
   to the open question? When it says yes, the text's line says `lackey: this reads as your
   answer to "…" · its action sends it` and offers *lackey: send this as your answer to "…"*
   in place of *do this*, and the do-this key (`<leader>ma`, `ctrl+m a`) runs it. It is never
-  sent unasked, and saving sends nothing. Without Jev only
+  sent unasked, and saving sends nothing. Once it is sent, or the question is answered another
+  way, the line offers nothing more: text lackey took for an answer is never offered as a new
+  task (change the text if you meant an instruction). Without Jev only
   the rule of position holds. What you type under the question itself is never read by Jev at
   all: it is the answer, so it costs no call and is never offered as a new task.
 
@@ -655,6 +657,14 @@ fresh session, as always. When Jev says the instruction is new work, only the us
 is offered. Without Jev nothing decides in its place: only *do this as a new task* is offered,
 and it says `continuing needs Jev`. The task considered is the latest that finished its turn
 in that file; one that failed, was stopped, interrupted or undone is not carried on.
+
+Continuing is refused, with `lackey: task … cannot be continued · do this as a new task`, when
+the earlier task is no longer `done` or `kept`, when a task that already carried it on still
+waits on its question (answer that one first), and when its session was found gone before.
+When the session turns out to be gone at the start (Claude Code deletes old sessions), nothing
+runs and nothing is spent: the new task ends `failed` with `lackey: the earlier task could not
+be continued (its session is gone) · nothing was spent · do this as a new task`, and *do this
+as a new task* is still on the line.
 
 A continuing task is a new task: its own line in `tasks.jsonl` (with `continues` naming the
 earlier one), its own marks, diff and undo, and its own full $2.00, counted from the session's

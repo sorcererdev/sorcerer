@@ -3951,6 +3951,45 @@ fn an_instruction_jev_says_continues_is_offered_as_a_resume() {
     a.s.stop();
 }
 
+/// Claude Code deletes old sessions. A continue on one that is gone runs nothing, says so, and
+/// leaves *as a new task* on the line; a second try does not start the agent again.
+#[test]
+fn a_continue_on_a_session_that_is_gone_says_so_and_as_a_new_task_stays_on_the_line() {
+    let jev = StubJev::saying("instruction", 0.9, 0.9).continuing(0.8);
+    let a = finished_task(
+        Some(jev),
+        vec![Step::Finish(0.2)],
+        vec![Step::Event(AgentEvent::SessionGone)],
+    );
+    let s = &a.s;
+    s.type_text(ASKED_IN, FOLLOW_UP);
+    s.marks_until(ASKED_IN, |marks| {
+        marks.iter().any(|mark| mark.message.contains("continues"))
+    });
+    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    s.shown_message(
+        "lackey: the earlier task could not be continued (its session is gone) \u{b7} nothing was spent \u{b7} do this as a new task",
+    );
+    let records = task_records(&a.project);
+    assert_eq!(records[1]["state"], "failed", "{records:?}");
+    assert_eq!(records[1]["cost_usd"], 0.0, "{records:?}");
+    let titles = s.titles(ASKED_IN, 4);
+    assert!(
+        titles
+            .iter()
+            .any(|title| title.starts_with("lackey: do this as a new task")),
+        "{titles:?}"
+    );
+    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    let refused = s.shown_message("lackey: task ");
+    assert!(
+        refused.ends_with("cannot be continued \u{b7} do this as a new task"),
+        "{refused}"
+    );
+    assert_eq!(a.agent.requests.lock().unwrap().len(), 2);
+    a.s.stop();
+}
+
 #[test]
 fn an_instruction_jev_says_is_new_work_is_offered_as_always() {
     let jev = StubJev::saying("instruction", 0.9, 0.9).continuing(0.1);
@@ -4086,6 +4125,27 @@ fn an_answer_typed_elsewhere_is_offered_never_sent() {
     let requests = a.agent.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].prompt.contains("keep the table as it is"));
+    // Jev also called the answer an instruction: once it is sent and its question is closed,
+    // its line carries no offer, so the do-this key cannot start a task with the answer
+    let marks = s.marks_until(ASKED_IN, |marks| {
+        !marks.iter().any(|mark| {
+            mark.message
+                .starts_with("lackey: this reads as your answer")
+        })
+    });
+    assert!(
+        !marks
+            .iter()
+            .any(|mark| mark.message.starts_with("lackey: I can do this")),
+        "{marks:?}"
+    );
+    let titles = s.titles(ASKED_IN, 4);
+    assert!(
+        !titles
+            .iter()
+            .any(|title| title.starts_with("lackey: do this")),
+        "{titles:?}"
+    );
     a.s.stop();
 }
 

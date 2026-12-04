@@ -52,6 +52,11 @@ impl Server {
             let message = reads_as_answer_text(&answers.title);
             return Some(self.region_diagnostic(record, range, message, DiagnosticSeverity::HINT));
         }
+        if record.was_taken_for_an_answer() {
+            // its question is closed: the text was the person's answer, so it carries no offer
+            // and no "answered on save"
+            return None;
+        }
         let kind = record.acting_kind()?;
         let (message, severity) = match (&record.reply, kind) {
             (Some(reply), _) if reply.verdict == ReplyVerdict::Failed => {

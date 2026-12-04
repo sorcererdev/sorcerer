@@ -10,9 +10,11 @@ use crate::domain::budget::{day_allows, spent_today};
 use crate::domain::edits_text::{FileEdit, unsaved_edits_text};
 use crate::domain::log_text::usd;
 use crate::domain::prompt::{TaskPlace, agent_rules, task_prompt};
+use crate::domain::session_spend::SessionSpend;
 use crate::domain::task::{TaskRecord, TaskState, task_id};
 use crate::ports::agent::{Running, Session, SessionId, TaskRequest, WayBack};
 
+use super::finish::SESSION_GONE_NOTE;
 use super::task_deps::{LiveTask, TaskDeps};
 
 /// What the person asked for and where.
@@ -157,8 +159,8 @@ impl Beginning {
     }
 }
 
-/// The earlier task to carry on, when it can be: it finished its turn and its session is one
-/// claude gives.
+/// The earlier task to carry on, when it can be: it finished its turn, its session is one
+/// claude gives, and the session is free and still there (`SessionNow`).
 fn carried_on(earlier: &str, deps: &TaskDeps) -> Result<Beginning, TaskRefused> {
     let cannot = || TaskRefused::CannotContinue {
         task: earlier.to_string(),
@@ -169,7 +171,7 @@ fn carried_on(earlier: &str, deps: &TaskDeps) -> Result<Beginning, TaskRefused> 
         .map_err(|e| TaskRefused::NotStarted(e.to_string()))?
         .tasks;
     let task = tasks
-        .into_iter()
+        .iter()
         .find(|task| task.id == earlier)
         .filter(|task| matches!(task.state, TaskState::Done | TaskState::Kept))
         .ok_or_else(cannot)?;
@@ -178,10 +180,61 @@ fn carried_on(earlier: &str, deps: &TaskDeps) -> Result<Beginning, TaskRefused> 
         .as_deref()
         .and_then(SessionId::parse)
         .ok_or_else(cannot)?;
+    let SessionNow::Free(spend) = SessionNow::of(&tasks, task) else {
+        return Err(cannot());
+    };
     Ok(Beginning::Continues {
-        earlier: Box::new(task),
+        earlier: Box::new(TaskRecord {
+            session_spend: spend,
+            ..task.clone()
+        }),
         session,
     })
+}
+
+/// Where the session of a finished task stands now, over every task that ran on it: the
+/// finished task itself, and each task that carried it on since.
+enum SessionNow {
+    /// No task holds it: the next task can carry it on, counting its spend from here.
+    Free(SessionSpend),
+    /// A task on it waits on its question, or its agent runs: that task's next run counts
+    /// from where its own record stands, so a second task in between would be counted twice.
+    HeldByATask,
+    /// A task that was to resume it found it gone.
+    Gone,
+}
+
+impl SessionNow {
+    /// The session's standing: gone when any task found it so, held while a task on it is not
+    /// over, else free at the spend of the task that ran on it last.
+    ///
+    /// The spend is the last task's and not the finished task's own, because a task that
+    /// carried it on and was then stopped, failed or undone spent on the session too: counted
+    /// from the finished task's figure, that spend would be charged again to the next task and
+    /// taken out of its fresh cap.
+    ///
+    /// Example: a task ended `done` with the session at $1.71; a task that carried it on was
+    /// stopped with the session at $2.01; the next task to carry it on counts from $2.01.
+    fn of(tasks: &[TaskRecord], finished: &TaskRecord) -> SessionNow {
+        let on_it: Vec<&TaskRecord> = tasks
+            .iter()
+            .filter(|task| task.session_id == finished.session_id)
+            .collect();
+        if on_it
+            .iter()
+            .any(|task| task.note.as_deref() == Some(SESSION_GONE_NOTE))
+        {
+            return SessionNow::Gone;
+        }
+        if on_it.iter().any(|task| !task.state.is_over()) {
+            return SessionNow::HeldByATask;
+        }
+        let last = on_it
+            .iter()
+            .max_by_key(|task| task.ended.unwrap_or(task.started))
+            .map_or(finished.session_spend, |task| task.session_spend);
+        SessionNow::Free(last)
+    }
 }
 
 /// The steps of [`start_task`], for a task on its own session or on an earlier task's.

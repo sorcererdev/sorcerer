@@ -2089,7 +2089,32 @@ struct AfterAFinishedTask {
     _project: TempProject,
     runner: TaskRunner,
     agent: Arc<ScriptedAgent>,
+    editor: Arc<RecordingEditor>,
     earlier: TaskRecord,
+}
+
+impl AfterAFinishedTask {
+    /// What each of the ledger's task rows cost, in order.
+    fn ledger_rows(&self) -> Vec<f64> {
+        let errands = self.runner.deps().ledger.read().unwrap().errands;
+        errands
+            .iter()
+            .filter(|errand| errand.verb == "task")
+            .filter_map(|errand| errand.cost_usd)
+            .collect()
+    }
+
+    /// The last message a task ended with.
+    fn last_end_text(&self) -> String {
+        self.editor
+            .finished
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .1
+            .clone()
+    }
 }
 
 /// The first task runs `first` and is done; the agent plays `next` on its next run.
@@ -2097,13 +2122,14 @@ fn after_a_finished_task(first: Vec<Step>, next: Vec<Step>) -> AfterAFinishedTas
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
     let editor = Arc::new(RecordingEditor::at(&project.root));
     let agent = Arc::new(ScriptedAgent::playing(first).then(next));
-    let runner = TaskRunner::open(project.deps(editor, agent.clone())).unwrap();
+    let runner = TaskRunner::open(project.deps(editor.clone(), agent.clone())).unwrap();
     let earlier = runner.run(&order()).unwrap();
     assert_eq!(earlier.state, TaskState::Done);
     AfterAFinishedTask {
         _project: project,
         runner,
         agent,
+        editor,
         earlier,
     }
 }
@@ -2120,6 +2146,7 @@ fn a_continuing_task_has_its_own_cap() {
         agent,
         earlier,
         _project,
+        ..
     } = after_a_finished_task(vec![Step::Finish(1.71)], vec![Step::Finish(2.21)]);
     let record = continued(&runner, &earlier.id).unwrap();
     let requests = agent.requests.lock().unwrap().clone();
@@ -2178,6 +2205,7 @@ fn a_task_that_did_not_finish_its_turn_is_not_continued() {
         agent,
         earlier,
         _project,
+        ..
     } = after_a_finished_task(vec![Step::Finish(0.3)], Vec::new());
     let undone = TaskRecord {
         state: TaskState::Undone,
@@ -2193,4 +2221,95 @@ fn a_task_that_did_not_finish_its_turn_is_not_continued() {
         )
     );
     assert_eq!(agent.requests.lock().unwrap().len(), 1);
+}
+
+/// A task that carried the session on and was then undone spent on it too. The next task to
+/// carry the finished one on counts from where the session stands now: its $2 is whole, and
+/// the undone task's $0.30 is not charged twice.
+#[test]
+fn a_task_continued_again_counts_from_where_its_session_stands_now() {
+    let after = after_a_finished_task(vec![Step::Finish(1.71)], vec![Step::Finish(2.01)]);
+    after
+        .agent
+        .later_runs
+        .lock()
+        .unwrap()
+        .push_back(vec![Step::Finish(2.51)]);
+    let second = continued(&after.runner, &after.earlier.id).unwrap();
+    let undone = TaskRecord {
+        state: TaskState::Undone,
+        ..second.clone()
+    };
+    after.runner.deps().tasks.append(&undone).unwrap();
+    let third = continued(&after.runner, &after.earlier.id).unwrap();
+    assert!(close(third.cost_usd, 0.50), "{}", third.cost_usd);
+    let rows = after.ledger_rows();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(
+        close(rows[0], 1.71) && close(rows[1], 0.30) && close(rows[2], 0.50),
+        "{rows:?}"
+    );
+}
+
+/// A task that carried the session on and waits on its question still holds it: its answer
+/// resumes that session and counts from its own record, so no other task runs on it meanwhile.
+#[test]
+fn a_session_a_waiting_task_holds_is_not_continued() {
+    let after = after_a_finished_task(vec![Step::Finish(0.3)], Vec::new());
+    let waiting = TaskRecord {
+        id: "t-waits".into(),
+        state: TaskState::Waiting,
+        continues: Some(after.earlier.id.clone()),
+        ..after.earlier.clone()
+    };
+    after.runner.deps().tasks.append(&waiting).unwrap();
+    let refused = continued(&after.runner, &after.earlier.id).unwrap_err();
+    assert_eq!(
+        refused.text(),
+        format!(
+            "lackey: task {} cannot be continued \u{b7} do this as a new task",
+            after.earlier.id
+        )
+    );
+    assert_eq!(after.agent.requests.lock().unwrap().len(), 1);
+}
+
+/// The earlier task's session is gone (claude deletes old sessions): nothing ran, so nothing
+/// is charged, the new task is `failed` and says what to do, and the session is not tried
+/// again.
+#[test]
+fn a_continuing_task_whose_session_is_gone_fails_and_costs_nothing() {
+    let after = after_a_finished_task(
+        vec![Step::Finish(0.3)],
+        vec![Step::Event(AgentEvent::SessionGone)],
+    );
+    let record = continued(&after.runner, &after.earlier.id).unwrap();
+    assert_eq!(record.state, TaskState::Failed);
+    assert_eq!(record.note.as_deref(), Some("session gone"));
+    assert!(close(record.cost_usd, 0.0), "{}", record.cost_usd);
+    assert_eq!(
+        after.last_end_text(),
+        "lackey: the earlier task could not be continued (its session is gone) · nothing was spent · do this as a new task"
+    );
+    assert_eq!(after.ledger_rows(), [0.3, 0.0]);
+
+    let refused = continued(&after.runner, &after.earlier.id).unwrap_err();
+    assert!(matches!(refused, TaskRefused::CannotContinue { .. }));
+    assert_eq!(after.agent.requests.lock().unwrap().len(), 2);
+}
+
+/// The wording of a gone session is not measured. A run that was to carry a task on and ends
+/// with nothing at all from the agent ran nothing: it is not charged the $2 an early end is.
+#[test]
+fn a_continuing_run_nothing_came_from_fails_and_costs_nothing() {
+    let after = after_a_finished_task(vec![Step::Finish(0.3)], Vec::new());
+    let record = continued(&after.runner, &after.earlier.id).unwrap();
+    assert_eq!(record.state, TaskState::Failed);
+    assert_eq!(record.note.as_deref(), Some("not continued"));
+    assert!(close(record.cost_usd, 0.0), "{}", record.cost_usd);
+    assert_eq!(
+        after.last_end_text(),
+        "lackey: the earlier task could not be continued · nothing was spent · do this as a new task"
+    );
+    assert_eq!(after.ledger_rows(), [0.3, 0.0]);
 }
