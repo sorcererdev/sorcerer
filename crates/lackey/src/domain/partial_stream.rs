@@ -26,11 +26,6 @@ const PATH_KEYS: [&str; 2] = ["file_path", "path"];
 /// The keys it names the file's text by: the built-in `Write`'s, then `write_file`'s.
 const TEXT_KEYS: [&str; 2] = ["content", "text"];
 
-/// A call whose path and text have not both begun within its first 4096 bytes of input is
-/// not writing a file the reader can follow (a `Bash` command, a subagent's prompt, an `Edit`)
-/// and is let go, so the keys are never searched for in a long input at every fragment.
-const KEYS_WITHIN: usize = 4096;
-
 /// Reads the stream line by line, one reader per run. A `stream_event` line becomes at most a
 /// `Composing` event; any other line is read as `events_of_line` reads it.
 ///
@@ -86,10 +81,7 @@ impl PartialStreamReader {
     fn add_fragment(&mut self, index: u64, delta: &Value, now: Duration) -> Option<AgentEvent> {
         let fragment = delta["partial_json"].as_str()?;
         let block = self.blocks.get_mut(&index)?;
-        if block.add(fragment) == Following::LetGo {
-            self.blocks.remove(&index);
-            return None;
-        }
+        block.input.read(fragment);
         let news = block.news()?;
         let due = self
             .last_passed
@@ -102,20 +94,10 @@ impl PartialStreamReader {
     }
 }
 
-/// Whether a tool call is still worth following after a fragment.
-#[derive(Debug, PartialEq, Eq)]
-enum Following {
-    On,
-    /// Its path and text did not both begin within `KEYS_WITHIN` bytes.
-    LetGo,
-}
-
-/// The input JSON of one tool call, as far as its fragments have come.
+/// One tool call being written: its name, its input so far, and what was last told of it.
 struct ToolInput {
     tool: String,
-    json: String,
-    path: Option<String>,
-    text: TextSoFar,
+    input: InputSoFar,
     /// What was last told, so the same news is not told twice.
     told: Option<(String, usize)>,
 }
@@ -124,35 +106,16 @@ impl ToolInput {
     fn of(tool: &str) -> ToolInput {
         ToolInput {
             tool: tool.to_string(),
-            json: String::new(),
-            path: None,
-            text: TextSoFar::default(),
+            input: InputSoFar::default(),
             told: None,
-        }
-    }
-
-    /// Takes one more fragment, and says whether the call is still worth following.
-    fn add(&mut self, fragment: &str) -> Following {
-        self.json.push_str(fragment);
-        if self.path.is_none() {
-            self.path = PATH_KEYS
-                .iter()
-                .find_map(|key| string_value(&self.json, key));
-        }
-        self.text.read_more(&self.json);
-        let keys_missing = self.path.is_none() || !self.text.began();
-        if keys_missing && self.json.len() > KEYS_WITHIN {
-            Following::LetGo
-        } else {
-            Following::On
         }
     }
 
     /// The file and its whole lines so far, when its text has begun and that was not told yet.
     /// A call with a path but no text (`Read`, a `Grep` in a folder) is no file being written.
     fn news(&self) -> Option<(String, usize)> {
-        let path = self.path.clone().filter(|_| self.text.began())?;
-        let news = (path, self.text.lines);
+        let path = self.input.path.clone().filter(|_| self.input.text_began)?;
+        let news = (path, self.input.lines);
         (self.told.as_ref() != Some(&news)).then_some(news)
     }
 
@@ -166,91 +129,158 @@ impl ToolInput {
     }
 }
 
-/// The file's text as it has come, counted as it arrives: only the whole lines, never the text
-/// itself, so a long file is not scanned again at each fragment.
+/// A tool call's input JSON as far as its fragments have come, read as they arrive: each byte
+/// is looked at once, when its fragment comes, however long the input grows. Only the top
+/// level of the object is read: its keys, the path's value whole, and the newlines of the
+/// text's value; keys inside nested objects and arrays are not the call's own.
+///
+/// Example: `{"why": "path", "path": "a.txt", "text": "x\ny\n` read in any number of
+/// fragments has the path `a.txt`, its text begun, and 2 lines; the `"path"` given as a value
+/// is no key.
 #[derive(Default)]
-struct TextSoFar {
-    /// Where the text's first character is in the JSON, once its key has come.
-    starts_at: Option<usize>,
-    /// How far into the JSON has been counted.
-    counted_to: usize,
-    /// The last character counted was a backslash, so the next one is escaped.
-    escaping: bool,
-    /// The text's closing quote has come.
-    ended: bool,
+struct InputSoFar {
+    /// The fragments joined; the path and the keys are cut from it once they close.
+    json: String,
+    /// How deep in objects and arrays the next byte is: 1 is the call's own object.
+    depth: usize,
+    place: Place,
+    /// The string being read, if the next byte is inside one.
+    string: Option<OpenString>,
+    /// The last key read at the top level.
+    key: Option<String>,
+    /// The file's path, once its string has closed.
+    path: Option<String>,
+    /// The file's text has begun (its opening quote has come).
+    text_began: bool,
     /// The newlines (`\n` escapes, not `\\n`) in the text so far.
     lines: usize,
 }
 
-impl TextSoFar {
-    /// Counts what came since the last call: `json` is the whole input so far.
-    fn read_more(&mut self, json: &str) {
-        if self.ended || !self.found_the_start(json) {
-            return;
-        }
-        for byte in json.bytes().skip(self.counted_to) {
-            match (self.escaping, byte) {
-                (true, b'n') => self.lines += 1,
-                (false, b'\\') => {
-                    self.escaping = true;
-                    continue;
-                }
-                (false, b'"') => {
-                    self.ended = true;
-                    break;
-                }
-                _ => {}
-            }
-            self.escaping = false;
-        }
-        self.counted_to = json.len();
-    }
-
-    fn began(&self) -> bool {
-        self.starts_at.is_some()
-    }
-
-    /// Whether the text's key and opening quote have come (counting starts just after).
-    fn found_the_start(&mut self, json: &str) -> bool {
-        if self.starts_at.is_none() {
-            self.starts_at = TEXT_KEYS.iter().find_map(|key| value_starts_at(json, key));
-            self.counted_to = self.starts_at.unwrap_or(0);
-        }
-        self.starts_at.is_some()
-    }
+/// Where the next byte is in the call's own object, between its tokens.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Before the object's `{`, or in a nested value.
+    #[default]
+    Elsewhere,
+    BeforeKey,
+    BeforeColon,
+    BeforeValue,
+    AfterValue,
 }
 
-/// The string value of a top-level key, once its closing quote has come: `{"path": "a\nb"}`
-/// has `path` = `a` and a newline and `b`.
-fn string_value(json: &str, key: &str) -> Option<String> {
-    let start = value_starts_at(json, key)?;
-    let mut escaping = false;
-    for (offset, c) in json[start..].char_indices() {
-        match c {
-            _ if escaping => escaping = false,
-            '\\' => escaping = true,
-            '"' => {
-                let raw = &json[start - 1..=start + offset];
-                return serde_json::from_str(raw).ok();
+/// A string whose closing quote has not come yet: what it is, where its opening quote is, and
+/// whether the byte before was an escaping backslash.
+struct OpenString {
+    role: Role,
+    opened_at: usize,
+    escaping: bool,
+}
+
+/// What a string at the top level is to the reader.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Key,
+    Path,
+    Text,
+    Other,
+}
+
+impl InputSoFar {
+    /// Reads one more fragment, byte by byte, from where the last one ended.
+    fn read(&mut self, fragment: &str) {
+        let starts_at = self.json.len();
+        self.json.push_str(fragment);
+        for (offset, byte) in fragment.bytes().enumerate() {
+            self.read_byte(starts_at + offset, byte);
+        }
+    }
+
+    fn read_byte(&mut self, at: usize, byte: u8) {
+        if self.string.is_some() {
+            return self.read_string_byte(at, byte);
+        }
+        match byte {
+            b'"' => self.open_string(at),
+            b'{' | b'[' => {
+                self.depth += 1;
+                if self.depth == 1 && byte == b'{' {
+                    self.place = Place::BeforeKey;
+                }
             }
+            b'}' | b']' => {
+                self.depth = self.depth.saturating_sub(1);
+                if self.depth == 1 {
+                    self.place = Place::AfterValue;
+                }
+            }
+            b':' if self.depth == 1 => self.place = Place::BeforeValue,
+            b',' if self.depth == 1 => self.place = Place::BeforeKey,
             _ => {}
         }
     }
-    None
-}
 
-/// Where the first character of the string value of `key` is: after `"key"`, a colon and the
-/// opening quote, with any spaces between. An escaped `\"key\"` inside another string does not
-/// match, since its closing quote is preceded by a backslash; `"key"` as a value (no colon
-/// after it) is passed over for a later one.
-fn value_starts_at(json: &str, key: &str) -> Option<usize> {
-    let name = format!("\"{key}\"");
-    json.match_indices(&name).find_map(|(at, _)| {
-        let rest = json[at + name.len()..].trim_start();
-        let rest = rest.strip_prefix(':')?.trim_start();
-        rest.strip_prefix('"')?;
-        Some(json.len() - rest.len() + 1)
-    })
+    fn open_string(&mut self, at: usize) {
+        let role = match (self.depth, self.place) {
+            (1, Place::BeforeKey) => Role::Key,
+            (1, Place::BeforeValue) => self.role_of_value(),
+            _ => Role::Other,
+        };
+        if role == Role::Text {
+            self.text_began = true;
+        }
+        self.string = Some(OpenString {
+            role,
+            opened_at: at,
+            escaping: false,
+        });
+    }
+
+    /// The first value under a path key is the path, the first under a text key the text.
+    fn role_of_value(&self) -> Role {
+        let key = self.key.as_deref().unwrap_or_default();
+        if self.path.is_none() && PATH_KEYS.contains(&key) {
+            Role::Path
+        } else if !self.text_began && TEXT_KEYS.contains(&key) {
+            Role::Text
+        } else {
+            Role::Other
+        }
+    }
+
+    fn read_string_byte(&mut self, at: usize, byte: u8) {
+        let Some(open) = self.string.as_mut() else {
+            return;
+        };
+        match (open.escaping, byte) {
+            (true, _) => {
+                open.escaping = false;
+                if open.role == Role::Text && byte == b'n' {
+                    self.lines += 1;
+                }
+            }
+            (false, b'\\') => open.escaping = true,
+            (false, b'"') => self.close_string(at),
+            _ => {}
+        }
+    }
+
+    fn close_string(&mut self, at: usize) {
+        let Some(open) = self.string.take() else {
+            return;
+        };
+        let raw = &self.json[open.opened_at..=at];
+        match open.role {
+            Role::Key => {
+                self.key = serde_json::from_str(raw).ok();
+                self.place = Place::BeforeColon;
+            }
+            Role::Path => self.path = serde_json::from_str(raw).ok(),
+            Role::Text | Role::Other => {}
+        }
+        if self.depth == 1 && open.role != Role::Key {
+            self.place = Place::AfterValue;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -409,23 +439,12 @@ mod tests {
     }
 
     #[test]
-    fn a_call_whose_path_and_text_have_not_begun_within_4_kb_is_let_go() {
-        let long_prompt = "x".repeat(KEYS_WITHIN);
-        let lines = [
-            start(1, "Agent"),
-            fragment(1, &format!("{{\"prompt\": \"{long_prompt}")),
-            fragment(1, "\", \"path\": \"a.txt\", \"text\": \"b\\n"),
-        ];
-        assert!(read_all(&lines).is_empty());
-    }
-
-    #[test]
     fn a_key_name_used_as_a_value_is_passed_over_and_an_escaped_quote_kept() {
         let lines = [
             start(0, "mcp__lackey__write_file"),
             fragment(
                 0,
-                "{\"why\": \"path\", \"path\": \"say \\\"hi\\\".txt\", \"text\": \"a\\n",
+                "{\"meta\": {\"path\": \"no.txt\"}, \"why\": \"path\", \"path\": \"say \\\"hi\\\".txt\", \"text\": \"a\\n",
             ),
         ];
         assert_eq!(

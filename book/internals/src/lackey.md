@@ -51,14 +51,19 @@ connections answered at once; past that a connection is closed unanswered.
   subtype (`thinking_tokens`, `hook_started`, `hook_response`, any new one) is nothing.
 - `partial_stream.rs`: `PartialStreamReader`, the stateful reader of the `stream_event` lines
   (see *The harness*): `events_of(line, now)` gives a `Composing` for them and defers every
-  other line to `events_of_message`. It keeps one `ToolInput` per block `index` (the tool's
-  name, the fragments joined, the path once its string has closed, the `\n` escapes counted as
-  they arrive in `TextSoFar`) and passes an event on at most every 500 ms; `now`, the time since the run began, is a
-  parameter so the tests move the clock. A block is told only once its text has begun (a `Read`
-  or a `Grep` with a `path` is no file being written); one whose path and text have not both
-  begun within its first 4096 bytes (`KEYS_WITHIN`: a long command, a subagent's prompt) is let
-  go, so no fragment rescans a long input. `told` is set only when an event is passed on, so
-  news the 500 ms held back goes out with the next fragment.
+  other line to `events_of_message`. It keeps one `ToolInput` per block `index`: the tool's
+  name, what was last told, and an `InputSoFar`, a scanner of the input JSON that reads each
+  fragment's bytes once, as it arrives, keeping its place between fragments (the depth, the
+  `Place` between tokens, the open string and its `Role`). It reads only the call's own top
+  level: the last key, the path's value once its string closes (`file_path` or `path`), and the
+  `\n` escapes of the text's value (`content` or `text`); keys in nested values and a key name
+  given as a value are passed over. So a long input (a subagent's prompt of megabytes) costs
+  the same per fragment as a short one, and a path that comes late is still found
+  (`tests/partial_stream.rs` times one, since `domain/` may not read the clock). A block is
+  told only once its text has begun (a `Read` or a `Grep` with a `path` is no file being
+  written), at most every 500 ms; `now`, the time since the run began, is a parameter so the
+  tests move the clock. `told` is set only when an event is passed on, so news the 500 ms held
+  back goes out with the next fragment.
 - `token_cost.rs`: `TokenUsage`, `usage_of` (a message's `usage`, cache writes split 5m / 1h),
   `UsageSeen` (the calls by message id, the last usage of each; `cost` at a model's
   `[input, output]` price, cache reads at 0.1, writes at 1.25 or 2 times the input price;

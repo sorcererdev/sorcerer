@@ -83,14 +83,18 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
             usage,
         } => live.used(message_id, model, *usage),
         AgentEvent::Thinking => show_activity(live, "thinking", deps),
-        AgentEvent::Trouble { what } => {
-            show_activity(live, &format!("waiting on Claude ({what})"), deps);
-        }
+        AgentEvent::Trouble { what } => show_activity(live, &trouble_text(what), deps),
         AgentEvent::Composing { tool, path, lines } => {
             show_composing(live, tool, path, *lines, deps);
         }
         AgentEvent::Text { .. } | AgentEvent::Finished(_) => {}
     }
+}
+
+/// What the line says while the agent waits on Claude: `waiting on Claude (retrying (attempt 2
+/// of 10))`.
+fn trouble_text(what: &str) -> String {
+    format!("waiting on Claude ({what})")
 }
 
 /// A tool call: shown on the status line, and journaled unless it is a command.
