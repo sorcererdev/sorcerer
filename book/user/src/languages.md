@@ -96,7 +96,8 @@ each grammar got there.
   last release, 0.3.8 (2024-08), cannot parse Kotlin 2 syntax that main can. Units are classes
   (interfaces and enums too), objects, named companion objects, functions and methods; properties
   and type aliases are no unit. Imports are followed under `src/main/kotlin` (Gradle's layout). A
-  function with no body, or `{}`, or only `TODO(…)`, is a stub.
+  function with no body, or `{}`, or only `TODO(…)`, is a stub. A `call` anchor names the
+  function alone (`call save`, not `call repo.save`).
 - **Scala** units are classes, traits, objects, enums, and the `def`s in them or at the top of a
   file (Scala 3); a `package` is no unit and `val`s, `type`s and enum cases are not either.
   Imports are not followed: the grammar writes `import a.b.C` as separate words, which conjure
