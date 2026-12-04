@@ -1058,8 +1058,8 @@ fn a_second_save_while_a_question_is_researched_does_not_research_it_again() {
 }
 
 /// 2026-11-27: a task's line said nothing until its first write (20 s of reading and asking).
-/// Now it says it is working from the moment the task starts, then only what it does: the
-/// title and the spend are the status line's, the line already shows what was asked.
+/// It says it is working from the moment the task starts, then what the agent does with the
+/// spend and the clock; the title is the status line's, the line already shows what was asked.
 #[test]
 fn a_tasks_line_shows_working_from_the_start() {
     let text = "# Notes\n\n## Example\n";
@@ -1089,15 +1089,9 @@ fn a_tasks_line_shows_working_from_the_start() {
         Some(&vec![(4, "\u{27f3} lackey: working\u{2026}".to_string())]),
         "{working:?}"
     );
+    let reading = "\u{27f3} lackey: reading NOTES.md \u{b7} $0.00 \u{b7} 0s";
     assert!(
-        working.contains(&vec![(4, "\u{27f3} lackey: reading NOTES.md".to_string())]),
-        "{working:?}"
-    );
-    assert!(
-        working
-            .iter()
-            .flatten()
-            .all(|(_, text)| !text.contains(" · ")),
+        working.contains(&vec![(4, reading.to_string())]),
         "{working:?}"
     );
     assert_eq!(working.last(), Some(&vec![]));

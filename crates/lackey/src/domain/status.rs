@@ -5,8 +5,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::domain::log_text::usd;
+use crate::domain::log_text::{files_text, seconds_text, usd};
 use crate::domain::mediums::TOOL_PREFIX;
+use crate::domain::plan::PlanProgress;
 
 /// What a tool call is doing, in a few words: `reading booking.txt`, `searching Slot`, `running
 /// pytest`, `writing cancel_booking.txt`, `asking you`. A subagent's call is said as
@@ -115,32 +116,124 @@ fn file_name_of(path: &str, root: &Path) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-/// The status line: the task's title, what it does now, and what it has spent.
+/// What a running task says about itself, in parts. Each part is shown only when it is known:
+/// steps, files, activity (with its detail), spend, clock.
 ///
-/// Example: `status_text("refuse late cancellations", "reading booking.txt", 0.12)` is
-/// `refuse late cancellations · reading booking.txt · $0.12`.
-pub fn status_text(title: &str, activity: &str, spent_usd: f64) -> String {
-    format!("{title} · {activity} · {}", usd(spent_usd))
-}
-
-/// What a task does now, said in two places: the end of the task's own line says only what it
-/// does, since the line already shows what was asked; the status line adds the title and spend.
-///
-/// Example: `TaskProgress::of("refuse late cancellations", "reading booking.txt", 0.12)` has
-/// `activity` `reading booking.txt` and `status` `refuse late cancellations · reading
-/// booking.txt · $0.12`.
+/// Example: `TaskProgress::of("rename Order", "writing invoice.py")` with 5 of 16 steps done, $0.61
+/// spent and 4m12s gone has `status_text` `rename Order · 5 of 16 · writing invoice.py · $0.61 ·
+/// 4m12s` and `home_text` `5 of 16 · writing invoice.py · $0.61 · 4m12s`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskProgress {
+    pub title: String,
+    /// What it does now: `reading booking.txt`.
     pub activity: String,
-    pub status: String,
+    /// The agent's step list, when it keeps one.
+    pub plan: Option<PlanProgress>,
+    /// How many files the task has written so far.
+    pub files_written: usize,
+    /// A fact about the activity in brackets after it: `212 lines`.
+    pub detail: Option<String>,
+    /// What the whole task has spent, in dollars.
+    pub spent_usd: f64,
+    /// What the task may spend, in dollars; shown beside the spend from three quarters of it.
+    pub cap_usd: f64,
+    /// Seconds since the task started.
+    pub elapsed_seconds: u64,
+    pub standing: Standing,
+}
+
+/// Whether the task is getting on with it, or what it is waiting for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Working,
+    /// The agent asked a question and waits for the answer.
+    WaitingForAnswer,
+    /// A command waits for the person's yes; the activity names it.
+    WaitingForPermission,
+    /// Nothing at all has come from the agent for this many seconds.
+    Quiet {
+        seconds: u64,
+    },
 }
 
 impl TaskProgress {
-    pub fn of(title: &str, activity: &str, spent_usd: f64) -> TaskProgress {
+    /// A task that has just started: no steps, no files, nothing spent.
+    pub fn of(title: &str, activity: &str) -> TaskProgress {
         TaskProgress {
+            title: title.to_string(),
             activity: activity.to_string(),
-            status: status_text(title, activity, spent_usd),
+            plan: None,
+            files_written: 0,
+            detail: None,
+            spent_usd: 0.0,
+            cap_usd: 0.0,
+            elapsed_seconds: 0,
+            standing: Standing::Working,
         }
+    }
+}
+
+/// Spend is shown against the cap from this part of it.
+const CAP_SHOWN_FROM: f64 = 0.75;
+
+/// The status line: the task's title, then the parts that are known, in this order: steps (or
+/// the files written, when the agent keeps no list), what it does now with its detail, the
+/// spend, the clock.
+///
+/// Example: `rename Order · 5 of 16 · writing invoice.py (212 lines) · $1.52 of $2.00 · 4m12s`;
+/// with no step list, `rename Order · 7 files · reading a.py · $0.12 · 9s`.
+pub fn status_text(progress: &TaskProgress) -> String {
+    let mut parts = vec![progress.title.clone()];
+    parts.extend(parts_of(progress));
+    parts.join(" \u{b7} ")
+}
+
+/// The same without the title: what the end of the task's own line says, since the line
+/// already shows what was asked.
+///
+/// Example: `5 of 16 · writing invoice.py (212 lines) · $0.61 · 4m12s`.
+pub fn home_text(progress: &TaskProgress) -> String {
+    parts_of(progress).join(" \u{b7} ")
+}
+
+fn parts_of(progress: &TaskProgress) -> Vec<String> {
+    [
+        steps_part(progress),
+        Some(activity_part(progress)),
+        Some(spend_part(progress)),
+        Some(seconds_text(progress.elapsed_seconds as f64)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn steps_part(progress: &TaskProgress) -> Option<String> {
+    match &progress.plan {
+        Some(plan) if plan.total > 0 => Some(format!("{} of {}", plan.done, plan.total)),
+        _ if progress.files_written > 0 => Some(files_text(progress.files_written)),
+        _ => None,
+    }
+}
+
+fn activity_part(progress: &TaskProgress) -> String {
+    match progress.standing {
+        Standing::Quiet { seconds } => format!("no news for {seconds}s"),
+        Standing::WaitingForAnswer => "waiting for your answer".to_string(),
+        Standing::Working | Standing::WaitingForPermission => match &progress.detail {
+            Some(detail) => format!("{} ({detail})", progress.activity),
+            None => progress.activity.clone(),
+        },
+    }
+}
+
+fn spend_part(progress: &TaskProgress) -> String {
+    let near_the_cap =
+        progress.cap_usd > 0.0 && progress.spent_usd >= progress.cap_usd * CAP_SHOWN_FROM;
+    if near_the_cap {
+        format!("{} of {}", usd(progress.spent_usd), usd(progress.cap_usd))
+    } else {
+        usd(progress.spent_usd)
     }
 }
 
@@ -224,11 +317,74 @@ mod tests {
         assert_eq!(said(" ; "), "denied: a command");
     }
 
+    fn progress_at_five_of_sixteen() -> TaskProgress {
+        TaskProgress {
+            plan: Some(PlanProgress {
+                done: 5,
+                total: 16,
+                current: Some("billing/invoice.py".into()),
+            }),
+            files_written: 7,
+            detail: Some("212 lines".into()),
+            spent_usd: 0.61,
+            cap_usd: 2.0,
+            elapsed_seconds: 252,
+            ..TaskProgress::of("rename Order to Purchase", "writing invoice.py")
+        }
+    }
+
     #[test]
-    fn the_line_has_the_title_the_activity_and_the_cost() {
+    fn the_status_names_steps_file_detail_spend_in_that_order() {
+        let progress = progress_at_five_of_sixteen();
         assert_eq!(
-            status_text("refuse late cancellations", "reading booking.txt", 0.12),
-            "refuse late cancellations · reading booking.txt · $0.12"
+            status_text(&progress),
+            "rename Order to Purchase \u{b7} 5 of 16 \u{b7} writing invoice.py (212 lines) \u{b7} $0.61 \u{b7} 4m12s"
+        );
+        assert_eq!(
+            home_text(&progress),
+            "5 of 16 \u{b7} writing invoice.py (212 lines) \u{b7} $0.61 \u{b7} 4m12s"
+        );
+    }
+
+    #[test]
+    fn the_cap_is_shown_from_three_quarters_spent() {
+        let at = |spent_usd| {
+            home_text(&TaskProgress {
+                spent_usd,
+                ..progress_at_five_of_sixteen()
+            })
+        };
+        assert!(at(1.49).contains("$1.49 \u{b7}"), "{}", at(1.49));
+        assert!(at(1.50).contains("$1.50 of $2.00"), "{}", at(1.50));
+        assert!(at(1.52).contains("$1.52 of $2.00"), "{}", at(1.52));
+    }
+
+    #[test]
+    fn with_no_step_list_the_files_written_are_counted() {
+        let progress = TaskProgress {
+            files_written: 7,
+            ..TaskProgress::of("rename Order", "reading a.py")
+        };
+        assert_eq!(
+            status_text(&progress),
+            "rename Order \u{b7} 7 files \u{b7} reading a.py \u{b7} $0.00 \u{b7} 0s"
+        );
+        let none_yet = TaskProgress::of("rename Order", "starting");
+        assert_eq!(
+            status_text(&none_yet),
+            "rename Order \u{b7} starting \u{b7} $0.00 \u{b7} 0s"
+        );
+    }
+
+    #[test]
+    fn a_quiet_task_says_so_in_place_of_what_it_does() {
+        let progress = TaskProgress {
+            standing: Standing::Quiet { seconds: 40 },
+            ..progress_at_five_of_sixteen()
+        };
+        assert_eq!(
+            home_text(&progress),
+            "5 of 16 \u{b7} no news for 40s \u{b7} $0.61 \u{b7} 4m12s"
         );
     }
 }

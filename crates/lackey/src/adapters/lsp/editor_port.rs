@@ -20,7 +20,7 @@ use sorcerer_lsp::uri_of;
 use crate::adapters::notes_dir::NotesDir;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::mediums::{Ask, MarkSeverity};
-use crate::domain::status::TaskProgress;
+use crate::domain::status::{TaskProgress, home_text, status_text};
 use crate::domain::task::TaskRecord;
 use crate::ports::editor::{Asked, Editor, Written};
 
@@ -113,16 +113,17 @@ impl Editor for LspEditor {
         }
     }
 
-    /// What the task does now: at the end of its line (`⟳ lackey: reading README.md`) and in the
-    /// status line, with the title and spend.
+    /// What the task does now: at the end of its line (`⟳ lackey: 5 of 16 · reading README.md ·
+    /// $0.61 · 4m12s`) and in the status line, with the title.
     fn progress(&self, task: &str, now: &TaskProgress) {
         let Some(server) = self.server() else { return };
-        server.work_moves(task, None, &format!("\u{27f3} lackey: {}", now.activity));
+        server.work_moves(task, None, &format!("\u{27f3} lackey: {}", home_text(now)));
+        let status = status_text(now);
         let mut progress = lock(&server.progress);
         match progress.get(task) {
-            Some(line) => line.report(&now.status),
+            Some(line) => line.report(&status),
             None => {
-                let line = server.client.work_done("lackey", &now.status);
+                let line = server.client.work_done("lackey", &status);
                 progress.insert(task.to_string(), line);
             }
         }
