@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::domain::plan::{PlanProgress, Step, StepState};
+use crate::domain::plan::{Step, StepState};
 use crate::domain::status::{Standing, TaskProgress};
 use crate::domain::task::TaskState;
 
@@ -133,7 +133,7 @@ fn progress_of(live: &LiveTask, deps: &TaskDeps) -> TaskProgress {
     let record = live.record();
     let shown = lock(&live.shown);
     TaskProgress {
-        plan: (!shown.steps.is_empty()).then(|| PlanProgress::of(&shown.steps)),
+        steps: shown.steps.clone(),
         files_written: record.files.len(),
         spent_usd: live.cost_seen(deps.price_of).unwrap_or(0.0),
         cap_usd: deps.config.budget_per_task,

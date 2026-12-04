@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::domain::log_text::{files_text, seconds_text, usd};
 use crate::domain::mediums::TOOL_PREFIX;
-use crate::domain::plan::PlanProgress;
+use crate::domain::plan::{PlanProgress, Step};
 
 /// What a tool call is doing, in a few words: `reading booking.txt`, `searching Slot`, `running
 /// pytest`, `writing cancel_booking.txt`, `asking you`. A subagent's call is said as
@@ -127,8 +127,8 @@ pub struct TaskProgress {
     pub title: String,
     /// What it does now: `reading booking.txt`.
     pub activity: String,
-    /// The agent's step list, when it keeps one.
-    pub plan: Option<PlanProgress>,
+    /// The agent's step list as it stands; empty when it keeps none.
+    pub steps: Vec<Step>,
     /// How many files the task has written so far.
     pub files_written: usize,
     /// A fact about the activity in brackets after it: `212 lines`.
@@ -139,6 +139,9 @@ pub struct TaskProgress {
     pub cap_usd: f64,
     /// Seconds since the task started.
     pub elapsed_seconds: u64,
+    /// The seconds of the task's earlier runs, for a task resumed after a pause; 0 for a task
+    /// in its first run.
+    pub earlier_seconds: u64,
     pub standing: Standing,
 }
 
@@ -162,12 +165,13 @@ impl TaskProgress {
         TaskProgress {
             title: title.to_string(),
             activity: activity.to_string(),
-            plan: None,
+            steps: Vec::new(),
             files_written: 0,
             detail: None,
             spent_usd: 0.0,
             cap_usd: 0.0,
             elapsed_seconds: 0,
+            earlier_seconds: 0,
             standing: Standing::Working,
         }
     }
@@ -196,12 +200,25 @@ pub fn home_text(progress: &TaskProgress) -> String {
     parts_of(progress).join(" \u{b7} ")
 }
 
+/// The same without the title or the clock: what an editor that ticks the clock itself shows
+/// (`sorcerer/task`), so its clock moves between two messages.
+///
+/// Example: `5 of 16 · writing invoice.txt (212 lines) · $0.61`.
+pub fn progress_text(progress: &TaskProgress) -> String {
+    parts_without_the_clock(progress).join(" \u{b7} ")
+}
+
 fn parts_of(progress: &TaskProgress) -> Vec<String> {
+    let mut parts = parts_without_the_clock(progress);
+    parts.push(seconds_text(progress.elapsed_seconds as f64));
+    parts
+}
+
+fn parts_without_the_clock(progress: &TaskProgress) -> Vec<String> {
     [
         steps_part(progress),
         Some(activity_part(progress)),
         Some(spend_part(progress)),
-        Some(seconds_text(progress.elapsed_seconds as f64)),
     ]
     .into_iter()
     .flatten()
@@ -209,8 +226,8 @@ fn parts_of(progress: &TaskProgress) -> Vec<String> {
 }
 
 fn steps_part(progress: &TaskProgress) -> Option<String> {
-    match &progress.plan {
-        Some(plan) if plan.total > 0 => Some(format!("{} of {}", plan.done, plan.total)),
+    match PlanProgress::of(&progress.steps) {
+        plan if plan.total > 0 => Some(format!("{} of {}", plan.done, plan.total)),
         _ if progress.files_written > 0 => Some(files_text(progress.files_written)),
         _ => None,
     }
@@ -242,6 +259,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::domain::plan::StepState;
 
     #[test]
     fn each_tool_says_what_it_does() {
@@ -318,12 +336,16 @@ mod tests {
     }
 
     fn progress_at_five_of_sixteen() -> TaskProgress {
+        let step = |i: usize| Step {
+            text: format!("m{i}.txt"),
+            state: match i {
+                i if i < 5 => StepState::Done,
+                5 => StepState::Doing,
+                _ => StepState::Waiting,
+            },
+        };
         TaskProgress {
-            plan: Some(PlanProgress {
-                done: 5,
-                total: 16,
-                current: Some("billing/invoice.txt".into()),
-            }),
+            steps: (0..16).map(step).collect(),
             files_written: 7,
             detail: Some("212 lines".into()),
             spent_usd: 0.61,
@@ -343,6 +365,10 @@ mod tests {
         assert_eq!(
             home_text(&progress),
             "5 of 16 \u{b7} writing invoice.txt (212 lines) \u{b7} $0.61 \u{b7} 4m12s"
+        );
+        assert_eq!(
+            progress_text(&progress),
+            "5 of 16 \u{b7} writing invoice.txt (212 lines) \u{b7} $0.61"
         );
     }
 
