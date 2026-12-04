@@ -1680,7 +1680,7 @@ refused edit (said, the finding back), `sync_on_save = false` (the finding, said
 fixes, and `spellbook.plan ["sync", …]` (refresh with region rows and hunks, `mode = init`, nothing to
 do, a generator's plan naming its region). The VS Code e2e's last case saves hand-written commands in
 bistro with the corpus's `__init__.py` markers in place: closed, the file is synced on disk; open, the
-buffer gets the edit and stays unsaved.
+buffer gets the edit and stays unsaved. The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server.
 
 `corpus.rs` runs the corpora in `corpus/spellbook/<name>/` (`bistro` Python, `bistro-rs` Rust, and
 `starter`, which has no `base` in its `corpus.toml`: an empty project, where `app` writes a manifest,
