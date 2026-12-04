@@ -172,7 +172,8 @@ A mark lives on its text: it moves when lines are added above it, and goes once 
 words. A checkout or a pull (`.git/HEAD` moved) starts every look over, saying nothing.
 
 **While a task runs**, its line says so from the start (`⟳ lackey: working…`), and the mark stays
-on that line, the line where you asked, until the task ends, even while it writes other files. It
+on that line, the line where you asked, until the task ends, even while it writes other files;
+lines added or removed above it, by you or by the task, carry it along. It
 says how far along the task is, what it does now, what it has spent and how long it has run:
 
 ```

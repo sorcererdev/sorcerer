@@ -384,10 +384,14 @@ spends nothing. A `Failed` reply still `waits_for_a_reply`, so the next save ask
 **What is being worked on** (`working.rs`): `Server::working` maps a key (a task's id, a
 region's id) to a `WorkingOn`: its `WorkingPlace` (file, line, text) and, for an answer or a
 check, its own `WorkDone` status line (`researching: <the question>`). A task has two places:
-its home, under `<task>`, fixed at the instruction's line, whose text `work_says` changes, and
+its home, under `<task>`, at the instruction's line, whose text `work_says` changes, and
 `at`, under `<task>:at` (`writing_key`), where a write landed, which `work_writes_at` creates
-and moves; so the mark never leaves the instruction line. `work_begins`, `work_says`,
-`work_writes_at` and `work_ends` (which removes both) change the map and send every place at once with the host's
+and moves; so the mark never leaves the instruction line. Each `WorkingOn` keeps the file's
+text its line counts in, and every `didChange` (`LackeyServer::changed` →
+`work_follows_edit`, `WorkingOn::follow`, `sorcerer_lsp::line_edits::line_after_edit`) moves
+each place in that file by the lines added or removed above it: the person's typing and the
+task's own `applyEdit`s alike. `work_begins`, `work_says`, `work_writes_at`,
+`work_follows_edit` and `work_ends` (which removes both) change the map and send every place at once with the host's
 `Client::show_working_each` (`sorcerer/working`, each place with its own text), so a question
 answered while a task runs keeps both lines. `LineWatch` draws `⟳ lackey: researching…` (a
 claim: `checking…`) on the region's line; `start_task` draws `⟳ lackey: working…` on the

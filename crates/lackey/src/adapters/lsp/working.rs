@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use sorcerer_lsp::line_edits::line_after_edit;
 use sorcerer_lsp::{WorkDone, WorkingPlace};
 
 use crate::domain::region_record::RegionRecord;
@@ -26,6 +27,9 @@ const CHECKING: &str = "\u{27f3} lackey: checking\u{2026}";
 pub(super) struct WorkingOn {
     place: WorkingPlace,
     status: Option<WorkDone>,
+    /// The file's text that the place's line counts in: each change the editor reports is
+    /// compared with it to move the line.
+    text: String,
 }
 
 impl Server {
@@ -51,6 +55,7 @@ impl Server {
                 WorkingOn {
                     place: place(path, line, text),
                     status,
+                    text: self.text_now(path),
                 },
             );
         }
@@ -72,10 +77,10 @@ impl Server {
         true
     }
 
-    /// The task `key` wrote at a line (from 1) of a file: `⟳ lackey: writing…` is drawn there,
-    /// as a second place beside the task's own, which stays where it was asked. Nothing when
-    /// `key` is not being worked on.
-    pub(super) fn work_writes_at(&self, key: &str, path: PathBuf, line: u32) {
+    /// The task `key` wrote at a line (from 1) of a file, whose text is now `text`:
+    /// `⟳ lackey: writing…` is drawn there, as a second place beside the task's own, which stays
+    /// where it was asked. Nothing when `key` is not being worked on.
+    pub(super) fn work_writes_at(&self, key: &str, path: PathBuf, line: u32, text: &str) {
         {
             let mut working = lock(&self.working);
             if !working.contains_key(key) {
@@ -84,10 +89,27 @@ impl Server {
             let at = WorkingOn {
                 place: place(&path, line, WRITING),
                 status: None,
+                text: text.to_string(),
             };
             working.insert(writing_key(key), at);
         }
         self.send_working();
+    }
+
+    /// The editor reported a file's new text: every place in it moves with the lines added or
+    /// removed above it (the person's typing and a task's own writes alike), so a task's mark
+    /// stays on its instruction.
+    ///
+    /// Example: two lines typed at the top of the file move a mark on line 5 to line 7.
+    pub(super) fn work_follows_edit(&self, path: &Path, text: &str) {
+        let moved: Vec<bool> = lock(&self.working)
+            .values_mut()
+            .filter(|on| on.place.path == path)
+            .map(|on| on.follow(text))
+            .collect();
+        if moved.contains(&true) {
+            self.send_working();
+        }
     }
 
     /// The work `key` ended: its line (and the second one a task draws where it writes) and its
@@ -115,6 +137,15 @@ impl Server {
         places.sort_by(|a, b| a.0.cmp(&b.0));
         let places: Vec<WorkingPlace> = places.into_iter().map(|(_, place)| place).collect();
         self.client.show_working_each(&places);
+    }
+}
+
+impl WorkingOn {
+    /// The place's line in the file's new text; whether it moved.
+    fn follow(&mut self, text: &str) -> bool {
+        let line = line_after_edit(&self.text, text, self.place.line);
+        self.text = text.to_string();
+        std::mem::replace(&mut self.place.line, line) != line
     }
 }
 

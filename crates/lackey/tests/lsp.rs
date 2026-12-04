@@ -1262,6 +1262,64 @@ fn a_tasks_line_shows_working_from_the_start() {
     s.stop();
 }
 
+/// 2026-12-03 review: once the mark stayed home, it stayed at a line number: lines added above
+/// the instruction, by the task's own write or by the person mid-task, left it on another line.
+/// Both marks follow every change the editor reports.
+#[test]
+fn the_marks_move_with_lines_added_above_them_while_the_task_runs() {
+    let written = format!("import clock\n\n{}", with_claim());
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool("write_file", json!({ "path": FILE, "text": written })),
+        Step::Hang,
+    ]));
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.starts_with("lackey: I can do this"))
+    });
+    // saved, so the agent's read of the disk is the buffer it writes over
+    s.save(FILE);
+    s.settle(Duration::from_millis(300));
+    s.run_action(FILE, 5, "lackey: do this");
+    let writing = "\u{27f3} lackey: writing\u{2026}";
+    let lines_of = |sent: Vec<Vec<(u64, String)>>| -> Vec<u64> {
+        let last = sent.last().cloned().unwrap_or_default();
+        assert!(
+            last.len() == 2 && last[1].1 == writing,
+            "the home and the written place: {sent:?}"
+        );
+        last.iter().map(|(line, _)| *line).collect()
+    };
+    // the task wrote two lines above the instruction (line 5, 4 from 0) and its first change
+    // is line 1
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut sent = working_sent(&s);
+    while sent.last().is_none_or(|units| units.len() < 2) && Instant::now() < deadline {
+        sent.extend(working_sent(&s));
+    }
+    assert_eq!(lines_of(sent), [6, 0]);
+    // the person adds a line at the top while the task runs
+    let typed = format!("# keep the old name in the API\n{}", s.text(FILE).unwrap());
+    s.type_text(FILE, &typed);
+    s.settle(Duration::from_millis(300));
+    assert_eq!(lines_of(working_sent(&s)), [7, 1]);
+    s.run_action(FILE, 1, "lackey: Stop this task");
+    s.shown_message("lackey: stopped");
+    s.stop();
+}
+
 /// 2026-12-03: the mark left the instruction line after the task's first write, so a task that
 /// writes sixteen files looked dead from the line where it was asked. The line stays; a second
 /// mark shows where the write landed.

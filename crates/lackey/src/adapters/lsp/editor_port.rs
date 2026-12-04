@@ -250,7 +250,7 @@ impl Server {
             .insert(file.to_path_buf(), after.clone());
         self.looked_at_own_edit(&path, &after);
         let line = first_changed_line(before.as_deref().unwrap_or(""), &after).unwrap_or(1);
-        self.work_writes_at(task, path, line);
+        self.work_writes_at(task, path, line, &after);
         Written::Landed { before }
     }
 

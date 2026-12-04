@@ -131,6 +131,35 @@ pub fn first_changed_line(base: &str, new: &str) -> Option<u32> {
         .map(|edit| edit.start_line + 1)
 }
 
+/// Where a line (from 1) of the base is in the new text: lines added or removed above it move
+/// it, lines changed below it do not. A line that was itself changed or removed goes to where
+/// its changed stretch begins in the new text; a line past the end of the base moves by the
+/// difference in length.
+///
+/// Example: from `a\nb\n` to `x\ny\na\nb\n`, line 2 (`b`) is line 4; from `a\nb\n` to
+/// `a\nB\n`, line 2 stays line 2.
+pub fn line_after_edit(base: &str, new: &str, line: u32) -> u32 {
+    let at = line.saturating_sub(1) as usize;
+    let diff = TextDiff::from_lines(base, new);
+    let moved = diff
+        .ops()
+        .iter()
+        .find(|op| op.old_range().contains(&at))
+        .map(|op| match op.tag() {
+            DiffTag::Equal => op.new_range().start + (at - op.old_range().start),
+            _ => op.new_range().start,
+        });
+    let past_the_end = || {
+        let grown = lines_in(new) as i64 - lines_in(base) as i64;
+        (at as i64 + grown).max(0) as usize
+    };
+    moved.unwrap_or_else(past_the_end) as u32 + 1
+}
+
+fn lines_in(text: &str) -> usize {
+    text.split_inclusive('\n').count()
+}
+
 /// How many lines the edits touch: for each edit the larger of the lines it removes and adds.
 pub fn lines_changed(edits: &[LineEdit]) -> u32 {
     edits
@@ -146,6 +175,20 @@ pub fn lines_changed(edits: &[LineEdit]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_moves_with_the_lines_added_or_removed_above_it() {
+        let base = "a\nb\nc\n";
+        assert_eq!(line_after_edit(base, "x\ny\na\nb\nc\n", 2), 4);
+        assert_eq!(line_after_edit(base, "b\nc\n", 2), 1);
+        // a change below, or of the line itself, leaves it where it is
+        assert_eq!(line_after_edit(base, "a\nb\nC\n", 2), 2);
+        assert_eq!(line_after_edit(base, "a\nB\nc\n", 2), 2);
+        // the line removed: where its stretch was
+        assert_eq!(line_after_edit(base, "a\nc\n", 2), 2);
+        // past the end
+        assert_eq!(line_after_edit(base, "x\na\nb\nc\n", 5), 6);
+    }
 
     #[test]
     fn an_unterminated_last_line_stays_unterminated_when_only_an_earlier_line_changed() {
