@@ -92,22 +92,35 @@ pub(super) fn heard_from_the_agent(live: &LiveTask, deps: &TaskDeps) {
 /// When nothing has come for 30 s the line says `no news for 40s`, and says it again every
 /// 10 s. A task that waits for the person's answer or yes is not quiet: it is waited for.
 pub(super) fn show_quiet_when_due(live: &LiveTask, deps: &TaskDeps) {
-    let now = deps.clock.now();
-    let due = {
-        let mut shown = lock(&live.shown);
-        let silent = (now - shown.last_news).num_seconds();
-        let said_since = shown.quiet_said_at.map(|said| (now - said).num_seconds());
-        let waited_for = shown.waiting_for_the_person || live.record().state == TaskState::Asking;
-        let due = silent >= QUIET_AFTER_SECONDS
-            && !waited_for
-            && said_since.is_none_or(|since| since >= QUIET_REPEATED_SECONDS);
-        if due {
-            shown.quiet_said_at = Some(now);
-        }
-        due
+    let asking = if live.record().state == TaskState::Asking {
+        Waiting::ForThePerson
+    } else {
+        Waiting::No
     };
+    let due = lock(&live.shown).quiet_is_due(deps.clock.now(), asking);
     if due {
         show_now(live, deps);
+    }
+}
+
+impl Shown {
+    /// Whether the line is to say `no news` now: 30 s after the last news, then every 10 s,
+    /// noting that it was said. Time spent waiting for the person (the answer to an ask, or a
+    /// yes to a command) is not silence: the count starts again when the wait ends, so a yes
+    /// given after a minute is not followed at once by `no news for 60s`.
+    fn quiet_is_due(&mut self, now: DateTime<Utc>, asking: Waiting) -> bool {
+        if self.waiting_for_the_person || matches!(asking, Waiting::ForThePerson) {
+            self.last_news = now;
+            return false;
+        }
+        let silent = (now - self.last_news).num_seconds();
+        let said_since = self.quiet_said_at.map(|said| (now - said).num_seconds());
+        let due = silent >= QUIET_AFTER_SECONDS
+            && said_since.is_none_or(|since| since >= QUIET_REPEATED_SECONDS);
+        if due {
+            self.quiet_said_at = Some(now);
+        }
+        due
     }
 }
 
@@ -172,5 +185,24 @@ mod tests {
         let now = [step("a", StepState::Done), step("b", StepState::Waiting)];
         assert_eq!(newly_done(&before, &now), [step("a", StepState::Done)]);
         assert!(newly_done(&now, &now).is_empty());
+    }
+
+    #[test]
+    fn the_time_waited_for_the_person_is_not_silence() {
+        let started = DateTime::<Utc>::UNIX_EPOCH;
+        let at = |seconds| started + chrono::Duration::seconds(seconds);
+        let mut shown = Shown::starting_at(started);
+        // a command waits a minute for the person's yes: never quiet
+        shown.waiting_for_the_person = true;
+        assert!(!shown.quiet_is_due(at(60), Waiting::No));
+        // the yes came: the silence counts from the end of the wait
+        shown.waiting_for_the_person = false;
+        assert!(!shown.quiet_is_due(at(61), Waiting::No));
+        assert!(shown.quiet_is_due(at(90), Waiting::No));
+        // an ask waited on two minutes is not silence either
+        let mut asked = Shown::starting_at(started);
+        assert!(!asked.quiet_is_due(at(120), Waiting::ForThePerson));
+        assert!(!asked.quiet_is_due(at(121), Waiting::No));
+        assert!(asked.quiet_is_due(at(150), Waiting::No));
     }
 }

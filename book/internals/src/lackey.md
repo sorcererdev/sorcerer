@@ -202,7 +202,8 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    task view will take it). Every event, and every request a helper makes, is news
    (`heard_from_the_agent`); with none for 30 s the loop's wake-up (`show_quiet_when_due`)
    shows `Standing::Quiet`, again every 10 s, unless the task is `asking` or a command waits
-   for the person. A command
+   for the person (`Shown::quiet_is_due`; the time of such a wait is not silence, so the count
+   starts again when it ends). A command
    the person was asked about is shown by its verdict (`LiveTask::take_command_verdict`):
    claude's stream may show the call after the answer. When it shows the call first, the answer
    that follows is not kept (`Verdicts` in `task_deps.rs` counts the calls shown before their

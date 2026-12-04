@@ -194,7 +194,8 @@ says how far along the task is, what it does now, what it has spent and how long
   it moves as the agent works.
 - **`no news for 40s`** replaces what it does when nothing at all has come from the agent for
   30 seconds, and says it again every 10 seconds, so a long wait on the model is not mistaken for
-  a hang. A task waiting for your answer or your yes is not called quiet.
+  a hang. A task waiting for your answer or your yes is not called quiet, and the 30 seconds
+  count from the end of that wait.
 
 The place it writes shows a second mark, `⟳ lackey: writing…`, on the first changed line. The
 editor's status line says the same with the task's title in front (`lackey: refuse late
