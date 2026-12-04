@@ -12,10 +12,10 @@ use crate::domain::final_text::{
 };
 use crate::domain::jev_window::JevWindow;
 use crate::domain::mediums::is_a_medium;
-use crate::domain::placement::ReplyKind;
+use crate::domain::placement::{QuestionOptions, ReplyKind, question_reply_text};
 use crate::domain::session_spend::SessionSpend;
 use crate::domain::status::{CommandVerdict, activity_of, command_activity};
-use crate::domain::task::{TaskRecord, TaskState};
+use crate::domain::task::{OpenQuestion, TaskRecord, TaskState};
 use crate::ports::agent::NextEvent;
 use crate::ports::editor::{JournalEntry, TaskReply};
 
@@ -25,6 +25,7 @@ use super::showing::{
 };
 use super::start::StartedTask;
 use super::task_deps::{LiveTask, TaskDeps};
+use super::tool_calls::question_id;
 
 /// How long one look at the agent waits before checking for a stop.
 const LOOK: Duration = Duration::from_millis(200);
@@ -191,7 +192,8 @@ pub(super) fn journal(live: &LiveTask, heading: &str, text: &str, deps: &TaskDep
 /// The agent's final text, so nothing it decided to say is lost (R8):
 ///
 /// 1. Jev sorts it (`final_text_kind`): a question or a report is placed like any reply, and
-///    nothing new is only journaled.
+///    nothing new is only journaled. A question parks the task on it; when the task already
+///    waits on a question it asked with `ask`, the text is placed as a report beside it.
 /// 2. Without Jev's answer, the rule without a model: posted when the turn used no medium (a
 ///    notification when short, else a reply), and kept as a question when it ends in `?`.
 ///
@@ -203,7 +205,12 @@ fn post_final_text(live: &LiveTask, finished: &Finished, deps: &TaskDeps) {
         return;
     }
     match sorted_by_jev(live, text, deps).or_else(|| sorted_without_jev(live, text)) {
-        Some(FinalTextKind::Question) => post_reply(live, text, ReplyKind::Question, deps),
+        // one question waits at a time: the task parks on the one it asked, and these last
+        // words are placed for the person to read with it
+        Some(FinalTextKind::Question) if live.record().question.is_some() => {
+            post_reply(live, text, ReplyKind::Report, deps);
+        }
+        Some(FinalTextKind::Question) => park_on_the_question(live, text, deps),
         Some(FinalTextKind::Report) => post_reply(live, text, ReplyKind::Report, deps),
         Some(FinalTextKind::Nothing) => journal(live, "nothing new (final text)", text, deps),
         None => {
@@ -255,6 +262,31 @@ fn sorted_without_jev(live: &LiveTask, text: &str) -> Option<FinalTextKind> {
     }
 }
 
+/// A final text that asks (R8): placed as a question and kept on the record, so the task parks
+/// `waiting` on it and the answer resumes the session, as a question asked with `ask` does.
+fn park_on_the_question(live: &LiveTask, text: &str, deps: &TaskDeps) {
+    let record = live.record();
+    let options = QuestionOptions::default();
+    let asked = question_reply_text(text);
+    let reply = TaskReply {
+        task: &record,
+        title: &live.title,
+        text: &asked,
+        kind: ReplyKind::Question,
+        options: Some(&options),
+    };
+    let question = OpenQuestion {
+        id: question_id(live, deps),
+        text: text.to_string(),
+        options: Vec::new(),
+        default: None,
+        placed: deps.editor.reply(&reply).unwrap_or_default(),
+    };
+    let asking = live.update(|record| record.question = Some(question.clone()));
+    let _ = deps.editor.ask(&asking, &question, Duration::ZERO);
+    journal(live, "question (final text)", text, deps);
+}
+
 /// The final text sent to the editor to be placed, and journaled.
 fn post_reply(live: &LiveTask, text: &str, kind: ReplyKind, deps: &TaskDeps) {
     let record = live.record();
@@ -263,6 +295,7 @@ fn post_reply(live: &LiveTask, text: &str, kind: ReplyKind, deps: &TaskDeps) {
         title: &live.title,
         text,
         kind,
+        options: None,
     };
     let _ = deps.editor.reply(&reply);
     journal(live, &format!("{} (final text)", kind.word()), text, deps);
@@ -288,7 +321,6 @@ mod tests {
     use chrono::DateTime;
 
     use super::*;
-    use crate::domain::task::OpenQuestion;
 
     fn finished(is_error: bool) -> Ending {
         Ending::Finished(Finished {
@@ -310,6 +342,7 @@ mod tests {
                 text: "Rename the table too?".into(),
                 options: Vec::new(),
                 default: None,
+                placed: Default::default(),
             }),
             ..plain.clone()
         };

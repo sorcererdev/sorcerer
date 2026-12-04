@@ -42,16 +42,40 @@ fn run(project: &TempProject, args: &[&str], wiring: &Wiring) -> (i32, String, S
 }
 
 #[test]
+fn a_question_from_the_terminal_goes_to_the_note_and_parks_the_task_for_lackey_answer() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let wiring = wiring(vec![
+        Step::Tool(
+            "ask",
+            json!({ "question": "Port?", "options": ["port", "now()"], "default": "now()" }),
+        ),
+        Step::Finish(0.3),
+    ]);
+    let (code, out, err) = run(
+        &project,
+        &["src/cancel.txt:1", "Refuse late cancellations."],
+        &wiring,
+    );
+    assert_eq!(code, 0, "{out}{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("note: "), "{out}");
+    assert!(
+        lines[1].starts_with("asked: Port? · answer with: lackey answer t"),
+        "{out}"
+    );
+    assert!(
+        lines[2].starts_with("lackey: paused with a question · refuse late cancellations"),
+        "{out}"
+    );
+}
+
+#[test]
 fn a_task_from_the_terminal_writes_to_disk_and_prints_what_it_said() {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
     let wiring = wiring(vec![
         Step::Tool(
             "write_file",
             json!({ "path": "src/cancel.txt", "text": "refuse()\n" }),
-        ),
-        Step::Tool(
-            "ask",
-            json!({ "question": "Port?", "options": ["port", "now()"], "default": "now()" }),
         ),
         Step::Bash("make test"),
         Step::Tool("notify", json!({ "text": "refused" })),
@@ -66,15 +90,14 @@ fn a_task_from_the_terminal_writes_to_disk_and_prints_what_it_said() {
     assert_eq!(project.read("src/cancel.txt"), "refuse()\n");
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines[0], "wrote src/cancel.txt");
-    assert_eq!(lines[1], "asked: Port? [port | now()] → now()");
     // a command is never allowed from the terminal
     assert_eq!(
-        lines[2],
+        lines[1],
         "asked: lackey wants to run: make test [Allow once | Always for this project (make test) | Deny] → Deny"
     );
-    assert_eq!(lines[3], "lackey: refused");
+    assert_eq!(lines[2], "lackey: refused");
     assert!(
-        lines[4].starts_with("lackey: done · refuse late cancellations · 1 file · $0.30"),
+        lines[3].starts_with("lackey: done · refuse late cancellations · 1 file · $0.30"),
         "{out}"
     );
 
@@ -193,6 +216,7 @@ fn lackey_answer_resumes_a_waiting_task_from_the_terminal() {
             text: "Two hours, or one?".into(),
             options: Vec::new(),
             default: None,
+            placed: Default::default(),
         }),
         ..TaskRecord::started(
             "t-waits",

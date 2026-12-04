@@ -56,7 +56,8 @@ pub(super) fn run_here(
     let ended = runner.run(&order);
     print_what_it_said(&editor, out)?;
     Ok(match ended {
-        Ok(record) if record.state == TaskState::Done => 0,
+        // a task paused on its question did all it could: `lackey answer` goes on with it
+        Ok(record) if matches!(record.state, TaskState::Done | TaskState::Waiting) => 0,
         Ok(_) => 1,
         Err(refused) => {
             writeln!(out, "{}", refused.text())?;

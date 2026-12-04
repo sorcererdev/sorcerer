@@ -13,12 +13,12 @@ use sorcerer_core::domain::paths::forward_slashes;
 
 use crate::adapters::notes_dir::NotesDir;
 use crate::domain::edits_text::FileEdit;
-use crate::domain::mediums::{Ask, MarkSeverity};
+use crate::domain::mediums::MarkSeverity;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::prompt::WritesLand;
 use crate::domain::status::TaskProgress;
-use crate::domain::task::TaskRecord;
-use crate::ports::editor::{Asked, Editor, TaskReply, Written};
+use crate::domain::task::{OpenQuestion, TaskRecord};
+use crate::ports::editor::{Asked, Editor, PermissionAsk, TaskReply, Written};
 
 pub struct DiskEditor {
     root: PathBuf,
@@ -106,17 +106,26 @@ impl Editor for DiskEditor {
         })
     }
 
-    fn ask(&self, _task: &str, ask: &Ask, _wait: Duration) -> Asked {
-        let answer = ask
-            .default
-            .clone()
-            .unwrap_or_else(|| ask.options[0].clone());
+    /// The terminal has no one typing under the question: it is said, the task parks with it,
+    /// and `lackey answer <task> "…"` resumes it.
+    fn ask(&self, task: &TaskRecord, question: &OpenQuestion, _wait: Duration) -> Asked {
         self.say(format!(
-            "asked: {} [{}] → {answer}",
-            ask.question,
-            ask.options.join(" | ")
+            "asked: {} · answer with: lackey answer {} \"…\"",
+            question.text, task.id
         ));
-        Asked::Answered(answer)
+        Asked::NotYet
+    }
+
+    /// The command line takes the question's default (no to a command).
+    fn ask_permission(&self, _task: &str, ask: &PermissionAsk, _wait: Duration) -> Option<String> {
+        let answer = ask.default.clone();
+        self.say(format!(
+            "asked: {} [{}] → {}",
+            ask.question,
+            ask.options.join(" | "),
+            answer.as_deref().unwrap_or("no answer")
+        ));
+        answer
     }
 
     fn edits_since_look(&self, task: &str) -> Vec<FileEdit> {
