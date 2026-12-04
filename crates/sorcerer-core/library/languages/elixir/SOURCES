@@ -1,0 +1,20 @@
+# Elixir: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-elixir v0.3.5, git e2d9e6e0e76b0c436fa48a0b8c32a031d0cbdf49.
+#   The repository is Apache-2.0 (queries/LICENSE-tree-sitter-elixir); its src/ files, which the
+#   grammar download compiles, are MIT (queries/NOTICE-tree-sitter-elixir).
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/elixir/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         elixir-lang/tree-sitter-elixir v0.3.5  e2d9e6e0e76b0c436fa48a0b8c32a031d0cbdf49  queries/tags.scm  Apache-2.0 (queries/LICENSE-tree-sitter-elixir, queries/NOTICE-tree-sitter-elixir)
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `raise "hole …"` and `raise "not implemented"`.
+imports.scm      sorcerer's own (not vendored): `@import.path`, the module an `alias`, `import`, `require` or `use` names.
+# No lists.scm: a `def` head is a call whose arguments are the function's head, not a parameter
+# list a spellbook anchor can put an item into, so Elixir has no `parameters in` or `call` anchors.
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   tags.scm: `defimpl` joins `defmodule` and `defprotocol` as a module (its first argument, the
+#   protocol, is its name). The `@reference.call` pattern for a local or remote call gains
+#   `#not-any-of?` over the names of the kernel's definition and control forms (`def`, `defmodule`,
+#   `alias`, `if`, `raise` …): upstream marks them with an `@ignore` capture that sorcerer does
+#   not read, so without it every `def` would also be a reference to a function called `def`.
+#   textobjects.scm: none (the vendored file is byte-for-byte the pinned upstream file; its
+#   function patterns capture each statement of a `do` block as `@function.inner`, so the body
+#   and the empty-body check work as they are).
