@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- lackey: a call on a model with no known price is counted at the dearest known price, not $0, so the task's cap can stop it early but never late; the task line says `(price unknown, counted high)`.
+
 ## 0.15.0 — 2026-12-04
 
 Fifteen more languages (thirty-one in all), lackey tells you how a long task is going, and Jev reads

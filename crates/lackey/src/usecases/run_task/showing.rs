@@ -183,11 +183,13 @@ fn show_now(live: &LiveTask, deps: &TaskDeps) {
 fn progress_of(live: &LiveTask, shown: &Shown, deps: &TaskDeps) -> TaskProgress {
     let now = deps.clock.now();
     let record = live.record();
+    let spent = live.spent_so_far(&deps.prices);
     TaskProgress {
         steps: shown.steps.clone(),
         files_written: record.files.len(),
         detail: shown.detail.clone(),
-        spent_usd: live.spent_so_far(deps.price_of),
+        spent_usd: spent.usd,
+        pricing: spent.pricing,
         cap_usd: deps.config.budget_per_task,
         elapsed_seconds: (now - live.run_started).num_seconds().max(0) as u64,
         earlier_seconds: live.earlier_seconds,

@@ -23,6 +23,7 @@ use lackey::usecases::run_task::{LiveTask, TaskDeps, answer_request};
 use lackey::usecases::run_task::{ResumeOrder, ResumeRefused, TaskOrder, TaskRefused};
 use serde_json::{Value, json};
 use sorcerer_core::domain::errand::Errand;
+use sorcerer_models::adapters::anthropic::dearest_shipped_price;
 use sorcerer_models::domain::decide::{Answer, Confidence, Question, Weighed};
 use sorcerer_models::ports::decider::Decider;
 use support::{MovableClock, RecordingEditor, ScriptedAgent, Step, StubJev, TempProject, tool_use};
@@ -1088,6 +1089,46 @@ fn a_task_is_stopped_when_its_spend_reaches_the_cap() {
     assert_eq!(
         finished[0].1,
         "lackey: this task has spent its $2.00 · stopped · 0 files"
+    );
+}
+
+/// One call of the agent's on a model with no known price, which at the dearest shipped output
+/// price costs `dollars`.
+fn a_call_on_an_unpriced_model_costing(message_id: &str, dollars: f64) -> Step {
+    let [_, dearest_output] = dearest_shipped_price();
+    Step::Event(AgentEvent::Used {
+        message_id: message_id.into(),
+        model: "made-up-model-9".into(),
+        usage: TokenUsage {
+            output: (dollars / dearest_output * 1_000_000.0).round() as u64,
+            ..TokenUsage::default()
+        },
+    })
+}
+
+#[test]
+fn a_model_with_no_price_is_counted_at_the_dearest_and_the_cap_still_stops_it() {
+    let run = run(
+        vec![
+            a_call_on_an_unpriced_model_costing("msg_1", 1.50),
+            tool_use("Read", json!({ "file_path": "src/cancel.txt" })),
+            a_call_on_an_unpriced_model_costing("msg_2", 0.60),
+            Step::Hang,
+        ],
+        &[],
+    );
+    assert_eq!(run.record.state, TaskState::Stopped);
+    assert!(
+        (run.record.cost_usd - 2.10).abs() < 1e-6,
+        "{}",
+        run.record.cost_usd
+    );
+    let progress = run.editor.progress.lock().unwrap().clone();
+    assert!(
+        progress
+            .iter()
+            .any(|line| line.contains("$1.50 of $2.00 (price unknown, counted high)")),
+        "{progress:#?}"
     );
 }
 

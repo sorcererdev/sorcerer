@@ -225,7 +225,10 @@ says how far along the task is, what it does now, what it has spent and how long
   whole file has been written; `thinking` shows while it waits on the model, and `waiting on
   Claude (retrying (attempt 2 of 10))` when Claude is retrying or compacting the conversation.
 - **The spend** is what the calls seen so far would cost at the model's price; from three
-  quarters of the task's cap it shows the cap, `$1.52 of $2.00`.
+  quarters of the task's cap it shows the cap, `$1.52 of $2.00`. A call on a model lackey has no
+  price for is counted at the dearest price it knows, and the spend says so: `$0.40 (price
+  unknown, counted high)`. The task view's header (Neovim and VS Code) says the same after its
+  `$0.40 of $2.00`.
 - **The clock** is the time the task has run. On this line it is redrawn whenever the line
   changes, so it moves as the agent works; the corner line (Neovim) and the status bar (VS Code)
   tick it every second. A task resumed by your answer goes on from what its earlier runs took,
@@ -687,7 +690,8 @@ On a subscription you pay no dollars per call: the numbers are *usage*. The cost
 reports (`total_cost_usd`) is what the same calls would have cost on the API; it is the only
 number Claude reports, so it is the one lackey records, caps and shows. A task you stop is
 charged what its stream showed: every call's tokens, at the model's shipped price (cache reads
-at a tenth of the input price, cache writes at 1.25 times, or twice for an hour), so a stop
+at a tenth of the input price, cache writes at 1.25 times, or twice for an hour; a model with no
+shipped price at the dearest shipped one, today Opus's), so a stop
 after 12 seconds costs cents, not $2.00. It undercounts by the call that was running when you
 stopped it. A stop before any call was seen, a task that ended without reporting its end, and
 an end that reports no cost are charged the whole cap, since their cost cannot be seen. One
@@ -702,7 +706,9 @@ reaches `budget_per_task` it stops the agent, as *Stop this task* does, and says
 task has spent its $2.00 · stopped · 11 files, 11 not saved`. (Claude's own `--max-budget-usd`
 is still passed, at what is left, but it knows nothing of the earlier runs.) The stop works from
 the stream's estimate, so a task may end a few cents over $2.00; the record keeps Claude's exact
-figure when one comes. An answer to a task with less than $0.05 of its cap left is refused:
+figure when one comes. A model with no shipped price is counted at the dearest shipped price
+(`price unknown, counted high` on the task's line), so on such a model the cap may stop a task
+early, but never late. An answer to a task with less than $0.05 of its cap left is refused:
 `lackey: this task has spent its $2.00 · write a new instruction`.
 
 Claude reports a session's cost as the total so far, every run of it, not each run's. So lackey

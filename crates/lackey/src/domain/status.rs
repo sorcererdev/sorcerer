@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::domain::log_text::{files_text, seconds_text, usd};
 use crate::domain::mediums::TOOL_PREFIX;
 use crate::domain::plan::{PlanProgress, Step};
+use crate::domain::token_cost::Pricing;
 
 /// What a tool call is doing, in a few words: `reading booking.txt`, `searching Slot`, `running
 /// pytest`, `writing cancel_booking.txt`, `asking you`. A subagent's call is said as
@@ -136,6 +137,8 @@ pub struct TaskProgress {
     pub detail: Option<String>,
     /// What the whole task has spent, in dollars.
     pub spent_usd: f64,
+    /// Whether the spend was counted at the models' own prices, or high for a model with none.
+    pub pricing: Pricing,
     /// What the task may spend, in dollars; shown beside the spend from three quarters of it.
     pub cap_usd: f64,
     /// Seconds since this run of the task started.
@@ -170,6 +173,7 @@ impl TaskProgress {
             files_written: 0,
             detail: None,
             spent_usd: 0.0,
+            pricing: Pricing::Known,
             cap_usd: 0.0,
             elapsed_seconds: 0,
             earlier_seconds: 0,
@@ -186,7 +190,8 @@ const CAP_SHOWN_FROM: f64 = 0.75;
 /// spend, the clock (the task's earlier runs and this one).
 ///
 /// Example: `rename Order · 5 of 16 · writing invoice.txt (212 lines) · $1.52 of $2.00 · 4m12s`;
-/// with no step list, `rename Order · 7 files · reading a.txt · $0.12 · 9s`.
+/// with no step list, `rename Order · 7 files · reading a.txt · $0.12 · 9s`. A spend counted on a
+/// model with no known price says so: `$0.12 (price unknown, counted high)`.
 pub fn status_text(progress: &TaskProgress) -> String {
     let mut parts = vec![progress.title.clone()];
     parts.extend(parts_of(progress));
@@ -250,11 +255,20 @@ fn activity_part(progress: &TaskProgress) -> String {
 fn spend_part(progress: &TaskProgress) -> String {
     let near_the_cap =
         progress.cap_usd > 0.0 && progress.spent_usd >= progress.cap_usd * CAP_SHOWN_FROM;
-    if near_the_cap {
+    let spend = if near_the_cap {
         format!("{} of {}", usd(progress.spent_usd), usd(progress.cap_usd))
     } else {
         usd(progress.spent_usd)
+    };
+    match progress.pricing {
+        Pricing::Known => spend,
+        Pricing::UnknownCountedHigh => format!("{spend} ({})", counted_high_text()),
     }
+}
+
+/// What a spend counted at the dearest known price says after it.
+fn counted_high_text() -> &'static str {
+    "price unknown, counted high"
 }
 
 #[cfg(test)]
@@ -398,6 +412,27 @@ mod tests {
         assert!(at(1.49).contains("$1.49 \u{b7}"), "{}", at(1.49));
         assert!(at(1.50).contains("$1.50 of $2.00"), "{}", at(1.50));
         assert!(at(1.52).contains("$1.52 of $2.00"), "{}", at(1.52));
+    }
+
+    #[test]
+    fn a_spend_counted_high_says_so() {
+        let counted_high = |spent_usd| {
+            progress_text(&TaskProgress {
+                spent_usd,
+                pricing: Pricing::UnknownCountedHigh,
+                ..progress_at_five_of_sixteen()
+            })
+        };
+        assert!(
+            counted_high(0.61).ends_with("$0.61 (price unknown, counted high)"),
+            "{}",
+            counted_high(0.61)
+        );
+        assert!(
+            counted_high(1.80).ends_with("$1.80 of $2.00 (price unknown, counted high)"),
+            "{}",
+            counted_high(1.80)
+        );
     }
 
     #[test]

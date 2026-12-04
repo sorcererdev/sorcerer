@@ -7,7 +7,7 @@
 //!   "state": "running", "standing": "working",
 //!   "text": "5 of 16 · writing invoice.txt (212 lines) · $0.61",
 //!   "startedAt": "2026-12-03T22:14:05Z", "earlierSeconds": 0,
-//!   "spentUsd": 0.61, "capUsd": 2.0,
+//!   "spentUsd": 0.61, "capUsd": 2.0, "pricing": "known",
 //!   "home": { "uri": "file:///p/models/order.txt", "line": 11 },
 //!   "steps": [ { "text": "models/order.txt", "state": "done" } ],
 //!   "question": null,
@@ -28,6 +28,7 @@ use similar::{ChangeTag, TextDiff};
 use crate::domain::plan::Step;
 use crate::domain::status::{Standing, TaskProgress, progress_text};
 use crate::domain::task::{TaskRecord, TaskState};
+use crate::domain::token_cost::Pricing;
 
 /// The task's whole state, as the editor is sent it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -55,6 +56,10 @@ pub struct TaskView {
     pub spent_usd: f64,
     /// What it may spend, in dollars.
     pub cap_usd: f64,
+    /// While the agent runs, `unknownCountedHigh` when a model it used has no known price, so
+    /// its calls are counted at the dearest known price: an editor that shows `spentUsd` adds
+    /// `(price unknown, counted high)` after it. `known` otherwise, and once its run has ended.
+    pub pricing: Pricing,
     /// Where it was asked: the instruction's line, which its mark stays on.
     pub home: Place,
     /// The agent's list of steps, in its order; empty when it keeps none.
@@ -221,6 +226,11 @@ pub fn task_view_of(
             record.cost_usd
         },
         cap_usd: progress.cap_usd,
+        pricing: if runs {
+            progress.pricing
+        } else {
+            Pricing::Known
+        },
         home,
         steps: progress.steps.clone(),
         question: None,
@@ -352,6 +362,7 @@ mod tests {
         assert_eq!(sent["startedAt"], "2026-12-03T22:14:05Z");
         assert_eq!(sent["spentUsd"], 0.61);
         assert_eq!(sent["capUsd"], 2.0);
+        assert_eq!(sent["pricing"], "known");
         assert_eq!(
             sent["home"],
             json!({ "uri": "file:///p/models/order.txt", "line": 11 })
@@ -380,6 +391,26 @@ mod tests {
         assert_eq!(ended.standing, TaskStanding::Ended);
         assert_eq!(ended.spent_usd, 0.71);
         assert_eq!(ended.text, "lackey: done \u{b7} rename Order to Purchase");
+
+        // a spend counted on a model with no known price says so while the agent runs
+        let counted_high = TaskProgress {
+            pricing: Pricing::UnknownCountedHigh,
+            ..progress_at_five_of_sixteen()
+        };
+        let sent = serde_json::to_value(task_view_of(
+            &running_record(),
+            &counted_high,
+            first_run_start(),
+            home(),
+        ))
+        .unwrap();
+        assert_eq!(sent["pricing"], "unknownCountedHigh");
+        assert!(
+            sent["text"]
+                .as_str()
+                .unwrap()
+                .ends_with("$0.61 (price unknown, counted high)")
+        );
 
         // a question asked is waited on, whatever the line said last
         let asking = TaskRecord {

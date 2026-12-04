@@ -75,9 +75,9 @@ pub const TASK_VERB: &str = "task";
 ///    the person settled every file while it waited and the run wrote none), the end time, the turns and the
 ///    cost, each added to what the task's earlier runs spent and took. The run's cost comes
 ///    from claude's report, which is the whole session's so far (`run_cost`). A stopped run is
-///    charged what its stream showed (the tokens of the calls seen, at the model's price); one
-///    that showed none, one that ended early, and a result without a cost are charged what was
-///    left of the cap, as every call the suite cannot see the end of is. A run that never took
+///    charged what its stream showed (the tokens of the calls seen, at the model's price, or at
+///    the dearest known price for a model with none); one that showed none, one that ended
+///    early, and a result without a cost are charged what was left of the cap, as every call the suite cannot see the end of is. A run that never took
 ///    its answer is charged nothing, and its question is put back. A run that was to carry an
 ///    earlier task on and got nothing from the agent is charged nothing either.
 /// 2. The ledger: one errand for this run, product `lackey`, verb `task`, at the run's cost, so
@@ -154,9 +154,10 @@ fn run_cost(live: &LiveTask, ending: &Ending, deps: &TaskDeps) -> RunCost {
             ..
         }) => spend.reported(*reported),
         Ending::Finished(_) | Ending::EndedEarly { .. } => spend.estimated(cap_left),
-        Ending::Stopped | Ending::CapReached => {
-            spend.estimated(live.cost_seen(deps.price_of).unwrap_or(cap_left))
-        }
+        Ending::Stopped | Ending::CapReached => spend.estimated(
+            live.cost_seen(&deps.prices)
+                .map_or(cap_left, |seen| seen.usd),
+        ),
         Ending::SessionGone | Ending::AnswerNotTaken { .. } | Ending::NotContinued(_) => {
             spend.estimated(0.0)
         }

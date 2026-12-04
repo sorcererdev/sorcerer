@@ -91,6 +91,22 @@ pub fn shipped_price(model: &str) -> Option<[f64; 2]> {
         .map(|(_, price)| *price)
 }
 
+/// The dearest shipped price, `[input, output]` dollars per million tokens: the highest input
+/// price and the highest output price in the table, each taken on its own, so no shipped model
+/// costs more on either side. What a cost seen for a model the table does not know is counted
+/// at, so a cap counted with it may stop early but never late.
+///
+/// Example: with sonnet at `[2.0, 10.0]`, haiku at `[0.10, 0.50]` and opus at `[4.0, 20.0]`, it
+/// is `[4.0, 20.0]`.
+pub fn dearest_shipped_price() -> [f64; 2] {
+    PRICES.iter().fold(
+        [0.0, 0.0],
+        |[input, output], (_, [model_input, model_output])| {
+            [input.max(*model_input), output.max(*model_output)]
+        },
+    )
+}
+
 fn api_key(env: &dyn Env) -> Result<String> {
     env.var(KEY_VAR).ok_or(Error::NoKey {
         provider: "anthropic".into(),

@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
 use serde_json::Value;
 
 /// The tokens one call of the agent used, as its message reports them.
@@ -45,6 +46,57 @@ pub fn usage_of(usage: &Value) -> Option<TokenUsage> {
     })
 }
 
+/// The prices a task's spend is counted at: the known prices, `[input, output]` dollars per
+/// million tokens, and the dearest of them. A model with no known price is counted at the
+/// dearest, so the cap may stop a task early but never late.
+///
+/// Example: with sonnet known at `[2.0, 10.0]` and the dearest at `[4.0, 20.0]`, a call on
+/// `made-up-model-9` of 100,000 output tokens counts $2.00, not $0.
+#[derive(Debug, Clone, Copy)]
+pub struct Prices {
+    /// A model's price by its id or an alias; `None` for a model it does not know.
+    pub known: fn(&str) -> Option<[f64; 2]>,
+    /// The dearest known price, computed over the same table.
+    pub dearest: [f64; 2],
+}
+
+impl Prices {
+    /// The price a model's calls are counted at, and whether it was the model's own.
+    fn counted(&self, model: &str) -> ([f64; 2], Pricing) {
+        match (self.known)(model) {
+            Some(price) => (price, Pricing::Known),
+            None => (self.dearest, Pricing::UnknownCountedHigh),
+        }
+    }
+}
+
+/// Whether a spend was counted at the models' own prices, or a model had no known price and its
+/// calls were counted at the dearest known one (`price unknown, counted high` on the task line).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Pricing {
+    #[default]
+    Known,
+    UnknownCountedHigh,
+}
+
+impl Pricing {
+    /// The pricing of two spends added together: counted high if either was.
+    pub fn and(self, other: Pricing) -> Pricing {
+        match (self, other) {
+            (Pricing::Known, Pricing::Known) => Pricing::Known,
+            _ => Pricing::UnknownCountedHigh,
+        }
+    }
+}
+
+/// Dollars spent, and how they were counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Spend {
+    pub usd: f64,
+    pub pricing: Pricing,
+}
+
 /// The calls a task's stream showed, by message id: a message the stream repeats (one line per
 /// block) counts once, at its last usage.
 #[derive(Debug, Clone, Default)]
@@ -59,19 +111,27 @@ impl UsageSeen {
             .insert(message_id.to_string(), (model.to_string(), usage));
     }
 
-    /// The dollars the calls seen cost, at `price_of` a model (`[input, output]` per million
-    /// tokens); `None` when none was seen, or one's model has no price.
+    /// What the calls seen cost at `prices`; `None` when none was seen. A call whose model has no
+    /// known price is counted at the dearest, and the spend says so.
     ///
     /// Example: one sonnet call ($2 in, $10 out) of 1,643 out, 79,554 read and 8,739 written for
-    /// an hour is about $0.067.
-    pub fn cost(&self, price_of: impl Fn(&str) -> Option<[f64; 2]>) -> Option<f64> {
+    /// an hour is about $0.067, known; the same call on a model with no price, with opus ($4 in,
+    /// $20 out) the dearest, is about $0.135, counted high.
+    pub fn cost(&self, prices: &Prices) -> Option<Spend> {
         if self.calls.is_empty() {
             return None;
         }
-        self.calls.values().try_fold(0.0, |sum, (model, usage)| {
-            let [input, output] = price_of(model)?;
-            Some(sum + dollars(usage, input, output))
-        })
+        let spend = self
+            .calls
+            .values()
+            .fold(Spend::default(), |sum, (model, usage)| {
+                let ([input, output], pricing) = prices.counted(model);
+                Spend {
+                    usd: sum.usd + dollars(usage, input, output),
+                    pricing: sum.pricing.and(pricing),
+                }
+            });
+        Some(spend)
     }
 }
 
@@ -89,8 +149,14 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_repeated_message_counts_once_and_cache_is_priced_by_kind() {
+    const ONLY_SONNET_KNOWN: Prices = Prices {
+        known: |model| (model == "claude-sonnet-5-5").then_some([2.0, 10.0]),
+        dearest: [4.0, 20.0],
+    };
+
+    /// One call on `model` of 1,643 out, 79,554 read and 8,739 written for an hour, which the
+    /// stream showed twice.
+    fn one_call_on(model: &str) -> UsageSeen {
         let usage = usage_of(&json!({
             "input_tokens": 8, "output_tokens": 1643, "cache_read_input_tokens": 79554,
             "cache_creation_input_tokens": 8739,
@@ -98,17 +164,40 @@ mod tests {
         }))
         .unwrap();
         let mut seen = UsageSeen::default();
-        seen.saw("msg_1", "claude-sonnet-5-5", usage);
-        seen.saw("msg_1", "claude-sonnet-5-5", usage);
-        let cost = seen.cost(|_| Some([2.0, 10.0])).unwrap();
-        assert!((cost - 0.0674).abs() < 0.0005, "{cost}");
+        seen.saw("msg_1", model, usage);
+        seen.saw("msg_1", model, usage);
+        seen
     }
 
     #[test]
-    fn nothing_seen_or_an_unpriced_model_is_no_cost() {
-        assert_eq!(UsageSeen::default().cost(|_| Some([2.0, 10.0])), None);
-        let mut seen = UsageSeen::default();
-        seen.saw("m", "someone-elses-model", TokenUsage::default());
-        assert_eq!(seen.cost(|_| None), None);
+    fn a_repeated_message_counts_once_and_cache_is_priced_by_kind() {
+        let cost = one_call_on("claude-sonnet-5-5")
+            .cost(&ONLY_SONNET_KNOWN)
+            .unwrap();
+        assert!((cost.usd - 0.0674).abs() < 0.0005, "{cost:?}");
+        assert_eq!(cost.pricing, Pricing::Known);
+    }
+
+    #[test]
+    fn nothing_seen_is_no_cost() {
+        assert_eq!(UsageSeen::default().cost(&ONLY_SONNET_KNOWN), None);
+    }
+
+    #[test]
+    fn a_model_with_no_price_is_counted_at_the_dearest() {
+        let cost = one_call_on("made-up-model-9")
+            .cost(&ONLY_SONNET_KNOWN)
+            .unwrap();
+        assert!((cost.usd - 0.1348).abs() < 0.0005, "{cost:?}");
+        assert_eq!(cost.pricing, Pricing::UnknownCountedHigh);
+    }
+
+    #[test]
+    fn one_unknown_model_among_known_ones_counts_the_spend_high() {
+        let mut seen = one_call_on("claude-sonnet-5-5");
+        seen.saw("msg_2", "made-up-model-9", TokenUsage::default());
+        let cost = seen.cost(&ONLY_SONNET_KNOWN).unwrap();
+        assert!((cost.usd - 0.0674).abs() < 0.0005, "{cost:?}");
+        assert_eq!(cost.pricing, Pricing::UnknownCountedHigh);
     }
 }

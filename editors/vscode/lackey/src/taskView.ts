@@ -40,6 +40,9 @@ export interface JournalEntry {
 export interface TaskView extends TaskStatus {
   spentUsd: number;
   capUsd: number;
+  // `unknownCountedHigh` while a model the task used has no known price, so its calls are
+  // counted at the dearest known one; `known` otherwise.
+  pricing: 'known' | 'unknownCountedHigh';
   steps: StepView[];
   question: QuestionView | undefined;
   files: FileView[];
@@ -56,6 +59,7 @@ export function parseTaskView(params: unknown): TaskView | undefined {
     ...status,
     spentUsd: numberOr0(message.spentUsd),
     capUsd: numberOr0(message.capUsd),
+    pricing: message.pricing === 'unknownCountedHigh' ? 'unknownCountedHigh' : 'known',
     steps: listOf(message.steps, step => typeof step.text === 'string' && typeof step.state === 'string'
       ? { text: step.text, state: step.state } : undefined),
     question: questionOf(message.question),
@@ -122,8 +126,15 @@ function node(fields: Omit<TaskNode, 'children' | 'open'> & Partial<Pick<TaskNod
 
 // The header's description, at `now`: `running · 4m12s · $0.61 of $2.00`.
 function headerNode(task: TaskView, now: number): TaskNode {
-  const description = [stateText(task), clockOf(task, now), `$${task.spentUsd.toFixed(2)} of $${task.capUsd.toFixed(2)}`].join(' · ');
+  const description = [stateText(task), clockOf(task, now), spendText(task)].join(' · ');
   return node({ id: 'header', kind: 'header', label: task.title, description, tooltip: task.text, at: task.home });
+}
+
+// The spend against the cap, and how it was counted: `$0.61 of $2.00`, or
+// `$0.61 of $2.00 (price unknown, counted high)` when a model the task used has no known price.
+function spendText(task: TaskView): string {
+  const spend = `$${task.spentUsd.toFixed(2)} of $${task.capUsd.toFixed(2)}`;
+  return task.pricing === 'unknownCountedHigh' ? `${spend} (price unknown, counted high)` : spend;
 }
 
 // The state's words: `running`, `done`, `kept`, … and, when the task waits on the person, what for.
