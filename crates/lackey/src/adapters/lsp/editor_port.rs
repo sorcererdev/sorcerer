@@ -111,12 +111,17 @@ impl Editor for LspEditor {
     }
 
     /// What the task does now: at the end of its line (`⟳ lackey: 5 of 16 · reading README.md ·
-    /// $0.61 · 4m12s`) and in the status line, with the title.
+    /// $0.61 · 4m12s`) and in the status line, with the title. Nothing once the task has
+    /// ended: a helper's request on another thread can report after the end, and its status
+    /// line would never be ended.
     fn progress(&self, task: &str, now: &TaskProgress) {
         let Some(server) = self.server() else { return };
-        server.work_says(task, &format!("\u{27f3} lackey: {}", home_text(now)));
-        let status = status_text(now);
+        // held while the line is looked for: `task_finished` ends the line, then the status line
         let mut progress = lock(&server.progress);
+        if !server.work_says(task, &format!("\u{27f3} lackey: {}", home_text(now))) {
+            return;
+        }
+        let status = status_text(now);
         match progress.get(task) {
             Some(line) => line.report(&status),
             None => {

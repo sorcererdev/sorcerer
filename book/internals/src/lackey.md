@@ -459,10 +459,13 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
   `<task>-<n>` from the `asks_put` counter, never reused.
 - `mark` keeps a `SaidMark`; `ghost` and `note` send `sorcerer/ghost` and `sorcerer/note` to an
   editor that handles them (`Client::notify_sorcerer`), else a message and `show_document`.
-- `progress` starts the task's `WorkDone` and reports `status_text` on it, and sets the home
-  text to `home_text`; `files_not_saved` → `count_unsaved`: the task's files whose buffer is not
+- `progress` sets the home text to `home_text` and starts the task's `WorkDone` and reports
+  `status_text` on it; once the task's place is gone (`work_says` answers `false`) it does
+  nothing, so a helper's report that comes after the end starts no status line that would never
+  end; `files_not_saved` → `count_unsaved`: the task's files whose buffer is not
   their disk text;
-  `finished` → `task_finished`: the progress line ends, `work_ends`, a `ShownTask` per file it changed (the before-text from
+  `finished` → `task_finished`: `work_ends`, then the progress line ends (that order, under
+  the `progress` lock `progress` holds, is what keeps a late report out), a `ShownTask` per file it changed (the before-text from
   the journal, the after-text from `written`, the first changed line) and its marks published,
   then the done message, once: it is the person's cue to look at the marks.
 

@@ -59,16 +59,17 @@ impl Server {
     }
 
     /// The work `key` says something new: what its agent does now, at the place where it
-    /// began. Nothing when `key` is not being worked on.
-    pub(super) fn work_says(&self, key: &str, text: &str) {
+    /// began. Answers `false`, showing nothing, when `key` is not being worked on.
+    pub(super) fn work_says(&self, key: &str, text: &str) -> bool {
         {
             let mut working = lock(&self.working);
             let Some(on) = working.get_mut(key) else {
-                return;
+                return false;
             };
             on.place.text = text.to_string();
         }
         self.send_working();
+        true
     }
 
     /// The task `key` wrote at a line (from 1) of a file: `⟳ lackey: writing…` is drawn there,
