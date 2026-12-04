@@ -16,6 +16,7 @@ use crate::domain::status::{CommandVerdict, command_activity};
 use crate::domain::tree_readers::TreeReaders;
 use crate::ports::editor::Asked;
 
+use super::follow::journal;
 use super::showing::{show_activity, show_waiting_for_the_person};
 use super::task_deps::{LiveTask, TaskDeps};
 use sorcerer_core::domain::fences::Fences;
@@ -75,7 +76,7 @@ fn say_where_the_command_stands(
     } else {
         show_activity(live, &activity, deps);
     }
-    let _ = deps.journal.write(&live.id, "tool", &activity);
+    journal(live, "tool", &activity, deps);
 }
 
 fn permission_reply(live: &LiveTask, tool: &str, input: &Value, deps: &TaskDeps) -> Verdict {

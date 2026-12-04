@@ -45,13 +45,13 @@ impl TaskRunner {
         self.start_with(order, |_| {})
     }
 
-    /// [`TaskRunner::start`], and `before_the_agent` gets the task's id once it is findable and
+    /// [`TaskRunner::start`], and `before_the_agent` gets the task once it is findable and
     /// before the agent starts, for what else the agent's calls need in place (the editor's
-    /// first look).
+    /// first look, the task its view reads).
     pub fn start_with(
         &self,
         order: &TaskOrder,
-        before_the_agent: impl FnOnce(&str),
+        before_the_agent: impl FnOnce(&Arc<LiveTask>),
     ) -> Result<StartedTask, TaskRefused> {
         self.findable_while_starting(before_the_agent, |findable| {
             start_task(order, self.loopback.way_back(), &self.deps, findable)
@@ -68,7 +68,7 @@ impl TaskRunner {
     pub fn resume_with(
         &self,
         order: &ResumeOrder,
-        before_the_agent: impl FnOnce(&str),
+        before_the_agent: impl FnOnce(&Arc<LiveTask>),
     ) -> Result<StartedTask, ResumeRefused> {
         self.findable_while_starting(before_the_agent, |findable| {
             resume_task(order, self.loopback.way_back(), &self.deps, findable)
@@ -86,7 +86,7 @@ impl TaskRunner {
     /// task, so the next one does not see it running.
     fn findable_while_starting<Refused>(
         &self,
-        before_the_agent: impl FnOnce(&str),
+        before_the_agent: impl FnOnce(&Arc<LiveTask>),
         start: impl FnOnce(&mut dyn FnMut(&Arc<LiveTask>)) -> Result<StartedTask, Refused>,
     ) -> Result<StartedTask, Refused> {
         let mut findable: Option<String> = None;
@@ -95,7 +95,7 @@ impl TaskRunner {
             lock(&self.live).insert(live.id.clone(), live.clone());
             findable = Some(live.id.clone());
             if let Some(before_the_agent) = before_the_agent.take() {
-                before_the_agent(&live.id);
+                before_the_agent(live);
             }
         });
         if started.is_err()

@@ -161,8 +161,9 @@ fn saw_tool_use(live: &LiveTask, name: &str, input: &Value, parent: Option<&str>
     }
 }
 
-/// One entry in the journal file, and the editor told of it.
-fn journal(live: &LiveTask, heading: &str, text: &str, deps: &TaskDeps) {
+/// One entry in the journal file, and the editor told of it (its view of the task shows the
+/// last ones). Every entry the person would want to see live goes through here.
+pub(super) fn journal(live: &LiveTask, heading: &str, text: &str, deps: &TaskDeps) {
     let _ = deps.journal.write(&live.id, heading, text);
     deps.editor.journal_entry(
         &live.id,

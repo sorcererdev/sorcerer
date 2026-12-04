@@ -91,6 +91,7 @@ impl Product for LackeyServer {
     }
 
     fn closed(&mut self, path: &Path) {
+        self.server.file_closed(path);
         self.server.client.publish(path, Vec::new());
     }
 
