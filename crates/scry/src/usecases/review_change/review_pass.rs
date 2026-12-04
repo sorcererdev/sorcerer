@@ -22,6 +22,9 @@ pub(super) enum Halt {
     /// Jev could not answer a question (an error, or "unsure"): scry does
     /// not run on a guess, so the review is skipped.
     JevDidNotAnswer,
+    /// What scry sent was larger than Jev can read, even with its long context: the review
+    /// is skipped and says so, as it does when Jev did not answer.
+    JevCannotRead,
     /// Something failed (the store, the disk): the review is an error.
     Failed(Error),
 }
