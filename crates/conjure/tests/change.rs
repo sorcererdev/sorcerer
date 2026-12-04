@@ -1196,6 +1196,7 @@ fn a_not_evidence_session_diff_is_left_out_of_the_situation() {
 #[test]
 fn a_fenced_test_file_is_left_out_of_the_situation() {
     let d = git_project();
+    python_tests_beside_the_code(d.path());
     write(d.path(), ".sorcerer/config.toml", NOT_EVIDENCE);
     write(d.path(), "src/shop/cart.py", &cart_importing("os"));
     write(

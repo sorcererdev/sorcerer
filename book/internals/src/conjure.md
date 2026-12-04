@@ -327,7 +327,11 @@ of the project root).
 ## Related files, the test file and the session
 
 None of them names a language. `tests_path` fills `[test] tests_for` from the file's folder
-(with `dir_replace`'s first `from` made `to`, `tests_folder`; no `from`, no test file) and name;
+(with `dir_replace`'s first `from` made `to`, `tests_folder`; no `from`, no test file) and name.
+No shipped language has a `[test]`: it comes from the project's layer
+(`.sorcerer/languages/<name>/language.toml`, laid over the shipped file key by key), so a test
+that needs a test file writes one (`python_tests_beside_the_code` in `tests/support`, and a
+`base/.sorcerer/languages/<name>/language.toml` in the eval and language corpora).
 `related_files` runs the language's `imports.scm` (captures `@import.path` only), splits each
 captured path on `[imports] separator` or else the language's `unit_separator`
 (`ImportsTable::word_separator`), drops the leading words in `drop_first`, and tries each
@@ -397,7 +401,8 @@ small editor that keeps buffers and applies the edits it is sent, checking versi
 answer before it reports its changes as Neovim does; a `Script` of replies, a gate to hold a
 call, a clock that ticks a second per read), `tests/lsp_process.rs` (`conjure lsp` as a process),
 `tests/related.rs` (the vendored grammars; path imports and `dir_replace` through a project
-layer), `tests/languages.rs` (every `corpus/languages/<name>/` with units: the test file and related
+layer), `tests/languages.rs` (every `corpus/languages/<name>/` with units: the test file, from the
+corpus's own `base/.sorcerer/languages/<name>/language.toml` where it has one, and the related
 files of its `[conjure] file` against `expected/related.txt`), `tests/cli.rs` (`main_with` with a `Wired` of
 doubles), `tests/rules_check.rs` (asked again, held back, an old break, a warning, over
 `ForbiddenWord`, a `RuleChecker` double in `tests/support/rule_checkers.rs` that finds each line

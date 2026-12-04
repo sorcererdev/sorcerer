@@ -12,12 +12,8 @@ grammar = { git = "https://github.com/tree-sitter/tree-sitter-java", rev = "9470
 # A unit's display name on its definition line, when the queries don't say: the last group.
 name = ['^[[:space:]]*((public|protected|private|static|final|abstract|sealed)[[:space:]]+)*(class|interface|enum|record)[[:space:]]+([[:alnum:]_]+)']
 
-# A Maven project keeps its tests in `src/test/java`, beside `src/main/java`: the test of
-# `src/main/java/a/B.java` is `src/test/java/a/BTest.java`. An import `a.B` names `a/B.java`.
-[test]
-tests_for = "{= dir =}/{= stem =}Test.java"
-dir_replace = ["src/main/", "src/test/"]
-
+# An import `a.B` names `a/B.java`. No `[test]`: where tests live is the project's choice, set
+# in its own `.sorcerer/languages/java/language.toml`.
 [imports]
 resolve = ["src/main/java/{= path =}.java", "{= path =}.java"]
 

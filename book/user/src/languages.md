@@ -1,6 +1,6 @@
 # Languages
 
-Sorcerer ships sixteen languages. Each is two kinds of file under
+Sorcerer ships the languages below. Each is two kinds of file under
 `crates/sorcerer-core/library/languages/<name>/` (a `language.toml` and its tree-sitter
 queries); the tools read them and know no language themselves. A language you need that is not
 here is [added the same way](adding-a-language.md), with no code.
@@ -11,15 +11,15 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 
 | language | files | scry | conjure | spellbook | lackey |
 |---|---|---|---|---|---|
-| Python | `.py` | reviewed | test file `x__test.py`, imports | rules, holes, regions `#`, anchors, fixes | comments, stubs |
-| Rust | `.rs` | reviewed | tests in the file itself, `use` imports | rules, holes, regions `//`, anchors, fixes | comments, stubs |
-| TypeScript | `.ts`, `.mts`, `.cts` | reviewed | test file `x.test.ts`, relative imports | rules, holes, regions `//`, anchors, fixes | comments, stubs |
-| TSX | `.tsx` | reviewed | test file `x.test.tsx`, relative imports (`.tsx` and `.ts`) | rules, holes, regions `//`, anchors, fixes | comments, stubs |
-| JavaScript | `.js`, `.jsx`, `.mjs`, `.cjs` | reviewed | test file `x.test.js`, relative imports and `require` | rules, holes (no `type`), regions `//`, anchors, fixes | comments, stubs |
-| Go | `.go` | reviewed | test file `x_test.go`; imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
-| Java | `.java` | reviewed | test file `src/test/…/XTest.java` beside `src/main/…`, imports under `src/main/java` | rules, holes, regions `//`, anchors, fixes | comments, stubs |
-| C# | `.cs` | reviewed | no test file, imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
-| Bash | `.sh`, `.bash` | reviewed (functions) | no test file; `source ./x.sh` followed | rules, holes (`expr`, `block`, `stmt`), regions `#`, `function NAME` anchors, fixes | comments, stubs (`:`) |
+| Python | `.py` | reviewed | imports | rules, holes, regions `#`, anchors, fixes | comments, stubs |
+| Rust | `.rs` | reviewed | `use` imports | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| TypeScript | `.ts`, `.mts`, `.cts` | reviewed | relative imports | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| TSX | `.tsx` | reviewed | relative imports (`.tsx` and `.ts`) | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| JavaScript | `.js`, `.jsx`, `.mjs`, `.cjs` | reviewed | relative imports and `require` | rules, holes (no `type`), regions `//`, anchors, fixes | comments, stubs |
+| Go | `.go` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| Java | `.java` | reviewed | imports under `src/main/java` | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| C# | `.cs` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| Bash | `.sh`, `.bash` | reviewed (functions) | `source ./x.sh` followed | rules, holes (`expr`, `block`, `stmt`), regions `#`, `function NAME` anchors, fixes | comments, stubs (`:`) |
 | SQL | `.sql` | reviewed (`CREATE TABLE`, `VIEW`, `INDEX`, `FUNCTION`) | the file alone | rules, holes (`expr`, `stmt`), regions `--` | comments |
 | HTML | `.html`, `.htm` | not reviewed | does not run | rules, holes (`block`), regions `<!-- -->` | comments |
 | CSS | `.css` | not reviewed | does not run | rules, holes (`block`, `expr`), regions `/* */` | comments |
@@ -33,9 +33,11 @@ What the columns mean:
 - **scry**: *reviewed* means scry reads the changed units of the file. A file of a language with
   no units is left out of a review (`skipped (no units)` in the run log): editing a README or a
   `package.json` costs nothing, and its grammar is not even downloaded.
-- **conjure**: the test file and the imported files it reads beside the function you ask in
-  ([What conjure reads](conjure.md#what-conjure-reads)). With neither, conjure still works, from
-  the file alone. It does not run in a file with no units.
+- **conjure**: the imported files it reads beside the function you ask in
+  ([What conjure reads](conjure.md#what-conjure-reads)). No language names a test file: your
+  project says where its tests live ([Where your tests live](conjure.md#where-your-tests-live)),
+  and conjure then reads the test file too. With neither, conjure still works, from the file
+  alone. It does not run in a file with no units.
 - **spellbook**: every language runs `spellbook check` rules and writes generators' files. The
   hole kinds are the `[holes]` a generator may use there (*holes* alone means all five: `ident`,
   `type`, `expr`, `block`, `stmt`). *Regions* shows the comment the markers are written in.
@@ -83,12 +85,10 @@ each grammar got there.
   parses JSX, so `.jsx` is JavaScript. An ESM import written with its `.js` suffix
   (`./models.js` for `models.ts`) is not followed.
 - **Go** imports name a module path (`github.com/acme/app/booking`), not a file, so conjure does
-  not follow them; the test file still comes along. A method's unit is named without its type
-  (`IsFor`).
-- **Java** tests are found in the Maven layout: `src/main/java/a/B.java` has its tests in
-  `src/test/java/a/BTest.java`. A file outside `src/main/` has no known test file.
-- **C#** has neither a test-file convention nor followed imports (`using` names a namespace, not
-  a file). A file-scoped `namespace` does not prefix unit names. In config, the language is
+  not follow them; a test file your project names still comes along. A method's unit is named
+  without its type (`IsFor`).
+- **Java** imports are followed under `src/main/java` (Maven's layout).
+- **C#** imports are not followed (`using` names a namespace, not a file). A file-scoped `namespace` does not prefix unit names. In config, the language is
   written `c-sharp` (`language = "c-sharp"` in a generator).
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.

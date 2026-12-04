@@ -125,7 +125,10 @@ fn a_project_language_with_files_and_grammar_is_a_new_language() {
     );
     let p = open(d.path());
     assert!(p.languages.names().contains(&"gleam"));
-    let gleam = p.languages.for_path(Path::new("src/app/main.gleam")).unwrap();
+    let gleam = p
+        .languages
+        .for_path(Path::new("src/app/main.gleam"))
+        .unwrap();
     assert_eq!(gleam.unit_separator, ".");
     assert!(matches!(&gleam.grammar, GrammarSource::Git { rev, .. } if rev == "abc"));
 }
@@ -167,6 +170,21 @@ fn a_named_language_with_no_file_is_an_error() {
     );
     let e = Project::open(d.path()).unwrap_err().to_string();
     assert!(e.contains("nim") && e.contains("no language file"), "{e}");
+}
+
+/// Where a project keeps its tests is the project's choice (pytest beside the code, a
+/// `tests/` tree, `spec/`…), so no shipped language names a test file: the project's
+/// `.sorcerer/languages/<name>/language.toml`, or a pack's, sets `[test]`.
+#[test]
+fn no_shipped_language_names_a_test_file() {
+    let d = tempfile::TempDir::new().unwrap();
+    let shipped = Languages::assemble(d.path(), &[]).unwrap();
+    let with_a_test_table: Vec<&str> = shipped
+        .names()
+        .into_iter()
+        .filter(|name| shipped.get(name).unwrap().rest.contains_key("test"))
+        .collect();
+    assert!(with_a_test_table.is_empty(), "{with_a_test_table:?}");
 }
 
 #[test]

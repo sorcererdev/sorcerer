@@ -16,10 +16,8 @@ name = [
   '^[[:space:]]*((public|private|protected|static|readonly|override|abstract|async|get|set)[[:space:]]+)*\*?([[:alnum:]_$#]+)[[:space:]]*[(<]',
 ]
 
-# A test sits beside its code as `name.test.ts`; an import is a relative path (conjure reads these).
-[test]
-tests_for = "{= dir =}/{= stem =}.test.ts"
-
+# An import is a relative path (conjure reads this). No `[test]`: where tests live is the
+# project's choice, set in its own `.sorcerer/languages/typescript/language.toml`.
 [imports]
 separator = "/"
 resolve = ["{= dir =}/{= path =}.ts", "{= dir =}/{= path =}/index.ts"]

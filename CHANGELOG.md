@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **No shipped language names a test file any more.** Python, Rust, Go, Java, JavaScript,
+  TypeScript and TSX lose their `[test]` table: where tests live is each project's choice. A
+  project that wants conjure to read its test file writes the table alone in
+  `.sorcerer/languages/<language>/language.toml`, for example `[test]` with
+  `tests_for = "{= dir =}/{= stem =}_test.py"` (the user book's conjure chapter, *Where your
+  tests live*). Until then conjure works from the file and its imports, and `conjure doctor`
+  lists the language without `tests`.
+
 ## 0.14.1 — 2026-12-03
 
 scry says what each pass found, and sorcerer.nvim shows end-of-line text for every scry finding type.

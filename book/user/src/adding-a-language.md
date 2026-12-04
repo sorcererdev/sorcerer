@@ -1,25 +1,24 @@
 # Adding a language
 
-Sorcerer ships sixteen languages ([Languages](languages.md) lists them and what each tool does in
-each). Any other language with a tree-sitter grammar can be added with two files and no code:
+[Languages](languages.md) lists the languages sorcerer ships and what each tool does in each.
+Any other language with a tree-sitter grammar can be added with two files and no code:
 the engine knows no language, it reads them.
 
-Say your project has Kotlin. Write `.sorcerer/languages/kotlin/language.toml`:
+Say your project has Gleam. Write `.sorcerer/languages/gleam/language.toml`:
 
 ```toml
-# Which files are Kotlin.
-files = ["**/*.kt", "**/*.kts"]
+# Which files are Gleam.
+files = ["**/*.gleam"]
 # The grammar: fetched at this commit, compiled once into your cache, and loaded when a
 # tool needs it. You need a C compiler (see below).
-grammar = { git = "https://github.com/fwcd/tree-sitter-kotlin", rev = "<a commit>" }
+grammar = { git = "https://github.com/gleam-lang/tree-sitter-gleam", rev = "<a commit>" }
 comment = "//"
 ```
 
-Then write a `queries/tags.scm` in `.sorcerer/languages/kotlin/queries/` that captures its
-functions and classes as `@definition.function` and `@definition.class`, each with its `@name`
+Then write a `queries/tags.scm` in `.sorcerer/languages/gleam/queries/` that captures its
+functions and types as `@definition.function` and `@definition.type`, each with its `@name`
 (a grammar that ships a `tags.scm` can be copied as it is). That is enough: tools find the
-*units* of a Kotlin file (its functions, methods and classes), which is what scry reads and
-reports on. The shipped languages' folders are the worked examples: copy the nearest one.
+*units* of a Gleam file (its functions and types), which is what scry reads and reports on. The shipped languages' folders are the worked examples: copy the nearest one.
 
 A language whose queries capture no unit (no `@definition.function`, `@definition.class` and the
 like: a config format such as TOML, a markup language such as Markdown) still has its comments,
@@ -65,7 +64,8 @@ it never keeps them under the project.
 | `unit_separator` | joins a method to its type in a unit's name; `.` unless set (Rust ships `::`) |
 | `[unit] name` | patterns that read a unit's name from its first line, when the queries do not |
 
-Two tables are read by [conjure](conjure.md): `[test]` and `[imports]`, and one by
+Two tables are read by [conjure](conjure.md): `[test]` (which no shipped language sets: your
+project does) and `[imports]`, and one by
 [spellbook](spellbook.md): `[holes]` (below). Other tables belong to individual tools and are
 described in their chapters.
 
@@ -76,24 +76,32 @@ Conjure needs two facts about a language, and takes both from the language file:
 ```toml
 [test]
 # Where a file's tests live. `{= dir =}` is the file's folder and `{= stem =}` its name without
-# the extension. Python ships "{= dir =}/{= stem =}__test.py"; Rust's tests are in the file
-# itself, so it ships "{= dir =}/{= stem =}.rs". Leave it out and conjure says no test file is
-# known for the language.
-tests_for = "{= dir =}/{= stem =}Test.kt"
+# the extension. Leave it out and conjure says no test file is known for the language.
+tests_for = "{= dir =}/{= stem =}_test.gleam"
+# The tests live in a folder tree beside the code's: src/app/cart.gleam is tested in
+# test/app/cart_test.gleam.
+dir_replace = ["src/", "test/"]
 
 [imports]
 # Where an import's file may be: `{= path =}` is the import's words joined by `/`, so
-# `bistro.booking.models` is `bistro/booking/models`. The first template that names a file that
-# exists wins; the import is then tried once more without its last word, which may be a name
-# inside a module rather than a module. Python ships four (`{= path =}.py`, `{= path =}/__init__.py`
-# and the same under `src/`).
-resolve = ["src/main/kotlin/{= path =}.kt"]
+# `import app/cart` is `app/cart`. The first template that names a file that exists wins; the
+# import is then tried once more without its last word, which may be a name inside a module
+# rather than a module. Python ships four (`{= path =}.py`, `{= path =}/__init__.py` and the same
+# under `src/`).
+resolve = ["src/{= path =}.gleam"]
+# What separates an import's words when it is not the unit separator.
+separator = "/"
 # Leading words that name no folder: Rust's `use crate::a::b` is `src/a/b.rs`.
 drop_first = []
 ```
 
-An import written as a path, as ECMAScript's `import { Booking } from "./models"`, says so with
-two more keys:
+Where tests live is each project's choice, so no shipped language has a `[test]` table. For a
+shipped language, write only that table in your project's
+`.sorcerer/languages/<name>/language.toml` and every other key still comes from the shipped
+file; [Where your tests live](conjure.md#where-your-tests-live) has examples.
+
+An import written as a relative path, as ECMAScript's `import { Booking } from "./models"`,
+says so with `separator` and `{= dir =}`:
 
 ```toml
 [imports]
@@ -105,10 +113,9 @@ separator = "/"
 resolve = ["{= dir =}/{= path =}.ts", "{= dir =}/{= path =}/index.ts"]
 ```
 
-Tests that live in a folder tree beside the code's, as Maven's `src/test/java` beside
-`src/main/java`, take one more `[test]` key: `dir_replace = ["src/main/", "src/test/"]` makes
-`{= dir =}` the file's folder with its first `src/main/` made `src/test/` (a file whose folder has
-no `src/main/` then has no known test file).
+`dir_replace = [from, to]` makes `{= dir =}` the file's folder with its first `from` made `to`
+(Maven's `["src/main/", "src/test/"]`); a file whose folder has no `from` then has no known test
+file.
 
 Imports are found by a query file, `queries/imports.scm`, that captures each imported path as
 `@import.path` and nothing else (no `@name`, no `@definition.*`, so it adds no unit). Python's:
