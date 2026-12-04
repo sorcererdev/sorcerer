@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use sorcerer_lsp::uri_of;
 
 use crate::domain::log_text::title_of;
+use crate::domain::placement::ReplyPlace;
 use crate::domain::status::TaskProgress;
 use crate::domain::task::{TaskRecord, TaskState};
 use crate::domain::task_view::{
@@ -257,18 +258,22 @@ impl Server {
         }
     }
 
-    /// The question the task waits on in a line of a file, if any.
+    /// The question the task waits on, if any: its text and where it is (its first line).
     fn question_of(&self, task: &str) -> Option<QuestionView> {
-        let prefix = format!("{task}-");
-        lock(&self.asks)
-            .iter()
-            .find(|ask| ask.id.starts_with(&prefix))
-            .map(|ask| QuestionView {
-                text: ask.question.clone(),
-                uri: uri_text(&ask.editor_path),
-                line: ask.line.saturating_sub(1),
-                in_note: false,
-            })
+        let pending = self
+            .open_questions()
+            .into_iter()
+            .find(|pending| pending.task.id == task)?;
+        let path = self.question_file(&pending);
+        let line = self
+            .question_lines(&pending, &self.text_now(&path))
+            .map_or(pending.task.line, |lines| lines.start);
+        Some(QuestionView {
+            text: pending.question.text.clone(),
+            uri: uri_text(&path),
+            line: line.saturating_sub(1),
+            in_note: matches!(pending.question.placed, ReplyPlace::Note { .. }),
+        })
     }
 
     /// The latest task's own part of the view, changed; a task other than the one kept starts

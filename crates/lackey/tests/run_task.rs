@@ -377,37 +377,111 @@ fn a_write_to_an_agents_or_a_tools_config_is_refused() {
 }
 
 #[test]
-fn an_ask_is_answered_or_times_out_to_the_default() {
+fn an_answer_within_the_wait_is_the_ask_calls_result() {
     let run = run(
         vec![
             Step::Tool(
                 "ask",
-                json!({ "question": "A clock port?", "options": ["inject a clock port", "call now()"], "file": "src/cancel.txt", "line": 1, "default": "call now()" }),
-            ),
-            Step::Tool(
-                "ask",
-                json!({ "question": "Name it?", "options": ["Clock", "Timer"], "default": "Clock" }),
+                json!({ "question": "A clock port?", "options": ["inject a clock port", "call now()"], "default": "call now()" }),
             ),
             Step::Finish(0.2),
         ],
-        &["inject a clock port"],
+        &["inject a clock port, and name it Clock"],
     );
     assert_eq!(
         replies_text(&run.agent),
-        [
-            "the person chose: inject a clock port",
-            "no answer yet; carry on with the default (Clock)"
-        ]
+        ["the person answered: inject a clock port, and name it Clock"]
     );
-    let asked = run.editor.asked.lock().unwrap().clone();
-    assert_eq!(asked[0].at, Some(("src/cancel.txt".into(), 1)));
+    let asked = run.editor.questions.lock().unwrap().clone();
+    assert_eq!(asked[0].text, "A clock port?");
+    assert_eq!(asked[0].options, ["inject a clock port", "call now()"]);
+    assert_eq!(asked[0].default.as_deref(), Some("call now()"));
+    assert!(
+        run.editor.shown().iter().any(|shown| shown
+            == "reply (question): refuse late cancellations: lackey asks: A clock port?"),
+        "placed as a question: {:?}",
+        run.editor.shown()
+    );
+    assert_eq!(run.record.state, TaskState::Done);
+    assert_eq!(run.record.question, None);
     let journal = run
         .project
         .state(&format!("tasks/{}/journal.md", run.record.id));
     assert!(
-        journal.contains("A clock port?\n→ inject a clock port"),
+        journal.contains("A clock port?\n→ inject a clock port, and name it Clock"),
         "{journal}"
     );
+}
+
+#[test]
+fn an_ask_nobody_answers_parks_the_task_waiting_and_charges_the_run() {
+    let run = run(
+        vec![
+            Step::Tool(
+                "ask",
+                json!({ "question": "How should the migration handle the foreign keys?" }),
+            ),
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/cancel.txt", "text": "refuse()\n" }),
+            ),
+            Step::Finish(0.4),
+        ],
+        &[],
+    );
+    assert_eq!(
+        replies_text(&run.agent)[0],
+        "No answer yet. Finish what does not depend on it, then stop; you will be resumed with the answer."
+    );
+    assert_eq!(run.record.state, TaskState::Waiting);
+    let question = run.record.question.clone().expect("the question is kept");
+    assert_eq!(
+        question.text,
+        "How should the migration handle the foreign keys?"
+    );
+    assert!(question.options.is_empty());
+    assert_eq!(
+        question.placed,
+        lackey::domain::placement::ReplyPlace::Note {
+            path: format!(".sorcerer/notes/{}-note.md", run.record.id)
+        }
+    );
+    assert!(close(run.record.cost_usd, 0.4), "{}", run.record.cost_usd);
+    let ledger = run.project.state("../ledger.jsonl");
+    assert!(ledger.contains("\"verb\":\"task\""), "{ledger}");
+    let (finished, done) = run.editor.finished.lock().unwrap()[0].clone();
+    assert_eq!(finished.state, TaskState::Waiting);
+    assert!(done.starts_with("lackey: paused with a question"), "{done}");
+}
+
+#[test]
+fn a_final_text_that_asks_is_placed_and_parks_the_task_even_after_a_write() {
+    let run = run(
+        vec![
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/cancel.txt", "text": "refuse()\n" }),
+            ),
+            Step::Event(AgentEvent::Finished(Finished {
+                cost: Some(lackey::domain::session_spend::CostReported::WholeSession(
+                    0.3,
+                )),
+                session_id: Some("s1".into()),
+                is_error: false,
+                text: "Refused under two hours. Should one hour be the cut instead?".into(),
+                turns: 2,
+            })),
+        ],
+        &[],
+    );
+    assert_eq!(run.record.state, TaskState::Waiting);
+    let question = run.record.question.clone().unwrap();
+    assert_eq!(
+        question.text,
+        "Refused under two hours. Should one hour be the cut instead?"
+    );
+    let asked = run.editor.questions.lock().unwrap().clone();
+    assert_eq!(asked, [question]);
 }
 
 fn behavior(text: &str) -> Value {
@@ -804,7 +878,9 @@ fn a_long_report_whose_only_question_is_its_last_line_is_sorted_as_a_question() 
     let run = told_then_ending(&last, Some(Arc::new(ReadingJev)));
     let shown = run.editor.shown();
     assert!(
-        shown[1].starts_with("reply (question): refuse late cancellations: The model is renamed"),
+        shown[1].starts_with(
+            "reply (question): refuse late cancellations: lackey asks: The model is renamed"
+        ),
         "{}",
         &shown[1][..80]
     );
@@ -817,7 +893,7 @@ fn with_no_jev_a_final_text_that_ends_in_a_question_is_kept_after_a_medium() {
         asks.editor.shown(),
         [
             "notify: lackey: renamed 16 files",
-            "reply (question): refuse late cancellations: Renamed. Rename the table too?"
+            "reply (question): refuse late cancellations: lackey asks: Renamed. Rename the table too?"
         ]
     );
     let says = told_then_ending("Renamed.", None::<Arc<StubJev>>);
@@ -1256,6 +1332,7 @@ fn open_question() -> OpenQuestion {
         text: "The table is named orders. Rename it to purchases, or keep it?".into(),
         options: vec!["rename the table".into(), "keep the table".into()],
         default: Some("keep the table".into()),
+        placed: Default::default(),
     }
 }
 

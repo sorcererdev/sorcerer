@@ -560,6 +560,7 @@ fn park(runner: &TaskRunner, record: lackey::domain::task::TaskRecord) {
             text: "Refuse at two hours, or at one?".into(),
             options: Vec::new(),
             default: None,
+            placed: Default::default(),
         }),
         ..record
     };

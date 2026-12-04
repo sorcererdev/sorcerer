@@ -22,7 +22,7 @@ pub(super) struct Shown {
     activity: String,
     last_news: DateTime<Utc>,
     quiet_said_at: Option<DateTime<Utc>>,
-    waiting_for_the_person: bool,
+    waiting: Waiting,
 }
 
 impl Shown {
@@ -32,7 +32,7 @@ impl Shown {
             activity: "starting".to_string(),
             last_news: started,
             quiet_said_at: None,
-            waiting_for_the_person: false,
+            waiting: Waiting::No,
         }
     }
 }
@@ -44,20 +44,27 @@ pub(super) fn show_activity(live: &LiveTask, activity: &str, deps: &TaskDeps) {
 
 /// The task's line says a command waits for the person's yes.
 pub(super) fn show_waiting_for_the_person(live: &LiveTask, activity: &str, deps: &TaskDeps) {
-    show_what_it_does(live, activity, Waiting::ForThePerson, deps);
+    show_what_it_does(live, activity, Waiting::ForPermission, deps);
 }
 
-/// Whether what the task does is waiting for the person.
+/// The task's line says the agent waits for the answer to its question.
+pub(super) fn show_waiting_for_the_answer(live: &LiveTask, deps: &TaskDeps) {
+    show_what_it_does(live, "asking", Waiting::ForAnswer, deps);
+}
+
+/// What the task waits on the person for, if anything.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Waiting {
     No,
-    ForThePerson,
+    ForPermission,
+    ForAnswer,
 }
 
 fn show_what_it_does(live: &LiveTask, activity: &str, waiting: Waiting, deps: &TaskDeps) {
     {
         let mut shown = lock(&live.shown);
         shown.activity = activity.to_string();
-        shown.waiting_for_the_person = matches!(waiting, Waiting::ForThePerson);
+        shown.waiting = waiting;
     }
     show_now(live, deps);
 }
@@ -93,7 +100,7 @@ pub(super) fn heard_from_the_agent(live: &LiveTask, deps: &TaskDeps) {
 /// 10 s. A task that waits for the person's answer or yes is not quiet: it is waited for.
 pub(super) fn show_quiet_when_due(live: &LiveTask, deps: &TaskDeps) {
     let asking = if live.record().state == TaskState::Asking {
-        Waiting::ForThePerson
+        Waiting::ForAnswer
     } else {
         Waiting::No
     };
@@ -109,7 +116,7 @@ impl Shown {
     /// yes to a command) is not silence: the count starts again when the wait ends, so a yes
     /// given after a minute is not followed at once by `no news for 60s`.
     fn quiet_is_due(&mut self, now: DateTime<Utc>, asking: Waiting) -> bool {
-        if self.waiting_for_the_person || matches!(asking, Waiting::ForThePerson) {
+        if self.waiting != Waiting::No || asking != Waiting::No {
             self.last_news = now;
             return false;
         }
@@ -149,10 +156,12 @@ fn standing_of(shown: &Shown, now: DateTime<Utc>) -> Standing {
         Standing::Quiet {
             seconds: (now - shown.last_news).num_seconds().max(0) as u64,
         }
-    } else if shown.waiting_for_the_person {
-        Standing::WaitingForPermission
     } else {
-        Standing::Working
+        match shown.waiting {
+            Waiting::ForPermission => Standing::WaitingForPermission,
+            Waiting::ForAnswer => Standing::WaitingForAnswer,
+            Waiting::No => Standing::Working,
+        }
     }
 }
 
@@ -194,15 +203,15 @@ mod tests {
         let at = |seconds| started + chrono::Duration::seconds(seconds);
         let mut shown = Shown::starting_at(started);
         // a command waits a minute for the person's yes: never quiet
-        shown.waiting_for_the_person = true;
+        shown.waiting = Waiting::ForPermission;
         assert!(!shown.quiet_is_due(at(60), Waiting::No));
         // the yes came: the silence counts from the end of the wait
-        shown.waiting_for_the_person = false;
+        shown.waiting = Waiting::No;
         assert!(!shown.quiet_is_due(at(61), Waiting::No));
         assert!(shown.quiet_is_due(at(90), Waiting::No));
         // an ask waited on two minutes is not silence either
         let mut asked = Shown::starting_at(started);
-        assert!(!asked.quiet_is_due(at(120), Waiting::ForThePerson));
+        assert!(!asked.quiet_is_due(at(120), Waiting::ForAnswer));
         assert!(!asked.quiet_is_due(at(121), Waiting::No));
         assert!(asked.quiet_is_due(at(150), Waiting::No));
     }

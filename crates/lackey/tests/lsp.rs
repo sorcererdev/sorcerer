@@ -55,7 +55,7 @@ fn walk_agent() -> Arc<ScriptedAgent> {
         Step::Hook,
         Step::Tool(
             "ask",
-            json!({ "question": "A clock?", "options": ["inject a clock port", "call datetime.now() in handle"], "file": FILE, "line": 2 }),
+            json!({ "question": "A clock?", "options": ["inject a clock port", "call datetime.now() in handle"] }),
         ),
         Step::Bash("uv run pytest -q"),
         Step::Tool(
@@ -127,15 +127,14 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
         .borrow_mut()
         .push_back("Always for this project (uv run pytest -q)".into());
     s.run_action(FILE, 5, "lackey: do this");
-    assert_eq!(
-        s.shown_message("lackey asks:"),
-        format!("lackey asks: A clock? (choices on {FILE}:2)")
-    );
+    let asks = s.shown_message("lackey asks (");
+    assert!(asks.contains("): A clock? · "), "{asks}");
+    // no Jev placed it: it waits on the instruction's line with its options (R6)
     assert!(
-        s.titles(FILE, 2)
-            .contains(&"lackey: inject a clock port".to_string())
+        s.titles(FILE, 5)
+            .contains(&"lackey: answer \"inject a clock port\"".to_string())
     );
-    s.run_action(FILE, 2, "lackey: inject a clock port");
+    s.run_action(FILE, 5, "lackey: answer \"inject a clock port\"");
     assert_eq!(
         s.shown_message("lackey: late"),
         "lackey: late cancellations are refused"
@@ -157,7 +156,7 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
         replies[0],
         format!("written: {FILE} (in the editor, unsaved)")
     );
-    assert_eq!(replies[2], "the person chose: inject a clock port");
+    assert_eq!(replies[2], "the person answered: inject a clock port");
     assert!(
         replies[3].contains(r#""behavior":"allow""#),
         "{}",
@@ -996,7 +995,7 @@ fn a_fenced_file_open_in_the_editor_never_reaches_the_agent() {
     let agent = Arc::new(ScriptedAgent::playing(vec![
         Step::Tool(
             "ask",
-            json!({ "question": "Which?", "options": ["this one", "that one"], "file": FILE, "line": 2 }),
+            json!({ "question": "Which?", "options": ["this one", "that one"] }),
         ),
         Step::Hook,
         Step::Finish(0.1),
@@ -1022,13 +1021,13 @@ fn a_fenced_file_open_in_the_editor_never_reaches_the_agent() {
     s.run_action(FILE, 5, "lackey: do this");
 
     // during the task, after its first look: these would be in the hook's diff
-    s.shown_message("lackey asks:");
+    s.shown_message("lackey asks (");
     s.type_text(".env", "STRIPE_KEY=sk_live_during\n");
     s.type_text("docs/plans/launch.md", "# Launch\nsecret plan during\n");
     s.type_text(JOURNAL, "# an old task\njournal line during\n");
     s.type_text(FILE, &format!("{}# the person's edit\n", with_claim()));
     s.settle(Duration::from_millis(100));
-    s.run_action(FILE, 2, "lackey: this one");
+    s.run_action(FILE, 5, "lackey: answer \"this one\"");
     s.shown_message("lackey: done");
 
     let prompt = agent.requests.lock().unwrap()[0].prompt.clone();
@@ -2464,6 +2463,7 @@ fn a_waiting_task_is_still_waiting_after_the_server_restarts() {
             text: "Rename the orders table too?".into(),
             options: Vec::new(),
             default: None,
+            placed: Default::default(),
         }),
         ..TaskRecord::started("t-waiting", "do two", FILE, 2, started)
     };

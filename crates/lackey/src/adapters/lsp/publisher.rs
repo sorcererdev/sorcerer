@@ -15,6 +15,7 @@ use crate::domain::log_text::{seconds_text, task_mark_text, usd};
 use crate::domain::mediums::MarkSeverity;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::region_record::{RegionRecord, Reply, ReplyVerdict};
+use crate::domain::task::OpenQuestion;
 use crate::domain::triage::Kind;
 
 use super::asks::Question;
@@ -40,6 +41,7 @@ impl Server {
         diagnostics.extend(self.task_marks(path, &line_range));
         diagnostics.extend(self.said_marks(path, &line_range));
         diagnostics.extend(self.ask_marks(path, &line_range));
+        diagnostics.extend(self.question_marks(path, &text, &line_range));
         diagnostics.extend(self.task_reply_marks(path, &line_range));
         self.client.publish(path, diagnostics);
     }
@@ -208,6 +210,79 @@ impl Server {
                 ..Diagnostic::default()
             })
             .collect()
+    }
+}
+
+impl Server {
+    /// The marks of the agent's questions in a file: the wait mark on each question's lines
+    /// (in the warning colour), and the send hint on the answer typed under it.
+    fn question_marks(
+        &self,
+        path: &Path,
+        text: &str,
+        line_range: &dyn Fn(u32, u32) -> Range,
+    ) -> Vec<Diagnostic> {
+        self.open_questions()
+            .into_iter()
+            .filter(|pending| self.question_file(pending) == path)
+            .flat_map(|pending| {
+                let Some(lines) = self.question_lines(&pending, text) else {
+                    return Vec::new();
+                };
+                let mark = |range: Range, message: String, severity, code: &str| Diagnostic {
+                    range,
+                    severity: Some(severity),
+                    code: Some(NumberOrString::String(code.into())),
+                    source: Some(SOURCE.into()),
+                    message,
+                    data: Some(json!({ "question": pending.question.id })),
+                    ..Diagnostic::default()
+                };
+                let waits = mark(
+                    line_range(lines.start, lines.end),
+                    waits_text(&pending.question),
+                    DiagnosticSeverity::WARNING,
+                    "question",
+                );
+                let typed = self
+                    .typed_answer(&pending)
+                    .filter(|typed| !typed.text.is_empty())
+                    .map(|typed| {
+                        mark(
+                            line_range(typed.lines.start, typed.lines.end),
+                            format!("lackey: your answer · {} sends it", self.send_key()),
+                            DiagnosticSeverity::HINT,
+                            "answer",
+                        )
+                    });
+                std::iter::once(waits).chain(typed).collect()
+            })
+            .collect()
+    }
+
+    /// The key that sends an answer, or the action's name.
+    fn send_key(&self) -> String {
+        self.client
+            .key_for("sendAnswer")
+            .unwrap_or_else(|| "lackey: send this answer".into())
+    }
+}
+
+/// What a question's mark says: that lackey waits, and how to answer. A question that waits on
+/// its mark (no Jev placed it) says the question itself, since it is nowhere else.
+///
+/// Example: `lackey waits for your answer: type it below, or pick one`.
+fn waits_text(question: &OpenQuestion) -> String {
+    let how = match question.options.is_empty() {
+        true => "type it below",
+        false => "type it below, or pick one",
+    };
+    match question.placed {
+        ReplyPlace::WaitsOnItsMark => format!(
+            "{}\nlackey waits for your answer: put it inline or in a note to answer there",
+            Question::of(&question.text).mark_text()
+        ),
+        _ => format!("lackey waits for your answer: {how}"),
     }
 }
 

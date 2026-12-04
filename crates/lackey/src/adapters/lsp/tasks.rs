@@ -28,7 +28,7 @@ use crate::domain::task_view::FileSaved;
 use crate::ports::journal::Journal;
 use crate::usecases::end_task::record_task_end;
 use crate::usecases::offer_task::offer_text;
-use crate::usecases::run_task::{TaskDeps, TaskOrder};
+use crate::usecases::run_task::{ResumeOrder, TaskDeps, TaskOrder};
 
 use super::editor_port::LspEditor;
 use super::server_state::{Server, lock};
@@ -265,7 +265,10 @@ impl Server {
         if let Some(line) = lock(&self.progress).remove(&task.id) {
             line.end(None);
         }
-        lock(&self.task_looks).remove(&task.id);
+        // a waiting task keeps its looks: its answer's resume tells the agent what changed since
+        if task.state != TaskState::Waiting {
+            lock(&self.task_looks).remove(&task.id);
+        }
         lock(&self.told_unsaved).remove(&task.id);
         let files = lock(&self.writing).remove(&task.id).unwrap_or_default();
         let paths: Vec<PathBuf> = files.iter().map(|file| file.editor_path.clone()).collect();
@@ -274,17 +277,131 @@ impl Server {
             files,
         });
         *lock(&self.live_task) = None;
+        if task.state != TaskState::Waiting {
+            self.take_out_questions_of(task);
+        }
         self.task_view_ends(task, done_text);
         for path in paths {
             self.publish(&path);
         }
         // the marks first: the done message is the person's cue to look at them
-        let kind = if task.state == TaskState::Done {
-            MessageType::INFO
-        } else {
-            MessageType::WARNING
+        let (kind, said) = match task.state {
+            TaskState::Done => (MessageType::INFO, done_text.to_string()),
+            TaskState::Waiting => (
+                MessageType::INFO,
+                format!("{done_text} · {} to answer", self.go_to_key()),
+            ),
+            _ => (MessageType::WARNING, done_text.to_string()),
         };
-        self.client.say(kind, done_text);
+        self.client.say(kind, &said);
+    }
+
+    /// Resumes a waiting task with the person's answer, on a thread, as *do this* starts one:
+    /// its line says `⟳ lackey: working…` again, its view starts from the files its earlier
+    /// runs wrote, and the agent is told the person's edits since it stopped. Answers whether
+    /// it resumed; a refusal (busy, the cap spent, the day spent) is said, and the task waits on.
+    pub(super) fn resume_task(self: &Arc<Self>, id: &str, answer: &str) -> bool {
+        let Some(project) = self.trusted_project() else {
+            return false;
+        };
+        let mut current = lock(&self.runner);
+        let runner = match self.runner_for(&project) {
+            Ok(runner) => runner,
+            Err(why) => {
+                self.client
+                    .say(MessageType::ERROR, &format!("lackey: {why:#}"));
+                return false;
+            }
+        };
+        let order = ResumeOrder {
+            task: id.to_string(),
+            answer: answer.to_string(),
+            edits_since: self.edits_since_parked(id),
+        };
+        let earlier = self.shown_task(id);
+        let mut begun = false;
+        let started = runner.resume_with(&order, |live| {
+            let record = live.record();
+            if !lock(&self.task_looks).contains_key(id) {
+                lock(&self.task_looks).insert(id.to_string(), self.open_texts());
+            }
+            *lock(&self.live_task) = Some(live.clone());
+            let asked_at = self.editor_path(Path::new(&record.file));
+            self.work_begins(id, &asked_at, record.line, TASK_WORKING, None);
+            let files = earlier.as_ref().map(|shown| shown.files.clone());
+            lock(&self.writing).insert(id.to_string(), files.unwrap_or_default());
+            lock(&self.shown).retain(|shown| shown.record.id != id);
+            begun = true;
+        });
+        let started = match started {
+            Ok(started) => started,
+            Err(refused) => {
+                if begun {
+                    self.work_ends(id);
+                    *lock(&self.live_task) = None;
+                    lock(&self.writing).remove(id);
+                    lock(&self.shown).extend(earlier);
+                }
+                self.client.say(MessageType::WARNING, &refused.text());
+                return false;
+            }
+        };
+        *current = Some(runner.clone());
+        drop(current);
+        std::thread::spawn(move || {
+            runner.follow(started);
+        });
+        true
+    }
+
+    /// The person's edits since a parked task last looked, when the server still holds its
+    /// looks (it parked while this server ran); `None` after a restart.
+    fn edits_since_parked(&self, id: &str) -> Option<Vec<FileEdit>> {
+        if !lock(&self.task_looks).contains_key(id) {
+            return None;
+        }
+        Some(self.edits_since_task_looked(id))
+    }
+
+    /// A parked task ended `done` without its answer (its question dismissed): its view says
+    /// so, and the person is told.
+    pub(super) fn task_settled_done(&self, record: &TaskRecord) {
+        lock(&self.task_looks).remove(&record.id);
+        let files = {
+            let mut shown = lock(&self.shown);
+            let task = shown.iter_mut().find(|shown| shown.record.id == record.id);
+            task.map(|task| {
+                task.record = record.clone();
+                task.files.clone()
+            })
+        };
+        self.task_view_settled(record, &files.unwrap_or_default());
+        self.client.say(
+            MessageType::INFO,
+            &format!(
+                "lackey: question dismissed · {} is done",
+                title_of(&record.instruction)
+            ),
+        );
+    }
+
+    /// The task's own text of a file, now that lackey changed it (its question taken out): its
+    /// undo and its diff go from this text.
+    pub(super) fn task_file_now(&self, id: &str, path: &Path, text: &str) {
+        let follow = |files: &mut Vec<ShownFile>| {
+            for file in files.iter_mut().filter(|file| file.editor_path == path) {
+                file.after = text.to_string();
+            }
+        };
+        if let Some(files) = lock(&self.writing).get_mut(id) {
+            follow(files);
+        }
+        if let Some(task) = lock(&self.shown)
+            .iter_mut()
+            .find(|shown| shown.record.id == id)
+        {
+            follow(&mut task.files);
+        }
     }
 
     fn journal(&self) -> Option<MarkdownJournal> {
@@ -294,7 +411,7 @@ impl Server {
         ))
     }
 
-    fn shown_task(&self, id: &str) -> Option<ShownTask> {
+    pub(super) fn shown_task(&self, id: &str) -> Option<ShownTask> {
         lock(&self.shown)
             .iter()
             .find(|shown| shown.record.id == id)

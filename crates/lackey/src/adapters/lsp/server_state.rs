@@ -16,7 +16,7 @@ use crate::adapters::task_runner::TaskRunner;
 use crate::domain::mediums::MarkSeverity;
 use crate::usecases::run_task::LiveTask;
 
-use super::asks::PendingAsk;
+use super::asks::{PendingAsk, PendingChoice};
 use super::placed::TaskReplies;
 use super::server_config::ServerConfig;
 use super::task_state::{TaskSends, ViewedTask};
@@ -53,7 +53,11 @@ pub(super) struct Server {
     pub shown: Mutex<Vec<ShownTask>>,
     /// The marks a task's agent put, by the editor's path.
     pub said: Mutex<HashMap<PathBuf, Vec<SaidMark>>>,
-    pub asks: Mutex<Vec<PendingAsk>>,
+    /// The permission questions waiting on a line (an editor with no picker).
+    pub asks: Mutex<Vec<PendingChoice>>,
+    /// The agent's questions up in the editor: waited on, parked, or answered and kept until
+    /// their task ends.
+    pub questions: Mutex<Vec<PendingAsk>>,
     /// How many questions have been put on a line: each one's id is `<task>-<count>`, never
     /// reused, even when two subagents ask at once and an earlier question is gone.
     pub asks_put: AtomicU64,
@@ -98,6 +102,7 @@ impl Server {
             shown: Mutex::default(),
             said: Mutex::default(),
             asks: Mutex::default(),
+            questions: Mutex::default(),
             asks_put: AtomicU64::new(0),
             live_task: Mutex::default(),
             viewed: Mutex::default(),

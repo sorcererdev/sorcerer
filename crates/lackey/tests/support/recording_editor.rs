@@ -7,11 +7,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use lackey::domain::edits_text::FileEdit;
-use lackey::domain::mediums::{Ask, MarkSeverity};
+use lackey::domain::mediums::MarkSeverity;
 use lackey::domain::placement::ReplyPlace;
 use lackey::domain::status::{TaskProgress, status_text};
-use lackey::domain::task::TaskRecord;
-use lackey::ports::editor::{Asked, Editor, JournalEntry, TaskReply, Written};
+use lackey::domain::task::{OpenQuestion, TaskRecord};
+use lackey::ports::editor::{Asked, Editor, JournalEntry, PermissionAsk, TaskReply, Written};
 use sorcerer_core::domain::paths::forward_slashes;
 
 #[derive(Default)]
@@ -22,8 +22,11 @@ pub struct RecordingEditor {
     looks: Mutex<HashMap<(String, PathBuf), String>>,
     /// Everything shown, as `notify: …`, `mark: file:line …`, `ghost: …`, `note: …`.
     pub shown: Mutex<Vec<String>>,
-    pub asked: Mutex<Vec<Ask>>,
-    answers: Mutex<VecDeque<Asked>>,
+    /// The permission questions asked, in order.
+    pub asked: Mutex<Vec<PermissionAsk>>,
+    /// The agent's questions put to the person, in order.
+    pub questions: Mutex<Vec<OpenQuestion>>,
+    answers: Mutex<VecDeque<String>>,
     pub progress: Mutex<Vec<String>>,
     /// Each journal entry the editor was told of, as `heading: text`.
     pub journal_entries: Mutex<Vec<String>>,
@@ -38,12 +41,10 @@ impl RecordingEditor {
         }
     }
 
-    /// The answers the person will give, in order; after them, no answer.
+    /// The answers the person will give within the wait (to a question or a permission), in
+    /// order; after them, no answer.
     pub fn answering(self, answers: &[&str]) -> RecordingEditor {
-        *self.answers.lock().unwrap() = answers
-            .iter()
-            .map(|answer| Asked::Answered(answer.to_string()))
-            .collect();
+        *self.answers.lock().unwrap() = answers.iter().map(|answer| answer.to_string()).collect();
         self
     }
 
@@ -123,13 +124,21 @@ impl Editor for RecordingEditor {
         })
     }
 
-    fn ask(&self, _task: &str, ask: &Ask, _wait: Duration) -> Asked {
-        self.asked.lock().unwrap().push(ask.clone());
+    fn ask(&self, _task: &TaskRecord, question: &OpenQuestion, wait: Duration) -> Asked {
+        self.questions.lock().unwrap().push(question.clone());
+        if wait.is_zero() {
+            return Asked::NotYet;
+        }
         self.answers
             .lock()
             .unwrap()
             .pop_front()
-            .unwrap_or(Asked::NoAnswer)
+            .map_or(Asked::NotYet, Asked::Answered)
+    }
+
+    fn ask_permission(&self, _task: &str, ask: &PermissionAsk, _wait: Duration) -> Option<String> {
+        self.asked.lock().unwrap().push(ask.clone());
+        self.answers.lock().unwrap().pop_front()
     }
 
     fn edits_since_look(&self, task: &str) -> Vec<FileEdit> {

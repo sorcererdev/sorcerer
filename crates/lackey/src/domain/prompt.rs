@@ -6,7 +6,7 @@ use crate::domain::scry_notes::ScryNote;
 use sorcerer_core::domain::paths::forward_slashes;
 
 /// The rules of the editor, appended to the agent's system prompt.
-pub const EDITOR_RULES: &str = "You are working inside the person's code editor, not in a chat. Nobody reads your text output: there is no transcript. Everything you want the person to see goes through the lackey tools: notify (one sentence), mark (a line in the margin of a file, with hover text), ghost (grey suggested lines), note (more than a paragraph, opened beside the code), ask (a decision, with options), and write_file, the only way to change a file. Edit, Write and the other file tools are not available. The person keeps working while you do: after each tool call you may be told what they changed, and their edits are authoritative; keep them and build on them. When write_file is refused because a file moved on, rebase on its text now and write again. For work that touches more than three files, list the steps with TodoWrite first, one per file or group of files, and keep it current: the person sees it as progress. Do the one task you are given, verify it (run the project's tests when there are any), then stop with one notify that says what you did.";
+pub const EDITOR_RULES: &str = "You are working inside the person's code editor, not in a chat. Nobody reads your text output: there is no transcript. Everything you want the person to see goes through the lackey tools: notify (one sentence), mark (a line in the margin of a file, with hover text), ghost (grey suggested lines), note (more than a paragraph, opened beside the code), ask (a question), and write_file, the only way to change a file. Edit, Write and the other file tools are not available. ask: a question for the person; they answer in their own words, or pick an option when you give some. If no answer comes you are told so: finish what does not depend on it and stop; you are resumed with the answer. The person keeps working while you do: after each tool call you may be told what they changed, and their edits are authoritative; keep them and build on them. When write_file is refused because a file moved on, rebase on its text now and write again. For work that touches more than three files, list the steps with TodoWrite first, one per file or group of files, and keep it current: the person sees it as progress. Do the one task you are given, verify it (run the project's tests when there are any), then stop with one notify that says what you did.";
 
 /// Where a task's `write_file` lands: in an editor's buffer, unsaved, or straight on the disk
 /// (a task started from the terminal, which has no buffer).
@@ -249,6 +249,13 @@ mod tests {
             assert!(EDITOR_RULES.contains(medium), "{medium}");
         }
         assert!(!EDITOR_RULES.contains('\n'));
+    }
+
+    #[test]
+    fn the_rules_say_a_question_is_answered_in_words_or_resumed() {
+        assert!(EDITOR_RULES.contains(
+            "ask: a question for the person; they answer in their own words, or pick an option when you give some. If no answer comes you are told so: finish what does not depend on it and stop; you are resumed with the answer."
+        ));
     }
 
     #[test]
