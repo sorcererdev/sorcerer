@@ -25,6 +25,7 @@ use sorcerer_lsp::line_edits::line_edits;
 
 use crate::adapters::notes_dir::{NotesDir, task_note_entry};
 use crate::domain::config::lackey_config;
+use crate::domain::jev_window::JevWindow;
 use crate::domain::log_text::asked_text;
 use crate::domain::placement::{
     AskedIn, InlineFit, PLACE_VERB, Placed, Placement, ReplyKind, ReplyPlace, ReplyToPlace,
@@ -114,7 +115,9 @@ impl Server {
             None => InlineFit::DoesNotFit,
         };
         let deps = self.place_deps(project, record)?;
-        place_reply(&to_place, fit, &origin_of(reply), &deps, &Cancel::default())
+        let placed = place_reply(&to_place, fit, &origin_of(reply), &deps, &Cancel::default())?;
+        self.say_when_jev_cannot_read(placed.jev_window);
+        Some(placed.placed)
     }
 
     /// Whether the answer can be written under its question: the editor applies edits, and
@@ -354,8 +357,18 @@ impl Server {
             &deps,
             &Cancel::default(),
         )?;
-        self.keep_reply(reply, placed.clone());
-        Some(placed.place)
+        self.say_when_jev_cannot_read(placed.jev_window);
+        self.keep_reply(reply, placed.placed.clone());
+        Some(placed.placed.place)
+    }
+
+    /// A reply larger than Jev can read waits on its mark, and the person is told why, once a
+    /// session.
+    fn say_when_jev_cannot_read(&self, jev_window: JevWindow) {
+        if jev_window == JevWindow::Exceeded {
+            self.client
+                .say_once("jev-too-large-reply", MessageType::WARNING, REPLY_TOO_LARGE);
+        }
     }
 
     /// How a task's reply is written in the file it was asked in: as a comment, unless the
@@ -835,6 +848,9 @@ fn answer_as_comment(answer: &str, marks: &CommentMarks, indent: &str, ending: &
         }
     }
 }
+
+/// What the person is told, once a session, when a reply is larger than Jev can read.
+const REPLY_TOO_LARGE: &str = "lackey: a reply is larger than Jev can read, so it waits on its mark; Put inline or Move to a note places it";
 
 #[cfg(test)]
 mod tests {

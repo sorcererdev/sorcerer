@@ -821,6 +821,44 @@ fn with_no_jev_a_final_text_that_ends_in_a_question_is_kept_after_a_medium() {
     assert_eq!(says.editor.shown(), ["notify: lackey: renamed 16 files"]);
 }
 
+/// A Jev whose every request is over what it can read.
+struct TooLargeJev;
+
+impl Decider for TooLargeJev {
+    fn ask(
+        &self,
+        _: &[Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "the request is larger than Jev can read, even with the long context".into(),
+        })
+    }
+}
+
+#[test]
+fn a_final_text_larger_than_jev_can_read_is_sorted_by_the_rule_and_the_journal_says_so() {
+    let run = told_then_ending(
+        "Renamed. Rename the table too?",
+        Some(Arc::new(TooLargeJev)),
+    );
+    assert_eq!(
+        run.editor.shown(),
+        [
+            "notify: lackey: renamed 16 files",
+            "reply (question): refuse late cancellations: Renamed. Rename the table too?"
+        ]
+    );
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert!(
+        journal.contains("## final text larger than Jev can read; sorted without Jev\n\njev: the request is larger than Jev can read"),
+        "{journal}"
+    );
+}
+
 #[test]
 fn a_stopped_task_that_showed_nothing_is_charged_its_cap() {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);

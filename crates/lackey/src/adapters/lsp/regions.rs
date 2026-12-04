@@ -19,6 +19,7 @@ use crate::adapters::json_region_store::JsonRegionStore;
 use crate::adapters::state_files::StateFiles;
 use crate::domain::budget::TRIAGE_VERB;
 use crate::domain::config::{LackeyConfig, lackey_config};
+use crate::domain::jev_window::JevWindow;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::region_record::RegionRecord;
 use crate::domain::triage::Kind;
@@ -26,7 +27,7 @@ use crate::ports::region_store::RegionStore;
 use crate::ports::session_changes::SessionChanges;
 use crate::usecases::answer_regions::{AnswerDeps, answer_saved};
 use crate::usecases::label_region::{dismiss_region, label_region};
-use crate::usecases::triage_regions::{JevWindow, Look, TriageDeps, triage_change};
+use crate::usecases::triage_regions::{Look, TriageDeps, triage_change};
 
 use super::placed::{NOT_MOVED, TakenOut};
 use super::server_state::{Server, lock};

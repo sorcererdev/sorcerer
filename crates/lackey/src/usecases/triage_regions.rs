@@ -12,6 +12,7 @@ use sorcerer_models::ports::decider::Decider;
 use crate::domain::budget::{spent_today, triage_allows, triage_spent_today};
 use crate::domain::config::LackeyConfig;
 use crate::domain::cutting::{persons_changed_lines, regions_of};
+use crate::domain::jev_window::JevWindow;
 use crate::domain::region::Region;
 use crate::domain::region_record::RegionRecord;
 use crate::domain::triage::{Triaged, free_kind, questions_for, verdict_of};
@@ -48,18 +49,9 @@ pub struct Look<'a> {
 pub struct Triage {
     /// The records of the regions now in the file that lackey acts on, old and new.
     pub acted_on: Vec<RegionRecord>,
-    /// Whether Jev could read what it was asked.
+    /// Whether Jev could read what it was asked; when it could not, nothing it would have
+    /// classified is kept, and the person is told (see `Server::triage`).
     pub jev_window: JevWindow,
-}
-
-/// Whether what triage sent Jev fitted in what it can read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JevWindow {
-    /// Jev read the request, or was not asked.
-    Fitted,
-    /// The request was larger than Jev can read, even with its long context: nothing it would
-    /// have classified is kept, and the person is told (see `Server::triage`).
-    Exceeded,
 }
 
 /// Classifies the regions the change makes and keeps them; gives back the records of the

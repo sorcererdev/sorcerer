@@ -410,6 +410,8 @@ question or a report is placed like a `note`; nothing new is only written in the
 Without Jev, its last text is posted when the turn used no medium (a message when short, else
 placed as a `note`), and a last text that ends in `?` is kept on the instruction's line even
 when the turn used a medium, so a question is never lost without a model deciding anything.
+A last text larger than Jev can read is sorted the same way, and the task's journal says so
+(`final text larger than Jev can read; sorted without Jev`).
 
 **Web research is not asked about.** `WebSearch` and `WebFetch` run unasked, so a task can look
 things up. The other side of that: a prompt injection planted in a file the agent reads (a README,
@@ -480,7 +482,9 @@ the question (`2026-12-03-where-is-total-called.md`; a second answer to the same
 Lackey never writes behind what you typed: a reply for a task's note you have open with
 changes not saved is added to the buffer (one undo takes it out) and the file is left alone,
 and text for a file you typed in at that very moment is not written at all; it waits on its
-line with *Put inline* and *Move to a note*. An answer to a question you reworded while it was
+line with *Put inline* and *Move to a note*. Jev is sent the whole reply; one larger than it can
+read waits the same way, and you are told once a session (`lackey: a reply is larger than Jev
+can read, so it waits on its mark; Put inline or Move to a note places it`). An answer to a question you reworded while it was
 being researched goes to a note, never under the new wording. Only `.sorcerer/state/` is fenced, so a note is a file
 like any other. Write in one and lackey works on it as it does on your code: what you type
 is triaged (a heading and *Give me the step by step files to update here.* is offered as a task),

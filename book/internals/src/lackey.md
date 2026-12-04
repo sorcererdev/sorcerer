@@ -119,6 +119,9 @@ connections answered at once; past that a connection is closed unanswered.
   is an instruction), `questions_for` (the four questions, sharing the region's `text`,
   `where` and its context through `state_of`, so Jev takes them as one request), `verdict_of`
   (the likeliest kind other than aside, from the choice's distribution: `likeliest_ask`).
+- `jev_window.rs`: `JevWindow` (`Fitted`, `Exceeded`): whether a request fitted in what Jev can
+  read; `of_failure` maps `Error::TooLong` to `Exceeded`. Triage, placement and the final text
+  each give it back or act on it, so a request too large for Jev is said, never cut.
 - `triage_context.rs`: what Jev reads beside a region. `TriageContext` (`around`, `section`,
   `session_changes`), `context_of`, `around_text` (20 lines above and 10 below, the region's
   marked `> `), `section_text` (for a paragraph: the heading above it, from the marks in
@@ -170,8 +173,9 @@ changed files, the region's first), `clock.rs`.
 **Use cases** (`src/usecases/`): `run_task/` (below), `triage_regions.rs` (`triage_change`,
 `TriageDeps`, `Look`, `acted_on_in`), `answer_regions.rs` (`answer_saved`, `AnswerDeps`),
 `label_region.rs` (`label_region`, `dismiss_region`, `label_placement`), `place_reply.rs`
-(`place_reply`: Jev asked within the triage cap, then `write_as` the placement with its
-origin line; no answer is `WaitsOnItsMark`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_text`),
+(`place_reply`: Jev asked within the triage cap (`asked_of_jev`), then `write_as` the placement
+with its origin line; no answer is `WaitsOnItsMark`; it gives back a `PlacedReply`, the `Placed`
+and its `JevWindow`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_text`),
 `end_task.rs` (`record_task_end`), `report_cost.rs` (a day a row, by verb), `show_log.rs`.
 
 **Adapters** (`src/adapters/`): `claude_agent.rs` (`ClaudeAgent`), `loopback.rs` (`Loopback`,
@@ -239,7 +243,8 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    its final text goes to `post_final_text` (R8): `sorted_by_jev` asks `final_text_question`
    (with `LiveTask::told_so_far`, the turn's notifies and notes) through `TaskDeps::decider`
    within the triage cap; a question or a report is `Editor::reply`'d (placed), nothing new is
-   journaled. Without Jev's answer, `sorted_without_jev`: a text ending in `?` is a question,
+   journaled; an `Error::TooLong` (`JevWindow::of_failure`) is journaled as
+   `FINAL_TEXT_TOO_LARGE`. Without Jev's answer, `sorted_without_jev`: a text ending in `?` is a question,
    one the turn covered with a medium is nothing new, else a `notify` when it is one line of at
    most 200 characters, a report when longer.
 3. **Helpers' requests**, meanwhile, each on a loopback thread (`answer_request.rs`):
@@ -414,7 +419,8 @@ waits for the editor's answer (`Landed`, up to `APPLIED_WITHIN`), so an edit the
 because the person typed in between leaves the reply `WaitsOnItsMark`, never recorded as
 written; `write_note` → `NotesDir::write_reply` and `open_note`, which sends
 `sorcerer/note` so the note opens beside with the cursor left where it was), calls
-`place_reply` and keeps the `Placed` on the record's reply. Each answer is placed by
+`place_reply` and keeps the `Placed` on the record's reply; a `JevWindow::Exceeded` is told once
+a session by `say_when_jev_cannot_read` (`REPLY_TOO_LARGE`), for answers and task replies alike. Each answer is placed by
 `place_once`, which holds `Server::placing` and reads the record again first
 (`waits_to_be_placed`): the overrules and *Dismiss* hold the same lock, so a click made between
 an answer being stored and placed cannot place it a second time, and a dismissal made then is

@@ -10,6 +10,7 @@ use crate::domain::budget::{spent_today, triage_allows, triage_spent_today};
 use crate::domain::final_text::{
     FinalTextKind, ends_in_a_question, final_text_kind_of, final_text_question,
 };
+use crate::domain::jev_window::JevWindow;
 use crate::domain::mediums::is_a_medium;
 use crate::domain::placement::ReplyKind;
 use crate::domain::status::{CommandVerdict, activity_of, command_activity};
@@ -164,9 +165,20 @@ fn sorted_by_jev(live: &LiveTask, text: &str, deps: &TaskDeps) -> Option<FinalTe
         return None;
     }
     let question = final_text_question(text, &live.told_so_far());
-    let answers = decider.ask(&[question], &live.cancel).ok()?;
-    answers.first().and_then(final_text_kind_of)
+    match decider.ask(&[question], &live.cancel) {
+        Ok(answers) => answers.first().and_then(final_text_kind_of),
+        Err(error) => {
+            if JevWindow::of_failure(&error) == JevWindow::Exceeded {
+                journal(live, FINAL_TEXT_TOO_LARGE, &error.to_string(), deps);
+            }
+            None
+        }
+    }
 }
+
+/// The journal's heading when the final text, with what the turn told, is larger than Jev can
+/// read: it is sorted by the rule without Jev instead, and nothing is cut to make it fit.
+const FINAL_TEXT_TOO_LARGE: &str = "final text larger than Jev can read; sorted without Jev";
 
 /// The rule without Jev: a text that ends in `?` is a question; one the turn did not cover
 /// with a medium is posted, a notification when short and on one line (`None`), else a report;
