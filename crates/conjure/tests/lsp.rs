@@ -24,7 +24,7 @@ use sorcerer_core::adapters::platform::paths::canonical;
 use sorcerer_core::adapters::trust_list::TrustList;
 use sorcerer_core::domain::project::Project;
 use sorcerer_lsp::uri_of;
-use support::{commit, errand, git_project, write};
+use support::{commit, errand, git_project, python_tests_beside_the_code, write};
 use tempfile::TempDir;
 
 /// How long a test waits for something the server must send.
@@ -809,6 +809,7 @@ fn offset_of(text: &str, position: &Value) -> usize {
 /// A git project: `src/a.py` with a stubbed `total`, `src/b.py`, a README.
 fn project() -> TempDir {
     let dir = git_project();
+    python_tests_beside_the_code(dir.path());
     write(dir.path(), "src/a.py", A);
     write(dir.path(), "src/b.py", B);
     write(dir.path(), "README.md", "# shop\n");

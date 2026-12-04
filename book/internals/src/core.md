@@ -86,9 +86,12 @@ such as `<!-- … -->`; `None` for a language with no `comment`), with `around(t
 `inside(line)` (the text of a line that is one whole comment) and `without_end(text)`: spellbook's
 allow comments and region markers and lackey's kept answers write and read comments through it. Every other table stays in `Language::rest` for the product that owns it;
 the product reads it with the same strictness as its config table.
-Most shipped code languages carry conjure's `[test]` and `[imports]` tables there and an
-`imports.scm` beside `tags.scm` (the table in the user book's Languages chapter says which); core compiles the query like any other, and it adds no unit
-because it captures only `@import.path`.
+Most shipped code languages carry conjure's `[imports]` table there and an
+`imports.scm` beside `tags.scm` (the table in the user book's Languages chapter says which); core
+compiles the query like any other, and it adds no unit because it captures only `@import.path`.
+None carries `[test]`, since where tests live is the project's choice
+(`tests/language.rs` `no_shipped_language_names_a_test_file` keeps it so): a project sets it in
+its own layer, a `.sorcerer/languages/<name>/language.toml` holding only `[test]`.
 
 `Languages::for_path(rel)` gives the first language, in name order, whose `files` globs
 match a project-relative path. `Language::has_unit_captures()` reads the query texts (comment
@@ -198,7 +201,10 @@ removes the fetched sources. The release job runs it on each platform's runner
 ([Releasing](releasing.md)).
 
 Tests never fetch. `tests/grammars/{python,rust}` hold the vendored sources at the shipped pins
-(left out of the published crate, `exclude` in `Cargo.toml`); every other shipped grammar is
+(left out of the published crate, `exclude` in `Cargo.toml`, and out of sorcerer's own
+`spellbook check`, `[spellbook] exclude` in `.sorcerer/config.toml`: once C ships, their
+`parser.c` files are C, and the check would load the C grammar and parse megabytes of generated
+code looking for allow comments); every other shipped grammar is
 fetched once by `scripts/test-grammars` (`examples/test-grammars.rs`, which calls
 `fetch_checkout`, the build's own `fetch` with its checks) into `target/test-grammars/src/<name>-<rev7>/`;
 CI runs it before the tests, cached by a hash of the language files.
@@ -262,7 +268,11 @@ Units are nested: a changed method also changes its class.
 language (`scripts/no-language-names` and the `no-*-in-the-engine` rules of
 `.sorcerer/spellbook/rules.toml` refuse it; the script reads the code languages, those whose
 queries capture units, and their `files` extensions from `library/languages/`, and fails when
-the rules' lists drift from it). Everything it needs from a tree is a capture the
+the rules' lists drift from it). One-letter names and extensions (`c`, `r`, `.h`, `.R`) are
+skipped by both: checking them would refuse every one-letter test dummy (`"c"`, a rule id
+`"r"`) and tree-sitter's own `"parser.c"`/`"scanner.c"`, which `adapters/grammar.rs` must name.
+That is an accepted risk: an engine branch on `"c"` or `"r"` is not caught, and review is the
+only guard. Everything it needs from a tree is a capture the
 language's queries write. `Captures::of(loaded, tree, text)` runs every query file once and keeps
 each match; `nodes(names)`, `is(name, node)`, `named(capture, text)` (with the match's `@name`)
 read them, and three helpers answer the questions products ask:

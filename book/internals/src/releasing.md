@@ -35,7 +35,7 @@ The files:
   `windows-2022`, so the grammars need no newer glibc than `scry`; macOS builds for 11.0, or
   10.12 on Intel) it runs `cargo run --release -p sorcerer-core --example build-grammars --
   grammars` and uploads the libraries and their `.sha256` files as `artifacts-grammars-*`,
-  which the release attaches beside the binaries: 32 files a runner for the sixteen languages,
+  which the release attaches beside the binaries: two files a runner for each shipped language (32 for sixteen),
   160 in a release, about 28 MB a platform (SQL's library is the largest, about 13 MB, then
   C#'s at 7 MB). `examples/build-grammars.rs` prints each library with its size and fails on
   one over `LIBRARY_CAP` (20 MB, in `adapters/grammar.rs`), the most `GrammarCache::user`

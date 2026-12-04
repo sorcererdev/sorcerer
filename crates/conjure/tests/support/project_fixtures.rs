@@ -23,6 +23,17 @@ pub fn project_with_vendored_grammars(dir: &Path) -> (Arc<Project>, FilesView) {
     (p, v)
 }
 
+/// Gives the project in `dir` a Python test file beside each file, `x__test.py` for `x.py`, as a
+/// project sets it in its own `.sorcerer/languages/python/language.toml` (no shipped language
+/// names a test file).
+pub fn python_tests_beside_the_code(dir: &Path) {
+    super::write(
+        dir,
+        ".sorcerer/languages/python/language.toml",
+        "[test]\ntests_for = \"{= dir =}/{= stem =}__test.py\"\n",
+    );
+}
+
 /// An errand as a paid call would append it.
 pub fn errand(verb: &str, model: &str, cost: f64) -> Errand {
     Errand {

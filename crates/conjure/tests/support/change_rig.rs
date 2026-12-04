@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use super::{
     FixedClock, NotChecking, commit, errand, git_project, project_with_vendored_grammars,
-    test_cache, write,
+    python_tests_beside_the_code, test_cache, write,
 };
 use conjure::adapters::project_context::FilesContext;
 use conjure::domain::config::{ConjureConfig, conjure_config};
@@ -134,9 +134,11 @@ impl Rig {
     }
 }
 
-/// A committed project holding a stubbed cart, as `conjure` meets it.
+/// A committed project holding a stubbed cart, as `conjure` meets it, its tests beside the code
+/// (`cart__test.py`).
 pub fn cart_project() -> TempDir {
     let d = git_project();
+    python_tests_beside_the_code(d.path());
     write(
         d.path(),
         "src/shop/cart.py",
