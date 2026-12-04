@@ -1,0 +1,23 @@
+# OCaml: tree-sitter-ocaml. Core reads the keys in this file; products add their own tables
+# (in their milestones) and core keeps those for them.
+# Implementation files only: interfaces (`.mli`) are a second grammar in the same repository.
+files = ["**/*.ml"]
+# What a unit is, as prompts say it.
+unit_words = "a top-level let binding, module, type or class name (name)"
+comment = "(*"
+comment_end = "*)"
+# The grammar: tree-sitter-ocaml 0.26.0, fetched, compiled once into the user's cache and
+# loaded at run time. The repository holds three grammars; `grammars/ocaml` is the one for `.ml`.
+grammar = { git = "https://github.com/tree-sitter/tree-sitter-ocaml", rev = "e3c9cf368f68bffd2f81188229aefa7b434eda65", dir = "grammars/ocaml" }
+
+# `[test]` and `[imports]` are left out: where tests live is the project's choice, and an
+# `open M` names a library module, not a file.
+
+# The code spellbook writes where a generator leaves a hole: one template per kind, filled with
+# the hole's name and instruction. Every placeholder must parse where its kind belongs. OCaml
+# has no statement among others, so no `stmt`.
+[holes]
+ident = "todo_{= name =}"
+type = "unit"
+expr = "failwith \"hole {= name =}: {= instruction =}\""
+block = "failwith \"hole {= name =}: {= instruction =}\""

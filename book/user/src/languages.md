@@ -15,6 +15,7 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | Rust | `.rs` | reviewed | `use` imports | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | TypeScript | `.ts`, `.mts`, `.cts` | reviewed | relative imports | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | TSX | `.tsx` | reviewed | relative imports (`.tsx` and `.ts`) | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| Haskell | `.hs` | reviewed (one unit per equation) | `import A.B` followed under `src/` | rules, holes (no `stmt`), regions `--`, name and import anchors, fixes | comments, stubs (`undefined`, `error "…"`) |
 | JavaScript | `.js`, `.jsx`, `.mjs`, `.cjs` | reviewed | relative imports and `require` | rules, holes (no `type`), regions `//`, anchors, fixes | comments, stubs |
 | Go | `.go` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | Java | `.java` | reviewed | imports under `src/main/java` | rules, holes, regions `//`, anchors, fixes | comments, stubs |
@@ -90,6 +91,11 @@ each grammar got there.
 - **Java** imports are followed under `src/main/java` (Maven's layout).
 - **C#** imports are not followed (`using` names a namespace, not a file). A file-scoped `namespace` does not prefix unit names. In config, the language is
   written `c-sharp` (`language = "c-sharp"` in a generator).
+- **Haskell**: a function written as three equations is three units of one name, and a type
+  signature is not part of its equation's lines. A `where` or `let` binding is no unit; the
+  methods of a class or instance are (`Bookable Booking.holds`). Functions are curried, so there
+  are no parameter or argument anchors. `import A.B` is followed to `src/A/B.hs`; where the tests
+  live is up to your project.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres
