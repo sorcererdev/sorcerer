@@ -1700,7 +1700,9 @@ fn task_messages_are_sent_at_most_four_times_a_second() {
     let (_, ended) = sent.last().unwrap();
     let journal = ended["journal"].as_array().unwrap();
     assert_eq!(journal.len(), 30);
-    assert_eq!(journal[29]["text"], "sentence 59");
+    // the agent's last sentence, then the final text it ended its turn with
+    assert_eq!(journal[28]["text"], "sentence 59");
+    assert_eq!(journal[29]["kind"], "notify (final text)");
     assert_eq!(
         sent.iter()
             .filter(|(_, view)| view["standing"] == "ended")

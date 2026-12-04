@@ -107,8 +107,9 @@ fn saw_tool_use(live: &LiveTask, name: &str, input: &Value, parent: Option<&str>
     }
 }
 
-/// One entry in the journal file, and the editor told of it.
-fn journal(live: &LiveTask, heading: &str, text: &str, deps: &TaskDeps) {
+/// One entry in the journal file, and the editor told of it (its view of the task shows the
+/// last ones). Every entry the person would want to see live goes through here.
+pub(super) fn journal(live: &LiveTask, heading: &str, text: &str, deps: &TaskDeps) {
     let _ = deps.journal.write(&live.id, heading, text);
     deps.editor.journal_entry(
         &live.id,
@@ -128,10 +129,10 @@ fn post_what_it_said_unheard(live: &LiveTask, finished: &Finished, deps: &TaskDe
     }
     if text.chars().count() <= SHORT_TEXT && !text.contains('\n') {
         deps.editor.notify(&format!("lackey: {text}"));
-        let _ = deps.journal.write(&live.id, "notify (final text)", text);
+        journal(live, "notify (final text)", text, deps);
     } else {
         let _ = deps.editor.note(&live.id, &live.title, text);
-        let _ = deps.journal.write(&live.id, "note (final text)", text);
+        journal(live, "note (final text)", text, deps);
     }
 }
 

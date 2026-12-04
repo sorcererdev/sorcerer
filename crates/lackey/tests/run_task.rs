@@ -1068,3 +1068,21 @@ fn a_task_with_no_event_for_thirty_seconds_says_no_news() {
         "{progress:?}"
     );
 }
+
+/// The task's view in the editor shows the same journal as the file: a command's lines, which
+/// the permission tool writes, and the final text posted, reach the editor too.
+#[test]
+fn a_commands_lines_and_the_final_text_reach_the_editors_journal() {
+    let run = run(vec![Step::Bash("ls -a"), Step::Finish(0.1)], &["Deny"]);
+    let entries = run.editor.journal_entries.lock().unwrap().clone();
+    for wanted in [
+        "tool: waiting for you: ls",
+        "tool: denied: ls",
+        "notify (final text): done",
+    ] {
+        assert!(
+            entries.contains(&wanted.to_string()),
+            "{wanted} in {entries:?}"
+        );
+    }
+}
