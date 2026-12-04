@@ -2,11 +2,27 @@
 
 ## Unreleased
 
-- **Kotlin and Scala are shipped languages.** Kotlin (`.kt`, `.kts`, grammar pinned to
-  fwcd/tree-sitter-kotlin's main branch) and Scala (`.scala`, `.sc`) are reviewed by scry, conjured
-  in, and have stubs, rules, generators and owned regions like Java. Neither names a test file:
-  your project does (the user book's conjure chapter). Kotlin's imports are followed under
-  `src/main/kotlin`; Scala's are not followed.
+Fifteen more languages (thirty-one in all), and no shipped language names a test file.
+
+- **Fifteen languages are shipped.** C, C++, Kotlin, Scala, Swift, Dart, Zig, Ruby, PHP, Lua,
+  Elixir, R, Elm, Haskell and OCaml. Each is reviewed by scry, conjured in, and has stubs, rules,
+  generators and owned regions, like the languages before it; the user book's *Languages* chapter
+  has the table and each language's limits.
+  - Files that had no language before (`.c`, `.h`, `.rb`, `.php`, `.kt`, `.swift`, `.lua`, `.R`
+    and the rest) now have one. Scry reviews their changed units, lackey offers stubs in them, and
+    `spellbook check` and the doctors download their grammar the first time (offline, a `couldn't
+    download` row until you are back online). A project that already had its own
+    `.sorcerer/languages/<one of these>/` keeps its keys over the shipped ones.
+  - `.h` belongs to C; C++ takes `.hpp`, `.hh` and `.hxx`. A C++ project that keeps its headers in
+    `.h` files takes `.h` out of C's `files` and adds it to C++'s, in its own
+    `.sorcerer/languages/c/language.toml` and `cpp/language.toml` (*When two languages match one
+    file*).
+  - Grammar pins that are not release tags: Kotlin follows the grammar's main branch (its last
+    release, 0.3.8, cannot parse Kotlin 2), Swift uses the tag `0.7.3-with-generated-files`, Dart a
+    commit of its master branch. OCaml ships `.ml` only; `.mli` has no language yet. A Haskell
+    function written in several equations is one unit per equation.
+  - A release now carries 310 grammar files (31 languages, two files each, on five platforms).
+    A tool downloads only the grammars your files use, once per version.
 - **No shipped language names a test file any more.** Python, Rust, Go, Java, JavaScript,
   TypeScript and TSX lose their `[test]` table: where tests live is each project's choice. A
   project that wants conjure to read its test file writes the table alone in

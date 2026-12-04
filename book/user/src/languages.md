@@ -1,6 +1,6 @@
 # Languages
 
-Sorcerer ships the languages below. Each is two kinds of file under
+Sorcerer ships 31 languages, listed below. Each is two kinds of file under
 `crates/sorcerer-core/library/languages/<name>/` (a `language.toml` and its tree-sitter
 queries); the tools read them and know no language themselves. A language you need that is not
 here is [added the same way](adding-a-language.md), with no code.
@@ -91,7 +91,7 @@ The first time a tool needs a language's grammar, it downloads the prebuilt libr
 platform from the release of your tool's version, checks it, and keeps it in your cache
 ([Adding a language](adding-a-language.md) says where and what happens offline). Only the
 languages your files use are downloaded, once per version: the largest, SQL, is about 13 MB, C#
-about 7 MB, and most are under 1.5 MB. `scry doctor` lists the languages of your project and how
+about 7 MB, Kotlin about 6 MB, OCaml, Scala and Haskell about 4 MB, and most are under 1.5 MB. `scry doctor` lists the languages of your project and how
 each grammar got there.
 
 ## Each language's limits

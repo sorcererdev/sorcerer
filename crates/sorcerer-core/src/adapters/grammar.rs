@@ -278,8 +278,8 @@ fn compiler_name(compiler: Option<&CCompiler>) -> String {
         .unwrap_or_default()
 }
 
-/// The largest library accepted from a release: 20 MB. The largest shipped grammar, SQL's, is
-/// about 13.4 MB; the release job (`examples/build-grammars.rs`) refuses to ship one over this
+/// The largest library accepted from a release: 20 MB. The largest of the 31 shipped grammars, SQL's,
+/// is about 13 MB; the release job (`examples/build-grammars.rs`) refuses to ship one over this
 /// cap, since scry would never download it.
 pub const LIBRARY_CAP: u64 = 20 * 1024 * 1024;
 
