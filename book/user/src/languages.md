@@ -19,6 +19,9 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | Go | `.go` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | Java | `.java` | reviewed | imports under `src/main/java` | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | C# | `.cs` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| Swift | `.swift` | reviewed | imports not followed | rules, holes, regions `//`, anchors (no `parameters in`), fixes | comments, stubs (`fatalError("not implemented")`) |
+| Dart | `.dart` | reviewed (a function is its body) | relative `import 'x.dart'` followed | rules, holes, regions `//`, anchors (no `parameters in`), fixes | comments, stubs (`throw UnimplementedError()`) |
+| Zig | `.zig` | reviewed | relative `@import("x.zig")` followed | rules, holes, regions `//`, anchors (no `call`), fixes | comments, stubs (`@panic("not implemented")`, `unreachable`) |
 | Bash | `.sh`, `.bash` | reviewed (functions) | `source ./x.sh` followed | rules, holes (`expr`, `block`, `stmt`), regions `#`, `function NAME` anchors, fixes | comments, stubs (`:`) |
 | SQL | `.sql` | reviewed (`CREATE TABLE`, `VIEW`, `INDEX`, `FUNCTION`) | the file alone | rules, holes (`expr`, `stmt`), regions `--` | comments |
 | HTML | `.html`, `.htm` | not reviewed | does not run | rules, holes (`block`), regions `<!-- -->` | comments |
@@ -90,6 +93,24 @@ each grammar got there.
 - **Java** imports are followed under `src/main/java` (Maven's layout).
 - **C#** imports are not followed (`using` names a namespace, not a file). A file-scoped `namespace` does not prefix unit names. In config, the language is
   written `c-sharp` (`language = "c-sharp"` in a generator).
+- **Swift** pins the tag `0.7.3-with-generated-files`: the 0.7.3 release itself ships no
+  generated parser. An `import` names a module, not a file, so conjure follows nothing. An
+  extension is a unit named by the type it extends; a protocol's requirements are not units. A
+  function's parameters have no list of their own in this grammar, so there is no
+  `parameters in` anchor.
+- **Dart** pins a commit of the grammar's master branch: the grammar has no release. It writes a
+  function's signature and its body as two pieces with nothing around both, so a function or
+  method unit is its body, from the line its `{` or `=>` is on: a signature written over several
+  lines, a doc comment or an annotation is outside it, and there is no `parameters in` anchor. A
+  method with no body (abstract, external) is not a unit. A relative `import 'x.dart'` is
+  followed when it is written in single quotes; one in double quotes, and `package:` and `dart:`
+  imports, are not.
+- **Zig** units are top-level functions, containers (`const X = struct {…}`, and `enum`,
+  `union`, `opaque`) and the functions in them; a `test "…"` block is not a unit. Zig keeps its
+  tests in the file itself: a project that wants conjure to read them sets
+  `tests_for = "{= dir =}/{= stem =}.zig"`. A call's arguments have no list of their own in this
+  grammar, so there is no `call` anchor. An `expr` hole is `@compileError("hole …")`: Zig has no
+  block comment to carry the hole's text.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres
