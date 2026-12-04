@@ -197,3 +197,65 @@ pub(super) const NOT_TRUSTED: &str =
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// Reads what a mutex holds and sends it, keeping the lock until the send is done, so no other
+/// thread can change it and send in between: the last thing sent is always the newest.
+///
+/// Example: the main thread reads the marks to send after the person typed, and the task's
+/// thread adds a `writing…` mark. Had the lock been let go between the read and the send, the
+/// task's thread could send both marks first and the main thread then send its older list,
+/// leaving the editor without the `writing…` mark.
+///
+/// The send must not wait on this lock or on anything that waits on it. Lackey's sends hand a
+/// message to the connection's writer thread and wait until it takes it (the channel holds no
+/// message, so a send waits while the one before is written to the editor); the writer thread
+/// takes no lock of the server's, so the wait always ends while the editor reads.
+pub(super) fn send_newest<T, S>(
+    mutex: &Mutex<T>,
+    read: impl FnOnce(&T) -> S,
+    send: impl FnOnce(S),
+) {
+    let held = lock(mutex);
+    send(read(&held));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    /// 2026-12-04: the main thread read the marks, the task's thread added one and sent, then
+    /// the main thread sent what it had read, and the editor lost the new mark.
+    #[test]
+    fn a_send_held_up_after_its_read_is_never_overtaken_by_a_newer_one() {
+        let (marks, sent) = (&Mutex::new(1), &Mutex::new(Vec::new()));
+        let (in_send, older_is_sending) = mpsc::channel();
+        let (open_gate, gate) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let older = scope.spawn(move || {
+                send_newest(
+                    marks,
+                    |marks| *marks,
+                    |marks| {
+                        in_send.send(()).unwrap();
+                        gate.recv().unwrap();
+                        lock(sent).push(marks);
+                    },
+                );
+            });
+            older_is_sending.recv().unwrap();
+            let changed_while_older_sends = marks.try_lock().map(|mut marks| *marks = 2).is_ok();
+            if changed_while_older_sends {
+                send_newest(marks, |marks| *marks, |marks| lock(sent).push(marks));
+            }
+            open_gate.send(()).unwrap();
+            older.join().unwrap();
+            if !changed_while_older_sends {
+                *lock(marks) = 2;
+                send_newest(marks, |marks| *marks, |marks| lock(sent).push(marks));
+            }
+        });
+        let sent = lock(sent).clone();
+        assert_eq!(sent.last(), Some(&2), "sent: {sent:?}");
+    }
+}

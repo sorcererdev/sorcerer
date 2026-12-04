@@ -167,14 +167,22 @@ impl Shown {
     }
 }
 
+/// The line as it stands, sent to the editor while `shown` is held, so no other thread can
+/// change it and show in between: the last line the editor gets is always the newest.
+///
+/// Example: the task's thread reads the line as `thinking`, then a helper's request sets it to
+/// `waiting for you: ls` and shows it. Had the lock been let go before the send, the task's
+/// thread could send `thinking` last, and the line would say the agent thinks while it waits
+/// for the person.
 fn show_now(live: &LiveTask, deps: &TaskDeps) {
-    deps.editor.progress(&live.id, &progress_of(live, deps));
+    let shown = lock(&live.shown);
+    deps.editor
+        .progress(&live.id, &progress_of(live, &shown, deps));
 }
 
-fn progress_of(live: &LiveTask, deps: &TaskDeps) -> TaskProgress {
+fn progress_of(live: &LiveTask, shown: &Shown, deps: &TaskDeps) -> TaskProgress {
     let now = deps.clock.now();
     let record = live.record();
-    let shown = lock(&live.shown);
     TaskProgress {
         steps: shown.steps.clone(),
         files_written: record.files.len(),
@@ -183,7 +191,7 @@ fn progress_of(live: &LiveTask, deps: &TaskDeps) -> TaskProgress {
         cap_usd: deps.config.budget_per_task,
         elapsed_seconds: (now - live.run_started).num_seconds().max(0) as u64,
         earlier_seconds: live.earlier_seconds,
-        standing: standing_of(&shown, now),
+        standing: standing_of(shown, now),
         ..TaskProgress::of(&live.title, &shown.activity)
     }
 }
