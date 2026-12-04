@@ -19,6 +19,7 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | Go | `.go` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | Java | `.java` | reviewed | imports under `src/main/java` | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | C# | `.cs` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| C | `.c`, `.h` | reviewed | `#include "x.h"` followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`abort()`) |
 | Bash | `.sh`, `.bash` | reviewed (functions) | `source ./x.sh` followed | rules, holes (`expr`, `block`, `stmt`), regions `#`, `function NAME` anchors, fixes | comments, stubs (`:`) |
 | SQL | `.sql` | reviewed (`CREATE TABLE`, `VIEW`, `INDEX`, `FUNCTION`) | the file alone | rules, holes (`expr`, `stmt`), regions `--` | comments |
 | HTML | `.html`, `.htm` | not reviewed | does not run | rules, holes (`block`), regions `<!-- -->` | comments |
@@ -90,6 +91,11 @@ each grammar got there.
 - **Java** imports are followed under `src/main/java` (Maven's layout).
 - **C#** imports are not followed (`using` names a namespace, not a file). A file-scoped `namespace` does not prefix unit names. In config, the language is
   written `c-sharp` (`language = "c-sharp"` in a generator).
+- **C**: `.h` is C. A C++ project that keeps its headers in `.h` files claims them in its own
+  config ([When two languages match one file](#when-two-languages-match-one-file)). Only a
+  quoted `#include "x.h"` is followed, from the folder of the including file; a system
+  `#include <x.h>` names no file of yours. Units are functions, and `struct`, `union` and `enum`
+  definitions with a body, and typedefs. A prototype is no unit.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres

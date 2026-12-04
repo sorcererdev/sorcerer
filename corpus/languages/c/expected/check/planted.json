@@ -1,0 +1,10 @@
+[
+  {
+    "rule": "no-printf-in-booking",
+    "file": "booking/close_table.c",
+    "line": 6,
+    "severity": "error",
+    "message": "booking code does not print: write it through a helper",
+    "fingerprint": "faa435f"
+  }
+]
