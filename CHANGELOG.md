@@ -76,6 +76,11 @@ a whole session.
   restarts.
 - **One $2 cap for the whole task.** `budget_per_task` counts every run of a task, and lackey
   stops a task whose spend reaches it.
+- **A new instruction can continue a finished task.** Write it under a task that is done or kept
+  and Jev decides whether it carries that task on: the offer reads `lackey: do this · continues
+  "…"` and runs on the earlier session, with *as a new task* beside it. A continued task gets
+  its own $2, counted from where the session stood when it started. Without Jev, only *as a new
+  task* is offered. An answer typed under an open question is never offered as a task.
 
 ### Jev reads the whole session
 
