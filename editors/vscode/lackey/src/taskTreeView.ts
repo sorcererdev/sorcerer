@@ -163,8 +163,16 @@ function unsavedUris(view: TaskTreeView): string[] {
 // the task once every file is saved.
 async function saveFiles(view: TaskTreeView, uris: string[], say: (text: string) => void): Promise<void> {
   const wanted = uris.filter(uri => unsavedUris(view).includes(uri));
-  if (wanted.length === 0) return say('lackey: nothing to save');
-  await saveListed(wanted, vscode.workspace.textDocuments, view.spell);
+  if (wanted.length === 0) return say(nothingToSayOf(view, uris));
+  if (await saveListed(wanted, vscode.workspace.textDocuments, view.spell) === 0) say('lackey: no unsaved text of the task is open in the editor');
+}
+
+// why a save did nothing: the file was closed unsaved (its change is lost), or is saved already
+function nothingToSayOf(view: TaskTreeView, uris: string[]): string {
+  const file = view.current()?.files.find(file => file.uri === uris[0]);
+  if (file?.saved === 'closedUnsaved') return `lackey: ${file.relative} was closed without saving: the task's change is lost, there is nothing to save`;
+  if (file?.saved === 'saved') return `lackey: ${file.relative} is saved`;
+  return 'lackey: no file to save';
 }
 
 async function withTask(view: TaskTreeView, say: (text: string) => void, run: (task: TaskView) => unknown): Promise<void> {
