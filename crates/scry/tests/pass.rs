@@ -2194,3 +2194,29 @@ fn a_drop_the_file_has_again_is_not_told() {
         "{prompt}"
     );
 }
+
+/// A Jev whose request is over what it can read.
+struct TooLargeJev;
+
+impl sorcerer_models::ports::decider::Decider for TooLargeJev {
+    fn ask(
+        &self,
+        _: &[sorcerer_models::domain::decide::Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<sorcerer_models::domain::decide::Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "larger than Jev can read".into(),
+        })
+    }
+}
+
+#[test]
+fn a_request_larger_than_jev_can_read_skips_the_pass_and_says_so() {
+    let f = Fixture::new();
+    ran(f.run(&StubReviewer::new(), &StubDecider::new(), false));
+    match f.run(&bug_reviewer("cancel() returns None."), &TooLargeJev, true) {
+        ReviewOutcome::Skipped(why) => assert_eq!(why, "the change is larger than Jev can read"),
+        ReviewOutcome::Ran(r) => panic!("ran: {r:?}"),
+    }
+}

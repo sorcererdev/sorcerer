@@ -117,15 +117,19 @@ fn file_names(path: &Path, text: String, deps: &ChangeDeps) -> Option<FileNames>
 }
 
 /// One verdict per drop, in order: Jev's for the first 5, not checked for the rest and for all
-/// when there is no Jev or its call failed.
+/// when there is no Jev or its call failed (`TooLargeForJev` when the request was over what Jev can read).
 fn verdicts_of(dropped: &[Dropped], answers: &TwoAnswers, deps: &ChangeDeps) -> Vec<DropVerdict> {
     let not_checked = vec![DropVerdict::NotChecked; dropped.len()];
     let Some(decider) = deps.decider else {
         return not_checked;
     };
     let questions = drop_questions(dropped, &retry_asked(answers));
-    let Ok(answered) = decider.ask(&questions, deps.cancel) else {
-        return not_checked;
+    let answered = match decider.ask(&questions, deps.cancel) {
+        Ok(answered) => answered,
+        Err(sorcerer_models::Error::TooLong { .. }) => {
+            return vec![DropVerdict::TooLargeForJev; dropped.len()];
+        }
+        Err(_) => return not_checked,
     };
     answered
         .iter()

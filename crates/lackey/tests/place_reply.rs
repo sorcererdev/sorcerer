@@ -6,11 +6,12 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use lackey::domain::config::{LackeyConfig, PRODUCT};
+use lackey::domain::jev_window::JevWindow;
 use lackey::domain::placement::{
     AskedIn, InlineFit, PLACE_VERB, Placed, ReplyKind, ReplyPlace, ReplyToPlace,
 };
 use lackey::ports::reply_places::ReplyPlaces;
-use lackey::usecases::place_reply::{Origin, PlaceDeps, place_reply};
+use lackey::usecases::place_reply::{Origin, PlaceDeps, PlacedReply, place_reply};
 use sorcerer_core::Cancel;
 use sorcerer_core::adapters::jsonl_ledger::JsonlLedger;
 use sorcerer_core::domain::errand::Errand;
@@ -70,6 +71,15 @@ impl Placing {
     }
 
     fn place(&self, reply: &ReplyToPlace, decider: Option<Arc<dyn Decider>>) -> Option<Placed> {
+        self.placed_reply(reply, decider)
+            .map(|placed| placed.placed)
+    }
+
+    fn placed_reply(
+        &self,
+        reply: &ReplyToPlace,
+        decider: Option<Arc<dyn Decider>>,
+    ) -> Option<PlacedReply> {
         let deps = PlaceDeps {
             decider,
             ledger: self.ledger.clone(),
@@ -159,4 +169,33 @@ fn an_empty_reply_is_nothing_and_jev_is_not_asked() {
     let jev = Arc::new(StubJev::saying("question", 0.9, 0.9).placing(0.8));
     assert_eq!(placing.place(&answer("  \n"), Some(jev.clone())), None);
     assert!(jev.placements_asked().is_empty());
+}
+
+/// A Jev whose every request is over what it can read.
+struct TooLargeJev;
+
+impl Decider for TooLargeJev {
+    fn ask(
+        &self,
+        _: &[sorcerer_models::domain::decide::Question],
+        _: &Cancel,
+    ) -> sorcerer_models::Result<Vec<sorcerer_models::domain::decide::Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "the request is larger than Jev can read, even with the long context".into(),
+        })
+    }
+}
+
+#[test]
+fn a_reply_larger_than_jev_can_read_waits_on_its_mark_and_says_so() {
+    let placing = Placing::new();
+    let long_reply = "A line of the reply.\n".repeat(5_000);
+    let placed = placing
+        .placed_reply(&answer(&long_reply), Some(Arc::new(TooLargeJev)))
+        .unwrap();
+    assert_eq!(placed.placed.place, ReplyPlace::WaitsOnItsMark);
+    assert_eq!(placed.jev_window, JevWindow::Exceeded);
+    assert!(placing.desk.inline.lock().unwrap().is_empty());
+    assert!(placing.desk.notes.lock().unwrap().is_empty());
 }
