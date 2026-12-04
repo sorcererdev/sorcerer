@@ -4,6 +4,6 @@
  -}
  closeTable : List Booking -> Table -> List Booking
  closeTable bookings table =
--    Debug.todo "not implemented"
+-    Debug.todo "closeTable"
 +    -- which bookings stay open?
 +    List.filter (always True) bookings

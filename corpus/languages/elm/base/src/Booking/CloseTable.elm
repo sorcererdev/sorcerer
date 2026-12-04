@@ -7,4 +7,4 @@ import Booking.Models exposing (Booking, Table)
 -}
 closeTable : List Booking -> Table -> List Booking
 closeTable bookings table =
-    Debug.todo "not implemented"
+    Debug.todo "closeTable"

@@ -2,7 +2,7 @@
 # grammar (language.toml): tree-sitter-elm 5.9.4, git 34815684e37cf299477e86a7d1e10d3ecb5486f9. MIT (queries/LICENSE-tree-sitter-elm).
 textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/elm/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
 tags.scm         elm-tooling/tree-sitter-elm v5.9.4  34815684e37cf299477e86a7d1e10d3ecb5486f9  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-elm)
-placeholders.scm sorcerer's own (not vendored): `@placeholder`, `Debug.todo "hole …"` and `Debug.todo "not implemented…"`.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, any `Debug.todo` call.
 preamble.scm     sorcerer's own (not vendored): `@preamble`, the module declaration.
 imports.scm      sorcerer's own (not vendored): `@import.path`, an import's module (for the "end of imports" anchor and conjure's `[imports]`).
 # changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
