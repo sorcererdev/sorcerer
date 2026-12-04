@@ -35,7 +35,8 @@ connections answered at once; past that a connection is closed unanswered.
 - `config.rs`: `LackeyConfig` (`[lackey]`), `lackey_config`, `PRODUCT`.
 - `task.rs`: `TaskState` (`Waiting`: the run ended with a question open, nothing runs or
   spends; `agent_runs` is running or asking, `is_over` neither nor waiting), `OpenQuestion`
-  (`id`, `text`, `options`, `default`), `TaskFile`, `TaskRecord` (one line of `tasks.jsonl`;
+  (`id`, `text`, `options`, `default`, `placed`: the `ReplyPlace` the question went to, read
+  as `WaitsOnItsMark` from a line written before questions were placed), `TaskFile`, `TaskRecord` (one line of `tasks.jsonl`;
   the last line of an id is the task; `session_spend` and `question` are read as their
   defaults from a line written before them, so the record's version stays 1; `runner` is the
   process id of the lackey that follows the run, set by `run_by` at a start and at a resume,
@@ -188,7 +189,10 @@ connections answered at once; past that a connection is closed unanswered.
 after `--resume`; `Running::error_output`, what the agent wrote on its error output, once it
 ended),
 `editor.rs` (`Editor`: `notify`, `mark`, `ghost`, `write_file -> Written`, `reply(&TaskReply)
--> ReplyPlace` (a task's note or final text, placed by the editor), `ask -> Asked`,
+-> ReplyPlace` (a task's note, its final text or its question, placed by the editor; a
+question's `TaskReply::options` reach Jev), `ask(task, &OpenQuestion, wait) -> Asked`
+(`Answered`, `NotYet`, `Dismissed`; a wait of zero puts the question up and returns at once),
+`ask_permission(task, &PermissionAsk, wait) -> Option<String>` (a command's yes or no),
 `edits_since_look`, `progress`, `journal_entry`, `files_not_saved`, `files_not_saved_named`,
 `finished`), `reply_places.rs` (`ReplyPlaces`: `write_inline`, `write_note`, the two places one
 reply can go), `task_store.rs`, `journal.rs`,
@@ -282,8 +286,10 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    `Finished` closes the agent's input;
    its final text goes to `post_final_text` (R8): `sorted_by_jev` asks `final_text_question`
    (with `LiveTask::told_so_far`, the turn's notifies and notes) through `TaskDeps::decider`
-   within the triage cap; a question or a report is `Editor::reply`'d (placed), nothing new is
-   journaled. Without Jev's answer, `sorted_without_jev`: a text ending in `?` is a question,
+   within the triage cap; a report is `Editor::reply`'d (placed); a question goes to
+   `park_on_the_question`: placed as a question, kept on the record as an `OpenQuestion` and put
+   up with `Editor::ask` at a wait of zero, so `state_after` parks the task `waiting` on it;
+   nothing new is journaled. Without Jev's answer, `sorted_without_jev`: a text ending in `?` is a question,
    one the turn covered with a medium is nothing new, else a `notify` when it is one line of at
    most 200 characters, a report when longer.
 3. **Helpers' requests**, meanwhile, each on a loopback thread (`answer_request.rs`):
@@ -292,8 +298,16 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
      never a path `is_never_written` names), then the editor. `write_file` journals the file's text before
      once (`Journal::keep_before`), counts the file as the task's, and answers `written: …` (`written_text`, with
      `generated_regions_line` added when the text holds a spellbook region);
-     `Written::MovedOn` answers an error with the file's text now. `ask` sets the task `asking`
-     while it waits.
+     `Written::MovedOn` answers an error with the file's text now. `ask` → `ask_the_person`
+     (R1, R3): `placed_question` has the question placed like a reply (`Editor::reply`,
+     `ReplyKind::Question`, `question_reply_text`: `lackey asks: …`, with its
+     `QuestionOptions`), the `OpenQuestion` (id `question_id`, `<task>-q<millis>`) goes on the
+     record with the task `asking` (`show_waiting_for_the_answer`: the line says `waiting for
+     your answer`), and `Editor::ask` waits `ask_timeout_seconds`. `Answered` is the result
+     (`the person answered: …`) and the question leaves the record; `NotYet` keeps it there and
+     answers `no_answer_yet_text`, so the turn's end parks the task `waiting`; `Dismissed`
+     answers `dismissed_text`. The medium (`mediums.rs`, `Ask`) is `question`, `options` (none
+     or two to four) and `default`; where to ask and how are not the agent's (R11).
    - `Permission` (and the `permission` tool) → `answer_permission` (`permissions.rs`): the
      writers and `AskUserQuestion` denied with a sentence; a command naming a fenced path denied
      (`fenced_path_named`); a command line allowed always (`AllowedCommands::allows`) passes;
@@ -547,7 +561,10 @@ offer inside a larger offering region, a comment inside a stub, is not drawn:
 `inside_another_offer`), the
 finished tasks' (`task_marks`, code `task`, `data.task`; the file whose relative path is the
 record's `file` gets the count, the others `other file`), the agent's (`said_marks`), the
-questions' (`ask_marks`) and a task's replies on their instruction's line, where
+permission choices waiting on a line (`ask_marks`), the agent's questions (`question_marks`:
+`lackey waits for your answer: type it below, or pick one` in the warning colour on the
+question's lines, `waits_text`, the question itself when it waits on its mark; the hint
+`lackey: your answer · <sendAnswer key> sends it` on the typed answer) and a task's replies on their instruction's line, where
 `instruction_lines` finds it now (`task_reply_marks`, `data.reply`: a faint `lackey: said below`,
 `lackey: said in <note> · <key> opens it`, or `lackey said more: …` for one that waits). Ranges end at the end of the last line (`lines_of`, UTF-16).
 
@@ -556,12 +573,16 @@ once (`regions_actions`: the offer of the offering region spanning the most line
 runs, *Show code* of the first answered region and what moves its answer
 (`placement_actions`: in a note *Open the answer* and *Put inline*, written below *Move to a
 note*, waiting both), one *Dismiss* and the four labels carrying every region's id:
-`lackey.dismiss [ids…]`, `lackey.label [word, ids…]`), the pending questions' options
-(`ask_actions`), a task's reply's (`task_reply_actions`: the same `placement_actions` by where it
+`lackey.dismiss [ids…]`, `lackey.label [word, ids…]`), the permission choices on a line
+(`ask_actions`), the agent's questions' (`question_actions`: on the question's lines an action
+per option and its default, `option_actions`, `lackey.answerQuestion [id, text]`, the moves of
+`placement_actions` and *Dismiss* (`lackey.dismissQuestion`); *send this answer*
+(`lackey.sendAnswer [id]`) on the question and the typed answer once something is typed),
+*Go to lackey's question* (`lackey.goToQuestion`) on every line while a question waits, a task's reply's (`task_reply_actions`: the same `placement_actions` by where it
 is, and *Dismiss what lackey said*, a title of its own so the dismiss key still means the
 region), a marked task's *Show diff*, *Undo this task*, *Show journal*, and
 *Stop this task* and *Show journal* while one runs. `execute` routes the
-thirteen `lackey.*` commands (`lackey.taskState` is asked by an editor, never offered on a line); the slow ones
+seventeen `lackey.*` commands (`lackey.taskState` is asked by an editor, never offered on a line); the slow ones
 (*do this*, *Dismiss*, a label, the overrules) go to a thread. `lackey.putInline` and
 `lackey.moveToNote` run `overrule_placement` (`placed.rs`): an inline answer is taken out
 first (`take_out_inline`, only when the text below the question is still `written`, by
@@ -605,10 +626,38 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
   sends the task's view (`task_changed`).
 - `edits_since_look` → `edits_since_task_looked`: each open file against the task's look, the
   look moved to now.
-- `ask` → `ask_person` (`asks.rs`): on a line (a `PendingAsk`, its mark, a `say`, one code action
-  per option, `lackey.answer` sends the pick down a channel) or in the picker
-  (`Client::ask`); an editor that cannot show the picker (an error reply, `Answer::Unsupported`)
-  falls back to the line. A question of several lines is cut by `Question` (`asks.rs`): the
+- `ask` → `ask_question` (`asks.rs`): the question, placed already, becomes a `PendingAsk`
+  (the task, the `OpenQuestion`, `AgentWaits::Live` with the channel the answer goes down) in
+  `Server::questions`; its marks are drawn, the task's view told, and `asks_text` said
+  (`lackey asks (<title>): … · <goToQuestion key> to answer`). After the wait it is
+  `AgentWaits::Answered` (kept until the task ends, for R10) or `NoLonger` (up for a later
+  answer). Where a question is now is `question_lines`: an inline one by its `written` block
+  (`block_span`, nearest the instruction), a noted one by `note_question_block` (`## lackey
+  asks`, the question), one that waits on its mark on the instruction's first line. The
+  answer is `typed_answer` → `answer_lines_under`, the rule of position in its two forms
+  (`AnswerForm::Inline` with the file's comment marks or none in prose: the lines right under,
+  up to a blank or code line, marks taken off; `AnswerForm::InNote`: everything to the next
+  `## lackey asks`). `answer_question` sends an option or the typed text (`send_typed_answer`)
+  to the live wait, else `resume_with_answer` → `Server::resume_task` (`tasks.rs`): a runner
+  as for *do this*, `TaskRunner::resume_with` with the person's edits since the task parked
+  (`edits_since_parked`: a waiting task keeps its looks at `task_finished`), its line working
+  again, and its view's files starting from the shown task's (the first run's); refused, it
+  is said and the question stays. `dismiss_question` ends a live wait with `Dismissed`, or
+  records a parked task `done` (`waiting_task_ended_done`, `task_settled_done`).
+  `go_to_question` shows the question's file with the cursor on an empty answer line under it
+  (`answer_line_ready`, `empty_answer_line`: `# ` at the question's indentation in code, put
+  in with `land_text`). `overrule_question` moves a question (*Put inline*, *Move to a note*)
+  and a parked task's record follows (`parked_question_moved`). At `task_finished`, any end
+  but `waiting` runs `take_out_questions_of` (R10: an inline question and its answer leave a
+  code file, `take_out_question`, and the task's own text of the file follows,
+  `task_file_now`); a waiting task's done message gains `· <key> to answer`. At the server's
+  start `questions_left_waiting` puts every waiting task's question up again.
+  `with_questions_kept`, called by `write_for_task`, keeps an open inline question in the
+  agent's text when the agent's write would drop it.
+- `ask_permission` → `Server::ask_permission` (`asks.rs`): in the picker (`Client::ask`); an
+  editor that cannot show the picker (an error reply, `Answer::Unsupported`) gets it on the
+  instruction's line (a `PendingChoice`, its mark, a `say`, one code action per option,
+  `lackey.answer` sends the pick down a channel). A question of several lines is cut by `Question` (`asks.rs`): the
   picker and the `say` show its first line (the picker's question said whole first), the mark's
   message is the first line then the rest, for the hover. A line question's id is
   `<task>-<n>` from the `asks_put` counter, never reused.
@@ -617,10 +666,13 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 - `reply` → `place_task_reply` (`placed.rs`): the reply placed like an answer, with a
   `TaskPlaces` (`write_inline` under the instruction's lines, found by `instruction_lines`;
   as a comment unless the instruction's region is prose, `task_marks_of`;
-  `write_note` → `NotesDir::add_task_reply`, the task's one note, or, when the note is open
+  a question without its origin line, and the task's look at the file moves to the text with
+  it (`task_look_moves`), so its next `write_file` there is not refused for lackey's lines;
+  `write_note` → `NotesDir::add_task_reply`, the task's one note (a question under `## lackey
+  asks`), or, when the note is open
   with typing not saved (`unsaved_note`), one `land_text` edit adding `task_note_entry` to the
   buffer and leaving the file alone; then `open_note`, which sends `sorcerer/note`, else
-  `show_document`), the origin `task <id>`. Every reply is kept with its place in
+  `show_document`), the origin `task <id>`. A report (not a question, which the record keeps) is kept with its place in
   `Server::task_replies` (`TaskReplies`, `KeptReply`, ids `<task>-reply-<n>`) for its mark and
   its actions; they are in memory only, so a server that restarts forgets them (the journal
   keeps the text). The runner's `TaskDeps::decider` is Jev under `place`, for the final text.
