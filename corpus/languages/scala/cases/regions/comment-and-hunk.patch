@@ -1,0 +1,11 @@
+--- a/src/main/scala/booking/service/CloseTable.scala
++++ b/src/main/scala/booking/service/CloseTable.scala
+@@ -4,6 +4,8 @@ import booking.model.Booking
+ 
+ class CloseTable {
+   def closeTable(bookings: List[Booking], table: Int): List[Booking] = {
++    // which bookings stay open?
+     ???
++    val kept = bookings.size
+   }
+ }

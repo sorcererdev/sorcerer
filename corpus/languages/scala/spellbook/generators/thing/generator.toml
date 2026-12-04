@@ -1,0 +1,13 @@
+name        = "Thing"
+summary     = "An object with one helper, a hole of every kind the language has"
+description = "src/main/scala/booking/NAME.scala: a helper whose name, type, value and body are holes"
+language    = "scala"
+examples    = ["spellbook new thing --set name=audit"]
+
+[inputs.name]
+type   = "ident"
+prompt = "The object (audit, report)"
+
+[[edits]]
+create   = "src/main/scala/booking/{= name|pascal =}.scala"
+template = "thing.scala.dt"
