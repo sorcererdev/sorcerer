@@ -142,7 +142,9 @@ made against what the writer was shown and a disk that moved on meanwhile is see
 
 **Command line** (`src/cli/`): `arguments.rs` (the clap types), `run_cli.rs` (`main`, `main_with`,
 `run_command`), `console.rs`, `run.rs`
-(`conjure FILE:LINE`), `doctor.rs`, `cost.rs`, `log.rs`, `trust.rs`, `lsp.rs` (`conjure lsp`:
+(`conjure FILE:LINE`), `doctor.rs` (a `DoctorRow` each with a `Finding`, core's `domain/doctor.rs`: `Ok`, `Warn` or
+`Fail`; `test_convention_row` and `missing_test_convention_text` give a `Warn` naming the used
+languages with units and no `[test] tests_for`), `cost.rs`, `log.rs`, `trust.rs`, `lsp.rs` (`conjure lsp`:
 `serve` over stdio with `ServerConfig::live`), `format.rs`.
 
 ## One change, end to end
