@@ -262,7 +262,11 @@ Units are nested: a changed method also changes its class.
 language (`scripts/no-language-names` and the `no-*-in-the-engine` rules of
 `.sorcerer/spellbook/rules.toml` refuse it; the script reads the code languages, those whose
 queries capture units, and their `files` extensions from `library/languages/`, and fails when
-the rules' lists drift from it). Everything it needs from a tree is a capture the
+the rules' lists drift from it). One-letter names and extensions (`c`, `r`, `.h`, `.R`) are
+skipped by both: checking them would refuse every one-letter test dummy (`"c"`, a rule id
+`"r"`) and tree-sitter's own `"parser.c"`/`"scanner.c"`, which `adapters/grammar.rs` must name.
+That is an accepted risk: an engine branch on `"c"` or `"r"` is not caught, and review is the
+only guard. Everything it needs from a tree is a capture the
 language's queries write. `Captures::of(loaded, tree, text)` runs every query file once and keeps
 each match; `nodes(names)`, `is(name, node)`, `named(capture, text)` (with the match's `@name`)
 read them, and three helpers answer the questions products ask:

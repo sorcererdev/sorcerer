@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests scripts/no-language-names over a throwaway tree: each refused form planted in
 # crates/*/src is named, the same forms in crates/*/tests and in comments pass, and clean code
-# passes. The tree's library ships python and go (code languages: their queries capture units)
-# and json (no units, so its name and extension are not refused); its rules.toml lists them,
+# passes. The tree's library ships python and go (code languages: their queries capture units),
+# json (no units, so its name and extension are not refused) and c and r (code languages with
+# one-letter names and extensions, which the check skips); its rules.toml lists python and go,
 # and a rules.toml that drifts from the library is refused.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -13,10 +14,14 @@ trap 'rm -rf "$d" "$clean"' EXIT
 
 put() { mkdir -p "$(dirname "$d/$1")"; cat > "$d/$1"; }
 
-# a library of three languages, the same in both trees
+# a library of five languages, the same in both trees
 library() {
   local at=$1
-  mkdir -p "$at/crates/sorcerer-core/library/languages/"{python,go,json}/queries
+  mkdir -p "$at/crates/sorcerer-core/library/languages/"{python,go,json,c,r}/queries
+  printf 'files = ["**/*.c", "**/*.h"]\n' > "$at/crates/sorcerer-core/library/languages/c/language.toml"
+  printf '(function_definition) @definition.function\n' > "$at/crates/sorcerer-core/library/languages/c/queries/tags.scm"
+  printf 'files = ["**/*.R", "**/*.r"]\n' > "$at/crates/sorcerer-core/library/languages/r/language.toml"
+  printf '(function_definition) @definition.function\n' > "$at/crates/sorcerer-core/library/languages/r/queries/tags.scm"
   printf 'files = ["**/*.py"]\n' > "$at/crates/sorcerer-core/library/languages/python/language.toml"
   printf '; units\n(function_definition) @definition.function\n' > "$at/crates/sorcerer-core/library/languages/python/queries/tags.scm"
   printf 'files = ["**/*.go"]\n' > "$at/crates/sorcerer-core/library/languages/go/language.toml"
@@ -24,7 +29,7 @@ library() {
   printf 'files = ["**/*.json"]\n' > "$at/crates/sorcerer-core/library/languages/json/language.toml"
   printf '(comment) @comment.outer\n' > "$at/crates/sorcerer-core/library/languages/json/queries/textobjects.scm"
   mkdir -p "$at/.sorcerer/spellbook"
-  tools='ruff|black|mypy|pyright|pytest|pip|pipx|uv|poetry|tox|cargo|rustc|rustfmt|rustup|clippy|npm|npx|yarn|pnpm|eslint|prettier|tsc|jest|vitest|gofmt|mvn|gradle|dotnet|deno|bun|biome|golangci-lint|shellcheck|sqlfluff|yamllint|taplo|markdownlint'
+  tools='ruff|black|mypy|pyright|pytest|pip|pipx|uv|poetry|tox|cargo|rustc|rustfmt|rustup|clippy|npm|npx|yarn|pnpm|eslint|prettier|tsc|jest|vitest|gofmt|mvn|gradle|dotnet|deno|bun|biome|golangci-lint|shellcheck|sqlfluff|yamllint|taplo|markdownlint|rubocop|rspec|bundle|composer|phpunit|phpstan|kotlinc|ktlint|sbt|scalafmt|swiftc|swiftlint|flutter|luarocks|busted|stylua|luacheck|Rscript|lintr|ghc|cabal|hlint|ormolu|elm-format|elm-test|ocamlfmt|dune|opam|credo|clang-format|clang-tidy|cmake'
   cat > "$at/.sorcerer/spellbook/rules.toml" <<TOML
 [rules.no-language-name-in-the-engine]
 match    = { any = [
@@ -62,6 +67,15 @@ fn q(p: &Path) -> bool { p.ends_with("main.go") }
 fn r() -> &'static str { "go test ./..." }
 fn s() -> &'static str { "node build.js" }
 fn t() -> Command { Command::new("shellcheck") }
+fn u() -> Command { Command::new("rubocop") }
+fn v() -> &'static str { "mix test" }
+fn w() -> &'static str { "stack build" }
+fn x() -> &'static str { "swift test" }
+fn y() -> &'static str { "zig build" }
+fn z() -> &'static str { "dart pub get" }
+fn aa() -> &'static str { "gem install rails" }
+fn ab() -> &'static str { "rake spec" }
+fn ac() -> &'static str { "run elm-test" }
 RS
 }
 
@@ -77,6 +91,10 @@ fn field(n: Node, name: &str) -> Option<Node> { n.child_by_field_name(name) }
 fn words() -> &'static str { "words: uvula, pipeline, trust, cargo-cult" }
 fn more_words() -> &'static str { "its tests would go in {}; a node kind" }
 fn formats() -> [&'static str; 3] { ["json", "config.json", ".sorcerer/config.toml"] }
+// one-letter names and extensions are skipped: an accepted risk (book/internals core.md)
+fn short() -> [&'static str; 6] { ["c", "r", "x.h", "main.R", "parser.c", "scanner.c"] }
+fn word_tools() -> [&'static str; 5] { ["a stack of", "mix", "swift", "the gem", "rake"] }
+fn make() -> &'static str { "make test" }
 RS
 
 out=$("$check" "$d" 2>&1) && { echo "FAIL: no-language-names passed a tree full of couplings"; exit 1; }
@@ -100,6 +118,15 @@ want=(
   "crates/x/src/lib.rs:18: a tool named: go"
   "crates/x/src/lib.rs:19: a tool named: node"
   "crates/x/src/lib.rs:20: a tool named: shellcheck"
+  "crates/x/src/lib.rs:21: a tool named: rubocop"
+  "crates/x/src/lib.rs:22: a tool named: mix"
+  "crates/x/src/lib.rs:23: a tool named: stack"
+  "crates/x/src/lib.rs:24: a tool named: swift"
+  "crates/x/src/lib.rs:25: a tool named: zig"
+  "crates/x/src/lib.rs:26: a tool named: dart"
+  "crates/x/src/lib.rs:27: a tool named: gem"
+  "crates/x/src/lib.rs:28: a tool named: rake"
+  "crates/x/src/lib.rs:29: a tool named: elm-test"
 )
 fail=0
 for w in "${want[@]}"; do
@@ -110,7 +137,7 @@ for quiet in "crates/x/tests/t.rs" "crates/x/src/clean.rs"; do
 done
 named=$(grep -c '^crates/' <<<"$out" || true)
 # line 3 names .rs, which this tree's library does not ship: not refused
-[ "$named" -eq 19 ] || { echo "FAIL: $named lines name a coupling, want 19"; fail=1; }
+[ "$named" -eq 28 ] || { echo "FAIL: $named lines name a coupling, want 28"; fail=1; }
 [ "$fail" -eq 0 ] || { echo "$out"; exit 1; }
 
 mkdir -p "$clean/crates/x/src"

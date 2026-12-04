@@ -12,9 +12,13 @@
 # language), by its directory name (an exact string) and the extensions of its `files` globs (a
 # string ending in one). A language without units (a config or markup format such as TOML, JSON
 # or Markdown) is not checked: sorcerer reads such files itself (`.sorcerer/config.toml`).
+# A one-letter name or extension (`c`, `r`, `.h`, `.R`) is skipped: it would refuse every
+# one-letter test dummy and tree-sitter's own `parser.c`, so an engine branch on "c" or "r" is
+# not caught (an accepted risk).
 # `"Bash"` capitalised is Claude Code's tool name and passes; `"bash"` is the language.
-# `go` and `node` are tools only as a command (`"go test"`, `"node x.js"`, `"node"`), since they
-# are also words.
+# `go`, `node`, `stack`, `mix`, `swift`, `zig`, `dart`, `gem` and `rake` are tools only as a
+# command (`"go test"`, `"node x.js"`, `"node"`, `"mix test"`, `"rake spec"`), since they are
+# also words.
 #
 # .sorcerer/spellbook/rules.toml holds the mechanical half of the same rule over the syntax tree;
 # its regexes must list the same languages, extensions and tools, and this script fails when
@@ -33,10 +37,17 @@ find crates -path 'crates/*/src/*' -name '*.rs' -print0 2>/dev/null | sort -z | 
                 cargo rustc rustfmt rustup clippy
                 npm npx yarn pnpm eslint prettier tsc jest vitest
                 gofmt mvn gradle
-                dotnet deno bun biome golangci-lint shellcheck sqlfluff yamllint taplo markdownlint);
+                dotnet deno bun biome golangci-lint shellcheck sqlfluff yamllint taplo markdownlint
+                rubocop rspec bundle composer phpunit phpstan kotlinc ktlint sbt scalafmt
+                swiftc swiftlint flutter luarocks busted stylua luacheck Rscript lintr
+                ghc cabal hlint ormolu elm-format elm-test ocamlfmt dune opam credo
+                clang-format clang-tidy cmake);
     $tools = join "|", map { quotemeta } @tools;
-    # the two tools that are also words, as a command only
-    $word_tools = q{^(?:go\s+(?:test|build|run|vet|fmt|mod|get|install)\b|node(?:\s+-e\b|\s+\S+\.m?js\b|$))};
+    # the tools that are also words, as a command only
+    $word_tools = q{^(?:go\s+(?:test|build|run|vet|fmt|mod|get|install)\b|node(?:\s+-e\b|\s+\S+\.m?js\b|$)}
+      . q{|stack\s+(?:build|test|exec|run)\b|mix\s+(?:test|compile|format|deps)\b}
+      . q{|swift\s+(?:build|test|run)\b|zig\s+(?:build|test|run)\b}
+      . q{|dart\s+(?:test|run|pub|format|analyze)\b|gem\s+install\b|rake\s+\S)};
     ($names_ref, $exts_ref) = code_languages("$ENV{NO_LANGUAGE_NAMES_ROOT}/crates/sorcerer-core/library/languages");
     @names = @$names_ref; @exts = @$exts_ref;
     $name_re = @names ? join("|", map { quotemeta } @names) : undef;
@@ -45,19 +56,21 @@ find crates -path 'crates/*/src/*' -name '*.rs' -print0 2>/dev/null | sort -z | 
     $bad = 1 if rules_toml_drifts("$ENV{NO_LANGUAGE_NAMES_ROOT}/.sorcerer/spellbook/rules.toml");
 
     # The code languages: directory names and `files` extensions of every language whose
-    # queries capture a unit (@definition.<unit kind> or @unit.<x> but @unit.name).
+    # queries capture a unit (@definition.<unit kind> or @unit.<x> but @unit.name), but for
+    # one-letter names and extensions.
     sub code_languages {
       my ($library) = @_;
       my (@n, %e);
       opendir(my $dh, $library) or return ([], []);
       for my $name (sort grep { !/^\./ && -d "$library/$_" } readdir $dh) {
         next unless has_units("$library/$name/queries");
+        next if length $name == 1;
         push @n, $name;
         if (open my $fh, "<", "$library/$name/language.toml") {
           local $/; my $toml = <$fh>;
           if ($toml =~ /^\s*files\s*=\s*\[(.*?)\]/ms) {
             my $files = $1;
-            $e{lc $1} = 1 while $files =~ /\*\.([A-Za-z0-9_+-]+)"/g;
+            while ($files =~ /\*\.([A-Za-z0-9_+-]+)"/g) { $e{lc $1} = 1 if length $1 > 1 }
           }
         }
       }
