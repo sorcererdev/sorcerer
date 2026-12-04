@@ -28,7 +28,7 @@ through the `url` crate). There is no async runtime.
 | `src/jobs.rs` | `Jobs`, work to run after a delay, one waiting job per key |
 | `src/reply.rs` | `Reply`, the answer to one request, which a product may send after the call that got it returned |
 | `src/uri.rs` | `path_of` and `uri_of`: only `file:` URIs are files |
-| `src/line_edits.rs` | `LineEdit` and `line_edits` (a new text as the fewest whole-line edits, over the `similar` crate), `same_text`, `in_base_line_endings`, `keep_unterminated_last_line`, `first_changed_line`, `lines_changed` |
+| `src/line_edits.rs` | `LineEdit` and `line_edits` (a new text as the fewest whole-line edits, over the `similar` crate), `same_text`, `in_base_line_endings`, `keep_unterminated_last_line`, `first_changed_line`, `line_after_edit` (where a line of the base is in the new text, moved by the lines added or removed above it), `lines_changed` |
 | `src/landing.rs` | landing a change: `Snapshot` and `OpenDocument` (the open documents when it was asked for), `FileChange`, `NewFiles`, `workspace_edit`, `moved_on`, `versioned_text_now`, `Undoing` and `undo_edit` |
 | `src/undo_plan.rs` | taking one landed file back: `TakenBack`, `FileDeletion`, `Undo`, `FileUndo`, `undo_of` |
 | `src/tool_edits.rs` | the lines Sorcerer's servers land, noted for a server that watches the person's typing: `note_tool_edit`, `lines_tools_landed`, `NOTE_FILE` (`tool-edits.jsonl` in the state directory), `NOTED_FOR` (ten minutes) |

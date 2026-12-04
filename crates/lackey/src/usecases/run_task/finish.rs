@@ -56,7 +56,11 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
     });
     let _ = deps.tasks.append(&record);
     let _ = deps.ledger.append(&errand_of(&record, &deps.config.model));
-    let done = done_text(&record, record.seconds(now));
+    let done = done_text(
+        &record,
+        record.seconds(now),
+        deps.editor.files_not_saved(&record),
+    );
     let _ = deps.journal.write(&record.id, "end", &done);
     deps.editor.finished(&record, &done);
     record

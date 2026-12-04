@@ -31,6 +31,13 @@ pub enum Asked {
     NoAnswer,
 }
 
+/// One entry of a task's journal: its heading (`said`, `step done`, `tool`) and what it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalEntry {
+    pub heading: String,
+    pub text: String,
+}
+
 /// What a medium needs of the editor. Every call is made from a task's threads; one that waits
 /// on the person (`ask`, `write_file`) blocks only the calling thread.
 pub trait Editor: Send + Sync {
@@ -57,6 +64,15 @@ pub trait Editor: Send + Sync {
     fn edits_since_look(&self, task: &str) -> Vec<FileEdit>;
     /// What the task does now: at the end of its line and in the status line.
     fn progress(&self, task: &str, progress: &TaskProgress);
+    /// An entry went into the task's journal (the agent said something, ticked a step, called a
+    /// tool). The journal file is written already; an editor that shows the journal live takes
+    /// the entry here.
+    fn journal_entry(&self, _task: &str, _entry: &JournalEntry) {}
+    /// How many of the files the task changed the editor holds unsaved: lackey never saves, so
+    /// the done message says. An editor that writes to the disk has none.
+    fn files_not_saved(&self, _task: &TaskRecord) -> usize {
+        0
+    }
     /// The task ended: its done message, its marks on the files it changed, the status line
     /// ended.
     fn finished(&self, task: &TaskRecord, done_text: &str);

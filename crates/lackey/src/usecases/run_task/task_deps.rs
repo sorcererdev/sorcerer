@@ -23,6 +23,8 @@ use crate::ports::permission_store::PermissionStore;
 use crate::ports::project_context::ProjectContext;
 use crate::ports::task_store::TaskStore;
 
+use super::showing::Shown;
+
 /// Everything a task needs besides its order. Shared (each field is cheap to clone) because a
 /// task's helper processes call in from threads of their own.
 #[derive(Clone)]
@@ -58,6 +60,8 @@ pub struct LiveTask {
     /// The person's verdict on each command asked about, until the stream shows the command:
     /// the stream may show it before the question or after the answer.
     verdicts: Mutex<Verdicts>,
+    /// What the task's line says besides the record and the spend.
+    pub(super) shown: Mutex<Shown>,
     pub cancel: Cancel,
 }
 
@@ -66,6 +70,7 @@ impl LiveTask {
         LiveTask {
             id: record.id.clone(),
             title: title_of(&record.instruction),
+            shown: Mutex::new(Shown::starting_at(record.started)),
             record: Mutex::new(record),
             spoke: AtomicBool::new(false),
             used: Mutex::new(UsageSeen::default()),

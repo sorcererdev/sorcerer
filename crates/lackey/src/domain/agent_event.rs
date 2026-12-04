@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 
+use crate::domain::plan::{Step, steps_of_todo_write};
 use crate::domain::token_cost::{TokenUsage, usage_of};
 
 /// One thing the agent did.
@@ -17,6 +18,9 @@ pub enum AgentEvent {
         input: Value,
         parent: Option<String>,
     },
+    /// The agent (not a subagent) wrote down its list of steps, or ticked some: the whole list
+    /// as it stands now.
+    Plan { steps: Vec<Step> },
     /// The agent wrote text (outside any tool).
     Text {
         text: String,
@@ -76,6 +80,9 @@ fn assistant_events(message: &Value) -> Vec<AgentEvent> {
         .into_iter()
         .flatten()
         .filter_map(|block| match block["type"].as_str() {
+            Some("tool_use") if is_the_agents_own_list(block, &parent) => Some(AgentEvent::Plan {
+                steps: steps_of_todo_write(&block["input"]),
+            }),
             Some("tool_use") => Some(AgentEvent::ToolUse {
                 name: block["name"].as_str().unwrap_or_default().to_string(),
                 input: block["input"].clone(),
@@ -91,6 +98,12 @@ fn assistant_events(message: &Value) -> Vec<AgentEvent> {
             _ => None,
         });
     blocks.chain(used(&message["message"])).collect()
+}
+
+/// Whether a tool call is the agent's own `TodoWrite`: a subagent's list is its own, not the
+/// task's progress.
+fn is_the_agents_own_list(block: &Value, parent: &Option<String>) -> bool {
+    parent.is_none() && block["name"] == "TodoWrite"
 }
 
 /// The tokens a message's call used, when it says.
@@ -117,6 +130,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::domain::plan::PlanProgress;
 
     #[test]
     fn a_message_holds_its_tool_calls_and_its_text() {
@@ -165,6 +179,33 @@ mod tests {
                 },
             }]
         );
+    }
+
+    #[test]
+    fn a_todo_list_is_a_plan_with_its_done_steps() {
+        let line = json!({
+            "type": "assistant",
+            "parent_tool_use_id": null,
+            "message": { "content": [{ "type": "tool_use", "name": "TodoWrite", "input": { "todos": [
+                { "content": "rename Order", "status": "completed" },
+                { "content": "fix imports", "status": "in_progress" },
+            ]}}]},
+        })
+        .to_string();
+        let [AgentEvent::Plan { steps }] = &events_of_line(&line)[..] else {
+            panic!("{:?}", events_of_line(&line));
+        };
+        assert_eq!(PlanProgress::of(steps).done, 1);
+        assert_eq!(PlanProgress::of(steps).total, 2);
+        // a subagent's list is its own: it is a tool call like any other
+        let subagent = line.replace(
+            "\"parent_tool_use_id\":null",
+            "\"parent_tool_use_id\":\"u7\"",
+        );
+        assert!(matches!(
+            &events_of_line(&subagent)[..],
+            [AgentEvent::ToolUse { .. }]
+        ));
     }
 
     #[test]

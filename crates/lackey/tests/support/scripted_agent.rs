@@ -24,6 +24,8 @@ pub enum Step {
     Bash(&'static str),
     /// Waits for the step's milliseconds.
     Sleep(u64),
+    /// Runs this, as a test moves a clock.
+    Do(Arc<dyn Fn() + Send + Sync>),
     /// The end of the turn, at this cost.
     Finish(f64),
     /// Runs until stopped.
@@ -104,6 +106,7 @@ impl Agent for ScriptedAgent {
                         input: json!({ "command": command }),
                     }),
                     Step::Sleep(ms) => std::thread::sleep(Duration::from_millis(ms)),
+                    Step::Do(run) => run(),
                     Step::Finish(cost) => {
                         let _ = sender.send(AgentEvent::Finished(Finished {
                             cost_usd: Some(cost),

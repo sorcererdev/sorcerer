@@ -192,13 +192,14 @@ impl Server {
         runner.all_live().first().map(|live| live.id.clone())
     }
 
-    /// The task ended: the progress line ends, the marks go on every file it changed, then the
-    /// done message.
+    /// The task ended: its line and then its progress line end (in that order, so a late
+    /// report finds the line gone and starts no progress line), the marks go on every file it
+    /// changed, then the done message.
     pub(super) fn task_finished(&self, task: &TaskRecord, done_text: &str) {
+        self.work_ends(&task.id);
         if let Some(line) = lock(&self.progress).remove(&task.id) {
             line.end(None);
         }
-        self.work_ends(&task.id);
         lock(&self.task_looks).remove(&task.id);
         lock(&self.told_unsaved).remove(&task.id);
         let written = lock(&self.written).remove(&task.id).unwrap_or_default();

@@ -332,6 +332,20 @@ impl Served {
         note.params
     }
 
+    /// The uri of the next document the server asked the editor to show.
+    pub fn shown_document(&self) -> String {
+        let message = self
+            .wait_for(
+                WAIT,
+                |m| matches!(m, Message::Request(r) if r.method == "window/showDocument"),
+            )
+            .unwrap_or_else(|| panic!("no document was shown"));
+        let Message::Request(request) = message else {
+            unreachable!()
+        };
+        request.params["uri"].as_str().unwrap().to_string()
+    }
+
     /// The next diagnostics published for a file that `wanted` accepts.
     pub fn marks_until(
         &self,
