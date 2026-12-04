@@ -13,6 +13,7 @@ mod feed;
 mod finish;
 mod follow;
 mod permissions;
+mod showing;
 mod start;
 mod task_deps;
 mod tool_calls;

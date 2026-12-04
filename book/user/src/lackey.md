@@ -191,21 +191,46 @@ all); *Dismiss* and a label apply to both.
 A mark lives on its text: it moves when lines are added above it, and goes once you change the
 words. A checkout or a pull (`.git/HEAD` moved) starts every look over, saying nothing.
 
-**While a task runs**, its line says so from the start (`⟳ lackey: working…`, then what it
-does, `⟳ lackey: reading booking.py`), and the status line says what it does (`lackey: refuse late
-cancellations · reading booking.py · $0.00`, then `writing cancel_booking.py`, `running uv`,
-`subagent: reading routes.py`; `getting ready` while the agent loads its own tools), and the place it writes shows `⟳ lackey: writing…`. A
-command says `waiting until allowed: uv` until it is allowed (by a line you allowed always, or by
-you), and one waiting for your permission says `waiting for you: ls`, then `running ls`, or `denied:
-ls` when you said no. A chain is named by its programs, each once and at most three: `ls; cat
-pyproject.toml` is `denied: ls, cat`. The amount is what the calls seen so far would cost at the model's price. Its
-changes land in your buffers, unsaved, each one undoable with your editor's undo. A question it
-asks on a line is a mark there (`lackey asks: …`) with one code action per option; a
-command it wants to run is asked in a list. *Stop this task* is offered on any line while it
-runs.
+**While a task runs**, its line says so from the start (`⟳ lackey: working…`), and the mark stays
+on that line, the line where you asked, until the task ends, even while it writes other files;
+lines added or removed above it, by you or by the task, carry it along. It
+says how far along the task is, what it does now, what it has spent and how long it has run:
 
-**When it ends**: one message, `lackey: done · refuse late cancellations · 1 file · $0.71 ·
-1m35s`, and on the first changed line of each file it changed a mark that says what it is, `✦
+```
+# Rename the Order model to Purchase everywhere.   ⟳ lackey: 5 of 16 · writing invoice.py · $0.61 · 4m12s
+```
+
+- **`5 of 16`** is the agent's own step list (it is asked to keep one with `TodoWrite` for work
+  that touches more than three files): the steps ticked, out of all of them. When it keeps no
+  list the line counts the files written instead, `7 files`; the count is never guessed.
+- **What it does** is `reading booking.py`, `searching Slot`, `running uv`, `subagent: reading
+  routes.py`, `getting ready` while the agent loads its own tools. A command says `waiting until
+  allowed: uv` until it is allowed (by a line you allowed always, or by you), and one waiting for
+  your permission says `waiting for you: ls`, then `running ls`, or `denied: ls` when you said
+  no. A chain is named by its programs, each once and at most three: `ls; cat pyproject.toml` is
+  `denied: ls, cat`.
+- **The spend** is what the calls seen so far would cost at the model's price; from three
+  quarters of the task's cap it shows the cap, `$1.52 of $2.00`.
+- **The clock** is the time since the task started. It is redrawn whenever the line changes, so
+  it moves as the agent works.
+- **`no news for 40s`** replaces what it does when nothing at all has come from the agent for
+  30 seconds, and says it again every 10 seconds, so a long wait on the model is not mistaken for
+  a hang. A task waiting for your answer or your yes is not called quiet, and the 30 seconds
+  count from the end of that wait.
+
+The place it writes shows a second mark, `⟳ lackey: writing…`, on the first changed line. The
+editor's status line says the same with the task's title in front (`lackey: refuse late
+cancellations · 5 of 16 · writing invoice.py · $0.61 · 4m12s`). Its changes land in your buffers,
+unsaved, each one undoable with your editor's undo. A question it asks on a line is a mark there
+(`lackey asks: …`) with one code action per option; a command it wants to run is asked in a
+list. *Stop this task* and *Show journal* are offered on any line while it runs: the journal
+(`.sorcerer/state/lackey/tasks/<id>/journal.md`) holds what the agent said, each step it ticked
+(`step done`) and each tool it called, as they happen.
+
+**When it ends**: one message, `lackey: done · refuse late cancellations · 16 files, 14 not saved
+· $0.71 · 1m35s` (the unsaved count is the changed files your editor still holds unsaved: lackey
+never saves for you, so the message says how many are waiting; with none unsaved it says just `16
+files`), and on the first changed line of each file it changed a mark that says what it is, `✦
 lackey changed this line in task "refuse late cancellations" · 1 file · $0.71` (on a file other
 than the one you asked in, `· asked in another file ·` in place of the count), with *Show diff* (the file before the task against now, in your
 editor's diff view), *Undo this task* (every file back to its text before, in one undoable edit;

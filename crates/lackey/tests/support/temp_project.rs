@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use lackey::adapters::wiring::task_deps;
 use lackey::ports::agent::Agent;
+use lackey::ports::clock::Clock;
 use lackey::ports::editor::Editor;
 use lackey::usecases::run_task::TaskDeps;
 use sorcerer_core::adapters::env::MapEnv;
@@ -45,12 +46,22 @@ impl TempProject {
 
     /// The deps of a task over this project, with the editor and agent given.
     pub fn deps(&self, editor: Arc<dyn Editor>, agent: Arc<dyn Agent>) -> TaskDeps {
+        self.deps_on(editor, agent, Arc::new(FixedClock::thanksgiving()))
+    }
+
+    /// The same, on a clock the test holds.
+    pub fn deps_on(
+        &self,
+        editor: Arc<dyn Editor>,
+        agent: Arc<dyn Agent>,
+        clock: Arc<dyn Clock>,
+    ) -> TaskDeps {
         task_deps(
             &self.project(),
             GrammarCache::user(&MapEnv::default()),
             editor,
             agent,
-            Arc::new(FixedClock::thanksgiving()),
+            clock,
         )
         .unwrap()
     }

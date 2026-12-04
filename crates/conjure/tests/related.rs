@@ -116,8 +116,22 @@ fn an_unknown_key_in_test_is_refused_by_name() {
 }
 
 #[test]
+fn a_language_the_project_gives_no_test_table_has_no_test_file() {
+    let d = git_project();
+    let (project, _) = project_with_vendored_grammars(d.path());
+    let py = project.languages.get("python").unwrap();
+    assert_eq!(tests_path(py, Path::new("src/a/b.py")).unwrap(), None);
+}
+
+#[test]
 fn tests_path_fills_dir_and_stem() {
     let d = git_project();
+    python_tests_beside_the_code(d.path());
+    write(
+        d.path(),
+        ".sorcerer/languages/rust/language.toml",
+        "[test]\ntests_for = \"{= dir =}/{= stem =}.rs\"\n",
+    );
     let (project, _) = project_with_vendored_grammars(d.path());
     let py = project.languages.get("python").unwrap();
     assert_eq!(

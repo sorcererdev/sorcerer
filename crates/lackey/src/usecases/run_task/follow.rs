@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use serde_json::Value;
+
 use crate::domain::agent_event::{AgentEvent, Finished};
 use crate::domain::budget::{spent_today, triage_allows, triage_spent_today};
 use crate::domain::final_text::{
@@ -10,12 +12,13 @@ use crate::domain::final_text::{
 };
 use crate::domain::mediums::is_a_medium;
 use crate::domain::placement::ReplyKind;
-use crate::domain::status::{CommandVerdict, TaskProgress, activity_of, command_activity};
+use crate::domain::status::{CommandVerdict, activity_of, command_activity};
 use crate::domain::task::{TaskRecord, TaskState};
 use crate::ports::agent::NextEvent;
-use crate::ports::editor::TaskReply;
+use crate::ports::editor::{JournalEntry, TaskReply};
 
 use super::finish::{Ending, finish_task};
+use super::showing::{heard_from_the_agent, show_activity, show_quiet_when_due, show_steps};
 use super::start::StartedTask;
 use super::task_deps::{LiveTask, TaskDeps};
 
@@ -34,15 +37,14 @@ const SHORT_TEXT: usize = 200;
 /// cancel_booking.py`, and finishes `done` at $0.71.
 pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
     let StartedTask { live, mut running } = started;
-    deps.editor
-        .progress(&live.id, &TaskProgress::of(&live.title, "starting", 0.0));
+    show_activity(&live, "starting", deps);
     let ending = loop {
         if live.cancel.is_cancelled() {
             running.stop();
             break Ending::Stopped;
         }
         match running.next_event(LOOK) {
-            NextEvent::Waiting => {}
+            NextEvent::Waiting => show_quiet_when_due(&live, deps),
             NextEvent::Ended => break Ending::EndedEarly,
             NextEvent::Event(AgentEvent::Finished(finished)) => {
                 running.close_input();
@@ -58,9 +60,11 @@ pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
 }
 
 /// One thing the agent did: the session's id kept, a tool call shown on the status line and
-/// journaled. A command is journaled by the permission tool, which every command goes through,
-/// so the journal never says `running ls` for a command still waiting or denied.
+/// journaled, its list of steps counted, its own words journaled. A command is journaled by
+/// the permission tool, which every command goes through, so the journal never says `running
+/// ls` for a command still waiting or denied.
 fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
+    heard_from_the_agent(live, deps);
     match event {
         AgentEvent::Started { session_id } => {
             let record = live.update(|record| record.session_id = Some(session_id.clone()));
@@ -70,27 +74,13 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
             name,
             input,
             parent,
-        } => {
-            if is_a_medium(name) {
-                live.spoke();
-            }
-            let command = input["command"].as_str().unwrap_or_default();
-            let verdict = live.take_command_verdict(command);
-            // the question was asked before the stream showed the call: the status line already
-            // says `waiting for you`, and the call must not overwrite it with `until allowed`
-            let asked_first = verdict == Some(CommandVerdict::Waiting) && !command.is_empty();
-            let activity = match verdict {
-                Some(verdict) if !command.is_empty() => command_activity(command, verdict),
-                _ => activity_of(name, input, parent.as_deref(), &deps.root),
-            };
-            if !asked_first {
-                show_activity(live, &activity, deps);
-            }
-            // a command's lines are the permission tool's: waiting, then the answer
-            if command.is_empty() {
-                let _ = deps.journal.write(&live.id, "tool", &activity);
+        } => saw_tool_use(live, name, input, parent.as_deref(), deps),
+        AgentEvent::Plan { steps } => {
+            for ticked in show_steps(live, steps.clone(), deps) {
+                journal(live, "step done", &ticked.text, deps);
             }
         }
+        AgentEvent::Text { text, parent: None } => journal(live, "said", text, deps),
         AgentEvent::Used {
             message_id,
             model,
@@ -100,11 +90,39 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
     }
 }
 
-/// The status line: the task's title, what it does now, and what the stream has shown it cost.
-pub(super) fn show_activity(live: &LiveTask, activity: &str, deps: &TaskDeps) {
-    let spent = live.cost_seen(deps.price_of).unwrap_or(0.0);
-    deps.editor
-        .progress(&live.id, &TaskProgress::of(&live.title, activity, spent));
+/// A tool call: shown on the status line, and journaled unless it is a command.
+fn saw_tool_use(live: &LiveTask, name: &str, input: &Value, parent: Option<&str>, deps: &TaskDeps) {
+    if is_a_medium(name) {
+        live.spoke();
+    }
+    let command = input["command"].as_str().unwrap_or_default();
+    let verdict = live.take_command_verdict(command);
+    // the question was asked before the stream showed the call: the status line already
+    // says `waiting for you`, and the call must not overwrite it with `until allowed`
+    let asked_first = verdict == Some(CommandVerdict::Waiting) && !command.is_empty();
+    let activity = match verdict {
+        Some(verdict) if !command.is_empty() => command_activity(command, verdict),
+        _ => activity_of(name, input, parent, &deps.root),
+    };
+    if !asked_first {
+        show_activity(live, &activity, deps);
+    }
+    // a command's lines are the permission tool's: waiting, then the answer
+    if command.is_empty() {
+        journal(live, "tool", &activity, deps);
+    }
+}
+
+/// One entry in the journal file, and the editor told of it.
+fn journal(live: &LiveTask, heading: &str, text: &str, deps: &TaskDeps) {
+    let _ = deps.journal.write(&live.id, heading, text);
+    deps.editor.journal_entry(
+        &live.id,
+        &JournalEntry {
+            heading: heading.to_string(),
+            text: text.to_string(),
+        },
+    );
 }
 
 /// The agent's final text, so nothing it decided to say is lost (R8):
@@ -124,14 +142,10 @@ fn post_final_text(live: &LiveTask, finished: &Finished, deps: &TaskDeps) {
     match sorted_by_jev(live, text, deps).or_else(|| sorted_without_jev(live, text)) {
         Some(FinalTextKind::Question) => post_reply(live, text, ReplyKind::Question, deps),
         Some(FinalTextKind::Report) => post_reply(live, text, ReplyKind::Report, deps),
-        Some(FinalTextKind::Nothing) => {
-            let _ = deps
-                .journal
-                .write(&live.id, "nothing new (final text)", text);
-        }
+        Some(FinalTextKind::Nothing) => journal(live, "nothing new (final text)", text, deps),
         None => {
             deps.editor.notify(&format!("lackey: {text}"));
-            let _ = deps.journal.write(&live.id, "notify (final text)", text);
+            journal(live, "notify (final text)", text, deps);
         }
     }
 }
@@ -177,8 +191,7 @@ fn post_reply(live: &LiveTask, text: &str, kind: ReplyKind, deps: &TaskDeps) {
         kind,
     };
     let _ = deps.editor.reply(&reply);
-    let heading = format!("{} (final text)", kind.word());
-    let _ = deps.journal.write(&live.id, &heading, text);
+    journal(live, &format!("{} (final text)", kind.word()), text, deps);
 }
 
 /// The task's state once its turn ended.

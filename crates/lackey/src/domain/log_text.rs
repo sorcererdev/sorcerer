@@ -101,10 +101,20 @@ pub fn files_text(count: usize) -> String {
     }
 }
 
+/// How many files, and how many of them the editor has not saved: `16 files, 14 not saved`;
+/// when none is unsaved, just `16 files`.
+fn files_and_unsaved_text(files: usize, not_saved: usize) -> String {
+    match not_saved {
+        0 => files_text(files),
+        n => format!("{}, {n} not saved", files_text(files)),
+    }
+}
+
 /// The message at the end of a task:
 /// `lackey: done · refuse late cancellations · 4 files · $0.71 · 1m35s`. A task that
-/// failed or was stopped says so in place of `done`.
-pub fn done_text(task: &TaskRecord, seconds: f64) -> String {
+/// failed or was stopped says so in place of `done`. Files the editor holds changed but unsaved
+/// are counted, since lackey never saves: `16 files, 14 not saved`.
+pub fn done_text(task: &TaskRecord, seconds: f64, not_saved: usize) -> String {
     let word = match task.state {
         TaskState::Failed => "failed",
         TaskState::Stopped => "stopped",
@@ -113,7 +123,7 @@ pub fn done_text(task: &TaskRecord, seconds: f64) -> String {
     let mut parts = vec![
         format!("lackey: {word}"),
         title_of(&task.instruction),
-        files_text(task.files.len()),
+        files_and_unsaved_text(task.files.len(), not_saved),
         usd(task.cost_usd),
         seconds_text(seconds),
     ];
@@ -207,8 +217,16 @@ mod tests {
     #[test]
     fn the_done_message_names_the_title_files_cost_and_time() {
         assert_eq!(
-            done_text(&task(), 95.0),
+            done_text(&task(), 95.0, 0),
             "lackey: done · refuse late cancellations · 4 files · $0.71 · 1m35s"
+        );
+    }
+
+    #[test]
+    fn the_done_message_counts_the_files_not_saved() {
+        assert_eq!(
+            done_text(&task(), 95.0, 3),
+            "lackey: done · refuse late cancellations · 4 files, 3 not saved · $0.71 · 1m35s"
         );
     }
 

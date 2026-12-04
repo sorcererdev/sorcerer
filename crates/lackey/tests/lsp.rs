@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lackey::domain::agent_event::AgentEvent;
+use lackey::domain::plan::{Step as PlanStep, StepState};
 use serde_json::json;
 use support::{
     Doubles, ScriptedAgent, Served, Step, StubJev, StubResearcher, TempProject, served, tool_use,
@@ -141,7 +142,7 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
     let done = s.shown_message("lackey: done");
     assert!(
         done.starts_with(
-            "lackey: done · cancelling less than two hours before the slot… · 1 file · $0.71"
+            "lackey: done · cancelling less than two hours before the slot… · 1 file, 1 not saved · $0.71"
         ),
         "{done}"
     );
@@ -1126,6 +1127,169 @@ fn two_do_this_at_once_start_one_task_and_it_can_be_stopped() {
     s.stop();
 }
 
+/// 2026-12-03: the journal could be opened only once the task was over, so a task that looked
+/// dead could not be read. *Show journal* is offered while it runs, with what the agent said.
+#[test]
+fn the_journal_can_be_opened_while_the_task_runs() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Event(AgentEvent::Text {
+            text: "Reading the booking first.".into(),
+            parent: None,
+        }),
+        Step::Hang,
+    ]));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    s.settle(Duration::from_millis(500));
+    let titles = s.titles(FILE, 5);
+    assert!(
+        titles.contains(&"lackey: Show journal".to_string()),
+        "{titles:?}"
+    );
+    s.run_action(FILE, 5, "lackey: Show journal");
+    let shown = s.shown_document();
+    let journal =
+        std::fs::read_to_string(sorcerer_lsp::path_of(&shown.parse().unwrap()).unwrap()).unwrap();
+    assert!(
+        journal.contains("## said\n\nReading the booking first."),
+        "{journal}"
+    );
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    s.shown_message("lackey: stopped");
+    s.stop();
+}
+
+/// 2026-12-03: lackey never saves, so a task that wrote 16 files left 16 unsaved ones the person
+/// did not know of. The done message counts them.
+#[test]
+fn the_done_message_counts_the_files_not_saved() {
+    const TEST_FILE: &str = "src/cancel_booking__test.py";
+    const TEST_BEFORE: &str = "def test_nothing():\n    pass\n";
+    const TEST_AFTER: &str =
+        "def test_nothing():\n    pass\n\n\ndef test_too_late():\n    assert True\n";
+    let project = TempProject::with(&[(FILE, BEFORE), (TEST_FILE, TEST_BEFORE)]);
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool(
+            "write_file",
+            json!({ "path": TEST_FILE, "text": TEST_AFTER }),
+        ),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Finish(0.1),
+    ]));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.open(TEST_FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.starts_with("lackey: I can do this"))
+    });
+    s.run_action(FILE, 5, "lackey: do this");
+    let done = s.shown_message("lackey: done");
+    assert!(
+        done.contains(" \u{b7} 2 files, 2 not saved \u{b7} "),
+        "{done}"
+    );
+    s.stop();
+}
+
+fn rename_plan(done: usize) -> Step {
+    let steps = (0..16)
+        .map(|i| PlanStep {
+            text: format!("rename in m{i}.py"),
+            state: match i {
+                i if i < done => StepState::Done,
+                i if i == done => StepState::Doing,
+                _ => StepState::Waiting,
+            },
+        })
+        .collect();
+    Step::Event(AgentEvent::Plan { steps })
+}
+
+/// 2026-12-03: a 16-file rename looked dead. The instruction line says how far it is, from the
+/// first step to the last, and stays on the line where it was asked.
+#[test]
+fn a_sixteen_file_task_counts_its_files_on_the_instruction_line() {
+    let modules: Vec<String> = (0..16).map(|i| format!("src/m{i}.py")).collect();
+    let mut files: Vec<(&str, &str)> = vec![(FILE, BEFORE)];
+    files.extend(modules.iter().map(|path| (path.as_str(), "order = 1\n")));
+    let project = TempProject::with(&files);
+    let mut script = vec![rename_plan(0)];
+    for (i, path) in modules.iter().enumerate() {
+        script.push(tool_use("mcp__lackey__write_file", json!({ "path": path })));
+        script.push(Step::Tool(
+            "write_file",
+            json!({ "path": path, "text": "purchase = 1\n" }),
+        ));
+        script.push(rename_plan(i + 1));
+    }
+    script.push(Step::Finish(0.5));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::playing(script)),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    let done = s.shown_message("lackey: done");
+    assert!(
+        done.contains(" \u{b7} 16 files, 16 not saved \u{b7} "),
+        "{done}"
+    );
+    let sent = s.notifications("sorcerer/working");
+    let home_texts: Vec<String> = sent
+        .iter()
+        .filter_map(|params| {
+            let units = params["units"].as_array().unwrap();
+            let home = units
+                .iter()
+                .find(|unit| unit["uri"] == s.uri(FILE).as_str())?;
+            assert_eq!(home["line"], 4, "{params}");
+            Some(home["text"].as_str().unwrap().to_string())
+        })
+        .collect();
+    for wanted in [
+        "0 of 16 \u{b7}",
+        "5 of 16 \u{b7} writing m4.py",
+        "16 of 16 \u{b7}",
+    ] {
+        assert!(
+            home_texts.iter().any(|text| text.contains(wanted)),
+            "{wanted} in {home_texts:?}"
+        );
+    }
+    s.stop();
+}
+
 /// S9: an editor that answers the picker with an error gets a command's permission question as
 /// choices on the instruction's line, and a question of several lines shows its first line
 /// there, the rest in the mark's hover text.
@@ -1316,8 +1480,8 @@ fn a_second_save_while_a_question_is_researched_does_not_research_it_again() {
 }
 
 /// 2026-11-27: a task's line said nothing until its first write (20 s of reading and asking).
-/// Now it says it is working from the moment the task starts, then only what it does: the
-/// title and the spend are the status line's, the line already shows what was asked.
+/// It says it is working from the moment the task starts, then what the agent does with the
+/// spend and the clock; the title is the status line's, the line already shows what was asked.
 #[test]
 fn a_tasks_line_shows_working_from_the_start() {
     let text = "# Notes\n\n## Example\n";
@@ -1347,18 +1511,149 @@ fn a_tasks_line_shows_working_from_the_start() {
         Some(&vec![(4, "\u{27f3} lackey: working\u{2026}".to_string())]),
         "{working:?}"
     );
+    let reading = "\u{27f3} lackey: reading NOTES.md \u{b7} $0.00 \u{b7} 0s";
     assert!(
-        working.contains(&vec![(4, "\u{27f3} lackey: reading NOTES.md".to_string())]),
-        "{working:?}"
-    );
-    assert!(
-        working
-            .iter()
-            .flatten()
-            .all(|(_, text)| !text.contains(" · ")),
+        working.contains(&vec![(4, reading.to_string())]),
         "{working:?}"
     );
     assert_eq!(working.last(), Some(&vec![]));
+    s.stop();
+}
+
+/// 2026-12-03 review: once the mark stayed home, it stayed at a line number: lines added above
+/// the instruction, by the task's own write or by the person mid-task, left it on another line.
+/// Both marks follow every change the editor reports.
+#[test]
+fn the_marks_move_with_lines_added_above_them_while_the_task_runs() {
+    let written = format!("import clock\n\n{}", with_claim());
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool("write_file", json!({ "path": FILE, "text": written })),
+        Step::Hang,
+    ]));
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.starts_with("lackey: I can do this"))
+    });
+    // saved, so the agent's read of the disk is the buffer it writes over
+    s.save(FILE);
+    s.settle(Duration::from_millis(300));
+    s.run_action(FILE, 5, "lackey: do this");
+    let writing = "\u{27f3} lackey: writing\u{2026}";
+    let lines_of = |sent: Vec<Vec<(u64, String)>>| -> Vec<u64> {
+        let last = sent.last().cloned().unwrap_or_default();
+        assert!(
+            last.len() == 2 && last[1].1 == writing,
+            "the home and the written place: {sent:?}"
+        );
+        last.iter().map(|(line, _)| *line).collect()
+    };
+    // the task wrote two lines above the instruction (line 5, 4 from 0) and its first change
+    // is line 1
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut sent = working_sent(&s);
+    while sent.last().is_none_or(|units| units.len() < 2) && Instant::now() < deadline {
+        sent.extend(working_sent(&s));
+    }
+    assert_eq!(lines_of(sent), [6, 0]);
+    // the person adds a line at the top while the task runs
+    let typed = format!("# keep the old name in the API\n{}", s.text(FILE).unwrap());
+    s.type_text(FILE, &typed);
+    s.settle(Duration::from_millis(300));
+    assert_eq!(lines_of(working_sent(&s)), [7, 1]);
+    s.run_action(FILE, 1, "lackey: Stop this task");
+    s.shown_message("lackey: stopped");
+    s.stop();
+}
+
+/// 2026-12-03: the mark left the instruction line after the task's first write, so a task that
+/// writes sixteen files looked dead from the line where it was asked. The line stays; a second
+/// mark shows where the write landed.
+#[test]
+fn the_instruction_line_keeps_its_mark_while_another_file_is_written() {
+    const TEST_FILE: &str = "src/cancel_booking__test.py";
+    const TEST_BEFORE: &str = "def test_nothing():\n    pass\n";
+    const TEST_AFTER: &str =
+        "def test_nothing():\n    pass\n\n\ndef test_too_late():\n    assert True\n";
+    let project = TempProject::with(&[(FILE, BEFORE), (TEST_FILE, TEST_BEFORE)]);
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool(
+            "write_file",
+            json!({ "path": TEST_FILE, "text": TEST_AFTER }),
+        ),
+        tool_use("Read", json!({ "file_path": FILE })),
+        Step::Sleep(300),
+        Step::Finish(0.1),
+    ]));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.open(TEST_FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.starts_with("lackey: I can do this"))
+    });
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    let sent = s.notifications("sorcerer/working");
+    let units_of = |params: &serde_json::Value| -> Vec<(String, u64, String)> {
+        params["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|unit| {
+                (
+                    unit["uri"].as_str().unwrap().to_string(),
+                    unit["line"].as_u64().unwrap(),
+                    unit["text"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let writing = "\u{27f3} lackey: writing\u{2026}".to_string();
+    let while_written: Vec<_> = sent
+        .iter()
+        .map(units_of)
+        .filter(|units| units.iter().any(|(_, _, text)| *text == writing))
+        .collect();
+    assert!(!while_written.is_empty(), "{sent:?}");
+    for units in &while_written {
+        assert_eq!(units.len(), 2, "{units:?}");
+        let (home, at) = (&units[0], &units[1]);
+        assert_eq!((home.0.as_str(), home.1), (s.uri(FILE).as_str(), 4));
+        assert!(home.2.starts_with("\u{27f3} lackey: "), "{units:?}");
+        assert_ne!(home.2, writing, "{units:?}");
+        assert_eq!(at.0, s.uri(TEST_FILE), "{units:?}");
+    }
+    // the home line goes on saying what the agent does after the write
+    let last_with_two = sent
+        .iter()
+        .map(units_of)
+        .rfind(|units| units.len() == 2)
+        .unwrap();
+    assert!(last_with_two[0].2.contains("reading"), "{last_with_two:?}");
+    assert_eq!(units_of(sent.last().unwrap()), vec![]);
     s.stop();
 }
 

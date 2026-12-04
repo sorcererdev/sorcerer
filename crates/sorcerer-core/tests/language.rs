@@ -59,6 +59,40 @@ fn a_project_key_replaces_the_shipped_one_and_doctor_can_say_so() {
     assert!(matches!(py.grammar, GrammarSource::Git { .. }));
 }
 
+/// C and C++ share `.h`: the first language in name order whose `files` match wins, so `.h`
+/// is C's until a C++ project takes it from C's `files` too (ruling R7). The two languages are
+/// written as project files here, so the test holds whether or not they ship.
+#[test]
+fn a_header_is_c_until_the_project_takes_it_from_c() {
+    let d = support::git_project();
+    let grammar = "grammar = { git = \"https://example.com/g\", rev = \"abcdef1\" }\n";
+    let c_files = "files = [\"**/*.c\", \"**/*.h\"]\n";
+    support::write(
+        d.path(),
+        ".sorcerer/languages/c/language.toml",
+        &format!("{c_files}{grammar}"),
+    );
+    support::write(
+        d.path(),
+        ".sorcerer/languages/cpp/language.toml",
+        &format!("files = [\"**/*.cpp\", \"**/*.hpp\", \"**/*.h\"]\n{grammar}"),
+    );
+    let header_language = |d: &Path| {
+        open(d)
+            .languages
+            .for_path(Path::new("src/booking.h"))
+            .map(|l| l.name.clone())
+    };
+    assert_eq!(header_language(d.path()).as_deref(), Some("c"));
+
+    support::write(
+        d.path(),
+        ".sorcerer/languages/c/language.toml",
+        &format!("files = [\"**/*.c\"]\n{grammar}"),
+    );
+    assert_eq!(header_language(d.path()).as_deref(), Some("cpp"));
+}
+
 #[test]
 fn a_project_query_file_replaces_by_name_and_adds_new_names() {
     let d = support::git_project();
@@ -86,14 +120,17 @@ fn a_project_language_with_files_and_grammar_is_a_new_language() {
     let d = support::git_project();
     support::write(
         d.path(),
-        ".sorcerer/languages/kotlin/language.toml",
-        "files = [\"**/*.kt\"]\ngrammar = { git = \"https://github.com/tree-sitter/tree-sitter-kotlin\", rev = \"abc\" }\n",
+        ".sorcerer/languages/gleam/language.toml",
+        "files = [\"**/*.gleam\"]\ngrammar = { git = \"https://github.com/gleam-lang/tree-sitter-gleam\", rev = \"abc\" }\n",
     );
     let p = open(d.path());
-    assert!(p.languages.names().contains(&"kotlin"));
-    let kotlin = p.languages.for_path(Path::new("app/Main.kt")).unwrap();
-    assert_eq!(kotlin.unit_separator, ".");
-    assert!(matches!(&kotlin.grammar, GrammarSource::Git { rev, .. } if rev == "abc"));
+    assert!(p.languages.names().contains(&"gleam"));
+    let gleam = p
+        .languages
+        .for_path(Path::new("src/app/main.gleam"))
+        .unwrap();
+    assert_eq!(gleam.unit_separator, ".");
+    assert!(matches!(&gleam.grammar, GrammarSource::Git { rev, .. } if rev == "abc"));
 }
 
 #[test]
@@ -101,13 +138,13 @@ fn a_local_grammar_path_is_relative_to_the_layer() {
     let d = support::git_project();
     support::write(
         d.path(),
-        ".sorcerer/languages/kotlin/language.toml",
-        "files = [\"**/*.kt\"]\ngrammar = { path = \"grammar\" }\n",
+        ".sorcerer/languages/gleam/language.toml",
+        "files = [\"**/*.gleam\"]\ngrammar = { path = \"grammar\" }\n",
     );
     let p = open(d.path());
-    let want = p.root.join(".sorcerer/languages/kotlin/grammar");
+    let want = p.root.join(".sorcerer/languages/gleam/grammar");
     assert!(
-        matches!(&p.languages.get("kotlin").unwrap().grammar, GrammarSource::Local(g) if *g == want)
+        matches!(&p.languages.get("gleam").unwrap().grammar, GrammarSource::Local(g) if *g == want)
     );
 }
 
@@ -116,11 +153,11 @@ fn a_project_language_without_a_grammar_is_an_error_naming_it() {
     let d = support::git_project();
     support::write(
         d.path(),
-        ".sorcerer/languages/kotlin/language.toml",
-        "files = [\"**/*.kt\"]\n",
+        ".sorcerer/languages/gleam/language.toml",
+        "files = [\"**/*.gleam\"]\n",
     );
     let e = Project::open(d.path()).unwrap_err().to_string();
-    assert!(e.contains("kotlin") && e.contains("grammar"), "{e}");
+    assert!(e.contains("gleam") && e.contains("grammar"), "{e}");
 }
 
 #[test]
@@ -129,10 +166,25 @@ fn a_named_language_with_no_file_is_an_error() {
     support::write(
         d.path(),
         ".sorcerer/config.toml",
-        "[languages]\nnames = [\"zig\"]\n",
+        "[languages]\nnames = [\"nim\"]\n",
     );
     let e = Project::open(d.path()).unwrap_err().to_string();
-    assert!(e.contains("zig") && e.contains("no language file"), "{e}");
+    assert!(e.contains("nim") && e.contains("no language file"), "{e}");
+}
+
+/// Where a project keeps its tests is the project's choice (pytest beside the code, a
+/// `tests/` tree, `spec/`…), so no shipped language names a test file: the project's
+/// `.sorcerer/languages/<name>/language.toml`, or a pack's, sets `[test]`.
+#[test]
+fn no_shipped_language_names_a_test_file() {
+    let d = tempfile::TempDir::new().unwrap();
+    let shipped = Languages::assemble(d.path(), &[]).unwrap();
+    let with_a_test_table: Vec<&str> = shipped
+        .names()
+        .into_iter()
+        .filter(|name| shipped.get(name).unwrap().rest.contains_key("test"))
+        .collect();
+    assert!(with_a_test_table.is_empty(), "{with_a_test_table:?}");
 }
 
 #[test]
@@ -196,13 +248,13 @@ fn a_grammar_may_name_its_folder_in_the_repository() {
     let d = support::git_project();
     support::write(
         d.path(),
-        ".sorcerer/languages/kotlin/language.toml",
-        "files = [\"**/*.kt\"]\ngrammar = { git = \"https://example.com/g\", rev = \"abcdef1\", dir = \"kotlin\" }\n",
+        ".sorcerer/languages/gleam/language.toml",
+        "files = [\"**/*.gleam\"]\ngrammar = { git = \"https://example.com/g\", rev = \"abcdef1\", dir = \"gleam\" }\n",
     );
     let p = open(d.path());
     assert!(matches!(
-        &p.languages.get("kotlin").unwrap().grammar,
-        GrammarSource::Git { dir: Some(dir), .. } if dir == "kotlin"
+        &p.languages.get("gleam").unwrap().grammar,
+        GrammarSource::Git { dir: Some(dir), .. } if dir == "gleam"
     ));
 }
 
@@ -212,9 +264,9 @@ fn a_grammar_folder_that_climbs_out_is_refused() {
         let d = support::git_project();
         support::write(
             d.path(),
-            ".sorcerer/languages/kotlin/language.toml",
+            ".sorcerer/languages/gleam/language.toml",
             &format!(
-                "files = [\"**/*.kt\"]\ngrammar = {{ git = \"https://example.com/g\", rev = \"abcdef1\", dir = \"{dir}\" }}\n"
+                "files = [\"**/*.gleam\"]\ngrammar = {{ git = \"https://example.com/g\", rev = \"abcdef1\", dir = \"{dir}\" }}\n"
             ),
         );
         let e = Project::open(d.path()).unwrap_err().to_string();

@@ -18,7 +18,7 @@ no network: the grammars come from `crates/sorcerer-core/tests/grammars/` (Pytho
 | path | what it is |
 |---|---|
 | `corpus.toml` | `name`, `language`, `base = "base"`; a language with units adds `[conjure] file`, the file conjure is asked in |
-| `base/` | 2 to 4 files: a code language has a model, a service with one stub, its test, one relative import; a config format one realistic file; Markdown a README with sections |
+| `base/` | 2 to 4 files: a code language has a model, a service with one stub, its test, one relative import; a config format one realistic file; Markdown a README with sections. A corpus whose project keeps its tests in a known place says where in `base/.sorcerer/languages/<name>/language.toml` (`[test]` only), as a project would: no shipped language names a test file |
 | `spellbook/` | laid in as `.sorcerer/spellbook/`: a generator `thing` (one hole of each `[holes]` kind), `rules.toml` (one rule, with a fix for a code language), `regions.toml` (one region, where the language has comments; its markers already set up in `base/`) |
 | `cases/check/clean.toml`, `cases/check/planted.toml` + `.patch` | as in `corpus/spellbook/` |
 | `cases/new/thing.toml`, `cases/fix/<id>.toml` + `.patch`, `cases/sync/init.toml` + `unmarked.patch` | as in `corpus/spellbook/`; `init` takes the markers out, then sets the region up again |

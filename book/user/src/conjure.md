@@ -241,7 +241,8 @@ of changes; `conjure log` shows what the editor recorded.
 
 For the function at the line, in this order, each part cut as shown:
 
-- the whole file, and its test file, or where its tests would go (`[test]` in the language file);
+- the whole file, and its test file, or where its tests would go, when your project says where
+  its tests live ([Where your tests live](#where-your-tests-live));
 - on a spellbook hole whose placeholder names a guide (`… (guide: <path>)`, see
   [Holes and who fills them](spellbook.md#holes-and-who-fills-them)), the guide, whole, under
   `The guide for this hole (<path>):`. The hole on the cursor's line counts; on a line with no
@@ -284,6 +285,44 @@ The situation says so in one line: `Left out, because models may not read them: 
 
 A function whose body is a stub, a body half written, a failing test, a missing test file: none
 is refused. Conjure continues your work in progress and keeps what already works.
+
+### Where your tests live
+
+Projects keep their tests in many places (`x_test.py` beside the code, a `tests/` tree, `spec/`,
+the file itself), so no language sorcerer ships names a test file: your project says where. Write
+a `[test]` table in `.sorcerer/languages/<language>/language.toml`; that file needs nothing else,
+since every other key still comes from the shipped language. For a Python project whose test of
+`src/shop/cart.py` is `src/shop/cart_test.py`:
+
+```toml
+# .sorcerer/languages/python/language.toml
+[test]
+tests_for = "{= dir =}/{= stem =}_test.py"
+```
+
+`{= dir =}` is the file's folder and `{= stem =}` its name without the extension. When the tests
+are in a folder tree beside the code's, `dir_replace = [from, to]` swaps the first `from` in the
+folder for `to`; a file whose folder holds no `from` has no test file:
+
+```toml
+# .sorcerer/languages/java/language.toml: src/main/java/a/B.java is tested in src/test/java/a/BTest.java
+[test]
+tests_for = "{= dir =}/{= stem =}Test.java"
+dir_replace = ["src/main/", "src/test/"]
+```
+
+Some more, as a project would write them:
+
+| tests | `[test]` |
+|---|---|
+| Rust, in the file itself (`#[cfg(test)]`) | `tests_for = "{= dir =}/{= stem =}.rs"` |
+| Go, `x_test.go` beside `x.go` | `tests_for = "{= dir =}/{= stem =}_test.go"` |
+| TypeScript, `x.test.ts` beside `x.ts` | `tests_for = "{= dir =}/{= stem =}.test.ts"` |
+| Ruby (RSpec), `lib/a/b.rb` in `spec/a/b_spec.rb` | `tests_for = "{= dir =}/{= stem =}_spec.rb"`, `dir_replace = ["lib/", "spec/"]` |
+
+Without a `[test]`, conjure works from the file and its imports alone, and `conjure doctor` lists
+the language without `tests`. A pack can carry the table for the projects made from it: its
+`.sorcerer/languages/` is copied in with the rest of its `.sorcerer/`.
 
 ## What conjure may write
 

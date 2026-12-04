@@ -15,6 +15,7 @@ pub mod mediums;
 pub mod paths;
 pub mod permissions;
 pub mod placement;
+pub mod plan;
 pub mod prompt;
 pub mod region;
 pub mod region_record;

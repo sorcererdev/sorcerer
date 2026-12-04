@@ -16,10 +16,9 @@ name = [
   '^[[:space:]]*type[[:space:]]+([[:alnum:]_]+)',
 ]
 
-# A Go test is `x_test.go` beside `x.go` (conjure reads this). `[imports]` is left out: a Go
-# import names a module path (a folder of files), not a file.
-[test]
-tests_for = "{= dir =}/{= stem =}_test.go"
+# `[imports]` is left out: a Go import names a module path (a folder of files), not a file. No
+# `[test]`: where tests live is the project's choice, set in its own
+# `.sorcerer/languages/go/language.toml`.
 
 # The code spellbook writes where a generator leaves a hole: one template per kind, filled with
 # the hole's name and instruction. Every placeholder must parse where its kind belongs.
