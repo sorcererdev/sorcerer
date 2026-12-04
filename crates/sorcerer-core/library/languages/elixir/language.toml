@@ -1,0 +1,37 @@
+# Elixir: tree-sitter-elixir. Core reads the keys in this file; products add their own tables
+# (in their milestones) and core keeps those for them.
+files = ["**/*.ex", "**/*.exs"]
+# What a unit is, as prompts say it.
+unit_words = "a module name (Name.Space) or a function or macro name (name), qualified by its module (Name.Space.name)"
+comment = "#"
+# The grammar: tree-sitter-elixir v0.3.5, fetched, compiled once into the user's cache and
+# loaded at run time.
+grammar = { git = "https://github.com/elixir-lang/tree-sitter-elixir", rev = "e2d9e6e0e76b0c436fa48a0b8c32a031d0cbdf49" }
+
+[unit]
+# A unit's display name on its definition line, when the queries don't say: the last group.
+name = [
+  '^[[:space:]]*(defmodule|defprotocol|defimpl)[[:space:]]+([[:alnum:]_.]+)',
+  '^[[:space:]]*(def|defp|defmacro|defmacrop|defdelegate|defguard|defguardp|defn|defnp)[[:space:]]+([[:alnum:]_?!]+)',
+]
+
+# Where an `alias`, `import`, `require` or `use` file may be (conjure reads this): the module
+# `Booking.CloseTable` is `booking/close_table`, so `lib/booking/close_table.ex`. A module of
+# Elixir or a library has no file in the project, so it names nothing. No `[test]`: where tests
+# live is the project's choice, set in its own `.sorcerer/languages/elixir/language.toml`.
+[imports]
+resolve = ["lib/{= path|snake =}.ex"]
+
+# The code spellbook writes where a generator leaves a hole: one template per kind, filled with
+# the hole's name and instruction. Every placeholder must parse where its kind belongs. Elixir
+# has no declared types, so there is no `type` kind.
+[holes]
+ident = "todo_{= name =}"
+expr = "raise \"hole {= name =}: {= instruction =}\""
+block = "raise \"hole {= name =}: {= instruction =}\""
+stmt = "raise \"hole {= name =}: {= instruction =}\""
+
+# What spellbook's anchors cannot read from the code: the separator a list of one item, or of
+# none, takes when an item is put into it (a longer list shows its own).
+[syntax]
+list_separator = ","

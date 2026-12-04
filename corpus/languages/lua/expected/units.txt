@@ -1,0 +1,4 @@
+booking/close_table.lua:5-7 function close_table stub
+booking/close_table.lua:9-11 function is_open
+booking/models.lua:5-7 function new
+booking/models.lua:9-11 method is_for

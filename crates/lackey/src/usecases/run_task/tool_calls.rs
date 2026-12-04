@@ -11,8 +11,9 @@ use sorcerer_core::domain::paths::forward_slashes;
 use crate::domain::loopback_message::LoopbackReply;
 use crate::domain::mediums::{Ask, ToolCall, tool_call_of};
 use crate::domain::paths::{is_never_written, project_relative};
+use crate::domain::placement::{ReplyKind, ReplyPlace};
 use crate::domain::task::TaskState;
-use crate::ports::editor::{Asked, Written};
+use crate::ports::editor::{Asked, TaskReply, Written};
 
 use super::task_deps::{LiveTask, TaskDeps};
 
@@ -36,6 +37,7 @@ pub fn answer_tool_call(
     live.spoke();
     match call {
         ToolCall::Notify { text } => {
+            live.told(&text);
             deps.editor.notify(&format!("lackey: {text}"));
             journaled(live, deps, "notify", &text, LoopbackReply::text("shown"))
         }
@@ -61,13 +63,23 @@ pub fn answer_tool_call(
             Err(why) => LoopbackReply::error(why),
         },
         ToolCall::WriteFile { path, text } => write_file(live, &path, &text, deps),
-        ToolCall::Note { title, text } => match deps.editor.note(&live.id, &title, &text) {
-            Ok(path) => {
-                let reply = LoopbackReply::text(format!("note written: {}", path.display()));
-                journaled(live, deps, "note", &format!("{title}\n\n{text}"), reply)
+        ToolCall::Note { title, text } => {
+            live.told(&format!("{title}\n\n{text}"));
+            let record = live.record();
+            let reply = TaskReply {
+                task: &record,
+                title: &title,
+                text: &text,
+                kind: ReplyKind::Report,
+            };
+            match deps.editor.reply(&reply) {
+                Ok(place) => {
+                    let reply = LoopbackReply::text(placed_text(&place));
+                    journaled(live, deps, "note", &format!("{title}\n\n{text}"), reply)
+                }
+                Err(why) => LoopbackReply::error(format!("the note was not written: {why}")),
             }
-            Err(why) => LoopbackReply::error(format!("the note was not written: {why}")),
-        },
+        }
         ToolCall::Ask(ask) => ask_the_person(live, &ask, deps),
     }
 }
@@ -124,6 +136,17 @@ fn written_text(shown: &str, text: &str) -> String {
     match generated_regions_line([text]) {
         Some(line) => format!("{landed}\n{line}"),
         None => landed,
+    }
+}
+
+/// What the agent is told of where its note went.
+///
+/// Example: `note written: .sorcerer/notes/t3-rename-order.md`.
+fn placed_text(place: &ReplyPlace) -> String {
+    match place {
+        ReplyPlace::Inline { .. } => "note written under the instruction, in its file".into(),
+        ReplyPlace::Note { path } => format!("note written: {path}"),
+        ReplyPlace::WaitsOnItsMark => "note shown to the person on the instruction's line".into(),
     }
 }
 

@@ -22,11 +22,12 @@ use crate::adapters::wiring::task_deps;
 use crate::domain::config::lackey_config;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::log_text::title_of;
+use crate::domain::placement::PLACE_VERB;
 use crate::domain::task::{TaskRecord, TaskState};
 use crate::ports::journal::Journal;
 use crate::usecases::end_task::record_task_end;
 use crate::usecases::offer_task::offer_text;
-use crate::usecases::run_task::TaskOrder;
+use crate::usecases::run_task::{TaskDeps, TaskOrder};
 
 use super::editor_port::LspEditor;
 use super::server_state::{Server, lock};
@@ -151,13 +152,16 @@ impl Server {
             server: Arc::downgrade(self),
         });
         let agent = (self.cfg.agent)(project)?;
-        let deps = task_deps(
-            project,
-            self.cfg.cache.clone(),
-            editor,
-            agent,
-            self.cfg.clock.clone(),
-        )?;
+        let deps = TaskDeps {
+            decider: (self.cfg.decider)(project, PLACE_VERB),
+            ..task_deps(
+                project,
+                self.cfg.cache.clone(),
+                editor,
+                agent,
+                self.cfg.clock.clone(),
+            )?
+        };
         Ok(Arc::new(TaskRunner::open(deps)?))
     }
 
@@ -192,13 +196,14 @@ impl Server {
         runner.all_live().first().map(|live| live.id.clone())
     }
 
-    /// The task ended: the progress line ends, the marks go on every file it changed, then the
-    /// done message.
+    /// The task ended: its line and then its progress line end (in that order, so a late
+    /// report finds the line gone and starts no progress line), the marks go on every file it
+    /// changed, then the done message.
     pub(super) fn task_finished(&self, task: &TaskRecord, done_text: &str) {
+        self.work_ends(&task.id);
         if let Some(line) = lock(&self.progress).remove(&task.id) {
             line.end(None);
         }
-        self.work_ends(&task.id);
         lock(&self.task_looks).remove(&task.id);
         lock(&self.told_unsaved).remove(&task.id);
         let written = lock(&self.written).remove(&task.id).unwrap_or_default();

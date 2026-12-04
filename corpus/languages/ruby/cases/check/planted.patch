@@ -1,0 +1,10 @@
+--- a/lib/booking/close_table.rb
++++ b/lib/booking/close_table.rb
+@@ -6,6 +6,7 @@
+   # Closes a table.
+   class CloseTable
+     def close_table(bookings, table)
++      puts "closing #{table}"
+       raise NotImplementedError, "not implemented"
+     end
+ 

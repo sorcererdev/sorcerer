@@ -1,5 +1,5 @@
 //! Regions in the editor: triage on idle, answers on save, and what the person does with a
-//! region (show the code, keep the answer, dismiss, label, do it).
+//! region (show the code, dismiss, label, do it). Where an answer goes is `placed.rs`'s.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -10,29 +10,26 @@ use serde_json::json;
 use sorcerer_core::Cancel;
 use sorcerer_core::adapters::jsonl_ledger::JsonlLedger;
 use sorcerer_core::domain::fences::Fences;
-use sorcerer_core::domain::language::CommentMarks;
 use sorcerer_core::domain::project::Project;
-use sorcerer_lsp::landing::{FileChange, NewFiles, OpenDocument, Snapshot, workspace_edit};
-use sorcerer_lsp::line_edits::line_edits;
 use sorcerer_lsp::tool_edits::lines_tools_landed;
 
 use crate::adapters::git_session::GitSession;
 use crate::adapters::grammar_syntax::GrammarSyntax;
 use crate::adapters::json_region_store::JsonRegionStore;
-use crate::adapters::notes_dir::NotesDir;
 use crate::adapters::state_files::StateFiles;
+use crate::domain::budget::TRIAGE_VERB;
 use crate::domain::config::{LackeyConfig, lackey_config};
-use crate::domain::region::RegionPlace;
+use crate::domain::placement::ReplyPlace;
 use crate::domain::region_record::RegionRecord;
 use crate::domain::triage::Kind;
 use crate::ports::region_store::RegionStore;
 use crate::ports::session_changes::SessionChanges;
-use crate::ports::syntax::Syntax;
 use crate::usecases::answer_regions::{AnswerDeps, answer_saved};
 use crate::usecases::label_region::{dismiss_region, label_region};
 use crate::usecases::triage_regions::{Look, TriageDeps, triage_change};
 
-use super::server_state::Server;
+use super::placed::{NOT_MOVED, TakenOut};
+use super::server_state::{Server, lock};
 use super::working::LineWatch;
 
 impl Server {
@@ -80,7 +77,7 @@ impl Server {
         let deps = TriageDeps {
             syntax: Arc::new(self.syntax(&project)),
             regions,
-            decider: (self.cfg.decider)(&project),
+            decider: (self.cfg.decider)(&project, TRIAGE_VERB),
             session,
             ledger: Arc::new(ledger),
             clock: self.cfg.clock.clone(),
@@ -100,9 +97,8 @@ impl Server {
     }
 
     /// The saved file's questions answered and claims checked, each shown on its line while
-    /// it is worked on, then its marks published; a fenced file has none. A long answer is
-    /// written as a note for the person to open (*Open the answer*): no window opens unasked,
-    /// since the person may be typing.
+    /// it is worked on; each answer then placed (written under its question, or a note opened
+    /// beside, R4), and the file's marks published; a fenced file has none.
     pub(super) fn answer_on_save(self: &Arc<Self>, path: &Path) {
         let (Some(project), Some(file)) = (self.trusted_project(), self.relative(path)) else {
             return;
@@ -126,7 +122,7 @@ impl Server {
         };
         let deps = AnswerDeps {
             researcher: (self.cfg.researcher)(&project, view.clone()),
-            decider: (self.cfg.decider)(&project),
+            decider: (self.cfg.decider)(&project, TRIAGE_VERB),
             fences,
             view,
             languages: project.languages.clone(),
@@ -137,27 +133,8 @@ impl Server {
             watch: Arc::new(watch),
         };
         let replied = answer_saved(&file, &text, &deps, &Cancel::default());
-        for record in replied
-            .iter()
-            .filter(|record| record.reply.as_ref().is_some_and(|reply| reply.long))
-        {
-            let reply = record.reply.as_ref().expect("filtered");
-            let _ = self.write_note(&record.region.id, &record.region.text, &reply.text);
-        }
+        self.place_answers(&project, &replied);
         self.publish(path);
-    }
-
-    /// *Open the answer*: a long answer's note, beside the code.
-    pub(super) fn open_answer(&self, id: &str) {
-        let Some((_, record)) = self.record(id) else {
-            return;
-        };
-        let Some(reply) = record.reply.as_ref().filter(|reply| reply.long) else {
-            return;
-        };
-        if let Some(path) = self.write_note(id, &record.region.text, &reply.text) {
-            self.open_note(&path);
-        }
     }
 
     /// The records of a file in the editor now, each with where its text is (from 1).
@@ -202,65 +179,21 @@ impl Server {
             .show_document(&self.root.join(file), Some(Range { start: at, end: at }));
     }
 
-    /// *Keep this answer*: the answer written in below the region, as a comment in the file's
-    /// language (else as a paragraph), through the editor as one undoable edit.
-    pub(super) fn keep_answer(&self, id: &str) {
-        let Some((project, record)) = self.record(id) else {
-            return;
-        };
-        let Some(reply) = &record.reply else { return };
-        let path = self.root.join(&record.region.file);
-        let Some((version, text)) = self.client.text_of(&path) else {
-            return self.client.say(
-                MessageType::WARNING,
-                "lackey: open the file to keep the answer in it",
-            );
-        };
-        let Some(found) = record.region.found_in(&text) else {
-            return;
-        };
-        // an answer to prose is prose; elsewhere it is a comment, where the language has them
-        let marks = match record.region.place {
-            RegionPlace::Prose => None,
-            _ => self
-                .syntax(&project)
-                .comment_marks(Path::new(&record.region.file)),
-        };
-        let kept = kept_answer_text(&text, found.start, found.end, &reply.text, marks.as_ref());
-        let snapshot = Snapshot {
-            root: self.root.clone(),
-            open: [(
-                std::path::PathBuf::from(&record.region.file),
-                OpenDocument {
-                    editor_path: path.clone(),
-                    version,
-                    text: text.clone(),
-                },
-            )]
-            .into(),
-        };
-        let edits = line_edits(&text, &kept);
-        let change = FileChange {
-            path: Path::new(&record.region.file),
-            new: false,
-            before: Some(&text),
-            after: &kept,
-            edits: &edits,
-        };
-        let (edit, _) = workspace_edit(&[change], &snapshot, NewFiles::LeftOut);
-        self.client.apply_tool_edit(
-            project.state_dir().ok().as_deref(),
-            "lackey: keep this answer",
-            edit,
-            |_| {},
-        );
-    }
-
-    /// *Dismiss*: never shown again at this text.
+    /// *Dismiss*: never shown again at this text; an answer written under it is taken out.
     pub(super) fn dismiss(&self, id: &str) {
+        let _one_at_a_time = lock(&self.placing);
         let Some((project, record)) = self.record(id) else {
-            return;
+            return self.dismiss_task_reply(id);
         };
+        let placed = record
+            .reply
+            .as_ref()
+            .and_then(|reply| reply.placed.as_ref());
+        if let Some(ReplyPlace::Inline { written }) = placed.map(|placed| &placed.place)
+            && self.take_out_inline(&project, &record, written) == TakenOut::NotNow
+        {
+            return self.client.say(MessageType::WARNING, NOT_MOVED);
+        }
         if let Some(regions) = self.region_store(&project) {
             let _ = dismiss_region(&record, regions.as_ref(), self.cfg.clock.as_ref());
         }
@@ -282,19 +215,6 @@ impl Server {
             .say(MessageType::INFO, &format!("lackey: labelled as {said}"));
     }
 
-    /// A long answer, written as a note (`.sorcerer/notes/<region>.md`); answers where.
-    pub(super) fn write_note(
-        &self,
-        id: &str,
-        title: &str,
-        text: &str,
-    ) -> Option<std::path::PathBuf> {
-        let project = self.project()?;
-        NotesDir::for_project(&project)
-            .write_answer(id, title, text)
-            .ok()
-    }
-
     /// Opens a note beside the code (`sorcerer/note`), else over it.
     pub(super) fn open_note(&self, path: &Path) {
         let uri = sorcerer_lsp::uri_of(path);
@@ -304,111 +224,5 @@ impl Server {
         {
             self.client.show_document(path, None);
         }
-    }
-}
-
-/// The file's text with the answer written in under lines `start..=end` (from 1), at the
-/// region's indentation: behind the comment mark on each line, or for a language whose
-/// comments close, as one comment around the whole answer; with no comment marks, as a
-/// paragraph after a blank line.
-///
-/// Example: under `    # why slow?` with `#`, the answer `It reads twice.` is the line
-/// `    # It reads twice.`; with `<!--` and `-->` it is `    <!-- It reads twice. -->`.
-pub(super) fn kept_answer_text(
-    text: &str,
-    start: u32,
-    end: u32,
-    answer: &str,
-    marks: Option<&CommentMarks>,
-) -> String {
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let first = lines.get(start as usize - 1).copied().unwrap_or_default();
-    let indent: String = first
-        .chars()
-        .take_while(|c| c.is_whitespace() && *c != '\n')
-        .collect();
-    let ending = if first.ends_with("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let written = match marks {
-        Some(marks) => answer_as_comment(answer, marks, &indent, ending),
-        None => format!("{ending}{answer}{ending}"),
-    };
-    let at = (end as usize).min(lines.len());
-    let mut kept: String = lines[..at].concat();
-    if !kept.ends_with('\n') && !kept.is_empty() {
-        kept.push_str(ending);
-    }
-    kept.push_str(&written);
-    kept.push_str(&lines[at..].concat());
-    kept
-}
-
-/// The answer as comment lines at the indentation. A line comment marks each line (a blank
-/// line keeps only the mark); a closed comment opens before the first line and closes after
-/// the last, the lines between at the indentation.
-fn answer_as_comment(answer: &str, marks: &CommentMarks, indent: &str, ending: &str) -> String {
-    match &marks.end {
-        None => answer
-            .lines()
-            .map(|line| match line.trim() {
-                "" => format!("{indent}{}{ending}", marks.start),
-                _ => format!("{indent}{} {line}{ending}", marks.start),
-            })
-            .collect(),
-        Some(_) => {
-            let joined = answer
-                .lines()
-                .map(|line| match line.trim() {
-                    "" => String::new(),
-                    _ => format!("{indent}{line}"),
-                })
-                .collect::<Vec<_>>()
-                .join(ending);
-            format!("{indent}{}{ending}", marks.around(joined.trim_start()))
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_answer_is_kept_as_a_comment_at_the_regions_indentation() {
-        let text = "def f():\n    # why slow?\n    g()\n";
-        assert_eq!(
-            kept_answer_text(
-                text,
-                2,
-                2,
-                "It reads twice.\nSee g.",
-                Some(&CommentMarks::line("#"))
-            ),
-            "def f():\n    # why slow?\n    # It reads twice.\n    # See g.\n    g()\n"
-        );
-        assert_eq!(
-            kept_answer_text("Why?\n", 1, 1, "Because.", None),
-            "Why?\n\nBecause.\n"
-        );
-    }
-
-    #[test]
-    fn an_answer_in_a_language_whose_comments_close_is_one_comment() {
-        let marks = CommentMarks {
-            start: "<!--".into(),
-            end: Some("-->".into()),
-        };
-        let text = "  <!-- why? -->\nnext\n";
-        assert_eq!(
-            kept_answer_text(text, 1, 1, "It reads twice.\nSee g.", Some(&marks)),
-            "  <!-- why? -->\n  <!-- It reads twice.\n  See g. -->\nnext\n"
-        );
-        assert_eq!(
-            kept_answer_text(text, 1, 1, "Once.", Some(&marks)),
-            "  <!-- why? -->\n  <!-- Once. -->\nnext\n"
-        );
     }
 }

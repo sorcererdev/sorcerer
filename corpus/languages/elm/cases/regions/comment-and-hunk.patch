@@ -1,0 +1,9 @@
+--- a/src/Booking/CloseTable.elm
++++ b/src/Booking/CloseTable.elm
+@@ -7,4 +7,5 @@ import Booking.Models exposing (Booking, Table)
+ -}
+ closeTable : List Booking -> Table -> List Booking
+ closeTable bookings table =
+-    Debug.todo "closeTable"
++    -- which bookings stay open?
++    List.filter (always True) bookings

@@ -48,6 +48,8 @@ pub struct Served {
     /// An editor that ends every buffer it edits with a newline (Neovim's `eol`).
     pub adds_final_newline: std::cell::Cell<bool>,
     pub trust: TrustList,
+    /// The verb each Jev the server wired was asked to record its calls under, in order.
+    pub jev_verbs: Arc<std::sync::Mutex<Vec<String>>>,
     _trust_home: TempDir,
 }
 
@@ -59,13 +61,18 @@ pub fn served(dir: &Path, doubles: Doubles) -> Served {
         decider,
         researcher,
     } = doubles;
+    let jev_verbs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let verbs = jev_verbs.clone();
     let cfg = ServerConfig {
         open: Box::new(open_with_vendored_grammars),
         cache: test_cache(),
         trust: Some(trust.clone()),
         clock: Arc::new(FixedClock::thanksgiving()),
         agent: Arc::new(move |_| Ok(agent.clone())),
-        decider: Box::new(move |_| decider.clone()),
+        decider: Box::new(move |_, verb| {
+            verbs.lock().unwrap().push(verb.to_string());
+            decider.clone()
+        }),
         researcher: Box::new(move |_, _| researcher.clone()),
         idle: Duration::from_millis(50),
     };
@@ -84,6 +91,7 @@ pub fn served(dir: &Path, doubles: Doubles) -> Served {
         no_picker: std::cell::Cell::new(false),
         adds_final_newline: std::cell::Cell::new(false),
         trust,
+        jev_verbs,
         _trust_home: trust_home,
     };
     let capabilities = json!({
@@ -195,6 +203,16 @@ impl Served {
             json!({ "textDocument": { "uri": uri_of(&path).as_str(), "version": version },
                     "contentChanges": [{ "text": text }] }),
         );
+    }
+
+    /// The person types and the server has not heard of it yet: the buffer is one version on
+    /// with no `didChange` sent, as when an edit of the server's crosses the typing on its way.
+    pub fn type_unheard(&self, relative: &str, text: &str) {
+        let path = self.path(relative);
+        let version = self.buffers.borrow()[&path].0 + 1;
+        self.buffers
+            .borrow_mut()
+            .insert(path, (version, text.to_string()));
     }
 
     pub fn text(&self, relative: &str) -> Option<String> {
@@ -330,6 +348,20 @@ impl Served {
             unreachable!()
         };
         note.params
+    }
+
+    /// The uri of the next document the server asked the editor to show.
+    pub fn shown_document(&self) -> String {
+        let message = self
+            .wait_for(
+                WAIT,
+                |m| matches!(m, Message::Request(r) if r.method == "window/showDocument"),
+            )
+            .unwrap_or_else(|| panic!("no document was shown"));
+        let Message::Request(request) = message else {
+            unreachable!()
+        };
+        request.params["uri"].as_str().unwrap().to_string()
     }
 
     /// The next diagnostics published for a file that `wanted` accepts.

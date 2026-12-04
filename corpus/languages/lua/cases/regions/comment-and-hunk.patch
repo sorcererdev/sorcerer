@@ -1,0 +1,12 @@
+--- a/booking/close_table.lua
++++ b/booking/close_table.lua
+@@ -3,7 +3,9 @@
+ local M = {}
+ 
+ function M.close_table(bookings, table_number)
++  -- which bookings stay open?
+   error("not implemented")
++  local kept = #bookings
+ end
+ 
+ local function is_open(booking)

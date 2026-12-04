@@ -1,0 +1,4 @@
+comment 6-6 in closeTable
+  |     // which bookings stay open?
+hunk 8-8 in closeTable
+  |     const kept = bookings[0..0];

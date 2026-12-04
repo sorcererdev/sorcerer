@@ -2,11 +2,19 @@
 
 ## Unreleased
 
+<<<<<<< HEAD
 - **`conjure doctor` says when a language you use has no test convention.** A new
   `test convention` row names each such language, the file to write
   (`.sorcerer/languages/<name>/language.toml`) and a `[test] tests_for` line to put in it. It
   is a notice, so doctor still exits 0; languages with no units never get it.
 
+=======
+- **Kotlin and Scala are shipped languages.** Kotlin (`.kt`, `.kts`, grammar pinned to
+  fwcd/tree-sitter-kotlin's main branch) and Scala (`.scala`, `.sc`) are reviewed by scry, conjured
+  in, and have stubs, rules, generators and owned regions like Java. Neither names a test file:
+  your project does (the user book's conjure chapter). Kotlin's imports are followed under
+  `src/main/kotlin`; Scala's are not followed.
+>>>>>>> origin/main
 - **No shipped language names a test file any more.** Python, Rust, Go, Java, JavaScript,
   TypeScript and TSX lose their `[test]` table: where tests live is each project's choice. A
   project that wants conjure to read its test file writes the table alone in

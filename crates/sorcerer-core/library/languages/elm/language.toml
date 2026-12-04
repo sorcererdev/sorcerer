@@ -1,0 +1,23 @@
+# Elm: tree-sitter-elm. Core reads the keys in this file; products add their own tables
+# (in their milestones) and core keeps those for them.
+files = ["**/*.elm"]
+# What a unit is, as prompts say it.
+unit_words = "a top-level function, value, type or type alias name (name)"
+comment = "--"
+# The grammar: tree-sitter-elm 5.9.4, fetched, compiled once into the user's cache and
+# loaded at run time.
+grammar = { git = "https://github.com/elm-tooling/tree-sitter-elm", rev = "34815684e37cf299477e86a7d1e10d3ecb5486f9" }
+
+# `import Booking.Models` names `src/Booking/Models.elm`. No `[test]`: where tests live is the
+# project's choice, set in its own `.sorcerer/languages/elm/language.toml`.
+[imports]
+resolve = ["src/{= path =}.elm"]
+
+# The code spellbook writes where a generator leaves a hole: one template per kind, filled with
+# the hole's name and instruction. Every placeholder must parse where its kind belongs. Elm has
+# no statement among others, so no `stmt`.
+[holes]
+ident = "todo_{= name =}"
+type = "()"
+expr = "Debug.todo \"hole {= name =}: {= instruction =}\""
+block = "Debug.todo \"hole {= name =}: {= instruction =}\""

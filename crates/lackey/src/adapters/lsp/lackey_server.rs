@@ -88,7 +88,8 @@ impl Product for LackeyServer {
         self.server.publish(path);
     }
 
-    fn changed(&mut self, path: &Path, _version: i32, _text: &str) {
+    fn changed(&mut self, path: &Path, _version: i32, text: &str) {
+        self.server.work_follows_edit(path, text);
         self.server.typed(path);
     }
 

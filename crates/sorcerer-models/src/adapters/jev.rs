@@ -195,6 +195,8 @@ pub struct Jev {
     url: String,
     ledger: Option<Arc<dyn Ledger>>,
     product: String,
+    /// The verb its calls are recorded under: `decide` unless [`Jev::for_verb`] names another.
+    verb: String,
     backoff: Duration,
 }
 
@@ -215,6 +217,7 @@ impl Jev {
             url: URL.into(),
             ledger,
             product: String::new(),
+            verb: "decide".into(),
             backoff: Duration::from_secs(1),
         })
     }
@@ -223,6 +226,17 @@ impl Jev {
     pub fn for_product(&self, product: &str) -> Jev {
         Jev {
             product: product.into(),
+            ..self.clone()
+        }
+    }
+
+    /// The same Jev, recording its calls under the given verb, so one kind of question can be
+    /// told from the others in the ledger.
+    ///
+    /// Example: lackey's placement calls are recorded under `place`, its triage under `decide`.
+    pub fn for_verb(&self, verb: &str) -> Jev {
+        Jev {
+            verb: verb.into(),
             ..self.clone()
         }
     }
@@ -275,7 +289,7 @@ impl Jev {
         Errand {
             at: chrono::Utc::now(),
             product: self.product.clone(),
-            verb: "decide".into(),
+            verb: self.verb.clone(),
             model: self.model.clone(),
             provider: "jev".into(),
             cost_usd,

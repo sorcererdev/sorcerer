@@ -1,0 +1,4 @@
+comment 8-8 in closeTable
+  |   -- which bookings stay open?
+hunk 9-9 in closeTable
+  |   filter (const True) bookings

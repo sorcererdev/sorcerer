@@ -88,7 +88,9 @@ Everything a newcomer needs, in order. The rest of this chapter is reference.
    saving the file keeps it.
 
 7. **Ask a question.** Write `# Where is total called with a non-zero discount?` and save:
-   the answer appears on the line, with the code it cites, for about a cent.
+   a short answer is written under your question, with the code it cites and a quiet line
+   saying who wrote it (`# — lackey · sonnet · $0.01 · 2026-12-03`); a long one opens in a
+   note beside your code. It costs about a cent.
 
 **What gets an offer.** Lackey offers a task when Jev reads your words as an instruction you
 want done now. What reads that way: a request for something new (`# Add …`, `# Make … return
@@ -150,19 +152,37 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   why on its line, `lackey: could not answer: <why> · save to ask again`, and the next save
   asks again.
 
+  **Where an answer goes** is Jev's call, made per answer: inline (a fact, a yes or no, one to
+  three sentences) or a note of its own (steps, a list, a table, code, several paragraphs). Jev
+  reads what you asked, the answer, its shape as code counts it (lines, sentences, a heading, a
+  list, a table, a fenced block, how many `path:line` citations), where you asked (a comment, a
+  docstring, prose, a note, an empty section) and the lines around; lackey writes it inline
+  when Jev gives inline at least 0.5. Either way it lands by itself, with no keypress: inline
+  is real text written under the question in one undoable edit, as a comment in the file's
+  language (`<!-- … -->` around it all where comments close; a paragraph in prose or a file
+  with no comments), then the origin line `— lackey · sonnet · $0.01 · 2026-12-03`; it has no
+  file of its own. A note is `.sorcerer/notes/2026-12-03-where-is-total-called.md` (the day,
+  then the question), opened beside your code with the cursor left where it was. An answer
+  that could not be a comment there (the file's comments close and the answer holds the
+  closing mark, or the editor applies no edits) always goes to a note. When Jev cannot be
+  asked (no `JEV_API_KEY`, its day's cap spent, an error), nothing is placed: the answer waits
+  on its line, as it did before placement, with both actions below. A placement costs about
+  as much as a triage and counts under `triage_per_day`.
+
 What you see, in the margin (diagnostics of source `lackey`):
 
 | region | the mark | its code actions |
 |---|---|---|
-| a question | before you save, a faint hint, `lackey: a question · I answer it when you save`; then `lackey: <the answer>`, its cost and time; the cited code on hover. A long answer shows its first sentence and `<key> opens the whole answer`: it waits in a note until you open it, so no window opens while you type | *Show code*, *Open the answer* (a long one, beside your code), *Keep this answer* (written in below as a comment in the file's language, `<!-- … -->` around it all where comments close; as a paragraph for a question in prose or a file with no comments), *Dismiss* |
+| a question | before you save, a faint hint, `lackey: a question · I answer it when you save`. Then, by where the answer went: written below, a faint `lackey: answered below` with its cost and time; in a note, `lackey: answered in 2026-12-03-where-is-total-called.md · <key> opens it`; waiting (no Jev), `lackey: <the answer>` (a long one, its first sentence and `“lackey: Move to a note” shows the whole answer`). The cited code on hover | *Show code*; below: *Move to a note*; in a note: *Open the answer*, *Put inline*; waiting: *Put inline*, *Move to a note*. *Dismiss* (an answer written below is taken out with it) |
 | a claim | before you save, a faint hint, `lackey: I check this when you save`; then `lackey: holds`, `does not hold: <why>` or `cannot tell: <why>` | *Show code*, *Dismiss*; a claim that does not hold also offers the task |
 | an instruction | a faint hint, `lackey: I can do this · ~$0.50 · sonnet` | `lackey: do this · ~$0.50 · sonnet`, *Dismiss* |
 
 Nothing runs a task by itself: an instruction is only offered, with its price (the median of
 your finished tasks once there are five, else `estimate_start`). Every classified region also
 offers four labels, `lackey: this was a question / a claim / an instruction / nothing`: a
-pick is a line of `.sorcerer/state/lackey/labels.jsonl`, and so is a *Dismiss*. That file
-is lackey's measure of whether lackey understood you.
+pick is a line of `.sorcerer/state/lackey/labels.jsonl`, and so is a *Dismiss*, and so is
+each *Put inline* and *Move to a note* that overrules where Jev put an answer or a task's reply
+(with how likely Jev found inline). That file is lackey's measure of whether lackey understood you.
 
 Two regions on one line (a function whose body does nothing yet and the comment in it) show one
 hint and one row of each action: *do this* runs the larger region (the function, comment and
@@ -171,21 +191,46 @@ all); *Dismiss* and a label apply to both.
 A mark lives on its text: it moves when lines are added above it, and goes once you change the
 words. A checkout or a pull (`.git/HEAD` moved) starts every look over, saying nothing.
 
-**While a task runs**, its line says so from the start (`⟳ lackey: working…`, then what it
-does, `⟳ lackey: reading booking.py`), and the status line says what it does (`lackey: refuse late
-cancellations · reading booking.py · $0.00`, then `writing cancel_booking.py`, `running uv`,
-`subagent: reading routes.py`; `getting ready` while the agent loads its own tools), and the place it writes shows `⟳ lackey: writing…`. A
-command says `waiting until allowed: uv` until it is allowed (by a line you allowed always, or by
-you), and one waiting for your permission says `waiting for you: ls`, then `running ls`, or `denied:
-ls` when you said no. A chain is named by its programs, each once and at most three: `ls; cat
-pyproject.toml` is `denied: ls, cat`. The amount is what the calls seen so far would cost at the model's price. Its
-changes land in your buffers, unsaved, each one undoable with your editor's undo. A question it
-asks on a line is a mark there (`lackey asks: …`) with one code action per option; a
-command it wants to run is asked in a list. *Stop this task* is offered on any line while it
-runs.
+**While a task runs**, its line says so from the start (`⟳ lackey: working…`), and the mark stays
+on that line, the line where you asked, until the task ends, even while it writes other files;
+lines added or removed above it, by you or by the task, carry it along. It
+says how far along the task is, what it does now, what it has spent and how long it has run:
 
-**When it ends**: one message, `lackey: done · refuse late cancellations · 1 file · $0.71 ·
-1m35s`, and on the first changed line of each file it changed a mark that says what it is, `✦
+```
+# Rename the Order model to Purchase everywhere.   ⟳ lackey: 5 of 16 · writing invoice.py · $0.61 · 4m12s
+```
+
+- **`5 of 16`** is the agent's own step list (it is asked to keep one with `TodoWrite` for work
+  that touches more than three files): the steps ticked, out of all of them. When it keeps no
+  list the line counts the files written instead, `7 files`; the count is never guessed.
+- **What it does** is `reading booking.py`, `searching Slot`, `running uv`, `subagent: reading
+  routes.py`, `getting ready` while the agent loads its own tools. A command says `waiting until
+  allowed: uv` until it is allowed (by a line you allowed always, or by you), and one waiting for
+  your permission says `waiting for you: ls`, then `running ls`, or `denied: ls` when you said
+  no. A chain is named by its programs, each once and at most three: `ls; cat pyproject.toml` is
+  `denied: ls, cat`.
+- **The spend** is what the calls seen so far would cost at the model's price; from three
+  quarters of the task's cap it shows the cap, `$1.52 of $2.00`.
+- **The clock** is the time since the task started. It is redrawn whenever the line changes, so
+  it moves as the agent works.
+- **`no news for 40s`** replaces what it does when nothing at all has come from the agent for
+  30 seconds, and says it again every 10 seconds, so a long wait on the model is not mistaken for
+  a hang. A task waiting for your answer or your yes is not called quiet, and the 30 seconds
+  count from the end of that wait.
+
+The place it writes shows a second mark, `⟳ lackey: writing…`, on the first changed line. The
+editor's status line says the same with the task's title in front (`lackey: refuse late
+cancellations · 5 of 16 · writing invoice.py · $0.61 · 4m12s`). Its changes land in your buffers,
+unsaved, each one undoable with your editor's undo. A question it asks on a line is a mark there
+(`lackey asks: …`) with one code action per option; a command it wants to run is asked in a
+list. *Stop this task* and *Show journal* are offered on any line while it runs: the journal
+(`.sorcerer/state/lackey/tasks/<id>/journal.md`) holds what the agent said, each step it ticked
+(`step done`) and each tool it called, as they happen.
+
+**When it ends**: one message, `lackey: done · refuse late cancellations · 16 files, 14 not saved
+· $0.71 · 1m35s` (the unsaved count is the changed files your editor still holds unsaved: lackey
+never saves for you, so the message says how many are waiting; with none unsaved it says just `16
+files`), and on the first changed line of each file it changed a mark that says what it is, `✦
 lackey changed this line in task "refuse late cancellations" · 1 file · $0.71` (on a file other
 than the one you asked in, `· asked in another file ·` in place of the count), with *Show diff* (the file before the task against now, in your
 editor's diff view), *Undo this task* (every file back to its text before, in one undoable edit;
@@ -233,7 +278,7 @@ are your code-action key's. The keys:
 | `<leader>mld` | show the diff of the task in this file (`lackey: Show diff`) |
 | `<leader>mlz` | undo the task (`lackey: Undo this task`) |
 | `<leader>mlj` | the task's journal (`lackey: Show journal`) |
-| `<leader>mlo` | open the answer: a long answer, beside your code (`lackey: Open the answer`) |
+| `<leader>mlo` | open the answer: the note Jev placed an answer in, beside your code (`lackey: Open the answer`) |
 | `<leader>mlx` | dismiss lackey's answer or verdict on the line (`lackey: Dismiss`) |
 | `<leader>mll` | label what you wrote: the four labels, to pick one |
 
@@ -277,7 +322,7 @@ line a finished task changed. The keys, the same letters as Neovim's:
 | `ctrl+m l d` | show the diff of the task in this file |
 | `ctrl+m l z` | undo the task |
 | `ctrl+m l j` | the task's journal |
-| `ctrl+m l o` | open the answer: a long answer, beside your code |
+| `ctrl+m l o` | open the answer: the note Jev placed an answer in, beside your code |
 | `ctrl+m l x` | dismiss lackey's answer or verdict on the line |
 | `ctrl+m l l` | label what you wrote: the four labels, to pick one |
 | `ctrl+m u` | undo the last change, when a lackey task made it |
@@ -351,11 +396,16 @@ reading and searching your files, running commands. What it may not do:
 | `mark` | a line in the margin of a file, with hover text |
 | `ghost` | grey lines under a line, not in the buffer: a line you may want to type |
 | `write_file` | the change in your buffer, undoable |
-| `note` | a markdown file beside your code, in `.sorcerer/notes/` (see [Notes](#notes)) |
+| `note` | a reply for you, placed by Jev like an answer: written under your instruction (a short one) or added to the task's note beside your code (see [Notes](#notes)); without Jev it waits on the instruction's line, `lackey said more: …`, with *Put inline* and *Move to a note*. Placed, the instruction's line says where (`lackey: said below`, `lackey: said in t3-….md · <key> opens it`) and offers the other place, and *Dismiss what lackey said* (text written under the instruction is taken out with it) |
 | `ask` | a decision to make: choices on a line, or a list to pick from |
 
-When it ends a turn without using any of them, its last text is posted for it (a message when
-short, a note when long), so nothing it decided to say is lost.
+When it ends a turn with text, nothing it says is dropped: Jev sorts the text into a
+question (it asks you to answer or decide, or offers more work), a report (it tells you
+something it had not told you) or nothing new (it repeats what it said, or signs off). A
+question or a report is placed like a `note`; nothing new is only written in the journal.
+Without Jev, its last text is posted when the turn used no medium (a message when short, else
+placed as a `note`), and a last text that ends in `?` is kept on the instruction's line even
+when the turn used a medium, so a question is never lost without a model deciding anything.
 
 **Web research is not asked about.** `WebSearch` and `WebFetch` run unasked, so a task can look
 things up. The other side of that: a prompt injection planted in a file the agent reads (a README,
@@ -385,7 +435,7 @@ told to carry on with its default.
 | `model` | the model a task runs on: `sonnet` |
 | `budget_per_task` | the most one task may spend, in dollars: 2.00 (passed to `claude` as `--max-budget-usd`, which may overshoot by one call) |
 | `budget_per_day` | the most lackey may spend in a local day: 5.00. When it is spent, nothing starts |
-| `triage_per_day` | the most Jev's triage may spend in a local day: 0.20 |
+| `triage_per_day` | the most Jev may spend in a local day, triage and placement (where an answer or a task's reply goes, and what a task's last text is) together: 0.20 |
 | `max_turns` | the most turns a task may take: 60 |
 | `ask_timeout_seconds` | how long a question waits: 120 |
 | `estimate_start` | what an offer says a task costs before five tasks have finished: 0.50 |
@@ -400,7 +450,7 @@ stopped it. A stop before any call was seen, a task that ended without reporting
 an end that reports no cost are charged the whole cap, since their cost cannot be seen.
 
 Every call is a row of the project's ledger (`.sorcerer/state/ledger.jsonl`) under product
-`lackey`: `decide` (Jev's triage), `answer`, `check`, `task`. `lackey cost` prints them a
+`lackey`: `decide` (Jev's triage), `place` (Jev's placement), `answer`, `check`, `task`. `lackey cost` prints them a
 local day a row.
 
 ## The commands
@@ -417,8 +467,17 @@ local day a row.
 
 ## Notes
 
-Notes live in `.sorcerer/notes/`: a task's notes (`t3-why-is-it-slow.md`) and the long answers
-you open (`r12.md`). Only `.sorcerer/state/` is fenced, so a note is a file
+Notes live in `.sorcerer/notes/`: a task's note (`t3-rename-order-to-purchase.md`, named after
+the task; every reply of the task that goes to a note is added to its end, so it becomes the
+task's discussion) and the answers Jev places in a note of their own, named after the day and
+the question (`2026-12-03-where-is-total-called.md`; a second answer to the same question is
+`…-called-2.md`, never written over the first). Each placed reply ends with its origin line,
+`— lackey · sonnet · $0.01 · 2026-12-03` (a task's: `— lackey · task t3 · 2026-12-03`).
+Lackey never writes behind what you typed: a reply for a task's note you have open with
+changes not saved is added to the buffer (one undo takes it out) and the file is left alone,
+and text for a file you typed in at that very moment is not written at all; it waits on its
+line with *Put inline* and *Move to a note*. An answer to a question you reworded while it was
+being researched goes to a note, never under the new wording. Only `.sorcerer/state/` is fenced, so a note is a file
 like any other. Write in one and lackey works on it as it does on your code: what you type
 is triaged (a heading and *Give me the step by step files to update here.* is offered as a task),
 a question is researched when you save (a heading typed with the paragraph under it is that

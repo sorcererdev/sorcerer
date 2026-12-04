@@ -1,0 +1,4 @@
+# The markers removed, then the region set up again in src/Registry.php, after its namespace line, requiring the two classes.
+mode = "init modules"
+exit = 0
+patch = "unmarked.patch"

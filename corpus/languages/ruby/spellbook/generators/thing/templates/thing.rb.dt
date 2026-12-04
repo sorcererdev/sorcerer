@@ -1,0 +1,11 @@
+# frozen_string_literal: true
+
+module Booking
+  # {= name|sentence =}.
+  module {= name|pascal =}
+    def self.{= ? helper: ident | the helper's name =}(value)
+      limit = {= ? limit: expr | the largest value allowed =}
+      {= ? body: block | what the helper does with value under limit =}
+    end
+  end
+end

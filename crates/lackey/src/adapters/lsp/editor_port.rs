@@ -17,21 +17,18 @@ use sorcerer_lsp::landing::{
 use sorcerer_lsp::line_edits::{first_changed_line, in_base_line_endings, line_edits, same_text};
 use sorcerer_lsp::uri_of;
 
-use crate::adapters::notes_dir::NotesDir;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::mediums::{Ask, MarkSeverity};
-use crate::domain::status::TaskProgress;
-use crate::domain::task::TaskRecord;
-use crate::ports::editor::{Asked, Editor, Written};
+use crate::domain::placement::ReplyPlace;
+use crate::domain::status::{TaskProgress, home_text, status_text};
+use crate::domain::task::{TaskFile, TaskRecord};
+use crate::ports::editor::{Asked, Editor, TaskReply, Written};
 
 use super::server_state::{SaidMark, Server, lock};
 
 /// How long the server waits for the editor to answer an edit, and then to report its text.
-const APPLIED_WITHIN: Duration = Duration::from_secs(10);
+pub(super) const APPLIED_WITHIN: Duration = Duration::from_secs(10);
 const REPORTED_WITHIN: Duration = Duration::from_secs(3);
-
-/// What the editor draws after the unit being written.
-const WRITING: &str = "\u{27f3} lackey: writing\u{2026}";
 
 /// The editor, as a task's mediums see it.
 pub(super) struct LspEditor {
@@ -91,12 +88,10 @@ impl Editor for LspEditor {
         }
     }
 
-    fn note(&self, task: &str, title: &str, text: &str) -> sorcerer_core::Result<PathBuf> {
+    /// The reply placed by Jev (`Server::place_task_reply`), so it lands with no keypress.
+    fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace> {
         let server = self.server().ok_or_else(stopped_error)?;
-        let project = server.project().ok_or_else(stopped_error)?;
-        let path = NotesDir::for_project(&project).write_task_note(task, title, text)?;
-        server.open_note(&path);
-        Ok(path)
+        server.place_task_reply(reply).ok_or_else(stopped_error)
     }
 
     fn ask(&self, task: &str, ask: &Ask, wait: Duration) -> Asked {
@@ -113,19 +108,30 @@ impl Editor for LspEditor {
         }
     }
 
-    /// What the task does now: at the end of its line (`⟳ lackey: reading README.md`) and in the
-    /// status line, with the title and spend.
+    /// What the task does now: at the end of its line (`⟳ lackey: 5 of 16 · reading README.md ·
+    /// $0.61 · 4m12s`) and in the status line, with the title. Nothing once the task has
+    /// ended: a helper's request on another thread can report after the end, and its status
+    /// line would never be ended.
     fn progress(&self, task: &str, now: &TaskProgress) {
         let Some(server) = self.server() else { return };
-        server.work_moves(task, None, &format!("\u{27f3} lackey: {}", now.activity));
+        // held while the line is looked for: `task_finished` ends the line, then the status line
         let mut progress = lock(&server.progress);
+        if !server.work_says(task, &format!("\u{27f3} lackey: {}", home_text(now))) {
+            return;
+        }
+        let status = status_text(now);
         match progress.get(task) {
-            Some(line) => line.report(&now.status),
+            Some(line) => line.report(&status),
             None => {
-                let line = server.client.work_done("lackey", &now.status);
+                let line = server.client.work_done("lackey", &status);
                 progress.insert(task.to_string(), line);
             }
         }
+    }
+
+    fn files_not_saved(&self, task: &TaskRecord) -> usize {
+        self.server()
+            .map_or(0, |server| server.count_unsaved(&task.files))
     }
 
     fn finished(&self, task: &TaskRecord, done_text: &str) {
@@ -242,8 +248,23 @@ impl Server {
             .insert(file.to_path_buf(), after.clone());
         self.looked_at_own_edit(&path, &after);
         let line = first_changed_line(before.as_deref().unwrap_or(""), &after).unwrap_or(1);
-        self.work_moves(task, Some((path, line)), WRITING);
+        self.work_writes_at(task, path, line, &after);
         Written::Landed { before }
+    }
+
+    /// How many of a task's files the editor holds with text the disk does not have.
+    ///
+    /// Example: a task wrote 16 files into the editor's buffers and the person saved two: 14.
+    pub(super) fn count_unsaved(&self, files: &[TaskFile]) -> usize {
+        files
+            .iter()
+            .filter(|file| {
+                let path = self.editor_path(Path::new(&file.path));
+                self.client.text_of(&path).is_some_and(|(_, held)| {
+                    !same_text(&held, &std::fs::read_to_string(&path).unwrap_or_default())
+                })
+            })
+            .count()
     }
 
     /// Whether the buffer's text is not the disk's while the task has neither written the file

@@ -7,6 +7,7 @@ pub mod answer_regions;
 pub mod end_task;
 pub mod label_region;
 pub mod offer_task;
+pub mod place_reply;
 pub mod report_cost;
 pub mod show_log;
 pub mod triage_regions;

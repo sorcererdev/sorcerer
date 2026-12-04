@@ -1,0 +1,4 @@
+# The markers removed, then the region set up again in booking/modules.c, after its include line, listing the two files.
+mode = "init modules"
+exit = 0
+patch = "unmarked.patch"

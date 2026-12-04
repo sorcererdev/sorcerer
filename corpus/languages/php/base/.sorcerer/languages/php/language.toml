@@ -1,0 +1,4 @@
+# This project's own setting: where a file's tests live (no shipped language names one).
+[test]
+tests_for = "{= dir =}/{= stem =}Test.php"
+dir_replace = ["src/", "tests/"]

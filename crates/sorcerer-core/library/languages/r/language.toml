@@ -1,0 +1,36 @@
+# R: tree-sitter-r. Core reads the keys in this file; products add their own tables
+# (in their milestones) and core keeps those for them.
+# `*.R` and `*.r` are both R: globs are case sensitive.
+files = ["**/*.R", "**/*.r"]
+# What a unit is, as prompts say it.
+unit_words = "a top-level function name (name)"
+comment = "#"
+# The grammar: tree-sitter-r v1.3.0, fetched, compiled once into the user's cache and loaded at
+# run time.
+grammar = { git = "https://github.com/r-lib/tree-sitter-r", rev = "346d3707b8c9301f1051e8f6e32666e67529f7d2" }
+
+[unit]
+# A unit's display name on its definition line, when the queries don't say: the last group.
+# `f <- function(…)` and `f = function(…)`, the name bare or quoted.
+name = ['^[[:space:]]*["`]?([[:alnum:]_.]+)["`]?[[:space:]]*(<-|=)[[:space:]]*function']
+
+# Where a `source("x.R")` file may be (conjure reads this): the path as written, then beside the
+# file that sources it. Nothing names a file for `library(x)`: that is a package. No `[test]`:
+# where tests live is the project's choice, set in its own `.sorcerer/languages/r/language.toml`.
+[imports]
+separator = "/"
+resolve = ["{= path =}", "{= dir =}/{= path =}"]
+
+# The code spellbook writes where a generator leaves a hole: one template per kind, filled with
+# the hole's name and instruction. Every placeholder must parse where its kind belongs. R has no
+# declared types, so there is no `type` kind.
+[holes]
+ident = "todo_{= name =}"
+expr = "stop(\"hole {= name =}: {= instruction =}\")"
+block = "stop(\"hole {= name =}: {= instruction =}\")"
+stmt = "stop(\"hole {= name =}: {= instruction =}\")"
+
+# What spellbook's anchors cannot read from the code: the separator a list of one item, or of
+# none, takes when an item is put into it (a longer list shows its own).
+[syntax]
+list_separator = ","

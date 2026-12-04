@@ -5,6 +5,7 @@ use crate::domain::mediums::{PERMISSION_TOOL, TOOL_PREFIX};
 
 use super::feed::edits_for_agent;
 use super::permissions::answer_permission;
+use super::showing::heard_from_the_agent;
 use super::task_deps::{LiveTask, TaskDeps};
 use super::tool_calls::answer_tool_call;
 
@@ -15,6 +16,7 @@ pub fn answer_request(live: &LiveTask, body: &RequestBody, deps: &TaskDeps) -> L
     if !live.is_live() {
         return LoopbackReply::error("the task is over");
     }
+    heard_from_the_agent(live, deps);
     match body {
         RequestBody::Edits { event } => edits_for_agent(live, event, deps),
         RequestBody::Tool { name, arguments } => {

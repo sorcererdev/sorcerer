@@ -39,6 +39,19 @@ pub fn title_of(instruction: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
+/// The person's words without the comment marks around them and with their spaces squashed:
+/// the heading of a reply's note.
+///
+/// Example: `    # why is the tax\n    # not in here?` is `why is the tax not in here?`.
+pub fn asked_text(text: &str) -> String {
+    let squashed = text
+        .lines()
+        .map(|line| without_comment_marks(line.trim()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    squashed.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The text after the punctuation a comment starts with (`#`, `//`, `--`, `/*`), and with the
 /// marks that close one (`*/`, `-->`) taken off its end. Quotes, backticks and brackets stay:
 /// they can start the instruction itself.
@@ -88,10 +101,20 @@ pub fn files_text(count: usize) -> String {
     }
 }
 
+/// How many files, and how many of them the editor has not saved: `16 files, 14 not saved`;
+/// when none is unsaved, just `16 files`.
+fn files_and_unsaved_text(files: usize, not_saved: usize) -> String {
+    match not_saved {
+        0 => files_text(files),
+        n => format!("{}, {n} not saved", files_text(files)),
+    }
+}
+
 /// The message at the end of a task:
 /// `lackey: done · refuse late cancellations · 4 files · $0.71 · 1m35s`. A task that
-/// failed or was stopped says so in place of `done`.
-pub fn done_text(task: &TaskRecord, seconds: f64) -> String {
+/// failed or was stopped says so in place of `done`. Files the editor holds changed but unsaved
+/// are counted, since lackey never saves: `16 files, 14 not saved`.
+pub fn done_text(task: &TaskRecord, seconds: f64, not_saved: usize) -> String {
     let word = match task.state {
         TaskState::Failed => "failed",
         TaskState::Stopped => "stopped",
@@ -100,7 +123,7 @@ pub fn done_text(task: &TaskRecord, seconds: f64) -> String {
     let mut parts = vec![
         format!("lackey: {word}"),
         title_of(&task.instruction),
-        files_text(task.files.len()),
+        files_and_unsaved_text(task.files.len(), not_saved),
         usd(task.cost_usd),
         seconds_text(seconds),
     ];
@@ -183,10 +206,27 @@ mod tests {
     }
 
     #[test]
+    fn the_asked_text_drops_the_comment_marks_of_each_line() {
+        assert_eq!(
+            asked_text("    # why is the tax\n    # not in here?\n"),
+            "why is the tax not in here?"
+        );
+        assert_eq!(asked_text("// Why? */"), "Why?");
+    }
+
+    #[test]
     fn the_done_message_names_the_title_files_cost_and_time() {
         assert_eq!(
-            done_text(&task(), 95.0),
+            done_text(&task(), 95.0, 0),
             "lackey: done · refuse late cancellations · 4 files · $0.71 · 1m35s"
+        );
+    }
+
+    #[test]
+    fn the_done_message_counts_the_files_not_saved() {
+        assert_eq!(
+            done_text(&task(), 95.0, 3),
+            "lackey: done · refuse late cancellations · 4 files, 3 not saved · $0.71 · 1m35s"
         );
     }
 

@@ -7,12 +7,16 @@ use std::sync::Arc;
 
 use lackey::adapters::task_runner::TaskRunner;
 use lackey::domain::agent_event::{AgentEvent, Finished};
+use lackey::domain::plan::{Step as PlanStep, StepState};
 use lackey::domain::task::TaskState;
 use lackey::domain::token_cost::TokenUsage;
+use lackey::usecases::run_task::TaskDeps;
 use lackey::usecases::run_task::{TaskOrder, TaskRefused};
 use serde_json::{Value, json};
 use sorcerer_core::domain::errand::Errand;
-use support::{RecordingEditor, ScriptedAgent, Step, TempProject, tool_use};
+use sorcerer_models::domain::decide::{Answer, Confidence, Question, Weighed};
+use sorcerer_models::ports::decider::Decider;
+use support::{MovableClock, RecordingEditor, ScriptedAgent, Step, StubJev, TempProject, tool_use};
 
 const BOOKING: &str = "def handle(self):\n    delete(booking)\n";
 
@@ -698,6 +702,125 @@ fn a_final_text_with_no_medium_is_posted() {
     assert_eq!(spoke.editor.shown(), ["notify: lackey: hi"]);
 }
 
+/// The end of the turn, saying `text`.
+fn finish_saying(text: &str) -> Step {
+    Step::Event(AgentEvent::Finished(Finished {
+        cost_usd: Some(0.1),
+        session_id: Some("s1".into()),
+        is_error: false,
+        text: text.into(),
+        turns: 1,
+    }))
+}
+
+/// A task that notifies `renamed 16 files`, then ends saying `last`, its final text sorted by
+/// `jev` (none: no Jev).
+fn told_then_ending<J: Decider + 'static>(last: &str, jev: Option<Arc<J>>) -> Run {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool("notify", json!({ "text": "renamed 16 files" })),
+        finish_saying(last),
+    ]));
+    let deps = TaskDeps {
+        decider: jev.map(|jev| jev as Arc<dyn Decider>),
+        ..project.deps(editor.clone(), agent.clone())
+    };
+    let record = TaskRunner::open(deps).unwrap().run(&order()).unwrap();
+    Run {
+        project,
+        editor,
+        agent,
+        record,
+    }
+}
+
+#[test]
+fn a_final_text_jev_calls_a_report_is_placed_even_after_a_medium() {
+    let jev = Arc::new(StubJev::saying("instruction", 0.9, 0.9).sorting("report"));
+    let last = "The orders table keeps its name; its model is Purchase now.";
+    let run = told_then_ending(last, Some(jev.clone()));
+    assert_eq!(
+        run.editor.shown(),
+        [
+            "notify: lackey: renamed 16 files".to_string(),
+            format!("reply (report): refuse late cancellations: {last}"),
+        ]
+    );
+    let asked = jev.asked_of_kind("final_text");
+    assert_eq!(asked[0].context[1].1, "renamed 16 files");
+}
+
+#[test]
+fn a_final_text_jev_calls_nothing_new_is_only_journaled() {
+    let jev = Arc::new(StubJev::saying("instruction", 0.9, 0.9).sorting("nothing"));
+    let run = told_then_ending("All done.", Some(jev));
+    assert_eq!(run.editor.shown(), ["notify: lackey: renamed 16 files"]);
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert!(
+        journal.contains("## nothing new (final text)\n\nAll done."),
+        "{journal}"
+    );
+}
+
+/// A Jev that reads: it calls a final text a question when the `text` it is shown holds a
+/// question mark, else a report.
+struct ReadingJev;
+
+impl Decider for ReadingJev {
+    fn ask(
+        &self,
+        questions: &[Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<Weighed>> {
+        Ok(questions
+            .iter()
+            .map(|question| {
+                let shown = &question.context[0].1;
+                let kind = if shown.contains('?') {
+                    "question"
+                } else {
+                    "report"
+                };
+                Weighed {
+                    answer: Answer::Chosen(kind.into(), Confidence::Known(0.9)),
+                    distribution: Vec::new(),
+                }
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn a_long_report_whose_only_question_is_its_last_line_is_sorted_as_a_question() {
+    let report = "The model is renamed in this file. ".repeat(143);
+    let last = format!("{report}\nShould I also rename the table?");
+    assert!(last.chars().count() > 5000);
+    let run = told_then_ending(&last, Some(Arc::new(ReadingJev)));
+    let shown = run.editor.shown();
+    assert!(
+        shown[1].starts_with("reply (question): refuse late cancellations: The model is renamed"),
+        "{}",
+        &shown[1][..80]
+    );
+}
+
+#[test]
+fn with_no_jev_a_final_text_that_ends_in_a_question_is_kept_after_a_medium() {
+    let asks = told_then_ending("Renamed. Rename the table too?", None::<Arc<StubJev>>);
+    assert_eq!(
+        asks.editor.shown(),
+        [
+            "notify: lackey: renamed 16 files",
+            "reply (question): refuse late cancellations: Renamed. Rename the table too?"
+        ]
+    );
+    let says = told_then_ending("Renamed.", None::<Arc<StubJev>>);
+    assert_eq!(says.editor.shown(), ["notify: lackey: renamed 16 files"]);
+}
+
 #[test]
 fn a_stopped_task_that_showed_nothing_is_charged_its_cap() {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
@@ -920,4 +1043,150 @@ fn a_write_through_a_link_into_a_never_written_file_is_refused() {
         );
     }
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{}\n");
+}
+
+fn plan(states: [StepState; 3]) -> Step {
+    let steps = ["rename the model", "fix the imports", "run the tests"]
+        .iter()
+        .zip(states)
+        .map(|(text, state)| PlanStep {
+            text: text.to_string(),
+            state,
+        })
+        .collect();
+    Step::Event(AgentEvent::Plan { steps })
+}
+
+fn narration(text: &str, parent: Option<&str>) -> Step {
+    Step::Event(AgentEvent::Text {
+        text: text.into(),
+        parent: parent.map(String::from),
+    })
+}
+
+#[test]
+fn the_agents_narration_is_journaled() {
+    let run = run(
+        vec![
+            narration("Looking at the model first.", None),
+            narration("a subagent talking to itself", Some("u1")),
+            Step::Tool("notify", json!({ "text": "done" })),
+            Step::Finish(0.1),
+        ],
+        &[],
+    );
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert!(
+        journal.contains("## said\n\nLooking at the model first."),
+        "{journal}"
+    );
+    assert!(!journal.contains("subagent talking"), "{journal}");
+    assert!(
+        run.editor
+            .journal_entries
+            .lock()
+            .unwrap()
+            .contains(&"said: Looking at the model first.".to_string())
+    );
+}
+
+#[test]
+fn each_ticked_step_moves_the_count() {
+    use StepState::{Doing, Done, Waiting};
+    let run = run(
+        vec![
+            plan([Doing, Waiting, Waiting]),
+            plan([Done, Doing, Waiting]),
+            plan([Done, Done, Doing]),
+            // the list sent again changes no step
+            plan([Done, Done, Doing]),
+            Step::Finish(0.1),
+        ],
+        &[],
+    );
+    let progress = run.editor.progress.lock().unwrap().clone();
+    let position = |count: &str| {
+        progress
+            .iter()
+            .position(|line| line.contains(count))
+            .unwrap_or_else(|| panic!("no {count} in {progress:?}"))
+    };
+    assert!(position("0 of 3") < position("1 of 3"));
+    assert!(position("1 of 3") < position("2 of 3"));
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert_eq!(journal.matches("## step done").count(), 2, "{journal}");
+    assert!(
+        journal.contains("## step done\n\nrename the model"),
+        "{journal}"
+    );
+}
+
+#[test]
+fn with_no_step_list_the_files_written_are_counted() {
+    let run = run(
+        vec![
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" }),
+            ),
+            tool_use("Read", json!({ "file_path": "src/cancel.txt" })),
+            Step::Finish(0.1),
+        ],
+        &[],
+    );
+    let progress = run.editor.progress.lock().unwrap().clone();
+    assert!(
+        progress.iter().any(|line| line.contains("· 1 file ·")),
+        "{progress:?}"
+    );
+}
+
+#[test]
+fn a_task_with_no_event_for_thirty_seconds_says_no_news() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let clock = Arc::new(MovableClock::thanksgiving());
+    let moves = |seconds: i64| {
+        let clock = clock.clone();
+        Step::Do(Arc::new(move || clock.advance(seconds)))
+    };
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        tool_use("Read", json!({ "file_path": "src/cancel.txt" })),
+        // long enough for the follow loop to have taken the event before the clock moves
+        Step::Sleep(600),
+        moves(29),
+        Step::Sleep(600),
+        // 29 s of silence is not yet news; 40 s is, and 50 s says it again
+        moves(11),
+        Step::Sleep(600),
+        moves(5),
+        Step::Sleep(600),
+        moves(5),
+        Step::Sleep(600),
+        tool_use("Grep", json!({ "pattern": "refuse" })),
+        Step::Sleep(600),
+        Step::Finish(0.1),
+    ]));
+    let runner = TaskRunner::open(project.deps_on(editor.clone(), agent, clock)).unwrap();
+    runner.run(&order()).unwrap();
+    let progress = editor.progress.lock().unwrap().clone();
+    let quiet: Vec<&String> = progress
+        .iter()
+        .filter(|line| line.contains("no news"))
+        .collect();
+    assert_eq!(quiet.len(), 2, "{progress:?}");
+    assert!(quiet[0].contains("no news for 40s"), "{quiet:?}");
+    assert!(quiet[1].contains("no news for 50s"), "{quiet:?}");
+    assert!(
+        progress
+            .iter()
+            .rev()
+            .find(|line| line.contains("searching refuse"))
+            .is_some_and(|line| !line.contains("no news")),
+        "{progress:?}"
+    );
 }
