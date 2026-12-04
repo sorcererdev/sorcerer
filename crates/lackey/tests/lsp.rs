@@ -1505,6 +1505,7 @@ fn a_tasks_line_shows_working_from_the_start() {
     s.settle(Duration::from_millis(200));
     s.run_action("NOTES.md", 5, "lackey: do this");
     s.shown_message("lackey: done");
+    assert!(working_cleared(&s), "the task's line was never cleared");
     let working = working_sent(&s);
     assert_eq!(
         working.first(),
@@ -1516,8 +1517,23 @@ fn a_tasks_line_shows_working_from_the_start() {
         working.contains(&vec![(4, reading.to_string())]),
         "{working:?}"
     );
-    assert_eq!(working.last(), Some(&vec![]));
+    assert!(
+        !working.contains(&vec![]),
+        "cleared once, at the end: {working:?}"
+    );
     s.stop();
+}
+
+/// Whether the editor was told to clear the task's line (a `sorcerer/working` with no lines),
+/// waiting for it: the done message can reach the editor first, so a test that reads the lines
+/// as soon as it sees "done" can miss the clear on a slow machine.
+fn working_cleared(s: &Served) -> bool {
+    s.wait_for(support::WAIT, |message| {
+        matches!(message, lsp_server::Message::Notification(note)
+            if note.method == "sorcerer/working"
+                && note.params["units"].as_array().is_some_and(|units| units.is_empty()))
+    })
+    .is_some()
 }
 
 /// 2026-12-03 review: once the mark stayed home, it stayed at a line number: lines added above
