@@ -215,6 +215,49 @@ describe('lackey (fake claude)', () => {
     await until('the task stopped', () => (/"stopped"/.test(state(ws, 'tasks.jsonl')) ? true : undefined), 20_000)
       .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
   });
+  it('the task view shows the task\'s steps and files, and a save from it marks the file saved', async () => {
+    const line = doc.getText().split('\n').indexOf('def fee(cart):');
+    assert.ok(line > 0, doc.getText());
+    const text = doc.getText().replace('def fee(cart):\n    pass', 'def fee(cart):\n    return 3');
+    writeFileSync(process.env.LACKEY_E2E_SCRIPT!, JSON.stringify({
+      steps: [
+        { builtin: 'TodoWrite', input: { todos: [{ content: 'write fee', status: 'in_progress' }, { content: 'check fee', status: 'pending' }] } },
+        { sleep_ms: 600 },
+        { tool: 'write_file', arguments: { path: 'cart.py', text } },
+        { tool: 'write_file', arguments: { path: 'cart.py', text } },
+      ],
+      cost: 0.05,
+      result: 'done',
+    }));
+    await until('the offer on fee', () => actionStarting(uri, 'lackey: do this', line), 60_000)
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    await press('lackey.keys.do', doc, line);
+    await until('the task\'s text in the buffer', () => (doc.getText() === text ? true : undefined), 60_000)
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+
+    // the view: the header, then the five sections, with the fake's steps and the file not saved
+    const rows = await until('the task view with its file not saved', () => {
+      const files = api.taskRows().find(row => row.kind === 'files');
+      return files?.children.some(file => file.context === 'unsaved') ? api.taskRows() : undefined;
+    }).catch(err => { throw new Error(`${String(err)}\n${JSON.stringify(api.taskRows())}\n${why(ws, uri)}`); });
+    assert.deepEqual(rows.map(row => row.kind), ['header', 'steps', 'question', 'files', 'journal']);
+    assert.match(rows[0].description ?? '', /^(running|done) · /);
+    assert.deepEqual(rows[1].children.map(step => step.label), ['write fee', 'check fee']);
+    const file = rows[3].children[0];
+    assert.equal(file.label, 'cart.py');
+    assert.equal(file.description?.endsWith('not saved'), true, JSON.stringify(file));
+    assert.equal(readFileSync(uri.fsPath, 'utf8').includes('return 3'), false, 'nothing was saved by the task');
+
+    // ctrl+m l t reveals it; saving from its row is an ordinary save, which keeps the task
+    await vscode.commands.executeCommand('lackey.task.show');
+    await vscode.commands.executeCommand('lackey.task.save', file);
+    await until('the file saved from the view', () => (readFileSync(uri.fsPath, 'utf8') === text ? true : undefined))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    await until('the view marking the file saved', () => api.taskRows().find(row => row.kind === 'files')?.children
+      .every(saved => saved.context === 'saved') ? true : undefined)
+      .catch(err => { throw new Error(`${String(err)}\n${JSON.stringify(api.taskRows())}\n${why(ws, uri)}`); });
+    assert.match(api.taskRows()[0].description ?? '', /^kept · /);
+  });
 
   it('a question is put inline, answered in words under it and sent with the do-this key', async () => {
     writeFileSync(process.env.LACKEY_E2E_SCRIPT!, JSON.stringify({

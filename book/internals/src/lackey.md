@@ -947,8 +947,27 @@ which calls `document.save()` on each open document whose uri is listed and no o
 task in the shared `Working`'s status-bar item (`say`), from `sorcerer/task` read by the pure
 `parseTask` and `taskStatusText` (`src/taskStatus.ts`: the title, the server's `text`, the clock
 from `startedAt` and `earlierSeconds`, ticking only while the agent runs), ticks it once a second with its own `setInterval`, in
-`statusBarItem.warningBackground` on `waitingForAnswer`, a click `vscode.open` at the home
-line; on `ended`, or when the server stops, the item goes back to the units. `src/taskMarks.ts` (over the pure `taskLines`
+`statusBarItem.warningBackground` on `waitingForAnswer`, a click runs `lackey.task.show` (the task view); on `ended`, or when the server stops, the item goes back to the units.
+`TaskTreeView` (`src/taskTreeView.ts`) is the task view: one `TreeDataProvider` for the extension
+(registered as the explorer view `lackey.task`; every folder's server feeds it, and the ended
+view of an older task never replaces the task going, as in the Neovim buffer), drawn from the whole
+`sorcerer/task` message. The pure part is `src/taskView.ts`: `parseTaskView` (the status bar's
+`parseTask` plus the spend, steps, question, files and journal) and `taskTree`, which makes the
+`TaskNode` rows (header, Steps, Question, Files, Journal) with their codicon names, folding and
+ids; the ids are stable across redraws so VS Code keeps what the person folded. The words of a
+state and the headings are the client's; the rest is the server's. No count cuts anything off: all
+the steps and all the journal are rows, the Journal starts collapsed. The header's clock is
+ticked by `TaskTreeView.tick` once a second while `state` is `running` or `asking`, firing only
+the header node (VS Code finds a refreshed node by object identity, so `tick` edits the node it
+gave out). `registerTaskView` makes the commands `lackey.task.show` (`ctrl+m l t`; opened cold it
+asks `lackey.taskState`), `open`, `goToQuestion`, `diff`, `save`, `saveAll`, `journal` and `stop`;
+diff, journal and stop run the server's `lackey.showDiff`, `lackey.journal` and `lackey.stop` with
+the task's id (the file's path through `fileURLToPath`); save and save all call `saveListed` (the
+`sorcerer/save` path) on the files whose `saved` is `unsaved`, so the server sees `didSave` as for
+any save. The `lackey.taskRunning` and `lackey.taskUnsaved` context keys gate the title-bar
+buttons; `contextValue` `lackeyFile.<saved|unsaved|lost>` gates a file row's. The Question row
+runs the server's `lackey.goToQuestion` (`lackey.task.goToQuestion`), which shows the question's file with the cursor on
+the answer line under it, as `ctrl+m l r` does. `src/taskMarks.ts` (over the pure `taskLines`
 in `src/marks.ts`) draws the gutter sparkle on diagnostics of source `lackey`, code `task`.
 `src/keys.ts` (`KEYS`, each with its chords, `actionsFor`: exact titles, or a prefix for the
 offer and the labels) and `src/keyActions.ts` (`vscode.executeCodeActionProvider` at the
@@ -1027,7 +1046,7 @@ from `jev/`. A question with no recording scores nothing, so until the coordinat
 corpus by hand (`LACKEY_RECORD=jev`, refused in CI) the passing scores are 0.
 
 The VS Code extension (`editors/vscode/lackey/`): `npm run test:unit` covers the pure
-files (`keys`, `marks`, `ghost`, `diff`, the copies, and `package.test.ts`: the manifest, the
+files (`keys`, `marks`, `ghost`, `diff`, `taskView`, the copies, and `package.test.ts`: the manifest, the
 chords, the version). `npm run test:e2e` (`test/e2e/run.ts`) makes a git
 project with `cart.py`, its config naming `lackey-fake-claude` as the `claude` runner,
 trusts it in a config directory of the run's own, and launches VS Code with the real `lackey
@@ -1040,9 +1059,10 @@ note waiting on the instruction's line (no Jev in the run) and opened beside by 
 note*, the agent's mark, the messages, a closed permission question denied and an
 answered one allowed (from the fake's log, `FAKE_LACKEY_LOG`), the task's mark, *Show
 diff* as a diff tab, *Show journal* and *Undo this task*; then a sleeping task stopped with
-`ctrl+m q`; then a question: it waits on the instruction's line (no Jev), *Put inline* writes
+`ctrl+m q`; then a task whose steps and unsaved file are rows of the task view (read through the
+API's `taskRows`), and `lackey.task.save` on the file's row writes the disk, marks the row saved
+and the header `kept`; then a question: it waits on the instruction's line (no Jev), *Put inline* writes
 it under the instruction, an answer typed under it gets the hint `ctrl+m a sends it`, typing
 sends nothing, `ctrl+m a` on the answer sends it (the fake's log holds `the person answered:
 …`, word for word), and the question and the answer leave the buffer when the task is done.
-CI's `vscode` job runs it on ubuntu
-(under `xvfb-run`) and windows.
+CI's `vscode` job runs it on ubuntu (under `xvfb-run`) and windows.
