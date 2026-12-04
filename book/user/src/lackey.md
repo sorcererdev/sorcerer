@@ -252,6 +252,12 @@ go. A task that waits on its question keeps waiting when you save (or undo) all 
 your answer ends the wait, and `lackey answer` still resumes it. Lackey tells the agent, with
 your answer, that you saved or undid its files, so it does not write undone edits again unless
 you ask; when it then finishes without writing anything more, the task is `kept` (or `undone`).
+*Keep this task (save its 14 files)* does the saving for you, when you ask: lackey never saves by
+itself, so the action asks your editor to save the task's files that are not saved yet, and nothing
+else (VS Code and Neovim do; any other editor is told which files to save). It counts only the files
+that can still be saved: a file you closed without saving has lost the task's change, so the action's
+title says so (`save its 3 files; 1 closed unsaved`; with none left, `its 2 files were closed
+unsaved`) and a message names the files. Saving its files this way does not end a wait either.
 A task the server was running when it stopped is recorded `interrupted`. If the server ends
 while a task runs (the editor closes or crashes, or its server is killed), the agent stops after
 its next tool call: that call fails, saying the task is over, and nothing more is read, run or
