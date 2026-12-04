@@ -250,7 +250,12 @@ endings, are not an edit; the task's marks go with it) and *Show journal*. Revie
 usual tools (gitsigns, the SCM view); saving every file it changed keeps the task, and its marks
 go. In Neovim the task buffer (below) saves them for you: `s` on a file's row, `S` on all of
 them; that is an ordinary save, so saving them all keeps the task as above. A file you closed
-without saving has nothing left to save: the task buffer says so on its row. A task the server was running when it stopped is recorded `interrupted`. If the server ends
+without saving has nothing left to save: the task buffer says so on its row. A task that waits
+on its question keeps waiting when you save (or undo) all its files: only your answer ends the
+wait, and `lackey answer` still resumes it. Lackey tells the agent, with your answer, that you
+saved or undid its files, so it does not write undone edits again unless you ask; when it then
+finishes without writing anything more, the task is `kept` (or `undone`). A task the server was
+running when it stopped is recorded `interrupted`. If the server ends
 while a task runs (the editor closes or crashes, or its server is killed), the agent stops after
 its next tool call: that call fails, saying the task is over, and nothing more is read, run or
 spent.
@@ -600,7 +605,7 @@ whose name is already taken stays where it was).
 Notes are in `.sorcerer/notes/` (above). Everything else is under `.sorcerer/state/lackey/`,
 which git never sees: `tasks.jsonl` (one line each time a task changes state; a task that
 paused on a question is `waiting` there with the question, and lackey starting again leaves it
-waiting; each line also holds the session's spend, the last total Claude reported and what lackey
+waiting, as does saving or undoing all its files, which `files_settled` records beside it; each line also holds the session's spend, the last total Claude reported and what lackey
 counted since, so a resumed run counts only its own cost, the seconds its runs took, and `runner`, the id of the lackey
 process that follows the task, so a task whose lackey was killed is not taken as running),
 `tasks/<id>/journal.md` (every message the agent sent and through which medium, every question

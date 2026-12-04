@@ -23,10 +23,10 @@ use crate::domain::config::lackey_config;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::log_text::title_of;
 use crate::domain::placement::PLACE_VERB;
-use crate::domain::task::{TaskRecord, TaskState};
+use crate::domain::task::{FilesSettled, TaskRecord, TaskState};
 use crate::domain::task_view::FileSaved;
 use crate::ports::journal::Journal;
-use crate::usecases::end_task::record_task_end;
+use crate::usecases::end_task::record_files_settled;
 use crate::usecases::offer_task::offer_text;
 use crate::usecases::run_task::{TaskDeps, TaskOrder};
 
@@ -43,6 +43,18 @@ pub(super) struct ShownTask {
     /// What the task said about itself (its steps, journal and done message), kept so its view
     /// stays whole when another task has run since.
     pub viewed: ViewedTask,
+}
+
+impl ShownTask {
+    /// Whether the person has just settled its last file (saved it or took it back), so the
+    /// task is to be recorded so. A task that is over is recorded and leaves the shown tasks. A
+    /// task waiting on its question stays shown once its files are settled on its record, and
+    /// is not recorded again; one that wrote nothing has no files to settle.
+    fn settles_now(&self) -> bool {
+        let all = self.files.iter().all(|file| file.settled);
+        let not_yet_recorded = self.record.files_settled.is_none() && !self.files.is_empty();
+        all && (self.record.state.is_over() || not_yet_recorded)
+    }
 }
 
 /// One file a task changed, while it runs and once it has finished.
@@ -91,6 +103,14 @@ impl ShownFile {
             first_changed_line: changed_line(self.before.as_deref(), &after),
             after,
             saved: FileSaved::Unsaved,
+            ..self
+        }
+    }
+
+    /// Its mark gone: the person saved it or took it back.
+    pub fn settled(self) -> ShownFile {
+        ShownFile {
+            settled: true,
             ..self
         }
     }
@@ -402,25 +422,11 @@ impl Server {
         let Some(shown) = self.shown_task(id) else {
             return;
         };
-        if let Some(project) = self.project()
-            && let Ok(state) = StateFiles::for_project(&project)
-        {
-            record_task_end(
-                &shown.record,
-                TaskState::Undone,
-                &JsonlTaskStore::at(state.tasks()),
-                self.cfg.clock.as_ref(),
-            );
-        }
-        lock(&self.shown).retain(|known| known.record.id != id);
-        self.forget_said(id);
-        let undone = TaskRecord {
-            state: TaskState::Undone,
-            ..shown.record.clone()
-        };
         let files: Vec<ShownFile> = shown.files.iter().cloned().map(ShownFile::saved).collect();
+        let record = self.files_settled(&shown.record, &files, FilesSettled::Undone);
+        self.forget_said(id);
         self.task_view_settled(&ShownTask {
-            record: undone,
+            record,
             files,
             ..shown.clone()
         });
@@ -449,12 +455,13 @@ impl Server {
 
     /// A save of a file a task changed: the file is saved in its view, whether the task runs or
     /// has finished, and the view is sent again. A finished task is kept there; once every file
-    /// is saved the task is recorded `kept` and its marks go.
+    /// is saved its marks go and the task is recorded `kept`, or, while it waits on its
+    /// question, still waiting with its files kept (`files_settled`).
     pub(super) fn keep_on_save(self: &Arc<Self>, path: &Path) {
         if let Some(running) = self.running_task_saved(path) {
             self.task_changed(&running);
         }
-        let mut kept: Vec<ShownTask> = Vec::new();
+        let kept: Vec<ShownTask>;
         let mut saved: Vec<String> = Vec::new();
         {
             let mut shown = lock(&self.shown);
@@ -469,30 +476,14 @@ impl Server {
                     saved.push(task.record.id.clone());
                 }
             }
-            shown.retain(|task| {
-                let all = task.files.iter().all(|file| file.settled);
-                if all {
-                    kept.push(task.clone());
-                }
-                !all
-            });
+            kept = shown
+                .iter()
+                .filter(|task| task.settles_now())
+                .cloned()
+                .collect();
         }
         for task in &kept {
-            let record = match self
-                .project()
-                .and_then(|p| StateFiles::for_project(&p).ok())
-            {
-                Some(state) => record_task_end(
-                    &task.record,
-                    TaskState::Kept,
-                    &JsonlTaskStore::at(state.tasks()),
-                    self.cfg.clock.as_ref(),
-                ),
-                None => TaskRecord {
-                    state: TaskState::Kept,
-                    ..task.record.clone()
-                },
-            };
+            let record = self.files_settled(&task.record, &task.files, FilesSettled::Kept);
             self.forget_said(&task.record.id);
             self.task_view_settled(&ShownTask {
                 record,
@@ -506,6 +497,42 @@ impl Server {
             self.task_changed(id);
         }
         self.publish(path);
+    }
+
+    /// Records that the person saved, or took back, every file of a shown task, and gives the
+    /// task's record back (`record_files_settled`).
+    ///
+    /// A task that is over is kept or undone and leaves the shown tasks. One that waits on its
+    /// question stays shown with `files` and no mark left, so its view still says it waits for
+    /// an answer, and its answer still finds it.
+    fn files_settled(
+        &self,
+        record: &TaskRecord,
+        files: &[ShownFile],
+        settled: FilesSettled,
+    ) -> TaskRecord {
+        let record = match self
+            .project()
+            .and_then(|project| StateFiles::for_project(&project).ok())
+        {
+            Some(state) => record_files_settled(
+                record,
+                settled,
+                &JsonlTaskStore::at(state.tasks()),
+                self.cfg.clock.as_ref(),
+            ),
+            None => record
+                .clone()
+                .with_files_settled(settled, self.cfg.clock.now()),
+        };
+        let mut shown = lock(&self.shown);
+        if record.state.is_over() {
+            shown.retain(|known| known.record.id != record.id);
+        } else if let Some(known) = shown.iter_mut().find(|known| known.record.id == record.id) {
+            known.record = record.clone();
+            known.files = files.iter().cloned().map(ShownFile::settled).collect();
+        }
+        record
     }
 
     /// The running task's file at `path` saved, if it wrote one there; answers the task.
