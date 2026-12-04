@@ -15,6 +15,7 @@ use sorcerer_core::adapters::files_view::FilesView;
 use sorcerer_core::adapters::grammar::GrammarCache;
 use sorcerer_core::adapters::jsonl_ledger::JsonlLedger;
 use sorcerer_core::adapters::trust_list::TrustList;
+use sorcerer_core::domain::language::Language;
 use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::trust::needs_trust;
 use sorcerer_core::ports::env::Env;
@@ -56,7 +57,7 @@ pub struct DoctorRow {
 }
 
 /// Whether conjure can run in the project, a row for each thing it needs, in this order: `git`,
-/// `provider`, `config`, `languages`, `scry findings`, `spellbook rules`, `ledger`, `records`,
+/// `provider`, `config`, `languages`, `test convention`, `scry findings`, `spellbook rules`, `ledger`, `records`,
 /// `trust`. Changes not checked against spellbook's rules is not a failure: conjure works
 /// without spellbook.
 pub fn doctor_rows(project: &Project, env: &dyn Env, cache: &GrammarCache) -> Vec<DoctorRow> {
@@ -67,6 +68,7 @@ pub fn doctor_rows(project: &Project, env: &dyn Env, cache: &GrammarCache) -> Ve
         row("provider", provider_row(project, env, &config)),
         row("config", config_row(&config)),
         row("languages", languages_row(project, cache)),
+        row("test convention", Ok(test_convention_row(project, cache))),
         row("scry findings", Ok(scry_findings_row(project))),
         row(
             "spellbook rules",
@@ -183,6 +185,48 @@ fn language_text(project: &Project, cache: &GrammarCache, name: &str) -> Result<
         reads.join(", ")
     };
     Ok(format!("{name} ({reads})"))
+}
+
+/// Which languages the project uses that have units but no `[test] tests_for`, each with the
+/// file to write and a line to put in it, or that none is missing. A notice, never a failure:
+/// conjure works without a test convention, from the file and its imports alone.
+///
+/// A language whose tables do not read is left to the `languages` row, which fails for it.
+fn test_convention_row(project: &Project, cache: &GrammarCache) -> String {
+    let used = project_languages(project, cache).unwrap_or_default();
+    let missing: Vec<String> = used
+        .iter()
+        .filter_map(|name| project.languages.get(name))
+        .filter(|language| language.has_unit_captures())
+        .filter(|language| test_table(language).is_ok_and(|table| table.tests_for.is_none()))
+        .map(|language| missing_test_convention_text(project, language))
+        .collect();
+    if missing.is_empty() {
+        "every language with units has one".to_string()
+    } else {
+        missing.join("; ")
+    }
+}
+
+/// What to tell the user about one language without a test convention, such as
+/// `python has no test convention; to set one, put this in /work/.sorcerer/languages/python/language.toml: [test] tests_for = "{= dir =}/{= stem =}_test.py"`.
+/// The example's extension is the one the language's first `files` glob ends in.
+fn missing_test_convention_text(project: &Project, language: &Language) -> String {
+    let file = project
+        .root
+        .join(".sorcerer/languages")
+        .join(&language.name)
+        .join("language.toml");
+    let extension = language
+        .files
+        .first()
+        .and_then(|glob| glob.rsplit_once('.'))
+        .map_or("ext", |(_, extension)| extension);
+    format!(
+        "{} has no test convention; to set one, put this in {}: [test] tests_for = \"{{= dir =}}/{{= stem =}}_test.{extension}\"",
+        language.name,
+        file.display()
+    )
 }
 
 /// The languages the project names in `[languages] names`, or, when it names none, those

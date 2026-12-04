@@ -276,6 +276,7 @@ fn doctor_lists_each_row_in_order() {
             "provider",
             "config",
             "languages",
+            "test convention",
             "scry findings",
             "spellbook rules",
             "ledger",
@@ -349,6 +350,40 @@ fn doctor_reads_the_languages_tables_and_the_imports_query() {
     );
     let got = rows_on_vendored(project_dir, &good_env(home.path()));
     assert!(row(&got, "languages").unwrap_err().contains("tests_fro"));
+}
+
+#[test]
+fn doctor_says_when_a_used_language_has_no_test_convention() {
+    let d = git_project();
+    write(d.path(), "src/shop/cart.py", "def total():\n    pass\n");
+    write(d.path(), "README.md", "# shop\n");
+    write(d.path(), "data.json", "{}\n");
+    let home = tempfile::tempdir().unwrap();
+    let got = rows_on_vendored(d.path(), &good_env(home.path()));
+    let notice = row(&got, "test convention").unwrap();
+    let file = d.path().join(".sorcerer/languages/python/language.toml");
+    assert!(notice.contains("python"), "{notice}");
+    assert!(notice.contains(&file.display().to_string()), "{notice}");
+    assert!(
+        notice.contains("[test] tests_for = \"{= dir =}/{= stem =}_test.py\""),
+        "{notice}"
+    );
+    // languages with no units never get the row's notice
+    assert!(
+        !notice.contains("markdown") && !notice.contains("json"),
+        "{notice}"
+    );
+}
+
+#[test]
+fn doctor_stays_quiet_once_the_project_sets_its_test_convention() {
+    let d = cart_project();
+    let home = tempfile::tempdir().unwrap();
+    let got = rows_on_vendored(d.path(), &good_env(home.path()));
+    assert_eq!(
+        row(&got, "test convention").unwrap(),
+        "every language with units has one"
+    );
 }
 
 fn rows_on_vendored(dir: &Path, env: &Env) -> Vec<(String, Result<String, String>)> {

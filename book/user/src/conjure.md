@@ -321,7 +321,9 @@ Some more, as a project would write them:
 | Ruby (RSpec), `lib/a/b.rb` in `spec/a/b_spec.rb` | `tests_for = "{= dir =}/{= stem =}_spec.rb"`, `dir_replace = ["lib/", "spec/"]` |
 
 Without a `[test]`, conjure works from the file and its imports alone, and `conjure doctor` lists
-the language without `tests`. A pack can carry the table for the projects made from it: its
+the language without `tests`. Its `test convention` row also names each language your project
+uses that has none, with the file to write and a line to put in it; it is a notice, so doctor
+still exits 0. Languages with no units (JSON, Markdown) are never named. A pack can carry the table for the projects made from it: its
 `.sorcerer/languages/` is copied in with the rest of its `.sorcerer/`.
 
 ## What conjure may write
@@ -444,7 +446,8 @@ conjure: today's budget ($3.00) is spent. Conjuring resumes tomorrow; "conjure c
 - call a model in a test: its tests and its eval replay recorded replies.
 
 `conjure doctor` prints a row for git, the provider and what its aliases mean, your settings, the
-languages (and whether each has its test and import tables), scry's findings file, whether changes
+languages (and whether each has its test and import tables), the languages that still need a
+test convention, scry's findings file, whether changes
 are checked against spellbook's rules, the ledger,
 the records and whether the editor's server needs the project trusted. `conjure trust` puts the
 project on the same trust list as `scry trust`, for a project whose config runs code or moves
