@@ -361,7 +361,12 @@ fn doctor_says_when_a_used_language_has_no_test_convention() {
     let home = tempfile::tempdir().unwrap();
     let got = rows_on_vendored(d.path(), &good_env(home.path()));
     let notice = row(&got, "test convention").unwrap();
-    let file = d.path().join(".sorcerer/languages/python/language.toml");
+    let file = d
+        .path()
+        .join(".sorcerer")
+        .join("languages")
+        .join("python")
+        .join("language.toml");
     assert!(notice.contains("python"), "{notice}");
     assert!(notice.contains(&file.display().to_string()), "{notice}");
     assert!(

@@ -214,7 +214,8 @@ fn test_convention_row(project: &Project, cache: &GrammarCache) -> String {
 fn missing_test_convention_text(project: &Project, language: &Language) -> String {
     let file = project
         .root
-        .join(".sorcerer/languages")
+        .join(".sorcerer")
+        .join("languages")
         .join(&language.name)
         .join("language.toml");
     let extension = language
