@@ -48,9 +48,18 @@ pub struct Look<'a> {
 pub struct Triage {
     /// The records of the regions now in the file that lackey acts on, old and new.
     pub acted_on: Vec<RegionRecord>,
-    /// Jev was asked and the request was larger than it can read, so nothing it would have
-    /// classified is kept (the person is told, see `Server::triage`).
-    pub too_large_for_jev: bool,
+    /// Whether Jev could read what it was asked.
+    pub jev_window: JevWindow,
+}
+
+/// Whether what triage sent Jev fitted in what it can read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JevWindow {
+    /// Jev read the request, or was not asked.
+    Fitted,
+    /// The request was larger than Jev can read, even with its long context: nothing it would
+    /// have classified is kept, and the person is told (see `Server::triage`).
+    Exceeded,
 }
 
 /// Classifies the regions the change makes and keeps them; gives back the records of the
@@ -64,7 +73,8 @@ pub struct Triage {
 /// 4. The rest goes to Jev as one batch, each region with its context (`context_of`: the lines
 ///    around it, its section, the session's changes and this change), when the triage cap and
 ///    the day's cap allow; when they do not, or there is no Jev, the rest stays unclassified
-///    (and is asked at its next change).
+///    (and is asked at its next change). A request larger than Jev can read keeps nothing
+///    either, and the triage says so (`JevWindow::Exceeded`).
 ///
 /// Example: a new sentence in a docstring is a hunk region; Jev says claim 0.91, addressed 0.82,
 /// and it is kept as a claim to check on save.
@@ -95,7 +105,10 @@ pub fn triage_change(look: &Look, deps: &TriageDeps, cancel: &Cancel) -> Triage 
         })
         .collect();
     let asked = asked_of_jev(&for_jev, look, deps, cancel);
-    let too_large_for_jev = asked.is_err();
+    let jev_window = match &asked {
+        Ok(_) => JevWindow::Fitted,
+        Err(TooLargeForJev) => JevWindow::Exceeded,
+    };
     records.extend(
         asked
             .unwrap_or_default()
@@ -105,7 +118,7 @@ pub fn triage_change(look: &Look, deps: &TriageDeps, cancel: &Cancel) -> Triage 
     let _ = deps.regions.put(&records);
     Triage {
         acted_on: acted_on_in(look.file, look.after, deps),
-        too_large_for_jev,
+        jev_window,
     }
 }
 

@@ -30,7 +30,7 @@ use crate::ports::session_changes::SessionChanges;
 use crate::ports::syntax::Syntax;
 use crate::usecases::answer_regions::{AnswerDeps, answer_saved};
 use crate::usecases::label_region::{dismiss_region, label_region};
-use crate::usecases::triage_regions::{Look, TriageDeps, triage_change};
+use crate::usecases::triage_regions::{JevWindow, Look, TriageDeps, triage_change};
 
 use super::server_state::Server;
 use super::working::LineWatch;
@@ -96,7 +96,7 @@ impl Server {
             after,
             landed_by_tools: &landed_by_tools,
         };
-        if triage_change(&look, &deps, cancel).too_large_for_jev {
+        if triage_change(&look, &deps, cancel).jev_window == JevWindow::Exceeded {
             self.client
                 .say_once("jev-too-large", MessageType::WARNING, JEV_CANNOT_READ);
         }

@@ -382,8 +382,9 @@ total (verb `decide`).
 - A drop that looks unintended, an unsure one, and one Jev was not asked about (no key, the call
   failed, more than 5) are in the step message: `conjure: changed seat_walk_in.rs (1 line) ·
   seat the walk-in · asked again for commands-use-ports · dropped: std::fs::write in
-  seat_walk_in.rs (looks unintended)` (`maybe unintended`, `not checked`). The command line prints
-  `dropped: …` on its own line.
+  seat_walk_in.rs (looks unintended)` (`maybe unintended`, `not checked`). Jev reads both answers
+  whole; when they are larger than it can read, even with its long context, the drops say `not
+  checked: larger than Jev can read`. The command line prints `dropped: …` on its own line.
 - A drop Jev calls legitimate is said quietly: on the change's mark (`dropped on purpose:
   std::fs::write in seat_walk_in.rs (moved elsewhere)`), on the command line, and in the change's
   record (`retry_drops` in `changes.jsonl`, every drop with its verdict).

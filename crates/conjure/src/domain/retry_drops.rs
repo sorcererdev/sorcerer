@@ -21,9 +21,6 @@ const LEGITIMATE_AT: f64 = 0.7;
 /// A drop looks unintended when Jev puts at most this much there.
 const UNINTENDED_AT: f64 = 0.3;
 
-/// The longest text of either answer's diff Jev is given, in bytes: about 3,000 tokens.
-const MAX_DIFF_BYTES: usize = 12_000;
-
 /// What a name in a text is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NameKind {
@@ -256,7 +253,7 @@ pub struct RetryAsked {
 
 /// One question per drop (at most [`MAX_DROPS_ASKED`]), each a choice between the rule asking
 /// for the removal, the code moving elsewhere, and behaviour the goal needs being lost. They
-/// share the rules, the goal and both diffs, so they go to Jev as one call.
+/// share the rules, the goal and both diffs, each whole, so they go to Jev as one call.
 ///
 /// Example: the drop `std::fs::write in seat.rs`, after the rule `commands-use-ports`, is asked
 /// as `retry-drop-0` with the context `dropped-0` = ``the call `std::fs::write` at
@@ -275,8 +272,8 @@ pub fn drop_questions(drops: &[Dropped], asked: &RetryAsked) -> Vec<Question> {
             context: vec![
                 ("goal".into(), asked.goal.clone()),
                 ("rules".into(), asked.rules.clone()),
-                ("first_answer".into(), shortened(&asked.first_diff)),
-                ("retry".into(), shortened(&asked.retry_diff)),
+                ("first_answer".into(), asked.first_diff.clone()),
+                ("retry".into(), asked.retry_diff.clone()),
                 (format!("dropped-{n}"), dropped_text(dropped)),
             ],
             unsure: UnsureAnswer::NotAllowed,
@@ -315,15 +312,6 @@ fn dropped_text(dropped: &Dropped) -> String {
         "{what} `{}` at {}:{}: `{}`",
         dropped.name, dropped.file, dropped.line, dropped.line_text
     )
-}
-
-/// The diff cut to [`MAX_DIFF_BYTES`] at a line's end, saying so.
-fn shortened(diff: &str) -> String {
-    if diff.len() <= MAX_DIFF_BYTES {
-        return diff.to_string();
-    }
-    let cut = diff[..MAX_DIFF_BYTES].rfind('\n').unwrap_or(0);
-    format!("{}\n(the rest of the diff is left out)\n", &diff[..cut])
 }
 
 /// The verdict a choice's answer gives: legitimate when at least 0.7 of it is on the rule or on
@@ -579,5 +567,34 @@ mod tests {
             quiet_drops_text(&drops),
             "dropped on purpose: std::fs::write in close_table.txt (moved elsewhere)"
         );
+    }
+
+    #[test]
+    fn both_diffs_go_to_jev_whole_however_long() {
+        let dropped = Dropped {
+            kind: NameKind::Call,
+            name: "write".into(),
+            file: "src/seat.txt".into(),
+            line: 2,
+            line_text: String::new(),
+            column: 0,
+        };
+        let long_diff = "+ a line of the first answer\n".repeat(2_000);
+        let asked = RetryAsked {
+            rules: String::new(),
+            goal: String::new(),
+            first_diff: long_diff.clone(),
+            retry_diff: long_diff.clone(),
+        };
+        let question = &drop_questions(&[dropped], &asked)[0];
+        let context = |name: &str| {
+            question
+                .context
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, text)| text.clone())
+        };
+        assert_eq!(context("first_answer"), Some(long_diff.clone()));
+        assert_eq!(context("retry"), Some(long_diff));
     }
 }

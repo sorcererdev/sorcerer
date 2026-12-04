@@ -257,8 +257,10 @@ run log (`scry log`).
 - **The trust question**, once a session (below).
 - **A pass was skipped** after its review call, because Jev could not answer one of its
   questions (scry does not judge on a guess): `scry: a pass was skipped: Jev did not answer;
-  nothing it found was stored, and its units are sent again at the next save`. The status line
-  ends with `skipped, see "scry log"`, and the run log holds the review's whole reply.
+  nothing it found was stored, and its units are sent again at the next save`. When what scry
+  asked Jev is larger than Jev can read, even with its long context, the reason reads `the change
+  is larger than Jev can read` instead. The status line ends with `skipped, see "scry log"`, and
+  the run log holds the review's whole reply.
 
 A review call that fails (a model error, a timeout) ends the status line with `review failed,
 see "scry log"` and shows no message.
