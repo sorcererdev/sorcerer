@@ -294,7 +294,8 @@ Journal
   the next one are folded into `○ …11 more`; `zo` opens the fold. A task that kept no list says
   `no list kept · 7 files`.
 - **Question** is the open question's first line and where it is (`in models/order.py:12`, or `in
-  the task's note`). You do not answer in this buffer; `a` takes you to it.
+  the task's note`). A task parked on its question still shows it, at the instruction's line,
+even after you saved all its files. You do not answer in this buffer; `a` takes you to it.
 - **Files** are every file the task wrote, with `●` on one whose change is not saved yet and the
   lines added and taken. A file you closed without saving has lost the task's change, so its row
   says so (`✗`), it is not counted as not saved and `s` has nothing to write there.

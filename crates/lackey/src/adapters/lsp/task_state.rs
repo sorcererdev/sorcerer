@@ -267,10 +267,14 @@ impl Server {
         files: &[ShownFile],
         viewed: &ViewedTask,
     ) -> TaskView {
-        let view = task_view_of(record, &viewed.progress, run_started, self.home_of(record))
+        let home = self.home_of(record);
+        let question = self
+            .question_of(&record.id)
+            .or_else(|| QuestionView::parked(record, &home));
+        let view = task_view_of(record, &viewed.progress, run_started, home)
             .with_files(files.iter().map(file_view_of).collect())
             .with_journal(&viewed.journal)
-            .asking(self.question_of(&record.id));
+            .asking(question);
         match &viewed.done_text {
             Some(done_text) if !record.state.agent_runs() => view.ended_with(done_text),
             _ => view,
@@ -287,7 +291,8 @@ impl Server {
         }
     }
 
-    /// The question the task waits on in a line of a file, if any.
+    /// The question the task waits on in a line of a file, if any (a live wait, at most two
+    /// minutes; a parked task's question is on its record).
     fn question_of(&self, task: &str) -> Option<QuestionView> {
         let prefix = format!("{task}-");
         lock(&self.asks)

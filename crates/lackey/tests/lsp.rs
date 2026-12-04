@@ -2670,6 +2670,8 @@ fn a_waiting_task_whose_files_are_all_saved_is_still_answered_and_resumed() {
         (Some("waiting"), Some("waitingForAnswer"))
     );
     assert_eq!(view["files"][0]["saved"], "saved");
+    // and with its question, though nobody waits on the line any more: the task buffer says it
+    assert_eq!(view["question"]["text"], "Refuse at two hours, or at one?");
     let lines = || {
         std::fs::read_to_string(project.root.join(".sorcerer/state/lackey/tasks.jsonl"))
             .unwrap()

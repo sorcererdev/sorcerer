@@ -726,7 +726,8 @@ builds it from the record, the files (`file_view_of`: the uri, the first changed
 lines added and taken, `saved`, `new`), this run's start (`LiveTask::run_started`), what the task said last (`ViewedTask`: its
 `TaskProgress`, its `JournalLines`, its done message; a finished task keeps its own in `ShownTask::viewed`, built by `viewed_at_end`, so the view of one that is not the last the server heard, sent when its file is saved, still has them), the instruction's line (`home_of`: where
 the task's mark is now, else where it was asked) and a question pending on a line
-(`question_of`). A `waiting` task stands `waitingForAnswer` and its text is what its run's end
+(`question_of`), else, for a task parked on its question, the record's question at the
+instruction's line (`QuestionView::parked` in `domain/task_view.rs`). A `waiting` task stands `waitingForAnswer` and its text is what its run's end
 said, as an ended one's is its done message. It is sent on each change (`task_changed`), at
 most once in `ServerConfig::task_view_every` (`TASK_VIEW_EVERY`, 250 ms: four times a second):
 `TaskSends::turn` answers `Now`, `After(wait)` (a thread sends the view as it is then) or

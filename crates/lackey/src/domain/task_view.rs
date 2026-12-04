@@ -131,6 +131,27 @@ pub struct QuestionView {
     pub in_note: bool,
 }
 
+impl QuestionView {
+    /// The question a parked task waits on, from its record: nobody waits on a line for it any
+    /// more (that wait lasts two minutes), but the task does, so the view still names it, at
+    /// the instruction's line (`home`), where the task was asked. `None` for a task that is not
+    /// waiting, or waits on no question.
+    ///
+    /// Example: a task waiting on "Refuse at two hours, or at one?", asked at line 12 of
+    /// `models/order.txt`, shows that question at `models/order.txt`, line 11 from 0.
+    pub fn parked(record: &TaskRecord, home: &Place) -> Option<QuestionView> {
+        if record.state != TaskState::Waiting {
+            return None;
+        }
+        record.question.as_ref().map(|question| QuestionView {
+            text: question.text.clone(),
+            uri: home.uri.clone(),
+            line: home.line,
+            in_note: false,
+        })
+    }
+}
+
 /// One entry of the journal, as the editor shows it: when, from the task's start, and what.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct JournalLine {
@@ -388,6 +409,39 @@ mod tests {
             view.text,
             "5 of 16 \u{b7} writing invoice.txt (212 lines) \u{b7} $0.61"
         );
+    }
+
+    #[test]
+    fn a_parked_task_names_its_question_at_the_instruction() {
+        let home = Place {
+            uri: "file:///p/models/order.txt".into(),
+            line: 11,
+        };
+        let question = crate::domain::task::OpenQuestion {
+            id: "q1".into(),
+            text: "Refuse at two hours, or at one?".into(),
+            options: Vec::new(),
+            default: None,
+        };
+        let waiting = TaskRecord {
+            state: TaskState::Waiting,
+            question: Some(question.clone()),
+            ..running_record()
+        };
+        assert_eq!(
+            QuestionView::parked(&waiting, &home),
+            Some(QuestionView {
+                text: "Refuse at two hours, or at one?".into(),
+                uri: "file:///p/models/order.txt".into(),
+                line: 11,
+                in_note: false,
+            })
+        );
+        let done = TaskRecord {
+            state: TaskState::Done,
+            ..waiting
+        };
+        assert_eq!(QuestionView::parked(&done, &home), None);
     }
 
     #[test]
