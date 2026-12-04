@@ -17,6 +17,7 @@ const EXE = process.platform === 'win32' ? 'scry.exe' : 'scry';
 const SUITES: Record<string, (base: string) => Promise<void>> = { scry: fakeServerSuite, download: downloadSuite };
 
 async function main(): Promise<void> {
+  dropModelKeys();
   const chosen = (process.env.SCRY_E2E_SUITES ?? 'scry,download').split(',').map(s => s.trim()).filter(s => s !== '');
   for (const suite of chosen) {
     if (!SUITES[suite]) throw new Error(`no e2e suite ${suite}; the suites are ${Object.keys(SUITES).join(', ')}`);
@@ -27,6 +28,16 @@ async function main(): Promise<void> {
       rmSync(base, { recursive: true, force: true, maxRetries: 5 });
     }
   }
+}
+
+// A key exported in the person's shell must not reach a server (no test calls a model): this
+// process's environment is passed on to VS Code and from it to the server, so the known keys
+// are dropped here, and --force-disable-user-env keeps VS Code (on macOS and Linux) from
+// running the login shell and taking the keys back from its profile.
+const MODEL_KEYS = ['JEV_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+
+function dropModelKeys(): void {
+  for (const key of MODEL_KEYS) delete process.env[key];
 }
 
 function write(path: string, text: string): void {
@@ -43,7 +54,7 @@ async function launch(suite: string, base: string, ws: string, env: Record<strin
     extensionDevelopmentPath: ROOT,
     extensionTestsPath: join(__dirname, 'index.js'),
     launchArgs: [ws, '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes',
-      `--user-data-dir=${join(base, 'ud')}`],
+      '--force-disable-user-env', `--user-data-dir=${join(base, 'ud')}`],
     extensionTestsEnv: { SCRY_E2E_SUITE: suite, SCRY_E2E_WS: ws, ...env },
   });
 }
