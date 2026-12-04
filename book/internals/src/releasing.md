@@ -38,7 +38,7 @@ The files:
   which the release attaches beside the binaries: two files a runner for each shipped language (62 for thirty-one),
   310 in a release (GitHub's limit is 1000), about 61 MB a platform (SQL's library is the
   largest, about 13 MB, then C#'s at 7 MB, Kotlin's at 6 MB and OCaml's, Scala's and Haskell's at 4 MB;
-  a whole run took about 2 minutes on the Linux and Windows runners). `examples/build-grammars.rs` prints each library with its size and fails on
+  a dry run took 2 minutes on each Linux runner, 3 on macOS arm, 5 on Windows and 10 on macOS Intel). `examples/build-grammars.rs` prints each library with its size and fails on
   one over `LIBRARY_CAP` (20 MB, in `adapters/grammar.rs`), the most `GrammarCache::user`
   downloads, so a release never carries a grammar every user would have to compile. The
   workflow also runs by hand (`workflow_dispatch`, Actions → build-grammars → Run workflow on
