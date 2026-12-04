@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use chrono::{DateTime, Utc};
+
 use sorcerer_core::Cancel;
 use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::ports::ledger::Ledger;
@@ -52,6 +54,9 @@ pub struct LiveTask {
     /// The instruction's first sentence, for the status line and the marks.
     pub title: String,
     record: Mutex<TaskRecord>,
+    /// When this run started: the task's start for its first run, the answer's for a resumed
+    /// one. The clock on the task's line and the ledger's seconds count from here.
+    pub run_started: DateTime<Utc>,
     /// Whether the agent spoke through a medium in this turn: if it did not, its final text is
     /// posted so nothing it said is lost.
     spoke: AtomicBool,
@@ -66,11 +71,19 @@ pub struct LiveTask {
 }
 
 impl LiveTask {
+    /// A task's first run, starting at the record's start.
     pub fn new(record: TaskRecord) -> LiveTask {
+        let started = record.started;
+        LiveTask::running_from(record, started)
+    }
+
+    /// A run of the task that starts at `run_started`: a resumed run's clock starts again.
+    pub fn running_from(record: TaskRecord, run_started: DateTime<Utc>) -> LiveTask {
         LiveTask {
             id: record.id.clone(),
             title: title_of(&record.instruction),
-            shown: Mutex::new(Shown::starting_at(record.started)),
+            shown: Mutex::new(Shown::starting_at(run_started)),
+            run_started,
             record: Mutex::new(record),
             spoke: AtomicBool::new(false),
             used: Mutex::new(UsageSeen::default()),
@@ -135,6 +148,11 @@ impl LiveTask {
 
     pub fn has_spoken(&self) -> bool {
         self.spoke.load(Ordering::SeqCst)
+    }
+
+    /// How long this run has gone on, in seconds, at `now`.
+    pub fn run_seconds(&self, now: DateTime<Utc>) -> f64 {
+        (now - self.run_started).num_milliseconds().max(0) as f64 / 1000.0
     }
 
     /// Whether it is still running or asking.

@@ -6,6 +6,7 @@
 //!   `tool_calls.rs` (`answer_tool_call`, the six mediums), `permissions.rs`
 //!   (`answer_permission`, Bash asked once) or `feed.rs` (`edits_for_agent`, the hook).
 //! - `finish.rs`: `finish_task` (the record, the ledger, the done message).
+//! - `resume.rs`: `resume_task` (a waiting task's answer starts its session again).
 //! - `task_deps.rs`: `TaskDeps` and `LiveTask`, what a task's threads share.
 
 mod answer_request;
@@ -13,6 +14,7 @@ mod feed;
 mod finish;
 mod follow;
 mod permissions;
+mod resume;
 mod showing;
 mod start;
 mod task_deps;
@@ -22,5 +24,6 @@ pub use answer_request::answer_request;
 pub use feed::STOP_EVENT;
 pub use finish::{Ending, TASK_VERB, finish_task};
 pub use follow::follow_task;
+pub use resume::{ResumeOrder, ResumeRefused, resume_task};
 pub use start::{StartedTask, TaskOrder, TaskRefused, start_task};
 pub use task_deps::{LiveTask, TaskDeps};

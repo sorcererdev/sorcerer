@@ -8,9 +8,10 @@ use std::sync::Arc;
 use lackey::adapters::task_runner::TaskRunner;
 use lackey::domain::agent_event::{AgentEvent, Finished};
 use lackey::domain::plan::{Step as PlanStep, StepState};
-use lackey::domain::task::TaskState;
+use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
 use lackey::domain::token_cost::TokenUsage;
-use lackey::usecases::run_task::{TaskOrder, TaskRefused};
+use lackey::ports::agent::Session;
+use lackey::usecases::run_task::{ResumeOrder, ResumeRefused, TaskOrder, TaskRefused};
 use serde_json::{Value, json};
 use sorcerer_core::domain::errand::Errand;
 use support::{MovableClock, RecordingEditor, ScriptedAgent, Step, TempProject, tool_use};
@@ -1102,4 +1103,296 @@ fn a_task_with_no_event_for_thirty_seconds_says_no_news() {
             .is_some_and(|line| !line.contains("no news")),
         "{progress:?}"
     );
+}
+
+// Resume and the cap across runs (design 2.5). The first run ends as an ask nobody answered
+// would leave it: parked `waiting` on its question, with its session kept.
+
+fn open_question() -> OpenQuestion {
+    OpenQuestion {
+        id: "q1".into(),
+        text: "The table is named orders. Rename it to purchases, or keep it?".into(),
+        options: vec!["rename the table".into(), "keep the table".into()],
+        default: Some("keep the table".into()),
+    }
+}
+
+struct Parked {
+    project: TempProject,
+    editor: Arc<RecordingEditor>,
+    agent: Arc<ScriptedAgent>,
+    runner: TaskRunner,
+    task: String,
+}
+
+/// A task run once with `first` and parked on a question; each later script is a resumed run.
+fn parked(first: Vec<Step>, later: Vec<Vec<Step>>) -> Parked {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let agent = later
+        .into_iter()
+        .fold(ScriptedAgent::playing(first), ScriptedAgent::then);
+    let agent = Arc::new(agent);
+    let runner = TaskRunner::open(project.deps(editor.clone(), agent.clone())).unwrap();
+    let ran = runner.run(&order()).unwrap();
+    let parked = Parked {
+        task: ran.id.clone(),
+        project,
+        editor,
+        agent,
+        runner,
+    };
+    parked.park();
+    parked
+}
+
+impl Parked {
+    /// Parks the task on its question again, as its last record stands.
+    fn park(&self) {
+        let now = self.record();
+        let waiting = TaskRecord {
+            state: TaskState::Waiting,
+            question: Some(open_question()),
+            ..now
+        };
+        self.runner.deps().tasks.append(&waiting).unwrap();
+    }
+
+    fn record(&self) -> TaskRecord {
+        let tasks = self.runner.deps().tasks.read().unwrap().tasks;
+        tasks.into_iter().find(|task| task.id == self.task).unwrap()
+    }
+
+    fn order(&self, answer: &str) -> ResumeOrder {
+        ResumeOrder {
+            task: self.task.clone(),
+            answer: answer.into(),
+            edits_since: None,
+        }
+    }
+
+    fn answer(&self, answer: &str) -> Result<TaskRecord, ResumeRefused> {
+        self.runner.answer(&self.order(answer))
+    }
+
+    /// The task's rows in the ledger, in dollars, in order.
+    fn ledger_rows(&self) -> Vec<f64> {
+        self.project
+            .state("../ledger.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str::<Errand>(line).unwrap())
+            .filter(|errand| errand.verb == "task")
+            .map(|errand| errand.cost_usd.unwrap())
+            .collect()
+    }
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
+
+#[test]
+fn an_answer_to_a_waiting_task_resumes_its_session_with_what_is_left_of_the_cap() {
+    let parked = parked(vec![Step::Finish(1.12)], vec![vec![Step::Finish(1.50)]]);
+    let record = parked.answer("keep the table, but add a TODO").unwrap();
+
+    let requests = parked.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let resumed = &requests[1];
+    assert_eq!(resumed.task, parked.task);
+    assert_eq!(resumed.session, Session::Resumed("s1".into()));
+    assert!(close(resumed.budget_usd, 0.88), "{}", resumed.budget_usd);
+    assert_eq!(resumed.max_turns, 57);
+    assert!(
+        resumed.prompt.contains(&open_question().text),
+        "{}",
+        resumed.prompt
+    );
+    assert!(resumed.prompt.contains("keep the table, but add a TODO"));
+    assert_eq!(resumed.system, requests[0].system);
+    assert_eq!(record.state, TaskState::Done);
+    assert_eq!(record.question, None);
+    assert!(
+        parked
+            .project
+            .state(&format!("tasks/{}/journal.md", parked.task))
+            .contains("keep the table, but add a TODO")
+    );
+}
+
+#[test]
+fn a_resumed_run_counts_only_what_the_session_total_grew() {
+    let parked = parked(vec![Step::Finish(0.0032)], vec![vec![Step::Finish(0.0040)]]);
+    assert!(close(parked.record().cost_usd, 0.0032));
+    let record = parked.answer("rename the table").unwrap();
+    assert!(close(record.cost_usd, 0.0040), "{}", record.cost_usd);
+    assert!(close(record.session_spend.reported_total, 0.0040));
+}
+
+#[test]
+fn a_run_stopped_before_its_result_is_not_counted_twice_at_the_next_resume() {
+    let parked = parked(
+        vec![Step::Finish(0.0032)],
+        vec![
+            vec![a_call_costing("msg_2", 0.0005), Step::Hang],
+            vec![Step::Finish(0.0050)],
+        ],
+    );
+    let started = parked.runner.resume(&parked.order("rename it")).unwrap();
+    let cancel = started.live.cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        cancel.cancel();
+    });
+    let stopped = parked.runner.follow(started);
+    assert_eq!(stopped.state, TaskState::Stopped);
+    assert!(close(stopped.cost_usd, 0.0037), "{}", stopped.cost_usd);
+    parked.park();
+    let record = parked.answer("rename it, really").unwrap();
+    // the session's total is $0.0050, the stopped run's $0.0005 is in it: $0.0013 more
+    assert!(close(record.cost_usd, 0.0050), "{}", record.cost_usd);
+    let rows = parked.ledger_rows();
+    assert_eq!(rows.len(), 3);
+    assert!(close(rows[2], 0.0013), "{rows:?}");
+}
+
+#[test]
+fn the_ledger_rows_of_a_resumed_task_add_up_to_its_record() {
+    let parked = parked(
+        vec![Step::Finish(0.40)],
+        vec![vec![Step::Finish(0.65)], vec![Step::Finish(0.71)]],
+    );
+    parked.answer("one").unwrap();
+    parked.park();
+    let record = parked.answer("two").unwrap();
+    let rows = parked.ledger_rows();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(close(rows[1], 0.25) && close(rows[2], 0.06), "{rows:?}");
+    assert!(close(rows.iter().sum::<f64>(), record.cost_usd));
+    assert!(close(record.cost_usd, 0.71));
+}
+
+#[test]
+fn the_turns_of_each_run_are_added() {
+    let parked = parked(vec![Step::Finish(0.1)], vec![vec![Step::Finish(0.2)]]);
+    assert_eq!(parked.record().turns, 3);
+    assert_eq!(parked.answer("yes").unwrap().turns, 6);
+}
+
+#[test]
+fn a_task_is_stopped_when_its_spend_reaches_the_cap_across_runs() {
+    let parked = parked(
+        vec![Step::Finish(1.50)],
+        vec![vec![
+            a_call_costing("msg_2", 0.30),
+            a_call_costing("msg_3", 0.30),
+            Step::Hang,
+        ]],
+    );
+    let requests = || parked.agent.requests.lock().unwrap().clone();
+    let record = parked.answer("go on").unwrap();
+    assert!(close(requests()[1].budget_usd, 0.50));
+    assert_eq!(record.state, TaskState::Stopped);
+    assert!(close(record.cost_usd, 2.10), "{}", record.cost_usd);
+    let finished = parked.editor.finished.lock().unwrap().clone();
+    assert_eq!(
+        finished.last().unwrap().1,
+        "lackey: this task has spent its $2.00 · stopped · 0 files"
+    );
+}
+
+#[test]
+fn a_task_with_its_cap_spent_is_not_resumed() {
+    let parked = parked(vec![Step::Finish(1.97)], Vec::new());
+    let refused = parked.answer("go on").unwrap_err();
+    assert_eq!(
+        refused.text(),
+        "lackey: this task has spent its $2.00 · write a new instruction"
+    );
+    assert_eq!(parked.agent.requests.lock().unwrap().len(), 1);
+    assert_eq!(parked.record().state, TaskState::Waiting);
+}
+
+#[test]
+fn a_resume_is_refused_while_another_task_runs() {
+    let parked = parked(vec![Step::Finish(0.3)], Vec::new());
+    let other = TaskRecord::started(
+        "t-other",
+        "Rename Order to Purchase everywhere.",
+        "src/a.txt",
+        1,
+        "2026-11-26T20:00:00Z".parse().unwrap(),
+    );
+    parked.runner.deps().tasks.append(&other).unwrap();
+    let refused = parked.answer("go on").unwrap_err();
+    assert_eq!(
+        refused.text(),
+        "lackey: busy with \"rename Order to Purchase everywhere\" · send again when it ends"
+    );
+    assert_eq!(parked.record().state, TaskState::Waiting);
+}
+
+#[test]
+fn only_a_waiting_task_is_resumed() {
+    let parked = parked(vec![Step::Finish(0.3)], Vec::new());
+    let done = TaskRecord {
+        state: TaskState::Done,
+        question: None,
+        ..parked.record()
+    };
+    parked.runner.deps().tasks.append(&done).unwrap();
+    assert_eq!(
+        parked.answer("go on").unwrap_err().text(),
+        format!(
+            "lackey: task {} is not waiting for an answer (it is done)",
+            parked.task
+        )
+    );
+    let unknown = ResumeOrder {
+        task: "t-none".into(),
+        ..parked.order("go on")
+    };
+    assert_eq!(
+        parked.runner.answer(&unknown).unwrap_err().text(),
+        "lackey: no task t-none"
+    );
+}
+
+#[test]
+fn a_gone_session_offers_the_answer_as_a_new_task() {
+    let parked = parked(
+        vec![Step::Finish(0.3)],
+        vec![vec![Step::Event(AgentEvent::SessionGone)]],
+    );
+    let record = parked.answer("keep the table").unwrap();
+    assert_eq!(record.state, TaskState::Done);
+    assert_eq!(record.note.as_deref(), Some("session gone"));
+    assert!(close(record.cost_usd, 0.3));
+    let finished = parked.editor.finished.lock().unwrap().clone();
+    assert_eq!(
+        finished.last().unwrap().1,
+        "lackey: that session is gone · your answer is offered as a new task"
+    );
+    assert_eq!(parked.ledger_rows(), [0.3, 0.0]);
+}
+
+#[test]
+fn the_resume_message_names_the_files_still_unsaved() {
+    let parked = parked(
+        vec![
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" }),
+            ),
+            Step::Finish(0.3),
+        ],
+        vec![vec![Step::Finish(0.5)]],
+    );
+    parked.answer("keep the table").unwrap();
+    let prompt = parked.agent.requests.lock().unwrap()[1].prompt.clone();
+    assert!(
+        prompt.contains("so do not re-do them: src/cancel.txt"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Files may have changed since you stopped: read before you write."));
 }

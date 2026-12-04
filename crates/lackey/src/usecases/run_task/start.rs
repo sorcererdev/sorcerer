@@ -125,7 +125,8 @@ pub fn start_task(
     }
 }
 
-fn refuse_a_spent_day(deps: &TaskDeps) -> Result<(), TaskRefused> {
+/// Refuses when the day's cap is spent (or the ledger cannot be read).
+pub(super) fn refuse_a_spent_day(deps: &TaskDeps) -> Result<(), TaskRefused> {
     let errands = deps
         .ledger
         .read()

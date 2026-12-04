@@ -46,6 +46,7 @@ pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
         match running.next_event(LOOK) {
             NextEvent::Waiting => show_quiet_when_due(&live, deps),
             NextEvent::Ended => break Ending::EndedEarly,
+            NextEvent::Event(AgentEvent::SessionGone) => break Ending::SessionGone,
             NextEvent::Event(AgentEvent::Finished(finished)) => {
                 running.close_input();
                 break Ending::Finished(finished);
@@ -92,7 +93,7 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
             model,
             usage,
         } => live.used(message_id, model, *usage),
-        AgentEvent::Text { .. } | AgentEvent::Finished(_) => {}
+        AgentEvent::Text { .. } | AgentEvent::Finished(_) | AgentEvent::SessionGone => {}
     }
 }
 
@@ -157,6 +158,7 @@ pub(super) fn state_after(ending: &Ending, record: &TaskRecord) -> TaskState {
         Ending::Finished(finished) if !finished.is_error => TaskState::Done,
         Ending::Finished(_) | Ending::EndedEarly => TaskState::Failed,
         Ending::Stopped | Ending::CapReached => TaskState::Stopped,
+        Ending::SessionGone => TaskState::Done,
     }
 }
 

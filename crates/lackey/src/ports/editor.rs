@@ -73,6 +73,11 @@ pub trait Editor: Send + Sync {
     fn files_not_saved(&self, _task: &TaskRecord) -> usize {
         0
     }
+    /// The files the task changed that the editor holds unsaved, relative with `/`: a resumed
+    /// task is told them, since its `Read` shows their old text on the disk.
+    fn files_not_saved_named(&self, _task: &TaskRecord) -> Vec<String> {
+        Vec::new()
+    }
     /// The task ended: its done message, its marks on the files it changed, the status line
     /// ended.
     fn finished(&self, task: &TaskRecord, done_text: &str);

@@ -36,6 +36,19 @@ pub enum AgentEvent {
     },
     /// The turn ended.
     Finished(Finished),
+    /// A resumed session could not be found (Claude Code deletes old sessions; another
+    /// machine never had it): nothing ran.
+    SessionGone,
+}
+
+/// What `claude` writes on its error output when `--resume` names a session it does not have.
+const NO_SUCH_SESSION: &str = "No conversation found with session ID";
+
+/// Whether the agent's error output says the session it was to resume is gone.
+///
+/// Example: `No conversation found with session ID: 3f2a…` is a gone session.
+pub fn says_the_session_is_gone(errors: &str) -> bool {
+    errors.contains(NO_SUCH_SESSION)
 }
 
 /// The end of a turn, as the agent reports it.

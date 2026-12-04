@@ -4,7 +4,7 @@ use sorcerer_core::domain::errand::Errand;
 
 use crate::domain::agent_event::Finished;
 use crate::domain::config::PRODUCT;
-use crate::domain::log_text::{cap_spent_text, done_text};
+use crate::domain::log_text::{cap_spent_text, done_text, session_gone_text};
 use crate::domain::session_spend::RunCost;
 use crate::domain::task::TaskRecord;
 
@@ -22,7 +22,13 @@ pub enum Ending {
     Stopped,
     /// Lackey stopped it: its spend over all its runs reached the task's cap.
     CapReached,
+    /// The session it was to resume is gone, so nothing ran; the answer is offered as a new
+    /// task instead.
+    SessionGone,
 }
+
+/// The note on a task whose session was gone when its answer came.
+pub const SESSION_GONE_NOTE: &str = "session gone";
 
 /// The ledger's verb for a task.
 pub const TASK_VERB: &str = "task";
@@ -60,17 +66,22 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
             Ending::EndedEarly => {
                 record.note = Some("the agent ended without finishing its turn".into());
             }
+            Ending::SessionGone => record.note = Some(SESSION_GONE_NOTE.into()),
             Ending::Stopped | Ending::CapReached => {}
         }
     });
     let _ = deps.tasks.append(&record);
-    let _ = deps
-        .ledger
-        .append(&errand_of(&record, run.cost, &deps.config.model));
+    let _ = deps.ledger.append(&errand_of(
+        &record,
+        run.cost,
+        live.run_seconds(now),
+        &deps.config.model,
+    ));
     let not_saved = deps.editor.files_not_saved(&record);
     let done = match ending {
         Ending::CapReached => cap_spent_text(&record, deps.config.budget_per_task, not_saved),
-        _ => done_text(&record, record.seconds(now), not_saved),
+        Ending::SessionGone => session_gone_text(),
+        _ => done_text(&record, live.run_seconds(now), not_saved),
     };
     let _ = deps.journal.write(&record.id, "end", &done);
     deps.editor.finished(&record, &done);
@@ -92,10 +103,11 @@ fn run_cost(live: &LiveTask, ending: &Ending, deps: &TaskDeps) -> RunCost {
         Ending::Stopped | Ending::CapReached => {
             spend.estimated(live.cost_seen(deps.price_of).unwrap_or(cap_left))
         }
+        Ending::SessionGone => spend.estimated(0.0),
     }
 }
 
-fn errand_of(record: &TaskRecord, run_cost: f64, model: &str) -> Errand {
+fn errand_of(record: &TaskRecord, run_cost: f64, run_seconds: f64, model: &str) -> Errand {
     Errand {
         at: record.ended.unwrap_or(record.started),
         product: PRODUCT.into(),
@@ -105,7 +117,7 @@ fn errand_of(record: &TaskRecord, run_cost: f64, model: &str) -> Errand {
         cost_usd: Some(run_cost),
         input_tokens: 0,
         output_tokens: 0,
-        seconds: record.seconds(record.ended.unwrap_or(record.started)),
+        seconds: run_seconds,
         ok: record.state == crate::domain::task::TaskState::Done,
         note: record.note.clone(),
     }

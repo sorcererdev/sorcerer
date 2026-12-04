@@ -18,7 +18,7 @@ use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::{Error, Result};
 
-use crate::domain::agent_event::{AgentEvent, events_of_line};
+use crate::domain::agent_event::{AgentEvent, events_of_line, says_the_session_is_gone};
 use crate::domain::loopback_message::{PORT_VAR, TASK_VAR, TOKEN_VAR};
 use crate::domain::mediums::{PERMISSION_TOOL, SERVER_NAME, TOOL_PREFIX};
 use crate::ports::agent::{Agent, NextEvent, Running, Session, TaskRequest};
@@ -275,11 +275,12 @@ impl Agent for ClaudeAgent {
             return Err(Error::io(&self.runner, e));
         }
         let events = read_events(process.take_stdout().expect("piped"));
-        drain(process.take_stderr().expect("piped"));
+        let errors = read_errors(process.take_stderr().expect("piped"));
         Ok(Box::new(ClaudeRunning {
             process,
             stdin: Some(stdin),
             events,
+            errors,
         }))
     }
 }
@@ -301,25 +302,41 @@ fn read_events(stdout: impl Read + Send + 'static) -> Receiver<AgentEvent> {
     receiver
 }
 
-/// Reads the error output away, so a full pipe never stalls the agent.
-fn drain(stderr: impl Read + Send + 'static) {
+/// The error output, read on a thread of its own so a full pipe never stalls the agent, and
+/// sent whole when it closes: it says why a run ended with no result (a gone session).
+fn read_errors(stderr: impl Read + Send + 'static) -> Receiver<String> {
+    let (sender, receiver) = crossbeam_channel::bounded(1);
     std::thread::spawn(move || {
-        let _ = std::io::copy(&mut BufReader::new(stderr), &mut std::io::sink());
+        let mut errors = String::new();
+        let _ = BufReader::new(stderr).read_to_string(&mut errors);
+        let _ = sender.send(errors);
     });
+    receiver
 }
+
+/// How long the end of the output waits for the error output to close.
+const ERRORS_WAIT: Duration = Duration::from_secs(2);
 
 struct ClaudeRunning {
     process: Process,
     stdin: Option<ChildStdin>,
     events: Receiver<AgentEvent>,
+    errors: Receiver<String>,
 }
 
 impl Running for ClaudeRunning {
+    /// The next event; when the output has ended, a gone session is reported once before the
+    /// end, from what `claude` wrote on its error output.
     fn next_event(&mut self, wait: Duration) -> NextEvent {
         match self.events.recv_timeout(wait) {
             Ok(event) => NextEvent::Event(event),
             Err(RecvTimeoutError::Timeout) => NextEvent::Waiting,
-            Err(RecvTimeoutError::Disconnected) => NextEvent::Ended,
+            Err(RecvTimeoutError::Disconnected) => match self.errors.recv_timeout(ERRORS_WAIT) {
+                Ok(errors) if says_the_session_is_gone(&errors) => {
+                    NextEvent::Event(AgentEvent::SessionGone)
+                }
+                _ => NextEvent::Ended,
+            },
         }
     }
 

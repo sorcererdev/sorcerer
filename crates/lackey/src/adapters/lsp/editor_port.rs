@@ -136,6 +136,16 @@ impl Editor for LspEditor {
             .map_or(0, |server| server.count_unsaved(&task.files))
     }
 
+    fn files_not_saved_named(&self, task: &TaskRecord) -> Vec<String> {
+        self.server().map_or_else(Vec::new, |server| {
+            server
+                .unsaved_of(&task.files)
+                .into_iter()
+                .map(|file| file.path.clone())
+                .collect()
+        })
+    }
+
     fn finished(&self, task: &TaskRecord, done_text: &str) {
         if let Some(server) = self.server() {
             server.task_finished(task, done_text);
@@ -258,6 +268,11 @@ impl Server {
     ///
     /// Example: a task wrote 16 files into the editor's buffers and the person saved two: 14.
     pub(super) fn count_unsaved(&self, files: &[TaskFile]) -> usize {
+        self.unsaved_of(files).len()
+    }
+
+    /// The task's files the editor holds with text the disk does not have, by their paths.
+    pub(super) fn unsaved_of<'a>(&self, files: &'a [TaskFile]) -> Vec<&'a TaskFile> {
         files
             .iter()
             .filter(|file| {
@@ -266,7 +281,7 @@ impl Server {
                     !same_text(&held, &std::fs::read_to_string(&path).unwrap_or_default())
                 })
             })
-            .count()
+            .collect()
     }
 
     /// Whether the buffer's text is not the disk's while the task has neither written the file

@@ -131,6 +131,11 @@ pub fn cap_spent_text(task: &TaskRecord, cap: f64, not_saved: usize) -> String {
     )
 }
 
+/// The message when the session a task was to resume is gone.
+pub fn session_gone_text() -> String {
+    "lackey: that session is gone · your answer is offered as a new task".to_string()
+}
+
 /// The mark on the first changed line of a file a task changed, saying plainly what it is:
 /// `✦ lackey changed this line in task "refuse late cancellations" · 3 files · $0.84`, or
 /// `… · asked in another file · …` on a file other than the one the task was asked in.
