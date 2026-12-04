@@ -213,6 +213,23 @@ impl TaskRecord {
         }
     }
 
+    /// The state a run's end leaves the task in, from the state the run ended in.
+    ///
+    /// An end that is over takes how the person settled the task's files while it waited:
+    /// `kept` or `undone`, since no file waits on them any more. A run that wrote a file has no
+    /// settled files left (`LiveTask::changed_file`), so it ends as it ended; so does an end
+    /// that waits again.
+    ///
+    /// Example: a task whose 3 files were saved while it waited is answered and ends `done`
+    /// having written nothing more: it is `kept`. Had the run written a fourth file, it would be
+    /// `done`, and saving that file keeps it.
+    pub fn ends_in(&self, state: TaskState) -> TaskState {
+        match self.files_settled {
+            Some(settled) if state.is_over() => settled.end_state(),
+            _ => state,
+        }
+    }
+
     /// How long it ran, in seconds; up to `now` while it runs.
     pub fn seconds(&self, now: DateTime<Utc>) -> f64 {
         let end = self.ended.unwrap_or(now);
@@ -359,6 +376,20 @@ mod tests {
         assert_eq!(waiting.question, Some(question()));
         assert_eq!(waiting.ended, None);
         assert_eq!(waiting.files_settled, Some(FilesSettled::Undone));
+    }
+
+    #[test]
+    fn a_run_that_ends_over_takes_how_its_files_were_settled_while_it_waited() {
+        let settled = |files_settled| TaskRecord {
+            files_settled,
+            ..TaskRecord::started("t", "do it", "a.txt", 1, at(0))
+        };
+        let kept = settled(Some(FilesSettled::Kept));
+        assert_eq!(kept.ends_in(TaskState::Done), TaskState::Kept);
+        assert_eq!(kept.ends_in(TaskState::Waiting), TaskState::Waiting);
+        let undone = settled(Some(FilesSettled::Undone));
+        assert_eq!(undone.ends_in(TaskState::Stopped), TaskState::Undone);
+        assert_eq!(settled(None).ends_in(TaskState::Done), TaskState::Done);
     }
 
     #[test]

@@ -2550,7 +2550,28 @@ fn a_waiting_task_whose_files_are_all_saved_is_still_answered_and_resumed() {
     s.marks_until(FILE, |marks| {
         !marks.iter().any(|m| m.message.starts_with("\u{2726}"))
     });
+    // its marks are gone, but the editor still shows it waiting for its answer
+    let view = task_state(&s);
+    assert_eq!(
+        (view["state"].as_str(), view["standing"].as_str()),
+        (Some("waiting"), Some("waitingForAnswer"))
+    );
+    assert_eq!(view["files"][0]["saved"], "saved");
+    let lines = || {
+        std::fs::read_to_string(project.root.join(".sorcerer/state/lackey/tasks.jsonl"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let before_second_save = lines();
+    s.save(FILE);
+    s.settle(Duration::from_millis(200));
     s.stop();
+    assert_eq!(
+        lines(),
+        before_second_save,
+        "a second save records nothing more"
+    );
     let saved = store.read().unwrap().tasks.pop().unwrap();
     assert_eq!(saved.state, TaskState::Waiting);
     assert_eq!(saved.question, waiting.question);
@@ -2566,7 +2587,8 @@ fn a_waiting_task_whose_files_are_all_saved_is_still_answered_and_resumed() {
             edits_since: None,
         })
         .unwrap();
-    assert_eq!(resumed.state, TaskState::Done);
+    // the resumed run wrote nothing more, so its end keeps the files saved while it waited
+    assert_eq!(resumed.state, TaskState::Kept);
     assert_eq!(
         agent.requests.lock().unwrap()[1].session,
         Session::Resumed(SessionId::parse("s1").unwrap())

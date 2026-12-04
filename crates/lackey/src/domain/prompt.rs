@@ -3,6 +3,7 @@
 
 use crate::domain::edits_text::{FileEdit, diff_text};
 use crate::domain::scry_notes::ScryNote;
+use crate::domain::task::FilesSettled;
 use sorcerer_core::domain::paths::forward_slashes;
 
 /// The rules of the editor, appended to the agent's system prompt.
@@ -96,6 +97,8 @@ pub struct ResumePlace {
     /// The person's edits to the task's files since it stopped, when they are known: `None`
     /// when nothing holds the texts the task last saw.
     pub edits_since: Option<Vec<FileEdit>>,
+    /// Whether the person saved, or took back, every file the task wrote while it waited.
+    pub files_settled: Option<FilesSettled>,
 }
 
 /// The first message of a resumed run: the question, the person's answer in their words, and
@@ -113,6 +116,7 @@ pub fn answer_message_text(place: &ResumePlace) -> String {
             place.answer.trim()
         )),
         unsaved_writes_text(&place.unsaved),
+        place.files_settled.map(files_settled_text),
         Some(edits_since_text(place.edits_since.as_deref())),
     ];
     sections
@@ -129,6 +133,18 @@ fn unsaved_writes_text(unsaved: &[String]) -> Option<String> {
             unsaved.join(", ")
         )
     })
+}
+
+/// What the person did with the task's files while it waited. Undone matters most: without
+/// it the agent reads its old text back and writes the same edits again.
+fn files_settled_text(settled: FilesSettled) -> String {
+    match settled {
+        FilesSettled::Kept => "While you waited, the person saved every file you wrote.",
+        FilesSettled::Undone => {
+            "While you waited, the person took back every file you wrote (undo): they hold their text from before the task. Do not write those edits again unless the answer asks for them."
+        }
+    }
+    .to_string()
 }
 
 fn edits_since_text(edits: Option<&[FileEdit]>) -> String {
@@ -211,7 +227,20 @@ mod tests {
             answer: "keep the table, but add a TODO".into(),
             unsaved: vec!["models/order.txt".into(), "billing/invoice.txt".into()],
             edits_since: None,
+            files_settled: None,
         }
+    }
+
+    #[test]
+    fn the_answer_message_says_when_the_person_took_back_the_writes() {
+        let place = ResumePlace {
+            unsaved: Vec::new(),
+            files_settled: Some(FilesSettled::Undone),
+            ..resume_place()
+        };
+        let text = answer_message_text(&place);
+        assert!(text.contains("took back every file you wrote"), "{text}");
+        assert!(text.contains("Do not write those edits again"), "{text}");
     }
 
     #[test]

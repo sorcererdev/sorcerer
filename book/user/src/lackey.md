@@ -242,7 +242,10 @@ a file you edited since is left alone and named; a final newline your editor add
 endings, are not an edit; the task's marks go with it) and *Show journal*. Review the hunks with your
 usual tools (gitsigns, the SCM view); saving every file it changed keeps the task, and its marks
 go. A task that waits on its question keeps waiting when you save (or undo) all its files: only
-your answer ends the wait, and `lackey answer` still resumes it. A task the server was running when it stopped is recorded `interrupted`. If the server ends
+your answer ends the wait, and `lackey answer` still resumes it. Lackey tells the agent, with
+your answer, that you saved or undid its files, so it does not write undone edits again unless
+you ask; when it then finishes without writing anything more, the task is `kept` (or `undone`).
+A task the server was running when it stopped is recorded `interrupted`. If the server ends
 while a task runs (the editor closes or crashes, or its server is killed), the agent stops after
 its next tool call: that call fails, saying the task is over, and nothing more is read, run or
 spent.
