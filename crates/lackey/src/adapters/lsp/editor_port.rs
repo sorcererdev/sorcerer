@@ -21,7 +21,7 @@ use crate::domain::edits_text::FileEdit;
 use crate::domain::mediums::MarkSeverity;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::status::{TaskProgress, home_text, status_text};
-use crate::domain::task::{OpenQuestion, TaskRecord};
+use crate::domain::task::{OpenQuestion, TaskRecord, TaskState};
 use crate::ports::editor::{Asked, Editor, JournalEntry, PermissionAsk, TaskReply, Written};
 
 use super::server_state::{SaidMark, Server, lock};
@@ -161,6 +161,9 @@ impl Editor for LspEditor {
     fn finished(&self, task: &TaskRecord, done_text: &str) {
         if let Some(server) = self.server() {
             server.task_finished(task, done_text);
+            if task.state == TaskState::Waiting {
+                server.task_parked_on_its_question(task);
+            }
         }
     }
 }

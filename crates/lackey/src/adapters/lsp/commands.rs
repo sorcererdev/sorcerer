@@ -82,9 +82,16 @@ impl Server {
             .filter(|(_, start, end)| *start <= last && first <= *end)
             .map(|(record, start, end)| (record, end - start))
             .collect();
+        let question_actions = self.question_actions(&path, first, last);
         let mut actions = self.regions_actions(&on_the_lines);
+        if !question_actions.is_empty() {
+            // a question's lines and the answer under it offer no new task, and one Dismiss,
+            // the question's: the do-this key sends the answer there and must never start a
+            // task with it instead, and the dismiss key must not have two to pick from
+            actions.retain(|action| !runs(action, "lackey.do") && !runs(action, "lackey.dismiss"));
+        }
         actions.extend(self.ask_actions(&path, first, last));
-        actions.extend(self.question_actions(&path, first, last));
+        actions.extend(question_actions);
         actions.extend(self.task_reply_actions(&path, first, last));
         for line in first..=last {
             for task in self.tasks_marked_at(&path, line) {
@@ -329,6 +336,17 @@ impl Server {
         } else {
             self.overrule_placement(id, to);
         }
+    }
+}
+
+/// Whether an action runs the command named.
+fn runs(action: &CodeActionOrCommand, command: &str) -> bool {
+    match action {
+        CodeActionOrCommand::Command(run) => run.command == command,
+        CodeActionOrCommand::CodeAction(action) => action
+            .command
+            .as_ref()
+            .is_some_and(|run| run.command == command),
     }
 }
 

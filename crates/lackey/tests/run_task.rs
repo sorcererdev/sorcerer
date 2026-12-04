@@ -484,6 +484,51 @@ fn a_final_text_that_asks_is_placed_and_parks_the_task_even_after_a_write() {
     assert_eq!(asked, [question]);
 }
 
+#[test]
+fn a_second_ask_while_one_waits_is_not_put_and_the_task_parks_on_the_first() {
+    let run = run(
+        vec![
+            Step::Tool("ask", json!({ "question": "Rename the table too?" })),
+            Step::Tool("ask", json!({ "question": "And the foreign keys?" })),
+            Step::Event(AgentEvent::Finished(Finished {
+                cost: Some(lackey::domain::session_spend::CostReported::WholeSession(
+                    0.3,
+                )),
+                session_id: Some("s1".into()),
+                is_error: false,
+                text: "Eleven files are done. Which of the two do you want?".into(),
+                turns: 2,
+            })),
+        ],
+        &[],
+    );
+    let replies = replies_text(&run.agent);
+    assert!(replies[0].starts_with("No answer yet."), "{}", replies[0]);
+    assert!(
+        replies[1].starts_with("Not asked: your earlier question still waits")
+            && replies[1].contains("It was: Rename the table too?"),
+        "{}",
+        replies[1]
+    );
+    // one question was put to the person, and it is the one the task waits on: neither the
+    // second ask nor the last words that ask took its place
+    let asked = run.editor.questions.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(run.record.state, TaskState::Waiting);
+    assert_eq!(run.record.question, Some(asked[0].clone()));
+    assert_eq!(asked[0].text, "Rename the table too?");
+    // the last words are not dropped: placed as a reply beside the question
+    let shown = run.editor.shown.lock().unwrap().join("\n");
+    assert!(shown.contains("Which of the two do you want?"), "{shown}");
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert!(
+        journal.contains("And the foreign keys?\n→ not put: a question already waits"),
+        "{journal}"
+    );
+}
+
 fn behavior(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
@@ -926,7 +971,7 @@ fn a_final_text_larger_than_jev_can_read_is_sorted_by_the_rule_and_the_journal_s
         run.editor.shown(),
         [
             "notify: lackey: renamed 16 files",
-            "reply (question): refuse late cancellations: Renamed. Rename the table too?"
+            "reply (question): refuse late cancellations: lackey asks: Renamed. Rename the table too?"
         ]
     );
     let journal = run

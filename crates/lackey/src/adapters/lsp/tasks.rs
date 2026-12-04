@@ -404,6 +404,33 @@ impl Server {
         }
     }
 
+    /// The task's text of a file before its first write, without lackey's own lines in it
+    /// (a question placed before that write): `without` gives the text with them out, or
+    /// `None` when they are not there. Its undo and its diff then start from the person's text.
+    pub(super) fn task_file_before_without(
+        &self,
+        id: &str,
+        path: &Path,
+        without: &dyn Fn(&str) -> Option<String>,
+    ) {
+        let follow = |files: &mut Vec<ShownFile>| {
+            for file in files.iter_mut().filter(|file| file.editor_path == path) {
+                if let Some(cleared) = file.before.as_deref().and_then(without) {
+                    file.before = Some(cleared);
+                }
+            }
+        };
+        if let Some(files) = lock(&self.writing).get_mut(id) {
+            follow(files);
+        }
+        if let Some(task) = lock(&self.shown)
+            .iter_mut()
+            .find(|shown| shown.record.id == id)
+        {
+            follow(&mut task.files);
+        }
+    }
+
     fn journal(&self) -> Option<MarkdownJournal> {
         let project = self.project()?;
         Some(MarkdownJournal::at(

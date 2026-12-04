@@ -499,7 +499,19 @@ box, no picker (the picker is only for a command's permission).
   (`<leader>ma`, `ctrl+m a`) sends it; saving never does. When the agent gave options, each is
   an action on the question (*lackey: answer "keep the table"*), and so is its default
   (*answer with its default (keep the table)*). *Dismiss* (`<leader>mlx`) closes the question:
-  a paused task ends `done` with what it did.
+  a paused task ends `done` with what it did. On the question's lines and on your answer, the
+  do-this key only sends the answer: no new task is offered there, and the one *Dismiss* is the
+  question's.
+- **An answer is sent once, and never lost.** Within the wait it goes to the agent as it is.
+  If you send it after the wait, while the agent is still finishing the rest, lackey keeps
+  it (`lackey: answer kept · it is sent when the task pauses`) and resumes the task with it
+  the moment it pauses; a *Dismiss* then is kept the same way. A second press sends nothing.
+  If the resumed agent ends before it reads your answer (`lackey: claude ended before it
+  took your answer`), the question is open again and the same key sends it again.
+- **One question at a time.** While a question waits, the agent's next question is not put to
+  you: it is told to finish the rest and ask again once you have answered, so an answer always
+  belongs to the one question the task waits on. Last words that ask, from a task that
+  already waits on a question, are placed for you to read beside it.
 - **No clock you can lose to.** The agent waits up to two minutes (`ask_timeout_seconds`) with
   its session alive, so a quick answer costs nothing extra. After that it is told to finish
   what does not depend on the answer and stop, and the task ends `lackey: paused with a
@@ -511,9 +523,12 @@ box, no picker (the picker is only for a command's permission).
   and your text is left alone. From the terminal, `lackey answer TASK "text"` does the same.
 - **A question in its last words** (Jev sorts them, or without Jev they end in `?`) is placed
   and parks the task the same way, even after it wrote files.
-- **Afterwards.** When the task ends, a question and its answer written into a code file are
-  taken out, so the task's diff carries no leftover conversation; in a note or a prose file
-  they stay. The journal keeps both.
+- **Afterwards.** When the task ends (done, stopped or failed), a question written into a code
+  file is taken out with the lines you sent as its answer, so the task's diff and its undo
+  carry no leftover conversation; in a note or a prose file they stay. The journal keeps both.
+  Only what was sent is taken: a line you typed under the question and never sent, or a
+  comment added under your answer afterwards, is left where it is. When the task's session
+  was gone and nothing took your answer, the question and the answer stay too.
 
 A task from the terminal has no one to type under a question: it is written in the task's note,
 the command prints `asked: … · answer with: lackey answer <task> "…"`, and the task pauses.

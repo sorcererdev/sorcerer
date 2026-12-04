@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Receiver, Sender};
 use lsp_types::{MessageType, Position, Range};
 use sorcerer_core::domain::language::CommentMarks;
 use sorcerer_core::domain::unit::Span;
@@ -21,7 +21,7 @@ use sorcerer_lsp::Answer;
 
 use crate::adapters::jsonl_task_store::JsonlTaskStore;
 use crate::adapters::state_files::StateFiles;
-use crate::domain::log_text::title_of;
+use crate::domain::log_text::{state_word, title_of};
 use crate::domain::placement::{
     Placement, QuestionOptions, ReplyKind, ReplyPlace, question_reply_text,
 };
@@ -30,6 +30,7 @@ use crate::ports::editor::{Asked, PermissionAsk, TaskReply};
 use crate::ports::task_store::TaskStore;
 use crate::usecases::end_task::record_task_end;
 use crate::usecases::place_reply::write_as;
+use crate::usecases::run_task::SESSION_GONE_NOTE;
 
 use super::placed::{Landed, instruction_lines, task_origin};
 use super::server_state::{Server, lock};
@@ -45,17 +46,80 @@ pub(super) struct PendingAsk {
     pub question: OpenQuestion,
     /// Where the agent's wait stands.
     pub waiting: AgentWaits,
+    /// The lines typed under the question that were sent as its answer, as they stood in the
+    /// file; none when an option was picked or nothing is sent yet. Only these leave a code
+    /// file with the question (R10): what the person typed and never sent is theirs.
+    pub sent_lines: Option<String>,
 }
 
-/// Whether the agent is waiting on a question's answer right now.
+/// Where a question stands between the agent that asked it and the person's answer. Every
+/// change of it is made under the hold of `Server::questions`, so an answer goes one way only:
+/// to the agent that waits, to the task once it parks, or to the parked task's resume.
 #[derive(Clone)]
 pub(super) enum AgentWaits {
     /// Within the live wait: the answer goes to the agent's `ask` call.
     Live(Sender<Asked>),
-    /// The wait is over (the task carries on, or is parked): an answer resumes the task.
-    NoLonger,
+    /// The wait is over and the run goes on (the agent finishes what does not depend on the
+    /// answer): a word that comes now is held until the task parks.
+    RunsOn,
+    /// The person's word (an answer, or a dismissal) came while the run went on: acted on
+    /// when the task parks.
+    Held(Asked),
+    /// The task is parked on the question: an answer resumes it.
+    Parked,
     /// Answered: kept until the task ends, so its lines can be taken out of a code file (R10).
     Answered,
+}
+
+impl AgentWaits {
+    /// Whether the question still waits for the person's word.
+    fn is_open(&self) -> bool {
+        matches!(
+            self,
+            AgentWaits::Live(_) | AgentWaits::RunsOn | AgentWaits::Parked
+        )
+    }
+}
+
+impl PendingAsk {
+    /// The question's task parked. A word held for this moment is given back, and the question
+    /// is closed for it; a question the run left unanswered now waits on the parked task; so
+    /// does an answered one the task still waits on (`task_waits_on_it`: the agent never took
+    /// its answer), with nothing sent any more.
+    fn parked(&mut self, task_waits_on_it: bool) -> Option<Asked> {
+        match self.waiting.clone() {
+            AgentWaits::Held(word) => {
+                self.waiting = AgentWaits::Answered;
+                Some(word)
+            }
+            AgentWaits::RunsOn => {
+                self.waiting = AgentWaits::Parked;
+                None
+            }
+            AgentWaits::Answered if task_waits_on_it => {
+                self.waiting = AgentWaits::Parked;
+                self.sent_lines = None;
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+/// An answer on its way: its text, and the lines it was typed on, when it was typed.
+struct SentAnswer {
+    text: String,
+    lines: Option<String>,
+}
+
+/// Where the person's word on a question went.
+enum WordWent {
+    /// To the agent's `ask` call, which waits.
+    ToTheAgent,
+    /// Nowhere yet: the run goes on, and it is held until the task parks.
+    Held,
+    /// To the parked task: its resume (an answer) or its end (a dismissal) is the caller's.
+    ToTheParkedTask,
 }
 
 /// A command's permission question waiting on a line (an editor with no picker).
@@ -103,38 +167,50 @@ impl Server {
             task: task.clone(),
             question: question.clone(),
             waiting: AgentWaits::Live(sender),
+            sent_lines: None,
         };
         lock(&self.questions).push(pending.clone());
         self.question_shown(&pending);
         self.client
             .say(MessageType::INFO, &self.asks_text(task, question));
-        let asked = answer.recv_timeout(wait).unwrap_or(Asked::NotYet);
-        self.agent_stopped_waiting(&question.id, &asked);
-        asked
+        let within_the_wait = answer.recv_timeout(wait).ok();
+        self.agent_stopped_waiting(&question.id, within_the_wait, &answer)
     }
 
-    /// After the agent's wait: an answered question is kept for its lines' sake, a dismissed
-    /// one goes, an unanswered one stays up for a later answer.
-    fn agent_stopped_waiting(self: &Arc<Self>, id: &str, asked: &Asked) {
-        let pending = {
+    /// After the agent's wait, what it is told: an answered question is kept for its lines'
+    /// sake, a dismissed one goes, an unanswered one stays up and the run goes on.
+    ///
+    /// A word sent in the moment the wait ran out is still taken: words are only sent under
+    /// the hold of `questions`, so once this holds it, the channel has all there will be.
+    fn agent_stopped_waiting(
+        self: &Arc<Self>,
+        id: &str,
+        within_the_wait: Option<Asked>,
+        answer: &Receiver<Asked>,
+    ) -> Asked {
+        let (asked, pending) = {
             let mut questions = lock(&self.questions);
+            let asked = within_the_wait
+                .or_else(|| answer.try_recv().ok())
+                .unwrap_or(Asked::NotYet);
             let Some(at) = questions.iter().position(|known| known.question.id == id) else {
-                return;
+                return asked;
             };
             questions[at].waiting = match asked {
-                Asked::Answered(_) => AgentWaits::Answered,
-                Asked::NotYet | Asked::Dismissed => AgentWaits::NoLonger,
+                Asked::Answered(_) | Asked::Dismissed => AgentWaits::Answered,
+                Asked::NotYet => AgentWaits::RunsOn,
             };
             let pending = questions[at].clone();
-            if *asked == Asked::Dismissed {
+            if asked == Asked::Dismissed {
                 questions.remove(at);
             }
-            pending
+            (asked, pending)
         };
-        if *asked == Asked::Dismissed {
+        if asked == Asked::Dismissed {
             self.take_out_question(&pending);
         }
         self.question_shown(&pending);
+        asked
     }
 
     /// Its marks drawn again, and the task's view told.
@@ -164,11 +240,12 @@ impl Server {
             .unwrap_or_else(|| "lackey: Go to lackey's question".into())
     }
 
-    /// The questions that wait: every question not yet answered, live or parked.
+    /// The questions that wait for the person's word: within the agent's wait, while its run
+    /// goes on, or parked.
     pub(super) fn open_questions(&self) -> Vec<PendingAsk> {
         lock(&self.questions)
             .iter()
-            .filter(|pending| !matches!(pending.waiting, AgentWaits::Answered))
+            .filter(|pending| pending.waiting.is_open())
             .cloned()
             .collect()
     }
@@ -232,8 +309,18 @@ impl Server {
         let Some(pending) = self.open_question(id) else {
             return;
         };
+        let text = self.text_now(&self.question_file(&pending));
         match self.typed_answer(&pending) {
-            Some(typed) if !typed.text.is_empty() => self.answer_question(id, &typed.text),
+            Some(typed) if !typed.text.is_empty() => {
+                let lines = lines_of(&text, typed.lines);
+                self.answer_sent(
+                    id,
+                    SentAnswer {
+                        text: typed.text,
+                        lines: Some(lines),
+                    },
+                );
+            }
             _ => self.client.say(
                 MessageType::INFO,
                 "lackey: type your answer under the question first, then send it",
@@ -241,18 +328,58 @@ impl Server {
         }
     }
 
-    /// An answer to a question (an option picked, or the typed text): the agent's result while
-    /// it waits; else the waiting task resumed with it (R3). Saving never comes here (R14).
+    /// An option picked as the answer to a question. Saving never comes here (R14).
     pub(super) fn answer_question(self: &Arc<Self>, id: &str, answer: &str) {
-        let Some(pending) = self.open_question(id) else {
+        self.answer_sent(
+            id,
+            SentAnswer {
+                text: answer.to_string(),
+                lines: None,
+            },
+        );
+    }
+
+    /// An answer to a question goes one way, once: the agent's result while it waits; held
+    /// while its run goes on, and sent when the task parks; else the parked task resumed with
+    /// it (R3). A second press finds the question closed and sends nothing.
+    fn answer_sent(self: &Arc<Self>, id: &str, answer: SentAnswer) {
+        let word = Asked::Answered(answer.text.clone());
+        let Some((went, pending)) = self.word_taken(id, &word, answer.lines) else {
             return;
         };
-        match &pending.waiting {
-            AgentWaits::Live(sender) => {
-                let _ = sender.send(Asked::Answered(answer.to_string()));
-            }
-            _ => self.resume_with_answer(&pending, answer),
+        match went {
+            WordWent::ToTheAgent => {}
+            WordWent::Held => self.client.say(MessageType::INFO, &answer_held_text()),
+            WordWent::ToTheParkedTask => self.resume_with_answer(&pending, &answer.text),
         }
+        self.question_shown(&pending);
+    }
+
+    /// The person's word on an open question (an answer, a dismissal), taken under one hold of
+    /// `questions`: sent to the agent that waits, held while the run goes on, or the parked
+    /// task's. The question is closed in the same hold, so no second word follows it. `None`
+    /// when the question is not open.
+    fn word_taken(
+        &self,
+        id: &str,
+        word: &Asked,
+        sent_lines: Option<String>,
+    ) -> Option<(WordWent, PendingAsk)> {
+        let mut questions = lock(&self.questions);
+        let pending = questions
+            .iter_mut()
+            .find(|known| known.question.id == id && known.waiting.is_open())?;
+        let (went, now) = match &pending.waiting {
+            AgentWaits::Live(sender) => {
+                let _ = sender.try_send(word.clone());
+                (WordWent::ToTheAgent, AgentWaits::Answered)
+            }
+            AgentWaits::RunsOn => (WordWent::Held, AgentWaits::Held(word.clone())),
+            _ => (WordWent::ToTheParkedTask, AgentWaits::Answered),
+        };
+        pending.waiting = now;
+        pending.sent_lines = sent_lines;
+        Some((went, pending.clone()))
     }
 
     fn open_question(&self, id: &str) -> Option<PendingAsk> {
@@ -262,42 +389,95 @@ impl Server {
     }
 
     /// The parked task resumed with the answer. Refused (busy, the cap spent), the question
-    /// stays up and its text is left alone.
+    /// is open again and its text is left alone.
     fn resume_with_answer(self: &Arc<Self>, pending: &PendingAsk, answer: &str) {
         if self.resume_task(&pending.task.id, answer) {
-            self.question_answered(&pending.question.id);
             self.client
                 .say(MessageType::INFO, "lackey: answer sent · resuming…");
+        } else {
+            self.question_open_again(&pending.question.id);
         }
     }
 
-    /// The question is answered: kept for its lines until the task ends.
-    fn question_answered(self: &Arc<Self>, id: &str) {
-        let pending = {
-            let mut questions = lock(&self.questions);
-            let Some(pending) = questions.iter_mut().find(|known| known.question.id == id) else {
-                return;
-            };
-            pending.waiting = AgentWaits::Answered;
-            pending.clone()
-        };
-        self.question_shown(&pending);
+    /// The question waits on its parked task again: its answer did not reach the agent.
+    fn question_open_again(&self, id: &str) {
+        if let Some(known) = lock(&self.questions)
+            .iter_mut()
+            .find(|known| known.question.id == id)
+        {
+            known.waiting = AgentWaits::Parked;
+            known.sent_lines = None;
+        }
     }
 
-    /// *Dismiss* on a question: closed. A live wait ends with it (the agent is told); a parked
-    /// task ends `done` with what it did. Its lines leave a code file (R10).
+    /// The task parked on its question (its turn ended `waiting`):
+    ///
+    /// 1. the question now waits on the parked task, so an answer resumes it; one whose answer
+    ///    the agent never took (the resumed run ended before it read it) is open again;
+    /// 2. a word the person gave while the run went on is acted on now: an answer resumes the
+    ///    task, a dismissal ends it `done`.
+    pub(super) fn task_parked_on_its_question(self: &Arc<Self>, task: &TaskRecord) {
+        let held = self.questions_parked_with(task);
+        self.publish_questions_of(task);
+        for (pending, word) in held {
+            match word {
+                Asked::Answered(answer) => self.resume_with_answer(&pending, &answer),
+                Asked::Dismissed => self.parked_question_dismissed(&pending),
+                Asked::NotYet => {}
+            }
+        }
+    }
+
+    /// Each question of the task as it stands now that the task is parked, under one hold; the
+    /// ones with a word held for this moment are given back with it, closed.
+    fn questions_parked_with(&self, task: &TaskRecord) -> Vec<(PendingAsk, Asked)> {
+        let waits_on = task.question.as_ref().map(|question| question.id.as_str());
+        lock(&self.questions)
+            .iter_mut()
+            .filter(|pending| pending.task.id == task.id)
+            .filter_map(|pending| {
+                pending.task = task.clone();
+                let held = pending.parked(waits_on == Some(pending.question.id.as_str()))?;
+                Some((pending.clone(), held))
+            })
+            .collect()
+    }
+
+    /// The marks of the task's questions drawn again, where they are.
+    fn publish_questions_of(self: &Arc<Self>, task: &TaskRecord) {
+        let of_the_task: Vec<PendingAsk> = lock(&self.questions)
+            .iter()
+            .filter(|pending| pending.task.id == task.id)
+            .cloned()
+            .collect();
+        for pending in &of_the_task {
+            self.question_shown(pending);
+        }
+    }
+
+    /// *Dismiss* on a question: closed. A live wait ends with it (the agent is told); while
+    /// the run goes on it is held until the task parks; a parked task ends `done` with what it
+    /// did. Its lines leave a code file (R10).
     pub(super) fn dismiss_question(self: &Arc<Self>, id: &str) {
-        let Some(pending) = self.open_question(id) else {
+        let Some((went, pending)) = self.word_taken(id, &Asked::Dismissed, None) else {
             return;
         };
-        if let AgentWaits::Live(sender) = &pending.waiting {
-            let _ = sender.send(Asked::Dismissed);
-            return;
+        match went {
+            WordWent::ToTheAgent => {}
+            WordWent::Held => {
+                self.client.say(MessageType::INFO, &dismissal_held_text());
+                self.question_shown(&pending);
+            }
+            WordWent::ToTheParkedTask => self.parked_question_dismissed(&pending),
         }
-        lock(&self.questions).retain(|known| known.question.id != id);
+    }
+
+    /// A parked task's question dismissed: the task ends `done`, the question's lines go.
+    fn parked_question_dismissed(self: &Arc<Self>, pending: &PendingAsk) {
+        lock(&self.questions).retain(|known| known.question.id != pending.question.id);
         let ended = self.waiting_task_ended_done(&pending.task.id);
-        self.take_out_question(&pending);
-        self.question_shown(&pending);
+        self.take_out_question(pending);
+        self.question_shown(pending);
         if let Some(ended) = ended {
             self.task_settled_done(&ended);
         }
@@ -325,9 +505,14 @@ impl Server {
         ))
     }
 
-    /// The task's questions taken out of code files once it ends `done` (R10): each inline
-    /// question and the answer typed under it, when still there as written. Notes and prose
-    /// keep theirs; the journal keeps both.
+    /// The task ended (`done`, `stopped`, `failed`; not parked): its questions are closed, and
+    /// each inline one leaves its code file with the answer that was sent under it (R10).
+    /// Notes and prose keep theirs; the journal keeps both. Two things stay:
+    ///
+    /// - an answer held for a park that never came: the person is told it was not sent, and
+    ///   its lines stay where they typed them;
+    /// - the question and answer of a task whose session was gone: nothing took the answer,
+    ///   and it is offered as a new task from where it is.
     pub(super) fn take_out_questions_of(&self, task: &TaskRecord) {
         let of_the_task: Vec<PendingAsk> = {
             let mut questions = lock(&self.questions);
@@ -337,13 +522,22 @@ impl Server {
             *questions = kept;
             taken
         };
+        let session_gone = task.note.as_deref() == Some(SESSION_GONE_NOTE);
         for pending in &of_the_task {
-            self.take_out_question(pending);
+            if matches!(pending.waiting, AgentWaits::Held(Asked::Answered(_))) {
+                self.client
+                    .say(MessageType::WARNING, &answer_not_sent_text(task));
+            }
+            if !session_gone {
+                self.take_out_question(&unsent_lines_kept(pending));
+            }
         }
     }
 
-    /// An inline question in a code file, and the answer under it, taken out of the open
-    /// buffer as one edit; the task's own text of that file follows, so its undo still holds.
+    /// An inline question in a code file, and the lines sent as its answer under it, taken
+    /// out of the open buffer as one edit; the task's own texts of that file follow (what it
+    /// last wrote, and the text before its first write), so its undo and its diff hold no
+    /// leftover conversation.
     fn take_out_question(&self, pending: &PendingAsk) {
         let ReplyPlace::Inline { .. } = &pending.question.placed else {
             return;
@@ -355,21 +549,30 @@ impl Server {
             return; // prose keeps its question and answer
         }
         let path = self.root.join(&pending.task.file);
+        self.task_file_before_without(&pending.task.id, &path, &|before| {
+            self.text_without_question(pending, before)
+        });
         let Some((version, text)) = self.client.text_of(&path) else {
             return;
         };
-        let Some(question) = self.question_lines(pending, &text) else {
+        let Some(after) = self.text_without_question(pending, &text) else {
             return;
         };
-        let last = self
-            .typed_answer(pending)
-            .map_or(question.end, |typed| typed.lines.end);
-        let after = text_without_lines(&text, question.start, last);
         let landed = self.land_text(&project, &pending.task.file, (version, &text), &after);
         if landed == Landed::Applied {
             self.looked_at_own_edit(&path, &after);
             self.task_file_now(&pending.task.id, &path, &after);
         }
+    }
+
+    /// The text with the question's lines taken out, and with them the lines right under it
+    /// that were sent as its answer, when they still stand as sent. `None` when the question
+    /// is not there as written.
+    fn text_without_question(&self, pending: &PendingAsk, text: &str) -> Option<String> {
+        let question = self.question_lines(pending, text)?;
+        let sent = pending.sent_lines.as_deref().unwrap_or("");
+        let last = question.end + lines_standing_under(text, question.end, sent);
+        Some(text_without_lines(text, question.start, last))
     }
 
     /// *Go to lackey's question*: the cursor on the line under the question where the answer
@@ -508,7 +711,8 @@ impl Server {
                 Some(PendingAsk {
                     task: task.clone(),
                     question: task.question.clone()?,
-                    waiting: AgentWaits::NoLonger,
+                    waiting: AgentWaits::Parked,
+                    sent_lines: None,
                 })
             });
         lock(&self.questions).extend(waiting);
@@ -751,6 +955,67 @@ fn text_without_lines(text: &str, first: u32, last: u32) -> String {
         })
         .map(|(_, line)| line)
         .collect()
+}
+
+/// The lines `span` (from 1) of the text, whole, each with its line end.
+fn lines_of(text: &str, span: Span) -> String {
+    text.split_inclusive('\n')
+        .skip(span.start as usize - 1)
+        .take((span.end + 1 - span.start) as usize)
+        .collect()
+}
+
+/// How many lines right under line `end` (from 1) are `sent`, line for line: all of them, or
+/// none when any differs (the person, or the agent, changed them since).
+///
+/// Example: under line 2 of `a\n# q?\n# keep it\n# TODO: rename\nx\n`, the sent lines
+/// `# keep it\n` stand: 1; the agent's `# TODO: rename` under them is not counted.
+fn lines_standing_under(text: &str, end: u32, sent: &str) -> u32 {
+    let under = text.split_inclusive('\n').skip(end as usize);
+    let sent: Vec<&str> = sent.split_inclusive('\n').collect();
+    let standing = under
+        .zip(&sent)
+        .take_while(|(now, sent)| now.trim_end() == sent.trim_end())
+        .count();
+    if standing == sent.len() {
+        standing as u32
+    } else {
+        0
+    }
+}
+
+/// The question as its task's end takes it out: lines the person typed for an answer that was
+/// never sent (it was held for a park that did not come) are not lackey's to take.
+fn unsent_lines_kept(pending: &PendingAsk) -> PendingAsk {
+    let sent_lines = match pending.waiting {
+        AgentWaits::Answered => pending.sent_lines.clone(),
+        _ => None,
+    };
+    PendingAsk {
+        sent_lines,
+        ..pending.clone()
+    }
+}
+
+/// What the person is told when they answer while the run goes on.
+fn answer_held_text() -> String {
+    "lackey: answer kept · it is sent when the task pauses".to_string()
+}
+
+/// What the person is told when they dismiss a question while its run goes on.
+fn dismissal_held_text() -> String {
+    "lackey: question dismissed · the task ends when it pauses".to_string()
+}
+
+/// What the person is told when a held answer's task ended without parking.
+///
+/// Example: `lackey: your answer was not sent · the task ended (stopped) before it paused · it
+/// is still where you typed it`.
+fn answer_not_sent_text(task: &TaskRecord) -> String {
+    format!(
+        "lackey: your answer was not sent · the task ended ({}) before it paused · it is still where you typed it",
+        state_word(task.state)
+    )
 }
 
 fn utf16_len(text: &str) -> u32 {

@@ -7,6 +7,7 @@
 mod support;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use lackey::domain::agent_event::AgentEvent;
@@ -2777,6 +2778,244 @@ fn an_answer_to_a_waiting_task_resumes_its_session_from_the_editor() {
     a.s.stop();
 }
 
+/// A step that holds the agent until the gate is opened, and the gate.
+fn gate() -> (Step, Arc<AtomicBool>) {
+    let open = Arc::new(AtomicBool::new(false));
+    let held = open.clone();
+    let wait = move || {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !held.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    (Step::Do(Arc::new(wait)), open)
+}
+
+/// Waits until the agent has had `count` replies to its calls.
+fn agent_has_replies(a: &Asking, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while agent_replies(&a.agent).len() < count {
+        assert!(Instant::now() < deadline, "{:?}", agent_replies(&a.agent));
+        a.s.settle(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn an_answer_sent_while_the_run_goes_on_is_held_and_resumes_the_task_when_it_parks() {
+    let (holds, open) = gate();
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), holds, Step::Finish(0.2)],
+        vec![vec![Step::Finish(0.3)]],
+        1,
+    );
+    let s = &a.s;
+    // the wait is over and the agent finishes what does not depend on the answer
+    agent_has_replies(&a, 1);
+    assert!(agent_replies(&a.agent)[0].starts_with("No answer yet."));
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer kept · it is sent when the task pauses");
+    // closed at once: a second press has nothing to send
+    assert!(
+        !s.titles(ASKED_IN, 4)
+            .contains(&"lackey: send this answer".to_string())
+    );
+    assert_eq!(a.agent.requests.lock().unwrap().len(), 1);
+    open.store(true, Ordering::SeqCst);
+    s.shown_message("lackey: paused with a question");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: done");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2, "the answer was sent once");
+    assert!(
+        requests[1].prompt.contains("keep it") && requests[1].prompt.contains("Rename the table"),
+        "{}",
+        requests[1].prompt
+    );
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn a_question_dismissed_while_the_run_goes_on_ends_the_task_done_when_it_parks() {
+    let (holds, open) = gate();
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), holds, Step::Finish(0.2)],
+        Vec::new(),
+        1,
+    );
+    let s = &a.s;
+    agent_has_replies(&a, 1);
+    s.run_action(ASKED_IN, 3, "lackey: Dismiss");
+    s.shown_message("lackey: question dismissed · the task ends when it pauses");
+    open.store(true, Ordering::SeqCst);
+    s.shown_message("lackey: paused with a question");
+    s.shown_message("lackey: question dismissed · refuse cancellations");
+    state_holds(&a.project, s, "tasks.jsonl", r#""state":"done""#);
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn an_answer_the_agent_never_took_can_be_sent_again() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        // the first resumed run ends before anything comes from it; the second takes the answer
+        vec![Vec::new(), vec![Step::Finish(0.3)]],
+        1,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: claude ended before it took your answer");
+    // the question and the answer are still there, and the question is open again
+    assert_eq!(s.text(ASKED_IN).unwrap(), with_answer("keep it"));
+    question_up(s);
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: done");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 3);
+    assert!(
+        requests[2].prompt.contains("keep it"),
+        "{}",
+        requests[2].prompt
+    );
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn only_the_lines_sent_as_the_answer_leave_the_code_file() {
+    let (holds, open) = gate();
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), holds, Step::Finish(0.2)],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    agent_has_replies(&a, 1);
+    // a comment added right under the answer after it was sent is not the answer
+    let todo = "    # TODO: rename the table in the next migration\n";
+    let with_todo =
+        with_answer("keep it").replace("    # keep it\n", &format!("    # keep it\n{todo}"));
+    s.type_text(ASKED_IN, &with_todo);
+    s.settle(Duration::from_millis(100));
+    open.store(true, Ordering::SeqCst);
+    s.shown_message("lackey: done");
+    let kept = COMMENTED.replace("two hours\n", &format!("two hours\n{todo}"));
+    text_becomes(s, ASKED_IN, |text| text == kept);
+    a.s.stop();
+}
+
+#[test]
+fn a_held_answer_whose_task_is_stopped_is_said_not_sent_and_stays_typed() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Hang],
+        Vec::new(),
+        1,
+    );
+    let s = &a.s;
+    agent_has_replies(&a, 1);
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer kept · it is sent when the task pauses");
+    s.run_action(ASKED_IN, 1, "lackey: Stop this task");
+    assert_eq!(
+        s.shown_message("lackey: your answer was not sent"),
+        "lackey: your answer was not sent · the task ended (stopped) before it paused · it is still where you typed it"
+    );
+    // the question goes with its task; the words never sent are the person's, and stay
+    let kept = COMMENTED.replace("two hours\n", "two hours\n    # keep it\n");
+    text_becomes(s, ASKED_IN, |text| text == kept);
+    assert_eq!(a.agent.requests.lock().unwrap().len(), 1);
+    a.s.stop();
+}
+
+#[test]
+fn the_question_and_answer_of_a_task_whose_session_is_gone_stay_in_the_file() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        vec![vec![Step::Event(AgentEvent::SessionGone)]],
+        1,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: that session is gone · your answer is offered as a new task");
+    state_holds(&a.project, s, "tasks.jsonl", r#""note":"session gone""#);
+    s.settle(Duration::from_millis(300));
+    assert_eq!(
+        s.text(ASKED_IN).unwrap(),
+        with_answer("keep it"),
+        "nothing took the answer: it is not taken out of the file"
+    );
+    a.s.stop();
+}
+
+#[test]
+fn a_questions_lines_and_the_answer_under_it_offer_no_new_task() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        Vec::new(),
+        1,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    s.type_text(
+        ASKED_IN,
+        &with_answer("keep it, and add a TODO to rename it"),
+    );
+    s.save(ASKED_IN);
+    // the save has the comment read again, the answer in it, and Jev calls it an instruction:
+    // its lines are a region now, and the do-this key on the answer must send the answer,
+    // never start a task with it
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !s
+        .titles(ASKED_IN, 4)
+        .iter()
+        .any(|title| title.starts_with("lackey: this was"))
+    {
+        assert!(Instant::now() < deadline, "{:?}", s.titles(ASKED_IN, 4));
+        s.settle(Duration::from_millis(50));
+    }
+    for line in [3, 4] {
+        let titles = s.titles(ASKED_IN, line);
+        assert!(
+            !titles
+                .iter()
+                .any(|title| title.starts_with("lackey: do this")),
+            "line {line}: {titles:?}"
+        );
+    }
+    assert!(
+        s.titles(ASKED_IN, 4)
+            .contains(&"lackey: send this answer".to_string())
+    );
+    let dismisses = s.titles(ASKED_IN, 3);
+    let dismisses = dismisses.iter().filter(|title| *title == "lackey: Dismiss");
+    assert_eq!(dismisses.count(), 1, "the question's own");
+    a.s.stop();
+}
+
 #[test]
 fn an_open_question_goes_to_the_tasks_note_and_the_text_after_it_is_the_answer() {
     let a = asking(
@@ -2846,16 +3085,49 @@ fn a_second_question_of_the_task_is_added_to_the_same_note() {
             Step::Finish(0.2),
         ],
         Vec::new(),
-        1,
+        60,
     );
     let s = &a.s;
     let first = s.notification("sorcerer/note");
+    let note_path = path_of(&first["uri"]);
+    let note_file = note_path
+        .strip_prefix(&s.root)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    let written = std::fs::read_to_string(&note_path).unwrap();
+    s.open(&note_file);
+    s.type_text(&note_file, &format!("{written}\nIn two steps.\n"));
+    s.settle(Duration::from_millis(100));
+    let line = written.lines().count() as u32;
+    s.run_action(&note_file, line, "lackey: send this answer");
+    // the later question joins the note, under the first one's answer
     let second = s.notification("sorcerer/note");
     assert_eq!(first["uri"], second["uri"]);
-    s.shown_message("lackey: paused with a question");
-    let note = std::fs::read_to_string(path_of(&first["uri"])).unwrap();
-    assert_eq!(note.matches("## lackey asks").count(), 2, "{note}");
-    assert!(note.contains("How to migrate the table?") && note.contains("And the foreign keys?"));
+    let note = text_becomes(s, &note_file, |text| {
+        text.matches("## lackey asks").count() == 2
+    });
+    assert!(
+        note.contains("How to migrate the table?\n\nIn two steps.")
+            && note.trim_end().ends_with("And the foreign keys?"),
+        "{note}"
+    );
+    s.type_text(
+        &note_file,
+        &format!("{}\n\nBoth at once.\n", note.trim_end()),
+    );
+    s.settle(Duration::from_millis(100));
+    let last = note.trim_end().lines().count() as u32 + 2;
+    s.run_action(&note_file, last, "lackey: send this answer");
+    s.shown_message("lackey: done");
+    // each answer went to its own question
+    assert_eq!(
+        agent_replies(&a.agent),
+        [
+            "the person answered: In two steps.",
+            "the person answered: Both at once."
+        ]
+    );
     a.s.stop();
 }
 

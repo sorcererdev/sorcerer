@@ -154,6 +154,9 @@ fn placed_text(place: &ReplyPlace) -> String {
 
 /// A question of the agent's (R1, R3):
 ///
+/// 0. One question waits at a time: while an earlier one of this run has no answer yet, a new
+///    one is not put to the person. The agent is told so and to ask again once it is resumed,
+///    so an answer always belongs to the one question the task waits on.
 /// 1. Placed like any reply, by Jev: under the instruction or in the task's note
 ///    (`placed_question`).
 /// 2. Kept on the task's record, so it outlives the run and the server; the task is `asking`.
@@ -166,6 +169,11 @@ fn placed_text(place: &ReplyPlace) -> String {
 /// Example: `ask("Rename the orders table too?")` answered `keep the table` within the wait
 /// gives back `the person answered: keep the table`.
 fn ask_the_person(live: &LiveTask, ask: &Ask, deps: &TaskDeps) -> LoopbackReply {
+    if let Some(waits) = live.record().question {
+        let entry = format!("{}\n→ not put: a question already waits", ask.question);
+        let reply = LoopbackReply::text(a_question_already_waits_text(&waits));
+        return journaled(live, deps, "ask", &entry, reply);
+    }
     let question = placed_question(live, ask, deps);
     let asking = live.update(|record| {
         record.state = TaskState::Asking;
@@ -235,6 +243,14 @@ pub(super) fn question_id(live: &LiveTask, deps: &TaskDeps) -> String {
 /// What the agent is told when no answer came within the wait (R3).
 fn no_answer_yet_text() -> String {
     "No answer yet. Finish what does not depend on it, then stop; you will be resumed with the answer.".into()
+}
+
+/// What the agent is told when it asks while its earlier question still waits.
+fn a_question_already_waits_text(waits: &OpenQuestion) -> String {
+    format!(
+        "Not asked: your earlier question still waits for the person's answer, and one question waits at a time. It was: {}\nFinish what does not depend on either, then stop. You will be resumed with the answer; ask this one again then, if you still need it.",
+        waits.text
+    )
 }
 
 /// What the agent is told when the person dismissed its question.

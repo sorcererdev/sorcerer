@@ -192,7 +192,8 @@ pub(super) fn journal(live: &LiveTask, heading: &str, text: &str, deps: &TaskDep
 /// The agent's final text, so nothing it decided to say is lost (R8):
 ///
 /// 1. Jev sorts it (`final_text_kind`): a question or a report is placed like any reply, and
-///    nothing new is only journaled.
+///    nothing new is only journaled. A question parks the task on it; when the task already
+///    waits on a question it asked with `ask`, the text is placed as a report beside it.
 /// 2. Without Jev's answer, the rule without a model: posted when the turn used no medium (a
 ///    notification when short, else a reply), and kept as a question when it ends in `?`.
 ///
@@ -204,6 +205,11 @@ fn post_final_text(live: &LiveTask, finished: &Finished, deps: &TaskDeps) {
         return;
     }
     match sorted_by_jev(live, text, deps).or_else(|| sorted_without_jev(live, text)) {
+        // one question waits at a time: the task parks on the one it asked, and these last
+        // words are placed for the person to read with it
+        Some(FinalTextKind::Question) if live.record().question.is_some() => {
+            post_reply(live, text, ReplyKind::Report, deps);
+        }
         Some(FinalTextKind::Question) => park_on_the_question(live, text, deps),
         Some(FinalTextKind::Report) => post_reply(live, text, ReplyKind::Report, deps),
         Some(FinalTextKind::Nothing) => journal(live, "nothing new (final text)", text, deps),

@@ -326,7 +326,9 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
      once (`Journal::keep_before`), counts the file as the task's, and answers `written: …` (`written_text`, with
      `generated_regions_line` added when the text holds a spellbook region);
      `Written::MovedOn` answers an error with the file's text now. `ask` → `ask_the_person`
-     (R1, R3): `placed_question` has the question placed like a reply (`Editor::reply`,
+     (R1, R3): one question waits at a time, so an `ask` while the record still holds an
+     unanswered one is not put (`a_question_already_waits_text`, journaled `not put`), and
+     `post_final_text` places last words that ask as a report then; else `placed_question` has the question placed like a reply (`Editor::reply`,
      `ReplyKind::Question`, `question_reply_text`: `lackey asks: …`, with its
      `QuestionOptions`), the `OpenQuestion` (id `question_id`, `<task>-q<millis>`) goes on the
      record with the task `asking` (`show_waiting_for_the_answer`: the line says `waiting for
@@ -626,7 +628,9 @@ note*, waiting both), one *Dismiss* and the four labels carrying every region's 
 (`ask_actions`), the agent's questions' (`question_actions`: on the question's lines an action
 per option and its default, `option_actions`, `lackey.answerQuestion [id, text]`, the moves of
 `placement_actions` and *Dismiss* (`lackey.dismissQuestion`); *send this answer*
-(`lackey.sendAnswer [id]`) on the question and the typed answer once something is typed),
+(`lackey.sendAnswer [id]`) on the question and the typed answer once something is typed; on
+those lines the regions' *do this* and *Dismiss* are left out, so the do-this key can only
+send the answer and the dismiss key has one action),
 *Go to lackey's question* (`lackey.goToQuestion`) on every line while a question waits, a task's reply's (`task_reply_actions`: the same `placement_actions` by where it
 is, and *Dismiss what lackey said*, a title of its own so the dismiss key still means the
 region), a marked task's *Show diff*, *Undo this task*, *Show journal*, and
@@ -678,28 +682,42 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 - `ask` → `ask_question` (`asks.rs`): the question, placed already, becomes a `PendingAsk`
   (the task, the `OpenQuestion`, `AgentWaits::Live` with the channel the answer goes down) in
   `Server::questions`; its marks are drawn, the task's view told, and `asks_text` said
-  (`lackey asks (<title>): … · <goToQuestion key> to answer`). After the wait it is
-  `AgentWaits::Answered` (kept until the task ends, for R10) or `NoLonger` (up for a later
-  answer). Where a question is now is `question_lines`: an inline one by its `written` block
+  (`lackey asks (<title>): … · <goToQuestion key> to answer`). `AgentWaits` is where the
+  question stands, and every change of it is made under the hold of `Server::questions`, so a
+  word of the person's goes one way, once: `Live` (the agent's `ask` call waits), `RunsOn`
+  (the wait is over, the run goes on), `Held` (an answer or a dismissal that came while the
+  run went on), `Parked` (the task waits) and `Answered` (kept until the task ends, for R10).
+  After the wait `agent_stopped_waiting` takes the hold and then looks once more in the
+  channel, so an answer sent in the moment the wait ran out is still the call's result. Where a question is now is `question_lines`: an inline one by its `written` block
   (`block_span`, nearest the instruction), a noted one by `note_question_block` (`## lackey
   asks`, the question), one that waits on its mark on the instruction's first line. The
   answer is `typed_answer` → `answer_lines_under`, the rule of position in its two forms
   (`AnswerForm::Inline` with the file's comment marks or none in prose: the lines right under,
   up to a blank or code line, marks taken off; `AnswerForm::InNote`: everything to the next
-  `## lackey asks`). `answer_question` sends an option or the typed text (`send_typed_answer`)
-  to the live wait, else `resume_with_answer` → `Server::resume_task` (`tasks.rs`): a runner
+  `## lackey asks`). An option (`answer_question`) or the typed text (`send_typed_answer`,
+  with the lines it was typed on, `SentAnswer`) goes through `answer_sent` → `word_taken`, which
+  closes the question in the same hold: to the live wait; or held (`answer_held_text`) until
+  `task_parked_on_its_question`, which `LspEditor::finished` calls for a task that ended
+  `waiting`, resumes the task with it (and opens again a question whose answer the agent never
+  took, `Ending::AnswerNotTaken`); else `resume_with_answer` → `Server::resume_task` (`tasks.rs`): a runner
   as for *do this*, `TaskRunner::resume_with` with the person's edits since the task parked
   (`edits_since_parked`: a waiting task keeps its looks at `task_finished`), its line working
   again, and its view's files starting from the shown task's (the first run's); refused, it
-  is said and the question stays. `dismiss_question` ends a live wait with `Dismissed`, or
-  records a parked task `done` (`waiting_task_ended_done`, `task_settled_done`).
+  is said and the question is open again (`question_open_again`). `dismiss_question` goes the
+  same way (`word_taken`): it ends a live wait with `Dismissed`, is held while the run goes on,
+  or records a parked task `done` (`parked_question_dismissed`, `waiting_task_ended_done`,
+  `task_settled_done`).
   `go_to_question` shows the question's file with the cursor on an empty answer line under it
   (`answer_line_ready`, `empty_answer_line`: `# ` at the question's indentation in code, put
   in with `land_text`). `overrule_question` moves a question (*Put inline*, *Move to a note*)
   and a parked task's record follows (`parked_question_moved`). At `task_finished`, any end
-  but `waiting` runs `take_out_questions_of` (R10: an inline question and its answer leave a
-  code file, `take_out_question`, and the task's own text of the file follows,
-  `task_file_now`); a waiting task's done message gains `· <key> to answer`. At the server's
+  but `waiting` runs `take_out_questions_of` (R10: an inline question leaves a code file with
+  the lines that were sent as its answer, `take_out_question` → `text_without_question`,
+  `PendingAsk::sent_lines`, `lines_standing_under`; lines typed and never sent, and anything
+  added under the answer since, stay; the task's own texts of the file follow, `task_file_now`
+  and `task_file_before_without`, so its undo and diff hold no conversation; a held answer
+  whose task never parked is said not sent, `answer_not_sent_text`; a task whose session was
+  gone, `SESSION_GONE_NOTE`, keeps its question and answer); a waiting task's done message gains `· <key> to answer`. At the server's
   start `questions_left_waiting` puts every waiting task's question up again.
   `with_questions_kept`, called by `write_for_task`, keeps an open inline question in the
   agent's text when the agent's write would drop it.
@@ -924,4 +942,11 @@ note waiting on the instruction's line (no Jev in the run) and opened beside by 
 note*, the agent's mark, the messages, a closed permission question denied and an
 answered one allowed (from the fake's log, `FAKE_LACKEY_LOG`), the task's mark, *Show
 diff* as a diff tab, *Show journal* and *Undo this task*; then a sleeping task stopped with
-`ctrl+m q`. CI's `vscode` job runs it on ubuntu (under `xvfb-run`) and windows.
+`ctrl+m q`; then a question: it waits on the instruction's line (no Jev), *Put inline* writes
+it under the instruction, an answer typed under it gets the hint `ctrl+m a sends it`, typing
+sends nothing, `ctrl+m a` on the answer sends it (the fake's log holds `the person answered:
+…`, word for word), and the question and the answer leave the buffer when the task is done.
+The run passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the
+environment of the person's login shell, and a `JEV_API_KEY` exported in a shell profile would
+reach the server and have the suite ask the real Jev. CI's `vscode` job runs it on ubuntu
+(under `xvfb-run`) and windows.
