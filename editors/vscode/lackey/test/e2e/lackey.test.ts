@@ -90,6 +90,10 @@ describe('lackey (fake claude)', () => {
       // the first write is refused with the buffer's text (the stub is unsaved and the agent
       // read the disk); the agent writes again on it, and that one lands
       steps: [
+        // the step list, and long enough after it for the status bar to be sent it (at most four
+        // times a second, and a task that ends inside the quarter second sends only its end)
+        { builtin: 'TodoWrite', input: { todos: [{ content: 'write tax', status: 'in_progress' }, { content: 'say why', status: 'pending' }] } },
+        { sleep_ms: 600 },
         { tool: 'write_file', arguments: { path: 'cart.py', text: DONE } },
         { tool: 'write_file', arguments: { path: 'cart.py', text: DONE } },
         { tool: 'ghost', arguments: { file: 'cart.py', line: 6, lines: ['    # rounded to cents?'] } },
@@ -140,6 +144,9 @@ describe('lackey (fake claude)', () => {
     assert.ok(drawn.slice(writingAt).some(u => u[1] === 4), JSON.stringify(drawn));
     assert.ok(drawn.every(u => u[0] === uri.toString() && u[2].startsWith('⟳ lackey: ')), JSON.stringify(drawn));
     await until('the working line cleared', () => (api.drawn().length === 0 ? true : undefined), 10_000);
+    // the status bar said the task, from sorcerer/task: its title, its step count, its clock
+    const status = api.everStatus();
+    assert.ok(status.some(text => text.startsWith('$(sync~spin) lackey: ') && text.includes(' · 0 of 2 · ')), JSON.stringify(status));
 
     // the ghost hung under line 6 (5 from 0), the note opened beside the code
     // stored as VS Code spells the document (on Windows the server's drive letter is not)
