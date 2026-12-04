@@ -1,0 +1,10 @@
+[
+  {
+    "rule": "no-print-in-booking",
+    "file": "lib/close_table.ml",
+    "line": 5,
+    "severity": "error",
+    "message": "booking code does not print: write it through a helper",
+    "fingerprint": "5a317cd"
+  }
+]

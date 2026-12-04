@@ -17,6 +17,7 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | TSX | `.tsx` | reviewed | relative imports (`.tsx` and `.ts`) | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | Elm | `.elm` | reviewed | `import A.B` followed under `src/` | rules, holes (no `stmt`), regions `--`, name and import anchors, fixes | comments, stubs (`Debug.todo`) |
 | Haskell | `.hs` | reviewed (one unit per equation) | `import A.B` followed under `src/` | rules, holes (no `stmt`), regions `--`, name and import anchors, fixes | comments, stubs (`undefined`, `error "…"`) |
+| OCaml | `.ml` | reviewed (top-level `let`, modules, types, classes) | the file alone | rules, holes (no `stmt`), regions `(* *)`, name anchors, fixes | comments, stubs (`failwith`, `assert false`) |
 | JavaScript | `.js`, `.jsx`, `.mjs`, `.cjs` | reviewed | relative imports and `require` | rules, holes (no `type`), regions `//`, anchors, fixes | comments, stubs |
 | Go | `.go` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | Java | `.java` | reviewed | imports under `src/main/java` | rules, holes, regions `//`, anchors, fixes | comments, stubs |
@@ -100,6 +101,11 @@ each grammar got there.
   methods of a class or instance are (`Bookable Booking.holds`). Functions are curried, so there
   are no parameter or argument anchors. `import A.B` is followed to `src/A/B.hs`; where the tests
   live is up to your project.
+- **OCaml** ships implementation files only: `.ml`. An interface (`.mli`) has no language yet.
+  Units are the `let` bindings at the top of a file or of a `struct … end`, modules, module types,
+  types and classes; a `let … in` inside a body is not a unit. `open M` names a library module,
+  not a file, so conjure follows nothing. Functions are curried, so there are no parameter or
+  argument anchors; where the tests live is up to your project.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres

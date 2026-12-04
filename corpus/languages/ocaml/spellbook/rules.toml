@@ -1,0 +1,13 @@
+# One rule, with a fix: the booking service does not print, it writes through a helper.
+[rules.no-print-in-booking]
+files   = "lib/*.ml"
+match   = { kind = "application_expression", regex = "^print_endline\\s" }
+message = "booking code does not print: write it through a helper"
+
+[[rules.no-print-in-booking.fixes]]
+generator = "thing"
+label     = "Write it through a new helper"
+with      = { name = "audit" }
+replace   = [
+  { enclosing = ["application_expression"], text = "  {= ? audit_call: expr | the same as {= finding =} through the helper =};" },
+]
