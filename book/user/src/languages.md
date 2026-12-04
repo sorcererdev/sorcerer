@@ -91,7 +91,7 @@ The first time a tool needs a language's grammar, it downloads the prebuilt libr
 platform from the release of your tool's version, checks it, and keeps it in your cache
 ([Adding a language](adding-a-language.md) says where and what happens offline). Only the
 languages your files use are downloaded, once per version: the largest, SQL, is about 13 MB, C#
-about 7 MB, Kotlin about 6 MB, OCaml, Scala and Haskell about 4 MB, and most are under 1.5 MB. `scry doctor` lists the languages of your project and how
+about 7 MB, Kotlin about 6 MB, OCaml about 5 MB, Scala and Haskell about 4 MB, and most are under 1.5 MB. `scry doctor` lists the languages of your project and how
 each grammar got there.
 
 ## Each language's limits

@@ -23,6 +23,16 @@ Fifteen more languages (thirty-one in all), and no shipped language names a test
     function written in several equations is one unit per equation.
   - A release now carries 310 grammar files (31 languages, two files each, on five platforms).
     A tool downloads only the grammars your files use, once per version.
+- **lackey places each reply where it fits.** An answer on save lands by itself, either under the
+  question (a short reply) or in a note of its own beside your code (steps, a list, a table, code,
+  several paragraphs), named like `2026-12-03-<question>.md`; Jev decides, within the day's triage
+  cap, and without Jev nothing is placed. *Put inline* and *Move to a note* overrule the choice;
+  *Keep this answer* is gone. A task's `note` and its final text are placed the same way.
+- **lackey tasks wait for your answer and resume.** A task that ends with a question still open is
+  `waiting`, and `lackey answer TASK "text"` runs its Claude Code
+  session again with your answer, with every fence it started with. `budget_per_task` now counts
+  every run of the task: lackey stops a task whose spend reaches it. A waiting task stays waiting
+  when lackey restarts.
 - **No shipped language names a test file any more.** Python, Rust, Go, Java, JavaScript,
   TypeScript and TSX lose their `[test]` table: where tests live is each project's choice. A
   project that wants conjure to read its test file writes the table alone in
