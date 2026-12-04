@@ -2607,6 +2607,48 @@ fn keeping_a_waiting_task_saves_its_files_without_ending_its_wait() {
     s.stop();
 }
 
+/// 2026-12-04: the whole of *Keep* on a task that waits on its question: the action asks for
+/// the files, the editor saves them, and the task is still `waiting` with its question, its
+/// view says so, and a second save records nothing more.
+#[test]
+fn keeping_a_waiting_task_then_the_editors_saves_leave_it_waiting() {
+    use lackey::adapters::jsonl_task_store::JsonlTaskStore;
+    use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
+    use lackey::ports::task_store::TaskStore;
+
+    let (project, s) = two_files_changed(&["sorcerer/save"]);
+    let store = JsonlTaskStore::at(project.root.join(".sorcerer/state/lackey/tasks.jsonl"));
+    let ended = store.read().unwrap().tasks.pop().unwrap();
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Refuse at two hours, or at one?".into(),
+            options: Vec::new(),
+            default: None,
+        }),
+        ..ended
+    };
+    store.append(&waiting).unwrap();
+
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    assert_eq!(saved_uris(&s.notification("sorcerer/save")).len(), 2);
+    // what the editor does with the request
+    s.save(FILE);
+    s.save(TEST_FILE);
+    s.settle(Duration::from_millis(500));
+
+    let after = store.read().unwrap().tasks.pop().unwrap();
+    assert_eq!(after.state, TaskState::Waiting);
+    assert_eq!(after.question, waiting.question);
+    let view = task_state(&s);
+    assert_eq!(
+        (view["state"].as_str(), view["standing"].as_str()),
+        (Some("waiting"), Some("waitingForAnswer"))
+    );
+    s.stop();
+}
+
 /// 2026-12-04: a file the person closed unsaved has lost the task's write: the action says
 /// so, saves what can be saved, and never lists the closed file as saved.
 #[test]
@@ -2733,4 +2775,113 @@ fn a_branch_larger_than_jev_can_read_is_told_once_per_session() {
     s.settle(Duration::from_millis(300));
     assert_eq!(s.shown_count("lackey: this branch"), 0, "told once");
     s.stop();
+}
+
+/// 2026-12-04: saving every file of a task that waits on its question recorded it `kept`, so its
+/// answer could no longer resume it and its question was lost. Saving keeps the files; the task
+/// waits on, and only an answer, a dismiss or a stop ends the wait.
+#[test]
+fn a_waiting_task_whose_files_are_all_saved_is_still_answered_and_resumed() {
+    use lackey::adapters::jsonl_task_store::JsonlTaskStore;
+    use lackey::adapters::task_runner::TaskRunner;
+    use lackey::domain::task::{FilesSettled, OpenQuestion, TaskRecord, TaskState};
+    use lackey::ports::agent::{Session, SessionId};
+    use lackey::ports::task_store::TaskStore;
+    use lackey::usecases::run_task::ResumeOrder;
+    use support::RecordingEditor;
+
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let agent = Arc::new(
+        ScriptedAgent::playing(vec![
+            // the instruction is unsaved: the first write is refused with the buffer
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Finish(0.1),
+        ])
+        .then(vec![Step::Finish(0.1)]),
+    );
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: agent.clone(),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.starts_with("lackey: I can do this"))
+    });
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    s.marks_until(FILE, |marks| {
+        marks.iter().any(|m| m.message.starts_with("\u{2726}"))
+    });
+
+    // the turn ended with a question nobody answered yet: the task waits on it
+    let store = JsonlTaskStore::at(project.root.join(".sorcerer/state/lackey/tasks.jsonl"));
+    let ended = store.read().unwrap().tasks.pop().unwrap();
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Refuse at two hours, or at one?".into(),
+            options: Vec::new(),
+            default: None,
+        }),
+        ..ended
+    };
+    store.append(&waiting).unwrap();
+
+    s.save(FILE);
+    s.marks_until(FILE, |marks| {
+        !marks.iter().any(|m| m.message.starts_with("\u{2726}"))
+    });
+    // its marks are gone, but the editor still shows it waiting for its answer
+    let view = task_state(&s);
+    assert_eq!(
+        (view["state"].as_str(), view["standing"].as_str()),
+        (Some("waiting"), Some("waitingForAnswer"))
+    );
+    assert_eq!(view["files"][0]["saved"], "saved");
+    let lines = || {
+        std::fs::read_to_string(project.root.join(".sorcerer/state/lackey/tasks.jsonl"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let before_second_save = lines();
+    s.save(FILE);
+    s.settle(Duration::from_millis(200));
+    s.stop();
+    assert_eq!(
+        lines(),
+        before_second_save,
+        "a second save records nothing more"
+    );
+    let saved = store.read().unwrap().tasks.pop().unwrap();
+    assert_eq!(saved.state, TaskState::Waiting);
+    assert_eq!(saved.question, waiting.question);
+    assert_eq!(saved.files_settled, Some(FilesSettled::Kept));
+
+    let runner =
+        TaskRunner::open(project.deps(Arc::new(RecordingEditor::at(&project.root)), agent.clone()))
+            .unwrap();
+    let resumed = runner
+        .answer(&ResumeOrder {
+            task: saved.id.clone(),
+            answer: "at two hours".into(),
+            edits_since: None,
+        })
+        .unwrap();
+    // the resumed run wrote nothing more, so its end keeps the files saved while it waited
+    assert_eq!(resumed.state, TaskState::Kept);
+    assert_eq!(
+        agent.requests.lock().unwrap()[1].session,
+        Session::Resumed(SessionId::parse("s1").unwrap())
+    );
 }

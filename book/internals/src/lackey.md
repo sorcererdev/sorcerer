@@ -41,7 +41,13 @@ connections answered at once; past that a connection is closed unanswered.
   process id of the lackey that follows the run, set by `run_by` at a start and at a resume,
   also read as none from an older line;
   `after_its_runner_ended`: running is `interrupted`, asking with a session and a question kept
-  is `waiting`, waiting stays), `TaskRows`, `latest_of_each`, `task_id`.
+  is `waiting`, waiting stays; `with_files_settled`: every file saved or undone ends a task that
+  is over `kept` or `undone`, and leaves one that is not (waiting) in its state with
+  `files_settled` (`FilesSettled`, read as none from an older line) set for its later end;
+  `ends_in`: a run's end that is over takes that `kept` or `undone`, and
+  `LiveTask::changed_file` clears it on every write, so a resumed run that wrote a file ends
+  `done`),
+  `TaskRows`, `latest_of_each`, `task_id`.
 - `session_spend.rs`: `CostReported::WholeSession` (what `total_cost_usd` covers: the session
   so far), `SessionSpend { reported_total, counted_since }` (on the record) and its `reported`
   and `estimated`, each giving a `RunCost { cost, spend }`: a run's cost is what the session's
@@ -228,7 +234,8 @@ changed files, the region's first), `clock.rs`.
 (`place_reply`: Jev asked within the triage cap (`asked_of_jev`), then `write_as` the placement
 with its origin line; no answer is `WaitsOnItsMark`; it gives back a `PlacedReply`, the `Placed`
 and its `JevWindow`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_text`),
-`end_task.rs` (`record_task_end`), `report_cost.rs` (a day a row, by verb), `show_log.rs`.
+`end_task.rs` (`record_task_end`; `record_files_settled`, applied to the task's latest record,
+not the editor's copy from its end), `report_cost.rs` (a day a row, by verb), `show_log.rs`.
 
 **Adapters** (`src/adapters/`): `claude_agent.rs` (`ClaudeAgent`), `loopback.rs` (`Loopback`,
 `ask_loopback`), `helper_way.rs` (`HelperWay::from_env`, `ask`), `mcp_server.rs` (`serve_mcp`),
@@ -335,7 +342,8 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
      is `waiting until allowed: ls` (`activity_of`), never `running`.
    - `Edits` → `edits_for_agent` (`feed.rs`): `Editor::edits_since_look` (which moves the look
      to now) as `edits_context_text`, journaled; at `stop` only journaled.
-4. **Finish** (`finish.rs`, `finish_task`): the state (`state_after` in `follow.rs`: `done`,
+4. **Finish** (`finish.rs`, `finish_task`): the state (`TaskRecord::ends_in` over
+   `state_after` in `follow.rs`: `done`,
    or `waiting` when the turn ended well with an `OpenQuestion` on the record; `failed`,
    `stopped`; a gone session is `done` with the note `session gone`; an answer never taken is
    `waiting` again with its question put back and the note `answer not taken: <claude's first
@@ -363,7 +371,9 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    record with no `runner`, or one whose process cannot be looked up, is left: it may be live); a `TaskRequest` as a start's but `Session::Resumed(session_id)`, a budget of
    what is left of `budget_per_task` and the turns left of `max_turns` (at least 1); the first
    message `answer_message_text` (`prompt.rs`, `ResumePlace`: the question, the answer in the
-   person's words, `Editor::files_not_saved_named` as the writes Read cannot see, and the
+   person's words, `Editor::files_not_saved_named` as the writes Read cannot see, what the
+   person did with every file while the task waited (`files_settled_text`: an undo tells the
+   agent not to write the same edits again), and the
    person's edits since the stop as diffs when `edits_since` is known, less a fenced file's,
    else "read before you write"); the record `running` again with its question cleared (on a
    `LiveTask::answering` from the answer's time, so the ledger's seconds count the run, and
@@ -692,6 +702,7 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 *Show diff* sends `sorcerer/showDiff { uri, before, title }` (else shows the journal's
 before-file). *Undo this task* plans each file with the host's `undo_of` (from
 `versioned_text_now`), sends the undoable ones as one `undo_edit` and, once applied, records
+<<<<<<< HEAD
 `undone` (`record_task_end`) and names the files left alone. *Keep this task* (`keep_task.rs`) is
 `lackey.keep [task]`: `KeepPlan::of` sorts the task's files (`files_of_task`) into those to save
 (`FileSaved::Unsaved`) and those lost (`ClosedUnsaved`); the first go to the editor as
@@ -703,6 +714,17 @@ question is not ended by its own *Keep*. `keep_on_save` marks a saved file
 saved (`ShownFile::saved`) in a running task's list and in the finished tasks', settles it in a
 finished task's and records `kept` once every file is; each task touched has its view sent
 again, a kept or undone one once more with that state (`task_view_settled`). `file_closed`
+=======
+`undone` (`record_files_settled`) and names the files left alone. `keep_on_save` marks a saved
+file saved (`ShownFile::saved`) in a running task's list and in the finished tasks', settles it in
+a finished task's and records `kept` once every file is (`record_files_settled`: a task waiting on
+its question stays `waiting`, so only an answer, a dismiss or a stop ends a wait). Both go
+through `Server::files_settled`: a task that is over leaves `shown`; a waiting one stays there
+with its files settled and its record updated, so `task_view` still shows it waiting and
+`ShownTask::settles_now` does not record it twice; each task
+touched has its view sent again, a kept or undone one once more with that state
+(`task_view_settled`). `file_closed`
+>>>>>>> origin/main
 (the host's `closed`) marks a file whose task write was not saved `FileSaved::ClosedUnsaved`
 (`ShownFile::closed`, through `lost_on_close`): the write is gone, so it is no longer counted
 as not saved and a task buffer has nothing to save there; the next write of the task makes it

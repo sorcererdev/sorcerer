@@ -248,13 +248,17 @@ editor's diff view), *Undo this task* (every file back to its text before, in on
 a file you edited since is left alone and named; a final newline your editor added, or its line
 endings, are not an edit; the task's marks go with it) and *Show journal*. Review the hunks with your
 usual tools (gitsigns, the SCM view); saving every file it changed keeps the task, and its marks
-go. *Keep this task (save its 14 files)* does the saving for you, when you ask: lackey never saves by
+go. A task that waits on its question keeps waiting when you save (or undo) all its files: only
+your answer ends the wait, and `lackey answer` still resumes it. Lackey tells the agent, with
+your answer, that you saved or undid its files, so it does not write undone edits again unless
+you ask; when it then finishes without writing anything more, the task is `kept` (or `undone`).
+*Keep this task (save its 14 files)* does the saving for you, when you ask: lackey never saves by
 itself, so the action asks your editor to save the task's files that are not saved yet, and nothing
 else (VS Code and Neovim do; any other editor is told which files to save). It counts only the files
 that can still be saved: a file you closed without saving has lost the task's change, so the action's
 title says so (`save its 3 files; 1 closed unsaved`; with none left, `its 2 files were closed
-unsaved`) and a message names the files. A task that waits on its question keeps waiting: saving its
-files does not end the wait. A task the server was running when it stopped is recorded `interrupted`. If the server ends
+unsaved`) and a message names the files. Saving its files this way does not end a wait either.
+A task the server was running when it stopped is recorded `interrupted`. If the server ends
 while a task runs (the editor closes or crashes, or its server is killed), the agent stops after
 its next tool call: that call fails, saying the task is over, and nothing more is read, run or
 spent.
@@ -554,7 +558,7 @@ whose name is already taken stays where it was).
 Notes are in `.sorcerer/notes/` (above). Everything else is under `.sorcerer/state/lackey/`,
 which git never sees: `tasks.jsonl` (one line each time a task changes state; a task that
 paused on a question is `waiting` there with the question, and lackey starting again leaves it
-waiting; each line also holds the session's spend, the last total Claude reported and what lackey
+waiting, as does saving or undoing all its files, which `files_settled` records beside it; each line also holds the session's spend, the last total Claude reported and what lackey
 counted since, so a resumed run counts only its own cost, the seconds its runs took, and `runner`, the id of the lackey
 process that follows the task, so a task whose lackey was killed is not taken as running),
 `tasks/<id>/journal.md` (every message the agent sent and through which medium, every question
