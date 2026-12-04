@@ -40,11 +40,21 @@ connections answered at once; past that a connection is closed unanswered.
   `todos` (`content`, `status` of `pending`, `in_progress`, `completed`).
 - `agent_event.rs`: `AgentEvent` (`Started`, `ToolUse { name, input, parent }`, `Plan { steps }`
   (the agent's own `TodoWrite`; a subagent's is a `ToolUse`), `Text`,
+  `Thinking`, `Trouble { what }`, `Composing { tool, path, lines }`,
   `Used { message_id, model, usage }`, `Finished`) and `events_of_line`, the stream-json reader:
   an `assistant` message's `tool_use` and `text` blocks (`parent_tool_use_id` names a
   subagent's) and its `usage` (the stream repeats a message once per block, under one id), the
   `system`/`init` line's session id, the `result` line's `total_cost_usd`, `num_turns`,
-  `is_error`.
+  `is_error`. A `system` line is read only for `init`, `status` with `status: requesting`
+  (`Thinking`: one before each call to the model, measured), `status: compacting` and `api_retry`
+  (`Trouble`; these two are not measured, from claude's documented stream), and every other
+  subtype (`thinking_tokens`, `hook_started`, `hook_response`, any new one) is nothing.
+- `partial_stream.rs`: `PartialStreamReader`, the stateful reader of the `stream_event` lines
+  (see *The harness*): `events_of(line, now)` gives a `Composing` for them and defers every
+  other line to `events_of_message`. It keeps one `ToolInput` per block `index` (the tool's
+  name, the fragments joined, the path once its string has closed, the `\n` escapes counted as
+  they arrive in `TextSoFar`) and passes an event on at most every 500 ms; `now` is a
+  parameter so the tests move the clock.
 - `token_cost.rs`: `TokenUsage`, `usage_of` (a message's `usage`, cache writes split 5m / 1h),
   `UsageSeen` (the calls by message id, the last usage of each; `cost` at a model's
   `[input, output]` price, cache reads at 0.1, writes at 1.25 or 2 times the input price;
@@ -251,7 +261,7 @@ for), the `Cancel`. `showing.rs` is the one place that turns these into a `TaskP
 ## The harness: `claude -p` headless
 
 `ClaudeAgent::args` (`claude_agent.rs`), in order: `-p`, `--output-format stream-json`,
-`--input-format stream-json`, `--verbose`, `--model`, `--max-budget-usd`, `--max-turns`,
+`--input-format stream-json`, `--verbose`, `--include-partial-messages`, `--model`, `--max-budget-usd`, `--max-turns`,
 `--setting-sources ""` (no project settings, hooks or `CLAUDE.md` reach the child; core's trust
 gate stays in front), `--settings` (the two hooks, `PostToolUse` and `Stop`, each `'<lackey>'
 hook <event>` (`helper_command`: POSIX single quotes, `'\''` for a quote in the path, since Claude Code runs a hook
@@ -278,9 +288,27 @@ agent's own trust (it may call the tools anyway), and the hooks need them there.
 child starts with core's `platform::process::start` (a process group or a job object, so a stop
 ends everything it started). The task goes on standard input as one line,
 `{"type":"user","message":{"role":"user","content":…}}` (`user_message_line`); a reader thread
-turns each output line into events (`events_of_line`) on a channel; the error output is read
+turns each output line into events (`PartialStreamReader::events_of`, which falls back to
+`events_of_line`) on a channel; the error output is read
 away. No argument holds a newline (npm's `claude.cmd` refuses one) and the line stays under
 cmd.exe's 8191 characters (a test pins both).
+
+**The partial messages** (`--include-partial-messages`, measured on claude 2.1.332). The flag
+adds `type: "stream_event"` lines that wrap the model's stream: `content_block_start`,
+`content_block_delta`, `content_block_stop`, `message_*`. A `content_block_start` whose
+`content_block.type` is `tool_use` names the tool (`name`) before any input; each
+`content_block_delta` with `delta.type: "input_json_delta"` carries a `partial_json` fragment,
+and the fragments joined are the tool's input JSON: for `Write` the path first
+(`{"file_path": "…`, spelled out within about four fragments), then `"content": "` growing a few
+tokens at a time, about 50 fragments a second, each newline written as `\n`; `lackey`'s own
+`write_file` has the keys `path` and `text`, which the reader takes the same way. A thinking
+block may come first (index 0), so blocks are told apart by `event.index`; `content_block_stop`
+ends one. The events are live: the deltas arrive during the write and the full `assistant` line
+only after the last one, so they are the only news in between. The fake `claude`
+(`tests/support/fake_claude.rs`) plays these shapes, the path in four fragments and the text in
+about a hundred, when it is given the flag. `Composing` reaches the line through
+`show_composing` (`showing.rs`) as the activity `writing gen.py` with the detail `(212 lines)`;
+the full call replaces it. `system/status: requesting` is `Thinking`, shown as `thinking`.
 
 `lackey mcp` (`mcp_server.rs`) is JSON-RPC 2.0 a line: `initialize` is answered at once
 (the agent waits at most 30 s), `tools/list` from `tool_definitions`, `tools/call` as one
