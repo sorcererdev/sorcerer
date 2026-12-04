@@ -48,6 +48,11 @@
         "category": "lackey"
       },
       {
+        "command": "lackey.keys.goToQuestion",
+        "title": "Go to lackey's question",
+        "category": "lackey"
+      },
+      {
         "command": "lackey.keys.stop",
         "title": "Stop the running task",
         "category": "lackey"
@@ -147,6 +152,11 @@
       {
         "command": "lackey.keys.stop",
         "key": "ctrl+m q",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.goToQuestion",
+        "key": "ctrl+m l r",
         "when": "editorTextFocus"
       },
       {

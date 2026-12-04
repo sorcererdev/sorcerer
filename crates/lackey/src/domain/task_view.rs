@@ -422,6 +422,7 @@ mod tests {
             text: "Refuse at two hours, or at one?".into(),
             options: Vec::new(),
             default: None,
+            placed: Default::default(),
         };
         let waiting = TaskRecord {
             state: TaskState::Waiting,

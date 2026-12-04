@@ -10,11 +10,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::domain::loopback_message::LoopbackReply;
-use crate::domain::mediums::{Ask, AskWay};
 use crate::domain::permissions::{always_for, words_naming_paths};
 use crate::domain::status::{CommandVerdict, command_activity};
 use crate::domain::tree_readers::TreeReaders;
-use crate::ports::editor::Asked;
+use crate::ports::editor::PermissionAsk;
 
 use super::follow::journal;
 use super::showing::{show_activity, show_waiting_for_the_person};
@@ -137,29 +136,29 @@ fn ask_for(live: &LiveTask, tool: &str, command: &str, input: &Value, deps: &Tas
     .flatten()
     .collect();
     let task = live.record();
-    let ask = Ask {
+    let ask = PermissionAsk {
         question: question_text(tool, command),
         options,
-        how: AskWay::Picker,
         // an editor with no picker gets the choices on the instruction's line instead
-        at: Some((task.file, task.line)),
+        file: task.file,
+        line: task.line,
         default: Some(DENY.into()),
     };
     let wait = Duration::from_secs(deps.config.ask_timeout_seconds);
     say_where_the_command_stands(live, command, CommandVerdict::Waiting, deps);
-    let answer = deps.editor.ask(&live.id, &ask, wait);
+    let answer = deps.editor.ask_permission(&live.id, &ask, wait);
     let entry = format!("{}\n→ {answer:?}", ask.question);
     let _ = deps.journal.write(&live.id, "permission", &entry);
     match answer {
-        Asked::Answered(picked) if picked == ALLOW_ONCE => allow(input),
-        Asked::Answered(picked) if Some(&picked) == always.as_ref() => {
+        Some(picked) if picked == ALLOW_ONCE => allow(input),
+        Some(picked) if Some(&picked) == always.as_ref() => {
             if let Some(line) = line {
                 let _ = deps.permissions.allow_always(&line);
             }
             allow(input)
         }
-        Asked::Answered(_) => deny("the person did not allow it; carry on without it"),
-        Asked::NoAnswer => deny("no answer yet; carry on without it"),
+        Some(_) => deny("the person did not allow it; carry on without it"),
+        None => deny("no answer yet; carry on without it"),
     }
 }
 

@@ -17,12 +17,14 @@ use sorcerer_lsp::path_of;
 
 use crate::domain::placement::{Placement, ReplyPlace};
 use crate::domain::region_record::{RegionRecord, ReplyVerdict};
+use crate::domain::task::OpenQuestion;
 use crate::domain::triage::Kind;
+use sorcerer_core::domain::unit::Span;
 
 use super::server_state::{Server, lock};
 
 /// The commands the code actions run, and `lackey.taskState`, which an editor asks itself.
-const COMMANDS: [&str; 14] = [
+const COMMANDS: [&str; 18] = [
     "lackey.do",
     "lackey.openAnswer",
     "lackey.stop",
@@ -37,6 +39,10 @@ const COMMANDS: [&str; 14] = [
     "lackey.dismiss",
     "lackey.label",
     "lackey.taskState",
+    "lackey.answerQuestion",
+    "lackey.sendAnswer",
+    "lackey.goToQuestion",
+    "lackey.dismissQuestion",
 ];
 
 pub(super) fn capabilities() -> ServerCapabilities {
@@ -77,8 +83,16 @@ impl Server {
             .filter(|(_, start, end)| *start <= last && first <= *end)
             .map(|(record, start, end)| (record, end - start))
             .collect();
+        let question_actions = self.question_actions(&path, first, last);
         let mut actions = self.regions_actions(&on_the_lines);
+        if !question_actions.is_empty() {
+            // a question's lines and the answer under it offer no new task, and one Dismiss,
+            // the question's: the do-this key sends the answer there and must never start a
+            // task with it instead, and the dismiss key must not have two to pick from
+            actions.retain(|action| !runs(action, "lackey.do") && !runs(action, "lackey.dismiss"));
+        }
         actions.extend(self.ask_actions(&path, first, last));
+        actions.extend(question_actions);
         actions.extend(self.task_reply_actions(&path, first, last));
         for line in first..=last {
             for task in self.tasks_marked_at(&path, line) {
@@ -89,6 +103,13 @@ impl Server {
                     json!([task]),
                 ));
             }
+        }
+        if !self.open_questions().is_empty() {
+            actions.push(action(
+                "lackey: Go to lackey's question",
+                "lackey.goToQuestion",
+                json!([]),
+            ));
         }
         if let Some(task) = self.running_task() {
             actions.push(action(
@@ -176,6 +197,50 @@ impl Server {
             .collect()
     }
 
+    /// For each question of the agent's on the lines: on its own lines, an action per option
+    /// (and its default), the moves of [`placement_actions`] and *Dismiss*; on its lines and the
+    /// answer typed under it, *send this answer* once something is typed. Saving never sends
+    /// (R14).
+    fn question_actions(&self, path: &Path, first: u32, last: u32) -> Vec<CodeActionOrCommand> {
+        let on = |span: Span| span.start <= last && first <= span.end;
+        let text = self.text_now(path);
+        self.open_questions()
+            .into_iter()
+            .filter(|pending| self.question_file(pending) == path)
+            .flat_map(|pending| {
+                let id = pending.question.id.clone();
+                let Some(lines) = self.question_lines(&pending, &text) else {
+                    return Vec::new();
+                };
+                let typed = self
+                    .typed_answer(&pending)
+                    .filter(|typed| !typed.text.is_empty());
+                let mut actions = Vec::new();
+                let on_answer = typed.as_ref().is_some_and(|typed| on(typed.lines));
+                if typed.is_some() && (on(lines) || on_answer) {
+                    actions.push(action(
+                        "lackey: send this answer",
+                        "lackey.sendAnswer",
+                        json!([id]),
+                    ));
+                }
+                if on(lines) {
+                    actions.extend(option_actions(&pending.question, &id));
+                    actions.extend(placement_actions(
+                        Some(&pending.question.placed),
+                        &json!([id]),
+                    ));
+                    actions.push(action(
+                        "lackey: Dismiss",
+                        "lackey.dismissQuestion",
+                        json!([id]),
+                    ));
+                }
+                actions
+            })
+            .collect()
+    }
+
     /// For each task's reply marked on the lines: the actions that move it from where it is
     /// ([`placement_actions`]) and *Dismiss what lackey said*, named apart from a region's
     /// *Dismiss* on the same line.
@@ -229,15 +294,25 @@ impl Server {
             "lackey.answer" => self.answered(&first, &second),
             "lackey.showCode" => self.show_code(&first),
             "lackey.putInline" => on_a_thread(Box::new(move |server| {
-                server.overrule_placement(&first, Placement::Inline);
+                server.overrule(&first, Placement::Inline);
             })),
             "lackey.moveToNote" => on_a_thread(Box::new(move |server| {
-                server.overrule_placement(&first, Placement::NewBuffer);
+                server.overrule(&first, Placement::NewBuffer);
             })),
             "lackey.dismiss" => on_a_thread(Box::new(move |server| {
                 all_strings.iter().for_each(|id| server.dismiss(id));
             })),
             "lackey.taskState" => return Ok(self.task_state()),
+            "lackey.answerQuestion" => on_a_thread(Box::new(move |server| {
+                server.answer_question(&first, &second);
+            })),
+            "lackey.sendAnswer" => on_a_thread(Box::new(move |server| {
+                server.send_typed_answer(&first);
+            })),
+            "lackey.goToQuestion" => on_a_thread(Box::new(|server| server.go_to_question())),
+            "lackey.dismissQuestion" => on_a_thread(Box::new(move |server| {
+                server.dismiss_question(&first);
+            })),
             "lackey.label" => {
                 // the word, then the regions it labels
                 let kind = Kind::of_word(&first);
@@ -254,6 +329,50 @@ impl Server {
         }
         Ok(Value::Null)
     }
+}
+
+impl Server {
+    /// *Put inline* or *Move to a note*, on a question of the agent's or on any other reply.
+    fn overrule(self: &Arc<Self>, id: &str, to: Placement) {
+        if self
+            .open_questions()
+            .iter()
+            .any(|pending| pending.question.id == id)
+        {
+            self.overrule_question(id, to);
+        } else {
+            self.overrule_placement(id, to);
+        }
+    }
+}
+
+/// Whether an action runs the command named.
+fn runs(action: &CodeActionOrCommand, command: &str) -> bool {
+    match action {
+        CodeActionOrCommand::Command(run) => run.command == command,
+        CodeActionOrCommand::CodeAction(action) => action
+            .command
+            .as_ref()
+            .is_some_and(|run| run.command == command),
+    }
+}
+
+/// A question's options as actions, `lackey: answer "keep the table"`, and its default as
+/// `lackey: answer with its default (keep the table)`.
+fn option_actions(question: &OpenQuestion, id: &str) -> Vec<CodeActionOrCommand> {
+    let answer =
+        |title: String, option: &str| action(&title, "lackey.answerQuestion", json!([id, option]));
+    question
+        .options
+        .iter()
+        .map(|option| answer(format!("lackey: answer \"{option}\""), option))
+        .chain(question.default.iter().map(|default| {
+            answer(
+                format!("lackey: answer with its default ({default})"),
+                default,
+            )
+        }))
+        .collect()
 }
 
 /// Work a command does off the main loop.

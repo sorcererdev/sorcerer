@@ -15,6 +15,8 @@ export interface Key {
   command: string;
   keys: readonly string[];
   title: string;
+  // a second title the key runs when the line offers that instead (do this, or send the answer)
+  also?: string;
   none: string;
   prefix?: boolean;
   choose?: boolean;
@@ -35,7 +37,8 @@ export function keysByName(keys: readonly Key[]): Record<string, string> {
 // gives its actions (crates/lackey/src/adapters/lsp/commands.rs). Do this and stop are right
 // under `ctrl+m` and in lackey's own group, `ctrl+m l`.
 export const KEYS: readonly Key[] = [
-  { command: 'lackey.keys.do', keys: ['ctrl+m a', 'ctrl+m l a'], title: 'lackey: do this', prefix: true, none: 'lackey: no offer on this line: it was not read as an instruction. Ask for something new (`# Add a median(prices) function …`) or label it (ctrl+m l l)' },
+  { command: 'lackey.keys.do', keys: ['ctrl+m a', 'ctrl+m l a'], name: 'sendAnswer', title: 'lackey: do this', also: 'lackey: send this answer', prefix: true, none: 'lackey: no offer on this line: it was not read as an instruction. Ask for something new (`# Add a median(prices) function …`) or label it (ctrl+m l l)' },
+  { command: 'lackey.keys.goToQuestion', keys: ['ctrl+m l r'], title: 'lackey: Go to lackey\'s question', none: 'lackey: no question is waiting', name: 'goToQuestion' },
   { command: 'lackey.keys.stop', keys: ['ctrl+m q', 'ctrl+m l q'], title: 'lackey: Stop this task', none: 'lackey: no task is running' },
   { command: 'lackey.keys.showDiff', keys: ['ctrl+m l d'], title: 'lackey: Show diff', none: 'lackey: no task changed this line' },
   { command: 'lackey.keys.undoTask', keys: ['ctrl+m l z'], title: 'lackey: Undo this task', none: 'lackey: no task to undo on this line' },
@@ -53,6 +56,7 @@ export const UNDO_LAST = 'lackey.keys.undoLast';
 //
 // Example: for the label key, the actions `lackey: this was a question`, `… a claim`, `… an
 // instruction` and `… nothing` of the line, and none of its `lackey: Dismiss`.
-export function actionsFor<T extends TitledAction>(actions: readonly T[], key: Pick<Key, 'title' | 'prefix'>): T[] {
-  return actions.filter(action => (key.prefix ? action.title.startsWith(key.title) : action.title === key.title));
+export function actionsFor<T extends TitledAction>(actions: readonly T[], key: Pick<Key, 'title' | 'also' | 'prefix'>): T[] {
+  const titles = key.also ? [key.title, key.also] : [key.title];
+  return actions.filter(action => titles.some(title => (key.prefix ? action.title.startsWith(title) : action.title === title)));
 }

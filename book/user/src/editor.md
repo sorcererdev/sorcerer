@@ -200,13 +200,14 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>mbs` | `ctrl+m b s` | sync regions | spellbook |
 | `<leader>mbh` | `ctrl+m b h` | list holes (Neovim: the quickfix list; VS Code: a picker) | spellbook |
 | `<leader>mbm` | | the status buffer, as `<leader>mm` (Neovim only) | spellbook |
-| `<leader>mla` | `ctrl+m l a` | do this | lackey |
+| `<leader>mla` | `ctrl+m l a` | do this; on your answer under lackey's question, send it | lackey |
 | `<leader>mlq` | `ctrl+m l q` | stop the task | lackey |
 | `<leader>mld` | `ctrl+m l d` | show the diff of the task in this file | lackey |
 | `<leader>mlz` | `ctrl+m l z` | undo the task | lackey |
 | `<leader>mlj` | `ctrl+m l j` | the task's journal | lackey |
 | `<leader>mlo` | `ctrl+m l o` | open the answer: the note Jev placed an answer in, beside your code | lackey |
 | `<leader>mlx` | `ctrl+m l x` | dismiss lackey's answer or verdict on the line | lackey |
+| `<leader>mlr` | `ctrl+m l r` | go to lackey's question, from any line | lackey |
 | `<leader>mll` | `ctrl+m l l` | label what you wrote: a question, a claim, an instruction, or nothing | lackey |
 | `<leader>mlt` | `ctrl+m l t` | the task buffer (Neovim) or the task view (VS Code, in the Explorer): the running task (or the last one still marked) with its steps, question, files and journal; save a file, or all of them, from it | lackey |
 

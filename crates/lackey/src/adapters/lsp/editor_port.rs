@@ -18,11 +18,11 @@ use sorcerer_lsp::line_edits::{first_changed_line, in_base_line_endings, line_ed
 use sorcerer_lsp::uri_of;
 
 use crate::domain::edits_text::FileEdit;
-use crate::domain::mediums::{Ask, MarkSeverity};
+use crate::domain::mediums::MarkSeverity;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::status::{TaskProgress, home_text, status_text};
-use crate::domain::task::TaskRecord;
-use crate::ports::editor::{Asked, Editor, JournalEntry, TaskReply, Written};
+use crate::domain::task::{OpenQuestion, TaskRecord, TaskState};
+use crate::ports::editor::{Asked, Editor, JournalEntry, PermissionAsk, TaskReply, Written};
 
 use super::server_state::{SaidMark, Server, lock};
 use super::tasks::ShownFile;
@@ -100,11 +100,15 @@ impl Editor for LspEditor {
         server.place_task_reply(reply).ok_or_else(stopped_error)
     }
 
-    fn ask(&self, task: &str, ask: &Ask, wait: Duration) -> Asked {
+    fn ask(&self, task: &TaskRecord, question: &OpenQuestion, wait: Duration) -> Asked {
         match self.server() {
-            Some(server) => server.ask_person(task, ask, wait),
-            None => Asked::NoAnswer,
+            Some(server) => server.ask_question(task, question, wait),
+            None => Asked::NotYet,
         }
+    }
+
+    fn ask_permission(&self, task: &str, ask: &PermissionAsk, wait: Duration) -> Option<String> {
+        self.server()?.ask_permission(task, ask, wait)
     }
 
     fn edits_since_look(&self, task: &str) -> Vec<FileEdit> {
@@ -157,6 +161,9 @@ impl Editor for LspEditor {
     fn finished(&self, task: &TaskRecord, done_text: &str) {
         if let Some(server) = self.server() {
             server.task_finished(task, done_text);
+            if task.state == TaskState::Waiting {
+                server.task_parked_on_its_question(task);
+            }
         }
     }
 }
@@ -209,7 +216,9 @@ impl Server {
             return Written::Refused("the editor cannot create files from a server".into());
         }
         let after = match &before {
-            Some(base) => in_base_line_endings(base, text),
+            Some(base) => {
+                in_base_line_endings(base, &self.with_questions_kept(task, file, base, text))
+            }
             None => text.to_string(),
         };
         let snapshot = Snapshot {
@@ -357,6 +366,15 @@ impl Server {
         (!same_text(looked, now)).then(|| now.to_string())
     }
 
+    /// Lackey wrote its own lines into a file a task has looked at: the task's look moves to
+    /// the text with them, so they are neither the person's edits to it nor a reason to refuse
+    /// its next write. A task with no looks (it has ended) is left so.
+    pub(super) fn task_look_moves(&self, task: &str, file: &Path, text: &str) {
+        if let Some(looks) = lock(&self.task_looks).get_mut(task) {
+            looks.insert(file.to_path_buf(), text.to_string());
+        }
+    }
+
     fn task_looked_at(&self, task: &str, file: &Path, text: &str) {
         lock(&self.task_looks)
             .entry(task.to_string())
@@ -365,8 +383,19 @@ impl Server {
     }
 
     /// The person's edits in open files since the task last looked; the look moves to now. A
-    /// file the task has no look at yet (opened since it started) starts its look now.
+    /// file the task has no look at yet (opened since it started) starts its look now. The
+    /// task's own conversation is no edit: its question and the answer typed under it are left
+    /// out (`edit_without_conversation`).
     pub(super) fn edits_since_task_looked(&self, task: &str) -> Vec<FileEdit> {
+        self.texts_changed_since_task_looked(task)
+            .into_iter()
+            .filter_map(|edit| self.edit_without_conversation(task, edit))
+            .collect()
+    }
+
+    /// Each open file whose text is not what the task last saw, with both texts; the look
+    /// moves to now.
+    fn texts_changed_since_task_looked(&self, task: &str) -> Vec<FileEdit> {
         let mut open: Vec<(PathBuf, String)> = self.open_texts().into_iter().collect();
         open.sort();
         let mut looks = lock(&self.task_looks);

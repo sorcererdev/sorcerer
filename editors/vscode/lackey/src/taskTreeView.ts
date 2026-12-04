@@ -121,7 +121,7 @@ export function registerTaskView(context: vscode.ExtensionContext, view: TaskTre
     context.subscriptions.push(vscode.commands.registerCommand(`lackey.task.${name}`, run));
   command('show', () => show(view, say));
   command('open', node => node && openAt(view, node.file ?? node.at));
-  command('goToQuestion', node => openAt(view, (node ?? view.rows().find(row => row.kind === 'question')?.children[0])?.at));
+  command('goToQuestion', () => withTask(view, say, task => task.question ? vscode.commands.executeCommand('lackey.goToQuestion') : say('lackey: no open question')));
   command('diff', node => showDiff(view, node, say));
   command('save', node => saveFiles(view, node?.file ? [node.file.uri] : [], say));
   command('saveAll', () => saveFiles(view, unsavedUris(view), say));

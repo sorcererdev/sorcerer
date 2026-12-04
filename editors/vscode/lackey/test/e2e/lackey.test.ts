@@ -258,4 +258,60 @@ describe('lackey (fake claude)', () => {
       .catch(err => { throw new Error(`${String(err)}\n${JSON.stringify(api.taskRows())}\n${why(ws, uri)}`); });
     assert.match(api.taskRows()[0].description ?? '', /^kept · /);
   });
+
+  it('a question is put inline, answered in words under it and sent with the do-this key', async () => {
+    writeFileSync(process.env.LACKEY_E2E_SCRIPT!, JSON.stringify({
+      steps: [{ tool: 'ask', arguments: { question: 'Round to cents?', options: ['round', 'keep'] } }],
+      cost: 0.02,
+      result: 'done',
+    }));
+    const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One });
+    await editor.edit(edit => edit.insert(doc.lineAt(doc.lineCount - 1).range.end, '\n\ndef ship(cart):\n    pass\n'));
+    const asked = doc.lineCount - 3;
+    assert.equal(doc.lineAt(asked).text, 'def ship(cart):');
+    await until('the offer on ship', () => actionStarting(uri, 'lackey: do this', asked), 60_000)
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    await press('lackey.keys.do', doc, asked);
+
+    // with no Jev to place it, the question waits on the instruction's line (R6), and the
+    // person is told the key that goes to it
+    const waits = await until('the question on its mark', () => vscode.languages.getDiagnostics(uri)
+      .find(d => d.source === 'lackey' && d.code === 'question'), 60_000)
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    assert.match(waits.message, /^lackey asks: Round to cents\?/);
+    await until('the message that lackey asks', () => said.find(text => text.includes('Round to cents? · ctrl+m l r to answer')))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+
+    // Put inline writes it under the instruction, as a comment
+    const inline = await until('Put inline', () => actionStarting(uri, 'lackey: Put inline', waits.range.start.line));
+    await vscode.commands.executeCommand(inline.command!.command, ...(inline.command!.arguments ?? []));
+    const lineOf = (text: string) => {
+      const lines = doc.getText().split('\n');
+      const at = lines.findIndex(line => line.includes(text));
+      return at < 0 ? undefined : at;
+    };
+    const question = await until('the question in the buffer', () => lineOf('# lackey asks: Round to cents?'))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}\n${doc.getText()}`); });
+
+    // the answer is what the person types under it, in their own words; its line says the key
+    const indent = doc.lineAt(question).text.match(/^\s*/)![0];
+    await editor.edit(edit => edit.insert(new vscode.Position(question + 1, 0), `${indent}# round to cents, half up\n`));
+    const hint = await until('the send hint on the answer', () => vscode.languages.getDiagnostics(uri)
+      .find(d => d.source === 'lackey' && d.code === 'answer' && d.range.start.line === question + 1))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}\n${doc.getText()}`); });
+    assert.equal(hint.message, 'lackey: your answer · ctrl+m a sends it');
+    // typing it sends nothing: only the key does (R14)
+    assert.ok(!JSON.stringify(fakeLog()).includes('the person answered'), why(ws, uri));
+
+    // the do-this key on the answer sends it: it is the agent's answer, word for word
+    await press('lackey.keys.do', doc, question + 1);
+    await until('the answer at the agent', () => (JSON.stringify(fakeLog()).includes('the person answered: round to cents, half up') ? true : undefined))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    await until('the task done', () => (/"state":"done"/.test(state(ws, 'tasks.jsonl').trim().split('\n').pop() ?? '') ? true : undefined))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    // the question and its answer leave the code file once the task is done (R10); the journal keeps both
+    await until('the question and answer out of the code', () => (lineOf('lackey asks') === undefined && lineOf('half up') === undefined ? true : undefined))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}\n${doc.getText()}`); });
+    assert.equal(doc.lineAt(asked).text, 'def ship(cart):');
+  });
 });

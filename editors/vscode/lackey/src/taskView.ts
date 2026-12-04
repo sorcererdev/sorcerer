@@ -150,9 +150,8 @@ function stepsNode(task: TaskView): TaskNode {
   return node({ id: 'steps', kind: 'steps', label: 'Steps', description, children });
 }
 
-// The open question: its first line, and where it is. A click goes there.
-// TODO(slice 7, lackey-questions): when `lackey.goToQuestion` is on main, the click runs it
-// (the question may then wait on a mark or in the note); until then it opens `at`.
+// The open question: its first line, and where it is. A click runs the server's `lackey.goToQuestion`,
+// which puts the cursor on the answer line under the question.
 function questionNode(task: TaskView): TaskNode {
   const question = task.question;
   if (!question) return node({ id: 'question', kind: 'question', label: 'Question', description: '(none)' });
