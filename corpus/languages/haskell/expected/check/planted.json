@@ -1,0 +1,10 @@
+[
+  {
+    "rule": "no-trace-in-booking",
+    "file": "src/Booking/CloseTable.hs",
+    "line": 9,
+    "severity": "error",
+    "message": "booking code does not trace: write it through a helper",
+    "fingerprint": "f0147b4"
+  }
+]

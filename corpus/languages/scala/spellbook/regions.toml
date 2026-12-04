@@ -1,0 +1,6 @@
+# Registry.scala imports each model of the service.
+[regions.models]
+file    = "src/main/scala/booking/Registry.scala"
+query   = { glob = "src/main/scala/booking/model/*.scala" }
+item    = "import booking.model.{= stem =}"
+init_at = "end of imports"

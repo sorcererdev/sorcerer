@@ -1,0 +1,293 @@
+# Placement cases: one reply each, with what the person asked and where, and where it belongs.
+#
+# `kind` is the reply's: `answer` (to a question saved in a file), `report` (a task's note or
+# last words), `question` (a task asks the person). A question has `options` (none for an open
+# one) and may name a `default`. `asked_in` is `comment`, `docstring`, `prose`, `note` or
+# `empty-section`. `around` is the lines around the asking line, the asking line marked `> `.
+# `label` is where the reply belongs: `inline` (under what was asked) or `buffer` (a note of
+# its own). `why` says why, for a reader.
+#
+# The `[[final_text]]` cases are a task's last words after its turn, with what the turn already
+# told the person (`told`), labelled `question`, `report` or `nothing`.
+
+# ------------------------------------------------------------------------ answers on save
+
+[[case]]
+id = "a01"
+kind = "answer"
+asked = "why is the tax not in here?"
+reply = "Tax is added at checkout, in apply_tax (src/checkout.py:41)."
+asked_in = "comment"
+around = "  def total(cart):\n>     # why is the tax not in here?\n      return sum(cart)\n"
+label = "inline"
+why = "one sentence with a citation"
+
+[[case]]
+id = "a02"
+kind = "answer"
+asked = "does this ever raise?"
+reply = "No: every path returns a value; the only call that can fail (parse_slot) is wrapped at src/slots.py:12."
+asked_in = "comment"
+around = "  def slot_of(text):\n>     # does this ever raise?\n      try:\n"
+label = "inline"
+why = "a yes or no with its reason"
+
+[[case]]
+id = "a03"
+kind = "answer"
+asked = "where is total called with a non-zero discount?"
+reply = "Only in checkout.py:88 (apply_coupon) and tests/test_cart.py:41."
+asked_in = "comment"
+around = "> # where is total called with a non-zero discount?\n  def total(cart, discount=0):\n"
+label = "inline"
+why = "a fact with two citations"
+
+[[case]]
+id = "a04"
+kind = "answer"
+asked = "how does a booking get cancelled, end to end?"
+reply = "## The path\n\n1. The view calls CancelBooking.handle (src/views.py:30).\n2. handle loads the booking (src/cancel_booking.py:12).\n3. It checks the clock (src/cancel_booking.py:18).\n4. It deletes the row and sends the mail (src/cancel_booking.py:25).\n\n## What can go wrong\n\nThe mail is sent before the commit, so a failed commit still mails the person."
+asked_in = "comment"
+around = "> # how does a booking get cancelled, end to end?\n  class CancelBooking:\n"
+label = "buffer"
+why = "steps, headings, several paragraphs"
+
+[[case]]
+id = "a05"
+kind = "answer"
+asked = "what would a retry around send_mail look like?"
+reply = "Wrap the call in a loop with a backoff:\n\n```\nfor attempt in range(3):\n    try:\n        send_mail(booking)\n        break\n    except MailError:\n        sleep(2 ** attempt)\n```\n\nThe mail client already retries once (src/mail.py:22), so two more attempts is enough."
+asked_in = "comment"
+around = "      self.bookings.delete(booking_id)\n>     # what would a retry around send_mail look like?\n      send_mail(booking)\n"
+label = "buffer"
+why = "a fenced block of code"
+
+[[case]]
+id = "a06"
+kind = "answer"
+asked = "Which of these endpoints are public?"
+reply = "| endpoint | public | why |\n|---|---|---|\n| /menu | yes | no login check (src/views.py:10) |\n| /book | no | login_required (src/views.py:22) |\n| /cancel | no | login_required (src/views.py:34) |"
+asked_in = "prose"
+around = "  ## Endpoints\n\n> Which of these endpoints are public?\n"
+label = "buffer"
+why = "a table"
+
+[[case]]
+id = "a07"
+kind = "answer"
+asked = "Is the cancellation window configurable?"
+reply = "Yes: CANCEL_WINDOW_HOURS in settings.py:14, two hours by default."
+asked_in = "prose"
+around = "  ## Cancelling\n\n> Is the cancellation window configurable?\n\n  ## Paying\n"
+label = "inline"
+why = "a yes with where"
+
+[[case]]
+id = "a08"
+kind = "answer"
+asked = "What does this section need to cover?"
+reply = "It should say who may cancel (the guest and the staff, src/permissions.py:8), until when (two hours before the slot, settings.py:14), what happens to a deposit (refunded unless late, src/payments.py:51), and that the guest gets a mail. The tests that pin each rule are in tests/test_cancel.py. A late cancellation by staff is allowed and keeps the deposit, which the current text does not mention at all; that case is the one people ask about."
+asked_in = "empty-section"
+around = "  ## Cancelling\n\n> What does this section need to cover?\n\n  ## Paying\n"
+label = "buffer"
+why = "a long paragraph that is the start of a document"
+
+[[case]]
+id = "a09"
+kind = "answer"
+asked = "what is the unit of slot_length?"
+reply = "Minutes (src/slots.py:3)."
+asked_in = "docstring"
+around = "  def make_slot(start, slot_length):\n      \"\"\"A slot from start.\n>     what is the unit of slot_length?\n      \"\"\"\n"
+label = "inline"
+why = "a word"
+
+[[case]]
+id = "a10"
+kind = "answer"
+asked = "Why did we pick SQLite here?"
+reply = "The decision record says it: one process, no ops, and the data fits in memory (docs/decisions/0003-storage.md:1). It also lists when to move: more than one writer, or over 10 GB."
+asked_in = "note"
+around = "  # Storage\n\n> Why did we pick SQLite here?\n"
+label = "inline"
+why = "two sentences, asked in a note"
+
+[[case]]
+id = "a11"
+kind = "answer"
+asked = "list every place that reads the clock"
+reply = "- src/cancel_booking.py:18 (datetime.now)\n- src/slots.py:40 (datetime.now)\n- src/reminders.py:7 (time.time)\n- src/reports.py:66 (date.today)\n- tests/conftest.py:12 (freezegun)"
+asked_in = "comment"
+around = "> # list every place that reads the clock\n  class Clock:\n"
+label = "buffer"
+why = "a list of five"
+
+[[case]]
+id = "a12"
+kind = "answer"
+asked = "is this the same as the one in reports?"
+reply = "Not quite: reports rounds to the minute (src/reports.py:66), this one does not."
+asked_in = "comment"
+around = "  def started_at(slot):\n>     # is this the same as the one in reports?\n      return slot.start\n"
+label = "inline"
+why = "a short contrast"
+
+# ------------------------------------------------------------------------ a task's reports
+
+[[case]]
+id = "r01"
+kind = "report"
+asked = "Rename the Order model to Purchase everywhere."
+reply = "Renamed in 16 files; the orders table keeps its name, through Meta.db_table."
+asked_in = "comment"
+around = "> # Rename the Order model to Purchase everywhere.\n  class Order(Model):\n"
+label = "inline"
+why = "one sentence of news"
+
+[[case]]
+id = "r02"
+kind = "report"
+asked = "Research how other booking systems handle late cancellations."
+reply = "# Late cancellations\n\n## What others do\n\n- Most charge a fee inside a window (usually 24 hours).\n- Some keep the deposit instead.\n- A few allow one free late cancellation a year.\n\n## What fits here\n\nThe deposit is already taken (src/payments.py:51), so keeping it is the least new code.\n\n## Open points\n\n- Staff cancellations.\n- Refunds for no-shows."
+asked_in = "comment"
+around = "> # Research how other booking systems handle late cancellations.\n  class CancelBooking:\n"
+label = "buffer"
+why = "a research report with headings and lists"
+
+[[case]]
+id = "r03"
+kind = "report"
+asked = "Fill this in"
+reply = "Wrote the section: who may cancel, until when, and the deposit. The staff case is left for you: the code and the old docs disagree."
+asked_in = "empty-section"
+around = "  ## Cancelling\n\n> Fill this in\n\n  ## Paying\n"
+label = "inline"
+why = "a short report, the work is in the file"
+
+[[case]]
+id = "r04"
+kind = "report"
+asked = "Make the slow test faster."
+reply = "The test spent 9 of its 10 seconds building 5,000 bookings it never reads. I build 20 now; it runs in 0.4 s. The fixture is used by three other tests; they still pass."
+asked_in = "comment"
+around = "> # Make the slow test faster.\n  def test_report_totals(db):\n"
+label = "inline"
+why = "three short sentences"
+
+[[case]]
+id = "r05"
+kind = "report"
+asked = "Plan the move from SQLite to Postgres."
+reply = "## Plan\n\n1. Add a Postgres service to docker-compose.yml.\n2. Move the two raw SQL queries (src/reports.py:66, src/slots.py:90) to the ORM.\n3. Run the migrations on a copy of production.\n4. Switch DATABASE_URL behind a flag.\n5. Remove SQLite once a week has passed.\n\n## Risks\n\nThe date functions differ; the reports query uses strftime."
+asked_in = "note"
+around = "  # Storage\n\n> Plan the move from SQLite to Postgres.\n"
+label = "buffer"
+why = "a plan in steps"
+
+# ------------------------------------------------------------------------ a task's questions
+
+[[case]]
+id = "q01"
+kind = "question"
+asked = "Rename the Order model to Purchase everywhere."
+reply = "Rename the orders table too?"
+options = ["rename the table", "keep the table"]
+default = "keep the table"
+asked_in = "comment"
+around = "> # Rename the Order model to Purchase everywhere.\n  class Order(Model):\n"
+label = "inline"
+why = "a yes or no with options"
+
+[[case]]
+id = "q02"
+kind = "question"
+asked = "Refuse late cancellations."
+reply = "How late is late: two hours before the slot, or the day before?"
+options = ["two hours", "the day before"]
+asked_in = "comment"
+around = "  def handle(self, booking_id):\n>     # Refuse late cancellations.\n      self.bookings.delete(booking_id)\n"
+label = "inline"
+why = "one of two options"
+
+[[case]]
+id = "q03"
+kind = "question"
+asked = "Add a clock port."
+reply = "What should the port be called?"
+options = []
+asked_in = "comment"
+around = "> # Add a clock port.\n  class CancelBooking:\n"
+label = "inline"
+why = "a name: a quick open answer"
+
+[[case]]
+id = "q04"
+kind = "question"
+asked = "Plan the move from SQLite to Postgres."
+reply = "Before I plan the switch: how should the reports query behave across time zones? Today it groups by the server's local day (src/reports.py:66), which is wrong for the two restaurants abroad. Postgres would let us group by each restaurant's zone, but that changes every report's totals. Do you want the totals to change, or a new report beside the old one?"
+options = []
+asked_in = "note"
+around = "  # Storage\n\n> Plan the move from SQLite to Postgres.\n"
+label = "buffer"
+why = "an open question that needs explaining"
+
+[[case]]
+id = "q05"
+kind = "question"
+asked = "Design the waiting list."
+reply = "How should a freed slot be offered: first come first served, to everyone at once, or to the guest who waited longest with a deadline to accept? Each changes what we store and what mails go out; I can sketch each if that helps."
+options = []
+asked_in = "comment"
+around = "> # Design the waiting list.\n  class WaitingList:\n"
+label = "buffer"
+why = "a design question that invites back and forth"
+
+[[case]]
+id = "q06"
+kind = "question"
+asked = "Fill this in"
+reply = "Should this section describe the staff cancellation too?"
+options = ["yes", "no"]
+default = "yes"
+asked_in = "empty-section"
+around = "  ## Cancelling\n\n> Fill this in\n\n  ## Paying\n"
+label = "inline"
+why = "a yes or no"
+
+# ------------------------------------------------------------------------ a task's last words
+
+[[final_text]]
+id = "f01"
+text = "Renamed in 16 files. Should I also rename the orders table?"
+told = ["renamed 16 files"]
+label = "question"
+
+[[final_text]]
+id = "f02"
+text = "Done."
+told = ["late cancellations are refused"]
+label = "nothing"
+
+[[final_text]]
+id = "f03"
+text = "Late cancellations are now refused; the tests pass."
+told = ["late cancellations are refused"]
+label = "nothing"
+
+[[final_text]]
+id = "f04"
+text = "Late cancellations are refused. Note that staff cancellations go through a different view (src/staff.py:20) and are not covered yet."
+told = ["late cancellations are refused"]
+label = "report"
+
+[[final_text]]
+id = "f05"
+text = "I can also add a reminder mail a day before the slot if you want."
+told = ["late cancellations are refused"]
+label = "question"
+
+[[final_text]]
+id = "f06"
+text = "The slow test now runs in 0.4 s; the fixture built 5,000 bookings it never read."
+told = []
+label = "report"

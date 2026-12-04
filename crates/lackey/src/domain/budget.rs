@@ -7,8 +7,11 @@ use sorcerer_core::domain::errand::Errand;
 
 use crate::domain::config::{LackeyConfig, PRODUCT};
 
-/// Jev's errands are recorded with this verb.
+/// Jev's triage errands are recorded with this verb.
 pub const TRIAGE_VERB: &str = "decide";
+/// Every verb Jev's errands are recorded with: triage, and placement (`placement::PLACE_VERB`).
+/// All of them count under the triage cap.
+const JEV_VERBS: [&str; 2] = [TRIAGE_VERB, crate::domain::placement::PLACE_VERB];
 
 /// What lackey has spent today, in dollars: every errand of the product since the start of
 /// the user's local day.
@@ -16,11 +19,11 @@ pub fn spent_today(errands: &[Errand], now: DateTime<Utc>, offset: FixedOffset) 
     spent_since(errands, PRODUCT, local_day(now, offset), offset)
 }
 
-/// What Jev's triage has spent today, in dollars.
+/// What Jev has spent today on triage and placement, in dollars: what the triage cap counts.
 pub fn triage_spent_today(errands: &[Errand], now: DateTime<Utc>, offset: FixedOffset) -> f64 {
     let triage: Vec<Errand> = errands
         .iter()
-        .filter(|errand| errand.verb == TRIAGE_VERB)
+        .filter(|errand| JEV_VERBS.contains(&errand.verb.as_str()))
         .cloned()
         .collect();
     spent_today(&triage, now, offset)
@@ -64,12 +67,16 @@ mod tests {
     }
 
     #[test]
-    fn the_day_and_triage_count_their_own_errands() {
+    fn the_day_and_jev_count_their_own_errands_placement_under_triage() {
         let now = "2026-11-26T20:00:00Z".parse().unwrap();
         let offset = FixedOffset::west_opt(5 * 3600).unwrap();
-        let errands = [errand("task", 1.0), errand(TRIAGE_VERB, 0.05)];
-        assert!((spent_today(&errands, now, offset) - 1.05).abs() < 1e-9);
-        assert!((triage_spent_today(&errands, now, offset) - 0.05).abs() < 1e-9);
+        let errands = [
+            errand("task", 1.0),
+            errand(TRIAGE_VERB, 0.05),
+            errand("place", 0.01),
+        ];
+        assert!((spent_today(&errands, now, offset) - 1.06).abs() < 1e-9);
+        assert!((triage_spent_today(&errands, now, offset) - 0.06).abs() < 1e-9);
         let config = LackeyConfig::default();
         assert!(day_allows(4.99, &config));
         assert!(!day_allows(5.00, &config));

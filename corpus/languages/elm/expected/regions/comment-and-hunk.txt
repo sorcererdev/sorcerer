@@ -1,0 +1,4 @@
+comment 10-10 in closeTable
+  |     -- which bookings stay open?
+hunk 11-11 in closeTable
+  |     List.filter (always True) bookings

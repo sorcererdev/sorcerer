@@ -1,0 +1,14 @@
+src/main/scala/booking/Registry.scala:8-8 class Registry stub
+src/main/scala/booking/model/Booking.scala:4-8 class Booking
+src/main/scala/booking/model/Booking.scala:5-7 method Booking.isFor
+src/main/scala/booking/model/Table.scala:4-4 class Table stub
+src/main/scala/booking/model/Table.scala:7-9 class Area
+src/main/scala/booking/model/Table.scala:11-13 type Seated
+src/main/scala/booking/model/Table.scala:12-12 method Seated.seatsLeft stub
+src/main/scala/booking/model/Table.scala:15-21 class Tables
+src/main/scala/booking/model/Table.scala:16-16 method Tables.seatsOf
+src/main/scala/booking/model/Table.scala:18-20 method Tables.label
+src/main/scala/booking/service/CloseTable.scala:5-9 class CloseTable
+src/main/scala/booking/service/CloseTable.scala:6-8 method CloseTable.closeTable stub
+src/test/scala/booking/service/CloseTableSpec.scala:5-10 class CloseTableSpec
+src/test/scala/booking/service/CloseTableSpec.scala:6-9 method CloseTableSpec.keepsTheOtherTables

@@ -1,0 +1,4 @@
+comment 3-3 in closeTable
+  |     // which bookings stay open?
+hunk 5-5 in closeTable
+  |     let kept = bookings.prefix(0)

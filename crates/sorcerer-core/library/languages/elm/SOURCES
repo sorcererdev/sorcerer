@@ -1,0 +1,24 @@
+# Elm: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-elm 5.9.4, git 34815684e37cf299477e86a7d1e10d3ecb5486f9. MIT (queries/LICENSE-tree-sitter-elm).
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/elm/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         elm-tooling/tree-sitter-elm v5.9.4  34815684e37cf299477e86a7d1e10d3ecb5486f9  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-elm)
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, any `Debug.todo` call.
+preamble.scm     sorcerer's own (not vendored): `@preamble`, the module declaration.
+imports.scm      sorcerer's own (not vendored): `@import.path`, an import's module (for the "end of imports" anchor and conjure's `[imports]`).
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   tags.scm: only top-level `value_declaration`s are functions (upstream tagged every
+#   declaration, `let` ones too), and their name is the declaration's first identifier. Added the
+#   `type_alias_declaration` as a `type` (upstream has none). The `module_declaration`
+#   (`@definition.module`) is dropped: a module header would span the whole file. The union
+#   variant pattern (`@definition.union`) is dropped, not renamed to `type`: it captures the same
+#   `type_declaration` as the type's own pattern, and the two names would join into one
+#   (`Table Indoor Terrace`). `@reference.function` (a call) became `@reference.call` on the whole
+#   `function_call_expr`, for lower-case functions and for constructors. The patterns that capture
+#   only a `@name` and no definition or call (exposed values and types, type annotations, union
+#   constructors used as values) are dropped: nothing reads them.
+#   textobjects.scm: upstream's, plus `@class.inner`/`@class.outer` for `type` and `type alias`
+#   (a unit with no body capture reads as an empty stub). Elm has no statements, so no
+#   `@statement.outer`.
+# No `lists.scm`: Elm's functions are curried, so there is no parameter or argument list for an
+# anchor to put an item into. No `[test]`: where tests live is the project's choice.

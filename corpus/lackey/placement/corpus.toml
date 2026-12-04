@@ -1,0 +1,10 @@
+name = "placement"
+
+# Not set yet: no answer is recorded (jev/ is empty), so the eval scores nothing and passes.
+# After the first recording (README.md), set these from its table, as the triage corpus does,
+# and INLINE_CUT in crates/lackey/src/domain/placement.rs with them.
+[passing_scores]
+# The fewest placement cases (of those recorded) that must land where their label says.
+placed_right_min = 0
+# The fewest final texts (of those recorded) that must be sorted as their label says.
+sorted_right_min = 0

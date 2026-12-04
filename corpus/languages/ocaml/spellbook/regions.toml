@@ -1,0 +1,6 @@
+# lib/modules.ml names each module of the service (Modules itself left out).
+[regions.modules]
+file    = "lib/modules.ml"
+query   = { glob = "lib/*.ml", exclude = ["lib/modules.ml"] }
+item    = "let module_{= stem =} = \"{= stem =}\""
+init_at = "start of file"

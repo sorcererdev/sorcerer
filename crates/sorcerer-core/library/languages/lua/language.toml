@@ -1,0 +1,34 @@
+# Lua: tree-sitter-lua. Core reads the keys in this file; products add their own tables
+# (in their milestones) and core keeps those for them.
+files = ["**/*.lua"]
+# What a unit is, as prompts say it.
+unit_words = "a function name (name), a module's function (M.name) or a method (M:name): the unit is named by its last word"
+comment = "--"
+# The grammar: tree-sitter-lua 0.5.0, fetched, compiled once into the user's cache and loaded at
+# run time.
+grammar = { git = "https://github.com/tree-sitter-grammars/tree-sitter-lua", rev = "10fe0054734eec83049514ea2e718b2a56acd0c9" }
+
+[unit]
+# A unit's display name on its definition line, when the queries don't say: the last group.
+name = ['^[[:space:]]*(local[[:space:]]+)?function[[:space:]]+([[:alnum:]_.:]+)']
+
+# `require("a.b")` names a file `a/b.lua`, or `a/b/init.lua`, in the project or under `lua/`
+# (Neovim plugins). No `[test]`: where tests live is the project's choice, set in its own
+# `.sorcerer/languages/lua/language.toml`.
+[imports]
+separator = "."
+resolve = ["{= path =}.lua", "{= path =}/init.lua", "lua/{= path =}.lua", "lua/{= path =}/init.lua"]
+
+# The code spellbook writes where a generator leaves a hole: one template per kind, filled with
+# the hole's name and instruction. Every placeholder must parse where its kind belongs. Lua has
+# no types, so no `type`.
+[holes]
+ident = "todo_{= name =}"
+expr = "nil --[[ hole {= name =}: {= instruction =} ]]"
+block = "error(\"hole {= name =}: {= instruction =}\")"
+stmt = "error(\"hole {= name =}: {= instruction =}\")"
+
+# What spellbook's anchors cannot read from the code: the separator a list of one item, or of
+# none, takes when an item is put into it (a longer list shows its own).
+[syntax]
+list_separator = ","

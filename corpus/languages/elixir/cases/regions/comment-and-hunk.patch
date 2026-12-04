@@ -1,0 +1,11 @@
+--- a/lib/booking/close_table.ex
++++ b/lib/booking/close_table.ex
+@@ -4,6 +4,8 @@
+   alias Booking.Models
+ 
+   def close_table(bookings, table) do
++    # which bookings stay open?
+     raise "not implemented"
++    kept = bookings
+   end
+ end

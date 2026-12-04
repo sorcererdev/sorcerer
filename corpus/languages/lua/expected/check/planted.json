@@ -1,0 +1,10 @@
+[
+  {
+    "rule": "no-print-in-booking",
+    "file": "booking/close_table.lua",
+    "line": 6,
+    "severity": "error",
+    "message": "booking code does not print: write it through a helper",
+    "fingerprint": "302fcfe"
+  }
+]

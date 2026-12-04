@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use lackey::domain::edits_text::FileEdit;
 use lackey::domain::mediums::{Ask, MarkSeverity};
+use lackey::domain::placement::ReplyPlace;
 use lackey::domain::status::{TaskProgress, status_text};
 use lackey::domain::task::TaskRecord;
-use lackey::ports::editor::{Asked, Editor, JournalEntry, Written};
+use lackey::ports::editor::{Asked, Editor, JournalEntry, TaskReply, Written};
 use sorcerer_core::domain::paths::forward_slashes;
 
 #[derive(Default)]
@@ -110,9 +111,16 @@ impl Editor for RecordingEditor {
         Written::Landed { before: now }
     }
 
-    fn note(&self, task: &str, title: &str, text: &str) -> sorcerer_core::Result<PathBuf> {
-        self.show(format!("note: {title}: {text}"));
-        Ok(self.root.join(format!("{task}-note.md")))
+    fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace> {
+        self.show(format!(
+            "reply ({}): {}: {}",
+            reply.kind.word(),
+            reply.title,
+            reply.text
+        ));
+        Ok(ReplyPlace::Note {
+            path: format!(".sorcerer/notes/{}-note.md", reply.task.id),
+        })
     }
 
     fn ask(&self, _task: &str, ask: &Ask, _wait: Duration) -> Asked {

@@ -1,0 +1,4 @@
+# This project's own setting: where a file's tests live (no shipped language names one). Zig
+# keeps them in the file itself.
+[test]
+tests_for = "{= dir =}/{= stem =}.zig"

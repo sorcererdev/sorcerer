@@ -1,0 +1,4 @@
+comment 5-5 in closeTable
+  |   // which bookings stay open?
+hunk 7-7 in closeTable
+  |   final kept = bookings.take(0);
