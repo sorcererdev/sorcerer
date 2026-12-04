@@ -248,7 +248,7 @@ mod tests {
         command.stdout(std::process::Stdio::null());
         let mut running = start(command).unwrap();
 
-        let child_pid = wait_for_pid_in(&pid_file);
+        let child_pid = wait_for_pid_in(&pid_file, &mut running);
         assert!(is_running(child_pid));
         running.stop();
         let gone = (0..100).any(|_| {
@@ -258,20 +258,29 @@ mod tests {
         assert!(gone, "the child {child_pid} outlived the stop");
     }
 
-    /// The process id the script writes once its child runs, waiting up to 30 seconds.
+    /// The process id the script writes once its child runs, waited for as long as the script
+    /// runs. PowerShell can take a minute to start on a busy Windows runner, so no shorter wait
+    /// is right; a script that ends without writing it fails the test at once, and ten minutes
+    /// stops a script that hangs from holding the run.
+    ///
+    /// Only a whole line is read: `Set-Content` ends the id with a line break, and a file read
+    /// while it is being written could hold the id's first digits only.
     #[cfg(windows)]
-    fn wait_for_pid_in(pid_file: &std::path::Path) -> u32 {
-        for _ in 0..300 {
-            if let Ok(pid) = std::fs::read_to_string(pid_file)
-                .unwrap_or_default()
-                .trim()
-                .parse()
+    fn wait_for_pid_in(pid_file: &std::path::Path, script: &mut Running) -> u32 {
+        let hung = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        while std::time::Instant::now() < hung {
+            let written = std::fs::read_to_string(pid_file).unwrap_or_default();
+            if written.ends_with('\n')
+                && let Ok(pid) = written.trim().parse()
             {
                 return pid;
             }
+            if let Some(ended) = script.try_wait().unwrap() {
+                panic!("the script ended ({ended}) without recording its child's pid");
+            }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        panic!("the script never recorded its child's pid");
+        panic!("the script ran ten minutes without recording its child's pid");
     }
 
     #[cfg(unix)]
