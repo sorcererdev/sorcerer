@@ -1,0 +1,9 @@
+package booking
+
+/** {= name|sentence =}. */
+object {= name|pascal =} {
+  def {= ? helper: ident | the helper's name =}(value: {= ? value_type: type | what value holds =}): Unit = {
+    val limit: Any = {= ? limit: expr | the largest value allowed =}
+    {= ? body: block | what the helper does with value under limit =}
+  }
+}
