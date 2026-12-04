@@ -35,7 +35,11 @@ connections answered at once; past that a connection is closed unanswered.
 - `config.rs`: `LackeyConfig` (`[lackey]`), `lackey_config`, `PRODUCT`.
 - `task.rs`: `TaskState`, `TaskFile`, `TaskRecord` (one line of `tasks.jsonl`; the last line of
   an id is the task), `TaskRows`, `latest_of_each`, `task_id`.
-- `agent_event.rs`: `AgentEvent` (`Started`, `ToolUse { name, input, parent }`, `Text`,
+- `plan.rs`: `Step`, `StepState` (`Waiting`, `Doing`, `Done`), `PlanProgress::of` (done of
+  total, and the step being done) and `steps_of_todo_write`, which reads a `TodoWrite` call's
+  `todos` (`content`, `status` of `pending`, `in_progress`, `completed`).
+- `agent_event.rs`: `AgentEvent` (`Started`, `ToolUse { name, input, parent }`, `Plan { steps }`
+  (the agent's own `TodoWrite`; a subagent's is a `ToolUse`), `Text`,
   `Used { message_id, model, usage }`, `Finished`) and `events_of_line`, the stream-json reader:
   an `assistant` message's `tool_use` and `text` blocks (`parent_tool_use_id` names a
   subagent's) and its `usage` (the stream repeats a message once per block, under one id), the
@@ -51,9 +55,13 @@ connections answered at once; past that a connection is closed unanswered.
   `CommandVerdict` and `command_activity` (`waiting for you: ls`, `running ls`, `denied: ls`; a
   chain is named by `programs_of`: the first word of each part split at `;`, `&&`, `||`, `|`,
   `&`, past `NAME=value` and brackets, each once, at most 3, so `ls; cat x` is `ls, cat`),
-  and `status_text`; the status line is derived, never written by the agent. `TaskProgress`
-  carries both texts: `activity` for the end of the task's line, `status` (with the title and
-  spend) for the status line.
+  and the two `…_text` functions: `status_text` (title, steps or files written, activity with
+  its detail, spend, clock) and `home_text` (the same without the title); nothing else formats
+  progress. The status line is derived, never written by the agent. `TaskProgress` carries
+  the parts (`plan`, `files_written`, `detail`, `spent_usd`, `cap_usd` shown from 75% of it,
+  `elapsed_seconds`, `Standing`: `Working`, `WaitingForAnswer`, `WaitingForPermission`,
+  `Quiet { seconds }`); `home_text` is the end of the task's line, `status_text` the status
+  line.
 - `mediums.rs`: the six tools and the permission tool (`tool_definitions`: names, descriptions,
   JSON schemas), `ToolCall` and `tool_call_of`, `Ask`, `AskWay`, `MarkSeverity`, `is_a_medium`.
 - `loopback_message.rs`: `LoopbackRequest { token, task, body }` with `RequestBody::Edits |
@@ -185,8 +193,16 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    fails is recorded `failed` and said (`TaskRefused::NotStarted`).
 2. **Follow** (`follow.rs`, `follow_task`), on the calling thread: every 200 ms it checks the
    task's `Cancel` (a stop) and takes the next event. A session id is recorded; a tool call
-   becomes the status line (`activity_of`, `TaskProgress::of`, `Editor::progress`, through
-   `show_activity`) and a journal line, and a medium's call marks the turn as spoken. A command
+   becomes the status line (`activity_of`, then `show_activity` in `showing.rs`, which builds
+   the `TaskProgress` and calls `Editor::progress`) and a journal line, and a medium's call
+   marks the turn as spoken. A `Plan` event is the step list (`show_steps`: the count moves,
+   and each step newly ticked is journaled as `step done`); the agent's own text (not a
+   subagent's) is journaled as `said`. Each journal entry from the loop goes to the journal
+   file and to `Editor::journal_entry`, which the language server ignores in this version (the
+   task view will take it). Every event, and every request a helper makes, is news
+   (`heard_from_the_agent`); with none for 30 s the loop's wake-up (`show_quiet_when_due`)
+   shows `Standing::Quiet`, again every 10 s, unless the task is `asking` or a command waits
+   for the person. A command
    the person was asked about is shown by its verdict (`LiveTask::take_command_verdict`):
    claude's stream may show the call after the answer. When it shows the call first, the answer
    that follows is not kept (`Verdicts` in `task_deps.rs` counts the calls shown before their
@@ -222,11 +238,14 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    call, an early end or a result with no `total_cost_usd` is charged the whole
    `budget_per_task`), the
    record, one ledger errand (product `lackey`, verb `task`), the done message
-   (`done_text`) and `Editor::finished`.
+   (`done_text`, with `Editor::files_not_saved` for `16 files, 14 not saved`) and
+   `Editor::finished`.
 
 `LiveTask` (`task_deps.rs`) is what the follow loop and the loopback threads share: the record
 behind a mutex, whether the turn spoke, the calls' usage seen (`used`, `cost_seen`), the
-person's verdict on each command asked about, the `Cancel`.
+person's verdict on each command asked about, what the line is made of (`Shown` in
+`showing.rs`: the steps, the activity, the time of the last news, whether the person is waited
+for), the `Cancel`. `showing.rs` is the one place that turns these into a `TaskProgress`.
 
 ## The harness: `claude -p` headless
 
@@ -363,15 +382,18 @@ spends nothing. A `Failed` reply still `waits_for_a_reply`, so the next save ask
 
 **What is being worked on** (`working.rs`): `Server::working` maps a key (a task's id, a
 region's id) to a `WorkingOn`: its `WorkingPlace` (file, line, text) and, for an answer or a
-check, its own `WorkDone` status line (`researching: <the question>`). `work_begins`,
-`work_moves` and `work_ends` change the map and send every place at once with the host's
+check, its own `WorkDone` status line (`researching: <the question>`). A task has two places:
+its home, under `<task>`, fixed at the instruction's line, whose text `work_says` changes, and
+`at`, under `<task>:at` (`writing_key`), where a write landed, which `work_writes_at` creates
+and moves; so the mark never leaves the instruction line. `work_begins`, `work_says`,
+`work_writes_at` and `work_ends` (which removes both) change the map and send every place at once with the host's
 `Client::show_working_each` (`sorcerer/working`, each place with its own text), so a question
 answered while a task runs keeps both lines. `LineWatch` draws `⟳ lackey: researching…` (a
 claim: `checking…`) on the region's line; `start_task` draws `⟳ lackey: working…` on the
 instruction's line from the moment the task is live (`TASK_WORKING`, ended again when its agent
-fails to start), `LspEditor::progress` moves the text to what the agent does, the activity
-only (`⟳ lackey: reading booking.py`; the title and spend are the status line's), `write_for_task` moves it to `⟳ lackey: writing…` at
-the first changed line, and `task_finished` ends it.
+fails to start), `LspEditor::progress` sets the home text to `home_text` (`⟳ lackey: 5 of 16 · reading
+booking.py · $0.61 · 4m12s`; the title is the status line's), `write_for_task` draws `⟳ lackey:
+writing…` at the first changed line as the second place, and `task_finished` ends both.
 
 **The marks** (`publisher.rs`): one publish per file joins the regions' marks
 (`region_mark`: an answer or a verdict Information with its cost and time and the citations as
@@ -393,7 +415,7 @@ runs, *Show code*, *Open the answer* (a long
 one) and *Keep this answer* of the first answered region, one *Dismiss* and the
 four labels carrying every region's id: `lackey.dismiss [ids…]`, `lackey.label [word,
 ids…]`), the pending questions' options (`ask_actions`), a marked task's *Show diff*,
-*Undo this task*, *Show journal*, and *Stop this task* while one runs. `execute` routes the
+*Undo this task*, *Show journal*, and *Stop this task* and *Show journal* while one runs. `execute` routes the
 eleven `lackey.*` commands; the slow ones (*do this*, *Dismiss*, a label) go to a thread.
 *Keep this answer* (`regions.rs::keep_answer`) writes the answer below the region with
 `kept_answer_text`: as a comment in the language's `CommentMarks` (`answer_as_comment`: each line
@@ -423,7 +445,7 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
   editor adds (Neovim's `eol`) or its line endings are not the person's edit, here, in
   `edits_since_task_looked` and in `undo_of`. The edit goes out through
   `Client::apply_tool_edit`, noted as a tool's. The task's look and the server's look move to the new text, the text is kept
-  for undo (`written`), and `work_moves` draws `⟳ lackey: writing…` at the first changed
+  for undo (`written`), and `work_writes_at` draws `⟳ lackey: writing…` at the first changed
   line.
 - `edits_since_look` → `edits_since_task_looked`: each open file against the task's look, the
   look moved to now.
@@ -436,8 +458,9 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
   `<task>-<n>` from the `asks_put` counter, never reused.
 - `mark` keeps a `SaidMark`; `ghost` and `note` send `sorcerer/ghost` and `sorcerer/note` to an
   editor that handles them (`Client::notify_sorcerer`), else a message and `show_document`.
-- `progress` starts the task's `WorkDone` and reports `status` on it, and moves its working
-  text to `activity`;
+- `progress` starts the task's `WorkDone` and reports `status_text` on it, and sets the home
+  text to `home_text`; `files_not_saved` → `count_unsaved`: the task's files whose buffer is not
+  their disk text;
   `finished` → `task_finished`: the progress line ends, `work_ends`, a `ShownTask` per file it changed (the before-text from
   the journal, the after-text from `written`, the first changed line) and its marks published,
   then the done message, once: it is the person's cue to look at the marks.
