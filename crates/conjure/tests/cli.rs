@@ -237,6 +237,7 @@ use conjure::domain::record::{
 };
 use conjure::ports::change_store::ChangeStore;
 use sorcerer_core::adapters::env::MapEnv as Env;
+use sorcerer_core::domain::doctor::Finding;
 use sorcerer_core::domain::project::Project;
 
 fn good_env(home: &Path) -> Env {
@@ -246,11 +247,11 @@ fn good_env(home: &Path) -> Env {
         .with_user_dirs(home)
 }
 
-fn rows(dir: &Path, env: &Env) -> Vec<(String, Result<String, String>)> {
+fn rows(dir: &Path, env: &Env) -> Vec<(String, Finding)> {
     let project = Project::open(dir).unwrap();
     doctor_rows(&project, env, &test_cache_for(&project))
         .into_iter()
-        .map(|r| (r.name.to_string(), r.result))
+        .map(|r| (r.name.to_string(), r.finding))
         .collect()
 }
 
@@ -259,8 +260,16 @@ fn test_cache_for(_: &Project) -> sorcerer_core::adapters::grammar::GrammarCache
     test_cache()
 }
 
-fn row(rows: &[(String, Result<String, String>)], name: &str) -> Result<String, String> {
+fn finding(rows: &[(String, Finding)], name: &str) -> Finding {
     rows.iter().find(|(n, _)| n == name).unwrap().1.clone()
+}
+
+/// A row as a result: `Err` only for a failure; a warning is still found text.
+fn row(rows: &[(String, Finding)], name: &str) -> Result<String, String> {
+    match finding(rows, name) {
+        Finding::Ok(text) | Finding::Warn(text) => Ok(text),
+        Finding::Fail(why) => Err(why),
+    }
 }
 
 #[test]
@@ -360,7 +369,9 @@ fn doctor_says_when_a_used_language_has_no_test_convention() {
     write(d.path(), "data.json", "{}\n");
     let home = tempfile::tempdir().unwrap();
     let got = rows_on_vendored(d.path(), &good_env(home.path()));
-    let notice = row(&got, "test convention").unwrap();
+    let Finding::Warn(notice) = finding(&got, "test convention") else {
+        panic!("a missing test convention is a warning, not ok or a failure");
+    };
     // the project's own root, which may spell the temporary folder differently than `d` does
     let file = Project::open(d.path())
         .unwrap()
@@ -388,17 +399,17 @@ fn doctor_stays_quiet_once_the_project_sets_its_test_convention() {
     let home = tempfile::tempdir().unwrap();
     let got = rows_on_vendored(d.path(), &good_env(home.path()));
     assert_eq!(
-        row(&got, "test convention").unwrap(),
-        "every language with units has one"
+        finding(&got, "test convention"),
+        Finding::Ok("every language with units has one".to_string())
     );
 }
 
-fn rows_on_vendored(dir: &Path, env: &Env) -> Vec<(String, Result<String, String>)> {
+fn rows_on_vendored(dir: &Path, env: &Env) -> Vec<(String, Finding)> {
     let mut project = Project::open(dir).unwrap();
     support::point_at_test_grammars(&mut project.languages);
     doctor_rows(&project, env, &test_cache())
         .into_iter()
-        .map(|r| (r.name.to_string(), r.result))
+        .map(|r| (r.name.to_string(), r.finding))
         .collect()
 }
 

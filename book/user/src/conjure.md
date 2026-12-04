@@ -326,8 +326,8 @@ Some more, as a project would write them:
 
 Without a `[test]`, conjure works from the file and its imports alone, and `conjure doctor` lists
 the language without `tests`. Its `test convention` row also names each language your project
-uses that has none, with the file to write and a line to put in it; it is a notice, so doctor
-still exits 0. Languages with no units (JSON, Markdown) are never named. A pack can carry the table for the projects made from it: its
+uses that has none, with the file to write and a line to put in it. The row reads `warn`, a
+notice: doctor still exits 0 (only a `FAIL` row makes it exit 2). Languages with no units (JSON, Markdown) are never named. A pack can carry the table for the projects made from it: its
 `.sorcerer/languages/` is copied in with the rest of its `.sorcerer/`.
 
 ## What conjure may write

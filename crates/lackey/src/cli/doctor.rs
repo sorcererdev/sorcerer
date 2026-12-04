@@ -24,30 +24,13 @@ use crate::adapters::wiring::claude_settings;
 use crate::domain::config::{PRODUCT, lackey_config};
 use crate::domain::log_text::usd;
 use crate::ports::task_store::TaskStore;
+pub use sorcerer_core::domain::doctor::Finding;
 
 /// One row: what was checked, and what was found.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DoctorRow {
     pub name: &'static str,
     pub finding: Finding,
-}
-
-/// What a row found: all is well, lackey runs but does less (with how to fix it), or lackey
-/// cannot do this part at all.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Finding {
-    Ok(String),
-    Warn(String),
-    Fail(String),
-}
-
-impl From<std::result::Result<String, String>> for Finding {
-    fn from(result: std::result::Result<String, String>) -> Self {
-        match result {
-            Ok(found) => Finding::Ok(found),
-            Err(why) => Finding::Fail(why),
-        }
-    }
 }
 
 /// Prints the rows. The exit code is 2 when any row failed, else 0: a `warn` row does not fail.
