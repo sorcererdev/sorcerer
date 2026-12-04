@@ -360,7 +360,7 @@ It is the instruction line's sentence with the task's title in front and the key
 task behind, and its clock ticks every second. It never takes the cursor, is cut on the left
 when the editor is narrow, turns to the warning colour (`SorcererCornerWaiting`) while the task
 waits for your answer, and is gone when the task ends. A click on it opens the task buffer, as
-`<leader>mlt` does (where Neovim lets a float take a click without the focus: 0.10 and later).
+`<leader>mlt` does (the click also reaches the window under the line, as any click there would).
 `working = { corner = false }` in setup turns it off; its highlight is `SorcererCorner`.
 
 The `⟳` at the end of a line being worked on (`SorcererWorking`; scry's `reviewing…` and

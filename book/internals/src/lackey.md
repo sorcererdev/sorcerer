@@ -756,20 +756,22 @@ the before-text and the live buffer, both `diffthis`. The keys are in `lua/sorce
 (the `<leader>ml` group, with do this and stop also right under `<leader>m`; `lackey_task`,
 `<leader>mlt`, runs `show_task`, which is `task_buffer.open`; see `task_buffer.lua` below). `corner.lua` draws `sorcerer/task` as the corner line: one float
 (`relative = "editor"`, anchor `SE` above the command line and the last status line,
-`focusable = false`, `style = "minimal"`, `mouse = true` where the Neovim allows it), its text
+`focusable = false`, `style = "minimal"`), its text
 `M.text` (the title, the server's `text`, the clock from `startedAt` and `earlierSeconds` by the
 civil-calendar rule, ticking only while the agent runs, the key), cut on the left to `columns`, redrawn on each message, once a
 second by its own `vim.uv` timer and on `VimResized`; `SorcererCornerWaiting` on
 `waitingForAnswer`; closed on `ended` and when the server exits; `working.corner = false` turns
-it off; a `<LeftMouse>` map on its buffer opens the task buffer (`mouse = true` lets the float
-take the click without the focus), and `corner.clock` / `corner.clock_text` are the clock the
+it off; a click on it opens the task buffer: a float that never takes the focus never reaches
+a mapping on its own buffer, and `getmousepos()` names the window under it, so `watch_clicks`
+(a `vim.on_key` watcher) compares each `<LeftMouse>`'s screen cell with the float's
+(`mouse_on_line`); and `corner.clock` / `corner.clock_text` are the clock the
 task buffer's header shares.
 
 `task_buffer.lua` is the task buffer: a read-only scratch buffer `lackey://task` in a split
 at the bottom, as high as its text or half the editor. `open` asks `lackey.taskState` (`null`
 says `lackey: no task`) and `show`s the reply; the `sorcerer/task` handler in `lackey.lua`
-passes every message to `update`, which redraws only while the window is open (a view of an
-older ended task does not replace the task going: `takes_the_place`). `layout_of` builds
+passes every message to `update`, which redraws only while the window is open (`takes_the_place`: another task's view, an older one ended or one parked on its question,
+does not replace a task whose agent runs, and an ended one does not replace a task still going). `layout_of` builds
 the lines from the view alone (`add_steps`, `add_question`, `add_files`, `add_journal`), each
 row with a `key` (`file:<uri>`, `step:<text><n>`, `question`) that `draw` uses to keep the
 cursor on the same file or step. Nothing is cut: what does not fit is a manual fold made
