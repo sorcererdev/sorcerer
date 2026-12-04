@@ -15,8 +15,9 @@ export interface Key {
   command: string;
   keys: readonly string[];
   title: string;
-  // a second title the key runs when the line offers that instead (do this, or send the answer)
-  also?: string;
+  // other titles the key runs when the line offers one of them instead (do this, or send the
+  // answer typed under the question, or send text Jev took for the open question's answer)
+  also?: readonly string[];
   none: string;
   prefix?: boolean;
   choose?: boolean;
@@ -37,7 +38,7 @@ export function keysByName(keys: readonly Key[]): Record<string, string> {
 // gives its actions (crates/lackey/src/adapters/lsp/commands.rs). Do this and stop are right
 // under `ctrl+m` and in lackey's own group, `ctrl+m l`.
 export const KEYS: readonly Key[] = [
-  { command: 'lackey.keys.do', keys: ['ctrl+m a', 'ctrl+m l a'], name: 'sendAnswer', title: 'lackey: do this', also: 'lackey: send this answer', prefix: true, none: 'lackey: no offer on this line: it was not read as an instruction. Ask for something new (`# Add a median(prices) function …`) or label it (ctrl+m l l)' },
+  { command: 'lackey.keys.do', keys: ['ctrl+m a', 'ctrl+m l a'], name: 'sendAnswer', title: 'lackey: do this', also: ['lackey: send this answer', 'lackey: send this as your answer to '], prefix: true, none: 'lackey: no offer on this line: it was not read as an instruction. Ask for something new (`# Add a median(prices) function …`) or label it (ctrl+m l l)' },
   { command: 'lackey.keys.goToQuestion', keys: ['ctrl+m l r'], title: 'lackey: Go to lackey\'s question', none: 'lackey: no question is waiting', name: 'goToQuestion' },
   { command: 'lackey.keys.stop', keys: ['ctrl+m q', 'ctrl+m l q'], title: 'lackey: Stop this task', none: 'lackey: no task is running' },
   { command: 'lackey.keys.showDiff', keys: ['ctrl+m l d'], title: 'lackey: Show diff', none: 'lackey: no task changed this line' },
@@ -57,6 +58,6 @@ export const UNDO_LAST = 'lackey.keys.undoLast';
 // Example: for the label key, the actions `lackey: this was a question`, `… a claim`, `… an
 // instruction` and `… nothing` of the line, and none of its `lackey: Dismiss`.
 export function actionsFor<T extends TitledAction>(actions: readonly T[], key: Pick<Key, 'title' | 'also' | 'prefix'>): T[] {
-  const titles = key.also ? [key.title, key.also] : [key.title];
+  const titles = [key.title, ...(key.also ?? [])];
   return actions.filter(action => titles.some(title => (key.prefix ? action.title.startsWith(title) : action.title === title)));
 }

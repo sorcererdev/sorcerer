@@ -83,7 +83,9 @@ impl Server {
             ledger: Arc::new(ledger),
             clock: self.cfg.clock.clone(),
             config: Self::config(&project),
+            tasks: self.tasks_now(&project),
         };
+        let talk = self.talk_in(path, after);
         let landed_by_tools = project
             .state_dir()
             .map(|state| lines_tools_landed(&state, path, SystemTime::now()))
@@ -93,6 +95,7 @@ impl Server {
             before,
             after,
             landed_by_tools: &landed_by_tools,
+            talk: &talk,
         };
         if triage_change(&look, &deps, cancel).jev_window == JevWindow::Exceeded {
             self.client

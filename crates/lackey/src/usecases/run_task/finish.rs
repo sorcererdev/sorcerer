@@ -5,7 +5,8 @@ use sorcerer_core::domain::errand::Errand;
 use crate::domain::agent_event::Finished;
 use crate::domain::config::PRODUCT;
 use crate::domain::log_text::{
-    answer_not_taken_text, cap_spent_text, done_text, first_line_said, session_gone_text,
+    answer_not_taken_text, cap_spent_text, done_text, first_line_said, not_continued_text,
+    session_gone_text,
 };
 use crate::domain::session_spend::RunCost;
 use crate::domain::task::{OpenQuestion, TaskRecord};
@@ -34,14 +35,33 @@ pub enum Ending {
     /// The session it was to resume is gone, so nothing ran; the answer is offered as a new
     /// task instead.
     SessionGone,
+    /// A task that was to carry an earlier one on (R12) got nothing from the agent on that
+    /// task's session: nothing ran and nothing was spent. The task is `failed`, and the person
+    /// is told to do the instruction as a new task.
+    NotContinued(NotContinued),
 }
 
-/// The note on a task whose session was gone when its answer came.
+/// Why a task could not carry the earlier task on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NotContinued {
+    /// `claude` said the earlier task's session is gone.
+    SessionGone,
+    /// The agent ended before anything came from it; `said` is what it wrote on its error
+    /// output. A gone session that `claude` words in a way lackey does not know ends here.
+    NothingCame { said: String },
+}
+
+/// The note on a task whose session was gone when its answer came, or when it was to carry
+/// that session's task on.
 pub const SESSION_GONE_NOTE: &str = "session gone";
 
 /// How the note starts on a task whose answer the agent never took; what the agent said
 /// follows it.
 pub const ANSWER_NOT_TAKEN_NOTE: &str = "answer not taken";
+
+/// How the note starts on a task that got nothing from the agent on the session it was to
+/// carry on; what the agent said follows it.
+pub const NOT_CONTINUED_NOTE: &str = "not continued";
 
 /// What an early end is noted as, before what the agent said.
 const ENDED_EARLY_NOTE: &str = "the agent ended without finishing its turn";
@@ -58,7 +78,8 @@ pub const TASK_VERB: &str = "task";
 ///    charged what its stream showed (the tokens of the calls seen, at the model's price); one
 ///    that showed none, one that ended early, and a result without a cost are charged what was
 ///    left of the cap, as every call the suite cannot see the end of is. A run that never took
-///    its answer is charged nothing, and its question is put back.
+///    its answer is charged nothing, and its question is put back. A run that was to carry an
+///    earlier task on and got nothing from the agent is charged nothing either.
 /// 2. The ledger: one errand for this run, product `lackey`, verb `task`, at the run's cost, so
 ///    the rows of a task's runs add up to its record.
 /// 3. The editor: the done message and the marks on the files it changed.
@@ -89,7 +110,12 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
                 record.question = Some(question.clone());
                 record.note = Some(noted_with(ANSWER_NOT_TAKEN_NOTE, said));
             }
-            Ending::SessionGone => record.note = Some(SESSION_GONE_NOTE.into()),
+            Ending::SessionGone | Ending::NotContinued(NotContinued::SessionGone) => {
+                record.note = Some(SESSION_GONE_NOTE.into());
+            }
+            Ending::NotContinued(NotContinued::NothingCame { said }) => {
+                record.note = Some(noted_with(NOT_CONTINUED_NOTE, said));
+            }
             Ending::Stopped | Ending::CapReached => {}
         }
     });
@@ -105,6 +131,10 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
         Ending::CapReached => cap_spent_text(&record, deps.config.budget_per_task, not_saved),
         Ending::SessionGone => session_gone_text(),
         Ending::AnswerNotTaken { said, .. } => answer_not_taken_text(said),
+        Ending::NotContinued(NotContinued::SessionGone) => {
+            not_continued_text("its session is gone")
+        }
+        Ending::NotContinued(NotContinued::NothingCame { said }) => not_continued_text(said),
         _ => done_text(&record, live.run_seconds(now), not_saved),
     };
     let _ = deps.journal.write(&record.id, "end", &done);
@@ -127,7 +157,9 @@ fn run_cost(live: &LiveTask, ending: &Ending, deps: &TaskDeps) -> RunCost {
         Ending::Stopped | Ending::CapReached => {
             spend.estimated(live.cost_seen(deps.price_of).unwrap_or(cap_left))
         }
-        Ending::SessionGone | Ending::AnswerNotTaken { .. } => spend.estimated(0.0),
+        Ending::SessionGone | Ending::AnswerNotTaken { .. } | Ending::NotContinued(_) => {
+            spend.estimated(0.0)
+        }
     }
 }
 

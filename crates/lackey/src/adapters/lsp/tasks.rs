@@ -28,7 +28,7 @@ use crate::domain::task_view::FileSaved;
 use crate::ports::journal::Journal;
 use crate::usecases::end_task::record_files_settled;
 use crate::usecases::offer_task::offer_text;
-use crate::usecases::run_task::{ResumeOrder, TaskDeps, TaskOrder};
+use crate::usecases::run_task::{LiveTask, ResumeOrder, TaskDeps, TaskOrder};
 
 use super::editor_port::LspEditor;
 use super::server_state::{Server, lock};
@@ -138,6 +138,13 @@ fn changed_line(before: Option<&str>, after: &str) -> u32 {
     first_changed_line(before.unwrap_or(""), after).unwrap_or(1)
 }
 
+/// Whether a task from the editor begins its own session or carries on a finished task's.
+pub(super) enum TaskBegins {
+    Fresh,
+    /// The finished task's id.
+    Continues(String),
+}
+
 const BUSY: &str = "lackey: a task is running; stop it first (lackey: Stop this task)";
 
 impl Server {
@@ -163,9 +170,22 @@ impl Server {
 
     /// *Do this* on a region: a task with the region's text as the instruction.
     pub(super) fn do_region(self: &Arc<Self>, id: &str) {
-        let Some((_, record)) = self.record(id) else {
-            return;
-        };
+        if let Some(order) = self.order_of_region(id) {
+            self.start_task(order, TaskBegins::Fresh);
+        }
+    }
+
+    /// *Do this · continues "…"* on a region: a task with the region's text as the
+    /// instruction, carrying on the finished task `earlier` on its session (R12).
+    pub(super) fn continue_region(self: &Arc<Self>, id: &str, earlier: &str) {
+        if let Some(order) = self.order_of_region(id) {
+            self.start_task(order, TaskBegins::Continues(earlier.to_string()));
+        }
+    }
+
+    /// The task a region asks for: its text as the instruction, where it stands now.
+    fn order_of_region(&self, id: &str) -> Option<TaskOrder> {
+        let (_, record) = self.record(id)?;
         let path = self.root.join(&record.region.file);
         let text = self.text_now(&path);
         let line = record
@@ -179,14 +199,14 @@ impl Server {
             line,
             unsaved: self.unsaved_edits(),
         };
-        self.start_task(order);
+        Some(order)
     }
 
     /// Starts a task on a thread, unless one runs; its line says `⟳ lackey: working…` from
     /// now to its end. Its first look is every open file now, in place before the agent starts (its first `write_file` is checked against it). The
     /// check and the start are under one hold of `runner`, so two *do this* at once start one
     /// task, and the runner kept is always the running task's (a stop reaches it).
-    pub(super) fn start_task(self: &Arc<Self>, order: TaskOrder) {
+    pub(super) fn start_task(self: &Arc<Self>, order: TaskOrder, begins: TaskBegins) {
         let Some(project) = self.trusted_project() else {
             return;
         };
@@ -208,12 +228,18 @@ impl Server {
         let first_look = self.open_texts();
         let asked_at = self.editor_path(Path::new(&order.file));
         let mut begun = None;
-        let started = runner.start_with(&order, |live| {
+        let before_the_agent = |live: &Arc<LiveTask>| {
             lock(&self.task_looks).insert(live.id.clone(), first_look);
             *lock(&self.live_task) = Some(live.clone());
             self.work_begins(&live.id, &asked_at, order.line, TASK_WORKING, None);
             begun = Some(live.id.clone());
-        });
+        };
+        let started = match &begins {
+            TaskBegins::Fresh => runner.start_with(&order, before_the_agent),
+            TaskBegins::Continues(earlier) => {
+                runner.continue_with(&order, earlier, before_the_agent)
+            }
+        };
         let started = match started {
             Ok(started) => started,
             Err(refused) => {

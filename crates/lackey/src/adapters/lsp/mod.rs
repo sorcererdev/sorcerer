@@ -13,12 +13,15 @@
 //! - `editor_port.rs`: `LspEditor`, the `Editor` port over the protocol (`write_file` as
 //!   `workspace/applyEdit`, `ghost`, `note`, `progress`, the person's edits since a look).
 //! - `asks.rs`: the agent's questions waiting on a line or in the picker.
+//! - `continuing.rs`: what triage is told of the tasks (to continue a finished one, to take text
+//!   written elsewhere for an open question's answer) and *send this as your answer*.
 //! - `working.rs`: what is being worked on (a task, a question, a claim), drawn on its line.
 //! - `publisher.rs`: a file's marks; `commands.rs`: the capabilities, code actions, commands.
 
 // spellbook:region lsp-modules (from crates/lackey/src/adapters/lsp/*.rs; edit .sorcerer/spellbook/regions.toml, not this block)
 mod asks;
 mod commands;
+mod continuing;
 mod editor_port;
 mod keep_task;
 mod lackey_server;

@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sorcerer_core::domain::versioned::Versioned;
 
+use crate::domain::continuing::AnswersQuestion;
 use crate::domain::placement::{Placed, Placement};
 use crate::domain::region::Region;
 use crate::domain::triage::{Kind, Triaged};
@@ -58,8 +59,12 @@ impl RegionRecord {
     }
 
     /// Whether the region is something to do: an instruction, or a claim about intended
-    /// behaviour that does not hold (an instruction in disguise).
+    /// behaviour that does not hold (an instruction in disguise). Text Jev took for the answer
+    /// to a question is neither, whatever kind Jev gave it beside.
     pub fn offers_a_task(&self) -> bool {
+        if self.was_taken_for_an_answer() {
+            return false;
+        }
         match self.acting_kind() {
             Some(Kind::Instruction) => true,
             Some(Kind::Claim) => self
@@ -70,14 +75,28 @@ impl RegionRecord {
         }
     }
 
+    /// Whether Jev took the region for the answer to a question a task waited on (design
+    /// 2.6). Such text is the person's side of a conversation with the agent: while the
+    /// question is open it offers itself as the answer, and it is never offered as a task nor
+    /// answered or checked on save, also not once the question is answered. Otherwise an
+    /// answer just sent (`# keep the table as it is`, which reads as an instruction) would be
+    /// offered as a new task on the same line.
+    pub fn was_taken_for_an_answer(&self) -> bool {
+        self.triaged
+            .answers
+            .as_ref()
+            .is_some_and(AnswersQuestion::is_the_answer)
+    }
+
     /// Whether it waits for an answer on save: a question or a claim with none yet, or whose
-    /// last call failed.
+    /// last call failed. Text Jev took for the answer to a question waits for none.
     pub fn waits_for_a_reply(&self) -> bool {
         let unanswered = self
             .reply
             .as_ref()
             .is_none_or(|reply| reply.verdict == ReplyVerdict::Failed);
-        matches!(self.acting_kind(), Some(Kind::Question | Kind::Claim)) && unanswered
+        let asks = matches!(self.acting_kind(), Some(Kind::Question | Kind::Claim));
+        asks && unanswered && !self.was_taken_for_an_answer()
     }
 }
 

@@ -2,15 +2,19 @@
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
+
 use sorcerer_core::domain::generated_regions::generated_regions_line;
 
 use crate::domain::budget::{day_allows, spent_today};
 use crate::domain::edits_text::{FileEdit, unsaved_edits_text};
 use crate::domain::log_text::usd;
 use crate::domain::prompt::{TaskPlace, agent_rules, task_prompt};
+use crate::domain::session_spend::SessionSpend;
 use crate::domain::task::{TaskRecord, TaskState, task_id};
-use crate::ports::agent::{Running, Session, TaskRequest, WayBack};
+use crate::ports::agent::{Running, Session, SessionId, TaskRequest, WayBack};
 
+use super::finish::SESSION_GONE_NOTE;
 use super::task_deps::{LiveTask, TaskDeps};
 
 /// What the person asked for and where.
@@ -43,6 +47,11 @@ pub enum TaskRefused {
     NotStarted(String),
     /// The instruction is in a file the fences keep from every model (`.env`).
     Fenced(String),
+    /// The earlier task cannot be carried on (it is gone, it did not finish its turn, or its
+    /// session is not one claude gives): the person can do the instruction as a new task.
+    CannotContinue {
+        task: String,
+    },
 }
 
 impl TaskRefused {
@@ -57,11 +66,14 @@ impl TaskRefused {
             TaskRefused::Fenced(file) => {
                 format!("lackey: {file} is fenced; no task starts in it")
             }
+            TaskRefused::CannotContinue { task } => {
+                format!("lackey: task {task} cannot be continued · do this as a new task")
+            }
         }
     }
 }
 
-/// Starts a task.
+/// Starts a task on a session of its own.
 ///
 /// 1. Refuses when the day's budget is spent, or the instruction is in a fenced file.
 /// 2. Records it `running` and journals the instruction.
@@ -82,19 +94,163 @@ pub fn start_task(
     deps: &TaskDeps,
     before_the_agent: impl FnOnce(&Arc<LiveTask>),
 ) -> Result<StartedTask, TaskRefused> {
+    begin_task(order, Beginning::Fresh, way_back, deps, before_the_agent)
+}
+
+/// Starts a task that carries on an earlier one (R12): a new task, with its own record and its
+/// own full cap, on the earlier task's session, which it resumes with every fence passed again.
+///
+/// Its spend is counted from the session's running total at the moment it starts (the earlier
+/// task's `SessionSpend`), so what the earlier task spent is not counted against it; the day's
+/// cap holds as for any task. Refused as [`start_task`] is, and when the earlier task is gone,
+/// did not finish its turn (`done` or `kept`), or has no session claude gives.
+///
+/// Example: a task that cost $1.71 left its session's total at $1.71; the instruction that
+/// continues it starts with `--resume <that session> --max-budget-usd 2`, and when its run
+/// reports a session total of $2.21 it has cost $0.50.
+pub fn continue_task(
+    order: &TaskOrder,
+    earlier: &str,
+    way_back: WayBack,
+    deps: &TaskDeps,
+    before_the_agent: impl FnOnce(&Arc<LiveTask>),
+) -> Result<StartedTask, TaskRefused> {
+    let beginning = carried_on(earlier, deps)?;
+    begin_task(order, beginning, way_back, deps, before_the_agent)
+}
+
+/// Whether a task begins its own session or carries an earlier one on.
+enum Beginning {
+    Fresh,
+    Continues {
+        earlier: Box<TaskRecord>,
+        session: SessionId,
+    },
+}
+
+impl Beginning {
+    /// The task's first record: a new task's, and for one that carries another on, the
+    /// earlier task's session and where its spend stands.
+    fn record(&self, order: &TaskOrder, now: DateTime<Utc>) -> TaskRecord {
+        let started = TaskRecord::started(
+            &task_id(now, &order.instruction),
+            &order.instruction,
+            &order.file,
+            order.line,
+            now,
+        )
+        .run_by(std::process::id());
+        match self {
+            Beginning::Fresh => started,
+            Beginning::Continues { earlier, .. } => TaskRecord {
+                session_id: earlier.session_id.clone(),
+                session_spend: earlier.session_spend,
+                continues: Some(earlier.id.clone()),
+                ..started
+            },
+        }
+    }
+
+    fn session(&self) -> Session {
+        match self {
+            Beginning::Fresh => Session::New,
+            Beginning::Continues { session, .. } => Session::Resumed(session.clone()),
+        }
+    }
+}
+
+/// The earlier task to carry on, when it can be: it finished its turn, its session is one
+/// claude gives, and the session is free and still there (`SessionNow`).
+fn carried_on(earlier: &str, deps: &TaskDeps) -> Result<Beginning, TaskRefused> {
+    let cannot = || TaskRefused::CannotContinue {
+        task: earlier.to_string(),
+    };
+    let tasks = deps
+        .tasks
+        .read()
+        .map_err(|e| TaskRefused::NotStarted(e.to_string()))?
+        .tasks;
+    let task = tasks
+        .iter()
+        .find(|task| task.id == earlier)
+        .filter(|task| matches!(task.state, TaskState::Done | TaskState::Kept))
+        .ok_or_else(cannot)?;
+    let session = task
+        .session_id
+        .as_deref()
+        .and_then(SessionId::parse)
+        .ok_or_else(cannot)?;
+    let SessionNow::Free(spend) = SessionNow::of(&tasks, task) else {
+        return Err(cannot());
+    };
+    Ok(Beginning::Continues {
+        earlier: Box::new(TaskRecord {
+            session_spend: spend,
+            ..task.clone()
+        }),
+        session,
+    })
+}
+
+/// Where the session of a finished task stands now, over every task that ran on it: the
+/// finished task itself, and each task that carried it on since.
+enum SessionNow {
+    /// No task holds it: the next task can carry it on, counting its spend from here.
+    Free(SessionSpend),
+    /// A task on it waits on its question, or its agent runs: that task's next run counts
+    /// from where its own record stands, so a second task in between would be counted twice.
+    HeldByATask,
+    /// A task that was to resume it found it gone.
+    Gone,
+}
+
+impl SessionNow {
+    /// The session's standing: gone when any task found it so, held while a task on it is not
+    /// over, else free at the spend of the task that ran on it last.
+    ///
+    /// The spend is the last task's and not the finished task's own, because a task that
+    /// carried it on and was then stopped, failed or undone spent on the session too: counted
+    /// from the finished task's figure, that spend would be charged again to the next task and
+    /// taken out of its fresh cap.
+    ///
+    /// Example: a task ended `done` with the session at $1.71; a task that carried it on was
+    /// stopped with the session at $2.01; the next task to carry it on counts from $2.01.
+    fn of(tasks: &[TaskRecord], finished: &TaskRecord) -> SessionNow {
+        let on_it: Vec<&TaskRecord> = tasks
+            .iter()
+            .filter(|task| task.session_id == finished.session_id)
+            .collect();
+        if on_it
+            .iter()
+            .any(|task| task.note.as_deref() == Some(SESSION_GONE_NOTE))
+        {
+            return SessionNow::Gone;
+        }
+        if on_it.iter().any(|task| !task.state.is_over()) {
+            return SessionNow::HeldByATask;
+        }
+        let last = on_it
+            .iter()
+            .max_by_key(|task| task.ended.unwrap_or(task.started))
+            .map_or(finished.session_spend, |task| task.session_spend);
+        SessionNow::Free(last)
+    }
+}
+
+/// The steps of [`start_task`], for a task on its own session or on an earlier task's.
+fn begin_task(
+    order: &TaskOrder,
+    beginning: Beginning,
+    way_back: WayBack,
+    deps: &TaskDeps,
+    before_the_agent: impl FnOnce(&Arc<LiveTask>),
+) -> Result<StartedTask, TaskRefused> {
     refuse_a_spent_day(deps)?;
     if !deps.fences.allows(&deps.root.join(&order.file)) {
         return Err(TaskRefused::Fenced(order.file.clone()));
     }
     let now = deps.clock.now();
-    let record = TaskRecord::started(
-        &task_id(now, &order.instruction),
-        &order.instruction,
-        &order.file,
-        order.line,
-        now,
-    )
-    .run_by(std::process::id());
+    let record = beginning.record(order, now);
     let live = Arc::new(LiveTask::new(record.clone()));
     let _ = deps.tasks.append(&record);
     let _ = deps
@@ -109,7 +265,7 @@ pub fn start_task(
         max_turns: deps.config.max_turns,
         root: deps.root.clone(),
         way_back,
-        session: Session::New,
+        session: beginning.session(),
     };
     before_the_agent(&live);
     match deps.agent.start(&request) {

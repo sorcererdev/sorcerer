@@ -5,6 +5,7 @@ pub mod agent_event;
 pub mod answer_prompt;
 pub mod budget;
 pub mod config;
+pub mod continuing;
 pub mod cutting;
 pub mod edits_text;
 pub mod estimate;

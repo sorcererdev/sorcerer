@@ -352,7 +352,7 @@ are your code-action key's. The keys:
 
 | key | does |
 |---|---|
-| `<leader>ma`, `<leader>mla` | do this: `lackey: do this` on the line, whatever its price; on an answer you typed under lackey's question, `lackey: send this answer`; on a line with neither it says `lackey: no offer on this line` and why |
+| `<leader>ma`, `<leader>mla` | do this: `lackey: do this` on the line, whatever its price; on an answer you typed under lackey's question, `lackey: send this answer`; on text lackey took for the answer to its open question, `lackey: send this as your answer to "…"`; where an instruction may continue a finished task, Neovim asks which of the two offers, and VS Code's `ctrl+m a` runs the first (`continues "…"`); on a line with none of these it says `lackey: no offer on this line` and why |
 | `<leader>mq`, `<leader>mlq` | stop the running task (`lackey: Stop this task`) |
 | `<leader>mld` | show the diff of the task in this file (`lackey: Show diff`) |
 | `<leader>mlz` | undo the task (`lackey: Undo this task`) |
@@ -416,7 +416,7 @@ line a finished task changed. The keys, the same letters as Neovim's:
 
 | keys | does |
 |---|---|
-| `ctrl+m a`, `ctrl+m l a` | do this, whatever its price; on your answer under lackey's question, send it |
+| `ctrl+m a`, `ctrl+m l a` | do this, whatever its price (where an instruction may continue a finished task, the first offer: `continues "…"`); on your answer under lackey's question, or on text lackey took for that answer, send it |
 | `ctrl+m q`, `ctrl+m l q` | stop the running task |
 | `ctrl+m l d` | show the diff of the task in this file |
 | `ctrl+m l z` | undo the task |
@@ -624,8 +624,52 @@ box, no picker (the picker is only for a command's permission).
   your answer as an edit of yours to keep: it gets it as the answer only. When the task's session
   was gone and nothing took your answer, the question and the answer stay too.
 
+- **An answer written somewhere else.** Text you write away from the question (under the
+  instruction while the question is in the note, say) is not the answer by position. While a
+  task waits, Jev is asked one more yes-or-no about each new piece of text: is this the answer
+  to the open question? When it says yes, the text's line says `lackey: this reads as your
+  answer to "…" · its action sends it` and offers *lackey: send this as your answer to "…"*
+  in place of *do this*, and the do-this key (`<leader>ma`, `ctrl+m a`) runs it. It is never
+  sent unasked, and saving sends nothing. Once it is sent, or the question is answered another
+  way, the line offers nothing more: text lackey took for an answer is never offered as a new
+  task (change the text if you meant an instruction). Without Jev only
+  the rule of position holds. What you type under the question itself is never read by Jev at
+  all: it is the answer, so it costs no call and is never offered as a new task.
+
 A task from the terminal has no one to type under a question: it is written in the task's note,
 the command prints `asked: … · answer with: lackey answer <task> "…"`, and the task pauses.
+
+### Continuing a finished task
+
+An instruction you write in the file of a task that finished its turn (`done`, or `kept` once
+you saved its files) may carry that task on: *now the tests too*, *also log each refusal*. Jev
+decides, with the earlier instruction, its last words and the files it changed before it. When
+Jev says it carries the task on, the offer reads
+
+```
+lackey: do this · continues "rename Order to Purchase everywhere"
+lackey: do this as a new task · ~$0.50 · sonnet
+```
+
+The first resumes the earlier task's Claude Code session, so the agent remembers what it did
+and why; every permission and fence is passed again, as on any resume. The second starts a
+fresh session, as always. When Jev says the instruction is new work, only the usual *do this*
+is offered. Without Jev nothing decides in its place: only *do this as a new task* is offered,
+and it says `continuing needs Jev`. The task considered is the latest that finished its turn
+in that file; one that failed, was stopped, interrupted or undone is not carried on.
+
+Continuing is refused, with `lackey: task … cannot be continued · do this as a new task`, when
+the earlier task is no longer `done` or `kept`, when a task that already carried it on still
+waits on its question (answer that one first), and when its session was found gone before.
+When the session turns out to be gone at the start (Claude Code deletes old sessions), nothing
+runs and nothing is spent: the new task ends `failed` with `lackey: the earlier task could not
+be continued (its session is gone) · nothing was spent · do this as a new task`, and *do this
+as a new task* is still on the line.
+
+A continuing task is a new task: its own line in `tasks.jsonl` (with `continues` naming the
+earlier one), its own marks, diff and undo, and its own full $2.00, counted from the session's
+total at the moment it starts. What the earlier task spent is not counted against it; the
+day's $5.00 cap holds as for any task.
 
 ## Usage and the caps
 

@@ -93,6 +93,40 @@ pub fn offer_title(estimate: Option<f64>, model: &str) -> String {
     }
 }
 
+/// The offer for an instruction Jev says carries a finished task on (R12):
+/// `lackey: do this · continues "rename Order to Purchase"`.
+pub fn continues_offer_title(title: &str) -> String {
+    format!("lackey: do this · continues \u{201c}{title}\u{201d}")
+}
+
+/// The offer beside it, or alone when Jev could not say: `lackey: do this as a new task ·
+/// ~$0.50 · sonnet`, and with no word from Jev, `… · continuing needs Jev`.
+pub fn new_task_offer_title(price: &str, needs_jev: ContinuingNeedsJev) -> String {
+    let offer = format!("lackey: do this as a new task · {price}");
+    match needs_jev {
+        ContinuingNeedsJev::No => offer,
+        ContinuingNeedsJev::Yes => format!("{offer} · continuing needs Jev"),
+    }
+}
+
+/// Whether an offer says that continuing the finished task needs Jev.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContinuingNeedsJev {
+    No,
+    Yes,
+}
+
+/// The offer on text Jev takes for the answer to an open question (design 2.6):
+/// `lackey: send this as your answer to "Keep the old table name?"`.
+pub fn send_as_answer_title(question: &str) -> String {
+    format!("lackey: send this as your answer to \u{201c}{question}\u{201d}")
+}
+
+/// The mark on such text: it is offered, never sent unasked.
+pub fn reads_as_answer_text(question: &str) -> String {
+    format!("lackey: this reads as your answer to \u{201c}{question}\u{201d} · its action sends it")
+}
+
 /// How many files, said: `1 file`, `3 files`.
 pub fn files_text(count: usize) -> String {
     match count {
@@ -147,6 +181,23 @@ pub fn cap_spent_text(task: &TaskRecord, cap: f64, not_saved: usize) -> String {
 /// The message when the session a task was to resume is gone.
 pub fn session_gone_text() -> String {
     "lackey: that session is gone · your answer is offered as a new task".to_string()
+}
+
+/// The message when a task that was to carry an earlier one on got nothing from the agent,
+/// with why (that the session is gone, or the first line the agent said on its way out;
+/// nothing when it said nothing):
+/// `lackey: the earlier task could not be continued (its session is gone) · nothing was spent ·
+/// do this as a new task`.
+pub fn not_continued_text(why: &str) -> String {
+    let why = first_line_said(why);
+    let in_words = if why.is_empty() {
+        String::new()
+    } else {
+        format!(" ({why})")
+    };
+    format!(
+        "lackey: the earlier task could not be continued{in_words} · nothing was spent · do this as a new task"
+    )
 }
 
 /// The message when a resumed run ended before the agent took the answer, with what the agent

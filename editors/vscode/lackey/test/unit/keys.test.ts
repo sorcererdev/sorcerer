@@ -49,3 +49,20 @@ test('go_to_the_question_runs_only_that_action', () => {
   const line = [{ title: "lackey: Go to lackey's question" }, { title: 'lackey: send this answer' }];
   assert.deepEqual(actionsFor(line, key('lackey.keys.goToQuestion')), [line[0]]);
 });
+
+test('do_this_also_sends_text_jev_took_for_the_answer_to_the_open_question', () => {
+  const line = [
+    { title: 'lackey: send this as your answer to “Rename the table too?”' },
+    { title: 'lackey: this was nothing' },
+  ];
+  assert.deepEqual(actionsFor(line, key('lackey.keys.do')), [line[0]]);
+});
+
+test('do_this_runs_either_offer_of_an_instruction_that_may_continue_a_task', () => {
+  const line = [
+    { title: 'lackey: do this · continues “refuse late cancellations”' },
+    { title: 'lackey: do this as a new task · ~$0.50 · sonnet' },
+    { title: 'lackey: Dismiss' },
+  ];
+  assert.deepEqual(actionsFor(line, key('lackey.keys.do')), line.slice(0, 2));
+});

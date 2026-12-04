@@ -3421,18 +3421,14 @@ fn a_questions_lines_and_the_answer_under_it_offer_no_new_task() {
         &with_answer("keep it, and add a TODO to rename it"),
     );
     s.save(ASKED_IN);
-    // the save has the comment read again, the answer in it, and Jev calls it an instruction:
-    // its lines are a region now, and the do-this key on the answer must send the answer,
-    // never start a task with it
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !s
-        .titles(ASKED_IN, 4)
-        .iter()
-        .any(|title| title.starts_with("lackey: this was"))
-    {
-        assert!(Instant::now() < deadline, "{:?}", s.titles(ASKED_IN, 4));
-        s.settle(Duration::from_millis(50));
-    }
+    // the save has the comment read again, the answer in it: its lines are the question's
+    // talk, never triaged (slice 9), so no task is offered there, and the do-this key on the
+    // answer sends the answer
+    s.settle(Duration::from_millis(500));
+    assert!(
+        s.titles(ASKED_IN, 4)
+            .contains(&"lackey: send this answer".to_string())
+    );
     for line in [3, 4] {
         let titles = s.titles(ASKED_IN, line);
         assert!(
@@ -3863,4 +3859,341 @@ fn a_waiting_task_whose_files_are_all_saved_is_still_answered_and_resumed() {
         agent.requests.lock().unwrap()[1].session,
         Session::Resumed(SessionId::parse("s1").unwrap())
     );
+}
+
+// Continuing a finished task (design 2.6, R12): Jev says whether a new instruction written where
+// a task finished carries it on; the offer then resumes that task's session, with *as a new
+// task* beside it. Text written away from an open question that Jev takes for its answer is
+// offered as the answer, never sent; what is typed under the question is never triaged.
+
+/// `COMMENTED` with a second instruction on line 4.
+const FOLLOW_UP: &str = "def handle(booking_id):\n    # refuse cancellations under two hours\n    delete(booking_id)\n    # and log each refusal\n";
+
+/// A task asked in `COMMENTED` has run (its agent plays `first`) and is done; the agent plays
+/// `next` on its next run.
+fn finished_task(jev: Option<StubJev>, first: Vec<Step>, next: Vec<Step>) -> Asking {
+    let project = TempProject::with(&[(
+        ASKED_IN,
+        "def handle(booking_id):\n    delete(booking_id)\n",
+    )]);
+    let agent = Arc::new(ScriptedAgent::playing(first).then(next));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: agent.clone(),
+            decider: jev
+                .map(|jev| Arc::new(jev) as Arc<dyn sorcerer_models::ports::decider::Decider>),
+            researcher: None,
+        },
+    );
+    s.open(ASKED_IN);
+    s.settle(Duration::from_millis(100));
+    s.type_text(ASKED_IN, COMMENTED);
+    s.marks_until(ASKED_IN, |marks| !marks.is_empty());
+    s.run_action(ASKED_IN, 2, "lackey: do this");
+    s.shown_message("lackey: done");
+    Asking { project, s, agent }
+}
+
+/// The last record of each task in `tasks.jsonl`, oldest first.
+fn task_records(project: &TempProject) -> Vec<serde_json::Value> {
+    let mut last: Vec<serde_json::Value> = Vec::new();
+    for line in project.state("tasks.jsonl").lines() {
+        let record: serde_json::Value = serde_json::from_str(line).unwrap();
+        match last.iter_mut().find(|known| known["id"] == record["id"]) {
+            Some(known) => *known = record,
+            None => last.push(record),
+        }
+    }
+    last
+}
+
+#[test]
+fn an_instruction_jev_says_continues_is_offered_as_a_resume() {
+    let jev = StubJev::saying("instruction", 0.9, 0.9).continuing(0.8);
+    let a = finished_task(
+        Some(jev),
+        vec![Step::Finish(1.71)],
+        vec![Step::Finish(2.21)],
+    );
+    let s = &a.s;
+    s.type_text(ASKED_IN, FOLLOW_UP);
+    let marks = s.marks_until(ASKED_IN, |marks| {
+        marks.iter().any(|mark| mark.message.contains("continues"))
+    });
+    let mark = marks
+        .iter()
+        .find(|mark| mark.range.start.line == 3)
+        .unwrap();
+    assert_eq!(
+        mark.message,
+        "lackey: I can do this \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}"
+    );
+    let titles = s.titles(ASKED_IN, 4);
+    assert_eq!(
+        titles[0],
+        "lackey: do this \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}",
+        "{titles:?}"
+    );
+    assert!(
+        titles[1].starts_with("lackey: do this as a new task \u{b7} ~$"),
+        "{titles:?}"
+    );
+    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    s.shown_message("lackey: done \u{b7} and log each refusal");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        requests[1].session,
+        lackey::ports::agent::Session::Resumed(
+            lackey::ports::agent::SessionId::parse("s1").unwrap()
+        )
+    );
+    assert!(requests[1].prompt.contains("and log each refusal"));
+    let records = task_records(&a.project);
+    assert_eq!(records.len(), 2, "{records:?}");
+    assert_eq!(records[1]["continues"], records[0]["id"]);
+    assert_eq!(records[1]["instruction"], "# and log each refusal");
+    a.s.stop();
+}
+
+/// Claude Code deletes old sessions. A continue on one that is gone runs nothing, says so, and
+/// leaves *as a new task* on the line; a second try does not start the agent again.
+#[test]
+fn a_continue_on_a_session_that_is_gone_says_so_and_as_a_new_task_stays_on_the_line() {
+    let jev = StubJev::saying("instruction", 0.9, 0.9).continuing(0.8);
+    let a = finished_task(
+        Some(jev),
+        vec![Step::Finish(0.2)],
+        vec![Step::Event(AgentEvent::SessionGone)],
+    );
+    let s = &a.s;
+    s.type_text(ASKED_IN, FOLLOW_UP);
+    s.marks_until(ASKED_IN, |marks| {
+        marks.iter().any(|mark| mark.message.contains("continues"))
+    });
+    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    s.shown_message(
+        "lackey: the earlier task could not be continued (its session is gone) \u{b7} nothing was spent \u{b7} do this as a new task",
+    );
+    let records = task_records(&a.project);
+    assert_eq!(records[1]["state"], "failed", "{records:?}");
+    assert_eq!(records[1]["cost_usd"], 0.0, "{records:?}");
+    let titles = s.titles(ASKED_IN, 4);
+    assert!(
+        titles
+            .iter()
+            .any(|title| title.starts_with("lackey: do this as a new task")),
+        "{titles:?}"
+    );
+    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    let refused = s.shown_message("lackey: task ");
+    assert!(
+        refused.ends_with("cannot be continued \u{b7} do this as a new task"),
+        "{refused}"
+    );
+    assert_eq!(a.agent.requests.lock().unwrap().len(), 2);
+    a.s.stop();
+}
+
+#[test]
+fn an_instruction_jev_says_is_new_work_is_offered_as_always() {
+    let jev = StubJev::saying("instruction", 0.9, 0.9).continuing(0.1);
+    let a = finished_task(Some(jev), vec![Step::Finish(0.2)], vec![Step::Finish(0.3)]);
+    let s = &a.s;
+    s.type_text(ASKED_IN, FOLLOW_UP);
+    s.marks_until(ASKED_IN, |marks| {
+        marks.iter().any(|mark| mark.range.start.line == 3)
+    });
+    let titles = s.titles(ASKED_IN, 4);
+    let offers: Vec<&String> = titles
+        .iter()
+        .filter(|title| title.starts_with("lackey: do this"))
+        .collect();
+    assert_eq!(offers.len(), 1, "{titles:?}");
+    assert!(
+        offers[0].starts_with("lackey: do this \u{b7} ~$"),
+        "{titles:?}"
+    );
+    s.run_action(ASKED_IN, 4, "lackey: do this");
+    s.shown_message("lackey: done \u{b7} and log each refusal");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests[1].session, lackey::ports::agent::Session::New);
+    a.s.stop();
+}
+
+#[test]
+fn with_no_jev_an_instruction_where_a_task_finished_is_offered_only_as_a_new_task() {
+    // with no Jev only a stub is an instruction (by rule), and nothing decides in Jev's place
+    const CART: &str = "src/cart.py";
+    const TAX: &str = "def total(cart):\n    return 1\n\n\ndef tax(cart):\n    pass\n";
+    let project = TempProject::with(&[(CART, "def total(cart):\n    return 1\n")]);
+    let agent =
+        Arc::new(ScriptedAgent::playing(vec![Step::Finish(0.2)]).then(vec![Step::Finish(0.3)]));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: agent.clone(),
+            decider: None,
+            researcher: None,
+        },
+    );
+    s.open(CART);
+    s.settle(Duration::from_millis(100));
+    s.type_text(CART, TAX);
+    s.marks_until(CART, |marks| !marks.is_empty());
+    s.run_action(CART, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    s.type_text(CART, &format!("{TAX}\n\ndef discount(cart):\n    pass\n"));
+    let marks = s.marks_until(CART, |marks| {
+        marks.iter().any(|mark| mark.range.start.line == 8)
+    });
+    let mark = marks
+        .iter()
+        .find(|mark| mark.range.start.line == 8)
+        .unwrap();
+    assert!(
+        mark.message.ends_with("\u{b7} continuing needs Jev"),
+        "{marks:?}"
+    );
+    let titles = s.titles(CART, 9);
+    let offers: Vec<&String> = titles
+        .iter()
+        .filter(|title| title.starts_with("lackey: do this"))
+        .collect();
+    assert_eq!(offers.len(), 1, "{titles:?}");
+    assert!(
+        offers[0].starts_with("lackey: do this as a new task \u{b7} ")
+            && offers[0].ends_with("\u{b7} continuing needs Jev"),
+        "{titles:?}"
+    );
+    s.run_action(CART, 9, "lackey: do this as a new task");
+    let deadline = Instant::now() + WAIT;
+    while agent.requests.lock().unwrap().len() < 2 {
+        assert!(Instant::now() < deadline, "the new task never started");
+        s.settle(Duration::from_millis(50));
+    }
+    let requests = agent.requests.lock().unwrap().clone();
+    assert_eq!(requests[1].session, lackey::ports::agent::Session::New);
+    s.stop();
+}
+
+#[test]
+fn an_answer_typed_elsewhere_is_offered_never_sent() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9)
+            .placing(0.0)
+            .taking_as_answer(0.8),
+        vec![rename_ask(), Step::Finish(0.2)],
+        vec![vec![Step::Finish(0.3)]],
+        1,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    // the question is in the task's note; the person answers under the instruction instead
+    let elsewhere = format!("{COMMENTED}    # keep the table as it is\n");
+    s.type_text(ASKED_IN, &elsewhere);
+    let marks = s.marks_until(ASKED_IN, |marks| {
+        marks.iter().any(|mark| {
+            mark.message
+                .starts_with("lackey: this reads as your answer")
+        })
+    });
+    let mark = marks
+        .iter()
+        .find(|mark| {
+            mark.message
+                .starts_with("lackey: this reads as your answer")
+        })
+        .unwrap();
+    assert_eq!(mark.range.start.line, 3, "{marks:?}");
+    let titles = s.titles(ASKED_IN, 4);
+    assert!(
+        titles.contains(
+            &"lackey: send this as your answer to \u{201c}Rename the table too?\u{201d}"
+                .to_string()
+        ),
+        "{titles:?}"
+    );
+    assert!(
+        !titles
+            .iter()
+            .any(|title| title.starts_with("lackey: do this")),
+        "{titles:?}"
+    );
+    // saving sends nothing, and nothing is sent unasked
+    s.save(ASKED_IN);
+    s.settle(Duration::from_millis(500));
+    assert_eq!(a.agent.requests.lock().unwrap().len(), 1);
+    s.run_action(ASKED_IN, 4, "lackey: send this as your answer");
+    s.shown_message("lackey: answer sent \u{b7} resuming\u{2026}");
+    s.shown_message("lackey: done");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].prompt.contains("keep the table as it is"));
+    // Jev also called the answer an instruction: once it is sent and its question is closed,
+    // its line carries no offer, so the do-this key cannot start a task with the answer
+    let marks = s.marks_until(ASKED_IN, |marks| {
+        !marks.iter().any(|mark| {
+            mark.message
+                .starts_with("lackey: this reads as your answer")
+        })
+    });
+    assert!(
+        !marks
+            .iter()
+            .any(|mark| mark.message.starts_with("lackey: I can do this")),
+        "{marks:?}"
+    );
+    let titles = s.titles(ASKED_IN, 4);
+    assert!(
+        !titles
+            .iter()
+            .any(|title| title.starts_with("lackey: do this")),
+        "{titles:?}"
+    );
+    a.s.stop();
+}
+
+#[test]
+fn an_answer_typed_under_its_question_is_never_triaged() {
+    let jev = Arc::new(StubJev::saying("instruction", 0.9, 0.9).placing(0.9));
+    let config = "[lackey]\nask_timeout_seconds = 1\n";
+    let project = TempProject::with(&[
+        (
+            ASKED_IN,
+            "def handle(booking_id):\n    delete(booking_id)\n",
+        ),
+        (".sorcerer/config.toml", config),
+    ]);
+    let agent = Arc::new(
+        ScriptedAgent::playing(vec![rename_ask(), Step::Finish(0.2)]).then(vec![Step::Finish(0.3)]),
+    );
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: agent.clone(),
+            decider: Some(jev.clone()),
+            researcher: None,
+        },
+    );
+    s.open(ASKED_IN);
+    s.settle(Duration::from_millis(100));
+    s.type_text(ASKED_IN, COMMENTED);
+    s.marks_until(ASKED_IN, |marks| !marks.is_empty());
+    s.run_action(ASKED_IN, 2, "lackey: do this");
+    s.shown_message("lackey: paused with a question");
+    question_up(&s);
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(500));
+    let read_by_jev: Vec<String> = jev
+        .asked_of_kind("kind")
+        .iter()
+        .map(|question| question.context[0].1.clone())
+        .collect();
+    assert!(
+        !read_by_jev.iter().any(|text| text.contains("keep it")),
+        "{read_by_jev:?}"
+    );
+    s.stop();
 }
