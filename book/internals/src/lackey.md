@@ -618,9 +618,9 @@ note*, waiting both), one *Dismiss* and the four labels carrying every region's 
 `lackey.dismiss [ids…]`, `lackey.label [word, ids…]`), the pending questions' options
 (`ask_actions`), a task's reply's (`task_reply_actions`: the same `placement_actions` by where it
 is, and *Dismiss what lackey said*, a title of its own so the dismiss key still means the
-region), a marked task's *Show diff*, *Undo this task*, *Show journal*, and
+region), a marked task's *Show diff*, *Undo this task*, *Keep this task* (`keep_title`), *Show journal*, and
 *Stop this task* and *Show journal* while one runs. `execute` routes the
-thirteen `lackey.*` commands (`lackey.taskState` is asked by an editor, never offered on a line); the slow ones
+fourteen `lackey.*` commands (`lackey.taskState` is asked by an editor, never offered on a line); the slow ones
 (*do this*, *Dismiss*, a label, the overrules) go to a thread. `lackey.putInline` and
 `lackey.moveToNote` run `overrule_placement` (`placed.rs`): an inline answer is taken out
 first (`take_out_inline`, only when the text below the question is still `written`, by
@@ -758,7 +758,8 @@ The server writes every sentence; a client adds only the clock and the colours. 
 
 ## The editor clients
 
-The server sends `sorcerer/ghost`, `sorcerer/note`, `sorcerer/showDiff` and `sorcerer/task` only
+The server sends `sorcerer/ghost`, `sorcerer/note`, `sorcerer/showDiff`, `sorcerer/task` and
+`sorcerer/save` (the files *Keep this task* asks to be saved) only
 to a client that lists them in `initializationOptions.handles` (`Client::notify_sorcerer`);
 every other client gets the fallbacks above (for `sorcerer/task`, the progress line and the
 home mark). Both clients also set `drawsWorking`, run the server's code
@@ -768,7 +769,8 @@ actions from keys by title, and leave marks, the picker, edits and progress to t
 `working.lua`'s config and tells the server the open-answer key (`init_options.keys`); `attach` starts the server with `debounce_text_changes = 0` on every
 file buffer under the project root; `ghost` draws `virt_lines` extmarks (cleared on
 `TextChanged` of that line), `note` `vsplit`s, `show_diff` opens a tab with a scratch buffer of
-the before-text and the live buffer, both `diffthis`. The keys are in `lua/sorcerer/keys.lua`
+the before-text and the live buffer, both `diffthis`; `save` writes each listed buffer that is
+loaded and has unsaved text (`M.save`, `:update` inside `nvim_buf_call`) and no other. The keys are in `lua/sorcerer/keys.lua`
 (the `<leader>ml` group, with do this and stop also right under `<leader>m`; `lackey_task`,
 `<leader>mlt`, runs `show_task`, which is `task_buffer.open`; see `task_buffer.lua` below). `corner.lua` draws `sorcerer/task` as the corner line: one float
 (`relative = "editor"`, anchor `SE` above the command line and the last status line,
@@ -796,9 +798,10 @@ the waiting steps after the next one, and the journal entries beyond what the wi
 leaves (`add_journal`'s `room`); `foldtext` reads the fold's text from the layout. The keys
 are buffer-local (`bind_keys`): `<CR>` and `a` open a file in the work window, `d`, `J` and `x`
 run `lackey.showDiff`, `lackey.journal` and `lackey.stop` with the task's id (and the file's
-path) through `keys.run_command`, `s` and `S` write the loaded buffers of the files whose
-`saved` is `unsaved` (an ordinary `:write`, so the server sees `didSave`); a `closedUnsaved`
-file has no buffer, and `s` says so. A timer ticks only the header's clock once a second while
+path) through `keys.run_command`, `s` and `S` pass the files whose `saved` is `unsaved` to
+`lackey.save`, the `sorcerer/save` handler *Keep this task* uses, so both write the same
+buffers (loaded, with unsaved text; an ordinary `:update`, so the server sees `didSave`); a
+`closedUnsaved` file has no buffer, and `s` says so. A timer ticks only the header's clock once a second while
 the task's state is `running` or `asking`.
 `working.lua` (shared with scry and conjure) spins a leading `⟳` through braille frames: one
 `vim.uv` timer (`keep_timer`, 90 ms) runs while any client has a mark drawn, and each `tick`
@@ -817,7 +820,8 @@ send the pending change first, as Neovim's `debounce_text_changes = 0` does. The
 `onDidChangeTextDocument` with the pure `afterChanges` (`src/ghost.ts`); `openBeside` shows a
 note in `ViewColumn.Beside` with `preserveFocus`; `BeforeTexts` (`src/showDiff.ts`) is the
 `lackey-before` content provider and runs `vscode.diff` of a before-URI (the file's path,
-a fresh query per diff) against the live file. `TaskBar` (`src/taskBar.ts`) says the running
+a fresh query per diff) against the live file; `sorcerer/save` runs `saveListed` (`src/save.ts`, over the pure `parseSave`),
+which calls `document.save()` on each open document whose uri is listed and no other. `TaskBar` (`src/taskBar.ts`) says the running
 task in the shared `Working`'s status-bar item (`say`), from `sorcerer/task` read by the pure
 `parseTask` and `taskStatusText` (`src/taskStatus.ts`: the title, the server's `text`, the clock
 from `startedAt` and `earlierSeconds`, ticking only while the agent runs), ticks it once a second with its own `setInterval`, in
@@ -871,7 +875,12 @@ labels and dismissal, an untrusted
 project, ghost and note, and the task's view
 (`served_handling` serves an editor that lists `sorcerer/task`; `served_paced` sets
 `task_view_every`, so `task_messages_are_sent_at_most_four_times_a_second` uses an hour and
-asserts exactly what was sent, with no wall clock deciding it; `close` closes a buffer unsaved; `an_older_finished_tasks_view_keeps_its_done_message_and_journal` runs two tasks and saves the first's file, so its view is sent while the second is the one the server heard last). `tests/place_reply.rs`: `place_reply` over a recording `ReplyPlaces`
+asserts exactly what was sent, with no wall clock deciding it; `close` closes a buffer unsaved;
+`an_older_finished_tasks_view_keeps_its_done_message_and_journal` runs two tasks and saves the
+first's file, so its view is sent while the second is the one the server heard last;
+`two_files_changed` serves a finished two-file task for the *Keep this task* tests, which look at
+the `sorcerer/save` the server sends, the message for an editor without it, the closed-unsaved
+files, and that lackey saves nothing unasked). `tests/place_reply.rs`: `place_reply` over a recording `ReplyPlaces`
 and `StubJev::placing`. `tests/session_changes.rs`:
 `GitSession` over a real git repository (a branch commit, an unsaved-in-git change, a new
 file, and a `.env` that never shows). No test calls a model.

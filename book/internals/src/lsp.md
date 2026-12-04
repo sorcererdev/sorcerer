@@ -125,7 +125,9 @@ thread.
   `initializationOptions.keys` (`Abilities::keys`), so a mark can name it (`answered in 2026-12-03-why.md ·
   <leader>mlo opens it`); `None` when the editor named none.
 - `notify_sorcerer(method, params) -> bool`: a `sorcerer/…` notification of the product's own
-  (lackey's `sorcerer/ghost`, `sorcerer/note`, `sorcerer/showDiff`, and `sorcerer/task`, a
+  (lackey's `sorcerer/ghost`, `sorcerer/note`, `sorcerer/showDiff`, `sorcerer/save { uris }`,
+  which asks the editor to save those files (lackey's *Keep this task*; lackey never saves
+  itself), and `sorcerer/task`, a
   running task's whole state for the editor to draw: lackey's chapter, *The task's view*, has
   its shape), sent only to an editor
   whose `initializationOptions.handles` lists the method (`Abilities::handles`, read in
