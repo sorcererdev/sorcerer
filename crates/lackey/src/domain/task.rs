@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use sorcerer_core::domain::fnv::fnv64;
 
+use crate::domain::placement::ReplyPlace;
 use crate::domain::session_spend::SessionSpend;
 
 /// The record's shape; a line of another version is skipped when read.
@@ -82,6 +83,11 @@ pub struct OpenQuestion {
     pub options: Vec<String>,
     /// The answer it would take, when it named one.
     pub default: Option<String>,
+    /// Where the question was placed: under the instruction, in the task's note, or waiting on
+    /// the instruction's line (Jev could not be asked). A line written before questions were
+    /// placed reads as waiting on its mark.
+    #[serde(default)]
+    pub placed: ReplyPlace,
 }
 
 /// One file a task changed: its path relative to the root, written with `/`, and whether the
@@ -323,6 +329,9 @@ mod tests {
             text: "Rename the orders table too?".into(),
             options: vec!["rename the table".into(), "keep the table".into()],
             default: Some("keep the table".into()),
+            placed: ReplyPlace::Inline {
+                written: "# lackey asks: Rename the orders table too?\n".into(),
+            },
         }
     }
 
@@ -356,6 +365,13 @@ mod tests {
             None
         );
         assert_eq!(after(task(TaskState::Done, Some("s"), None)), None);
+    }
+
+    #[test]
+    fn a_question_written_before_questions_were_placed_waits_on_its_mark() {
+        let line = r#"{"id":"q1","text":"Rename it?","options":[],"default":null}"#;
+        let question: OpenQuestion = serde_json::from_str(line).unwrap();
+        assert_eq!(question.placed, ReplyPlace::WaitsOnItsMark);
     }
 
     #[test]

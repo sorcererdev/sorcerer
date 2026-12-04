@@ -302,7 +302,7 @@ pub fn placement_of(weighed: &Weighed, fit: InlineFit) -> Option<Placement> {
 }
 
 /// Where a reply is now, so its marks and the overrule actions know where its text is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "at", rename_all = "kebab-case")]
 pub enum ReplyPlace {
     /// Written under what was asked; `written` is the text as it went in, comment marks and
@@ -311,6 +311,7 @@ pub enum ReplyPlace {
     /// In a note, relative to the root with `/`.
     Note { path: String },
     /// Not placed (Jev could not be asked): it waits on a mark on the asking line.
+    #[default]
     WaitsOnItsMark,
 }
 
@@ -320,6 +321,17 @@ pub struct Placed {
     pub place: ReplyPlace,
     pub jev_inline: Option<f64>,
 }
+
+/// How the person reads a question lackey asks, where it is placed: `lackey asks: ` and the
+/// question. The answer is what they write under it (inline) or after it (in a note).
+///
+/// Example: `Rename the orders table too?` is `lackey asks: Rename the orders table too?`.
+pub fn question_reply_text(question: &str) -> String {
+    format!("{QUESTION_START}{}", question.trim())
+}
+
+/// What a placed question starts with.
+pub const QUESTION_START: &str = "lackey asks: ";
 
 /// The quiet line under a placed reply: who wrote it, what it cost and when.
 ///

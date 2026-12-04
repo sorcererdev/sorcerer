@@ -5,11 +5,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::domain::edits_text::FileEdit;
-use crate::domain::mediums::{Ask, MarkSeverity};
-use crate::domain::placement::{ReplyKind, ReplyPlace};
+use crate::domain::mediums::MarkSeverity;
+use crate::domain::placement::{QuestionOptions, ReplyKind, ReplyPlace};
 use crate::domain::prompt::WritesLand;
 use crate::domain::status::TaskProgress;
-use crate::domain::task::TaskRecord;
+use crate::domain::task::{OpenQuestion, TaskRecord};
 
 /// What became of a `write_file`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,12 +24,29 @@ pub enum Written {
     Refused(String),
 }
 
-/// The person's answer to a question.
+/// The person's answer to a question of the agent's, within the wait.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
+    /// What they answered: an option, or their own words.
     Answered(String),
-    /// No answer within the wait, or the question was closed.
-    NoAnswer,
+    /// No answer within the wait: the question stays where it is, and an answer that comes
+    /// later resumes the task.
+    NotYet,
+    /// The person dismissed the question: there is no answer to wait for.
+    Dismissed,
+}
+
+/// A permission question about a command: picked from a list where the editor has a picker,
+/// else as choices on the instruction's line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionAsk {
+    pub question: String,
+    pub options: Vec<String>,
+    /// The instruction's file, relative to the root, and its line from 1.
+    pub file: String,
+    pub line: u32,
+    /// What an editor that cannot ask takes: the no.
+    pub default: Option<String>,
 }
 
 /// A reply of a task's for the person: a `note`, or its final text.
@@ -41,6 +58,8 @@ pub struct TaskReply<'a> {
     pub title: &'a str,
     pub text: &'a str,
     pub kind: ReplyKind,
+    /// For a question, the answers it offers (none for an open question).
+    pub options: Option<&'a QuestionOptions>,
 }
 
 /// One entry of a task's journal: its heading (`said`, `step done`, `tool`) and what it says.
@@ -71,8 +90,14 @@ pub trait Editor: Send + Sync {
     /// A reply for the person, placed where the editor can: under the instruction, or in the
     /// task's note opened beside the code; where it went.
     fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace>;
-    /// Asks the person and waits at most `wait`.
-    fn ask(&self, task: &str, ask: &Ask, wait: Duration) -> Asked;
+    /// A question of the agent's, already placed by [`Editor::reply`], put to the person: its
+    /// marks and its actions, a message, and the wait for an answer, at most `wait`. A wait of
+    /// zero puts the question up and returns `NotYet` at once (a task's last words that ask).
+    /// Unanswered, the question stays up after the wait.
+    fn ask(&self, task: &TaskRecord, question: &OpenQuestion, wait: Duration) -> Asked;
+    /// A command's permission question; the option picked, or `None` when no answer came within
+    /// `wait`.
+    fn ask_permission(&self, task: &str, ask: &PermissionAsk, wait: Duration) -> Option<String>;
     /// The person's edits in open files since the task last looked; the look moves to now.
     fn edits_since_look(&self, task: &str) -> Vec<FileEdit>;
     /// What the task does now: at the end of its line and in the status line.

@@ -28,8 +28,8 @@ use crate::domain::config::lackey_config;
 use crate::domain::jev_window::JevWindow;
 use crate::domain::log_text::asked_text;
 use crate::domain::placement::{
-    AskedIn, InlineFit, PLACE_VERB, Placed, Placement, ReplyKind, ReplyPlace, ReplyToPlace,
-    comment_fit,
+    AskedIn, InlineFit, PLACE_VERB, Placed, Placement, QUESTION_START, ReplyKind, ReplyPlace,
+    ReplyToPlace, comment_fit,
 };
 use crate::domain::region::{RegionPlace, region_id};
 use crate::domain::region_record::{PlacementLabel, RegionRecord, Reply, ReplyVerdict};
@@ -278,7 +278,7 @@ impl Server {
     /// from, the lines it lands noted as a tool's (so triage leaves them alone); waits up to 10
     /// seconds for the editor to say whether it applied it. Never called on the thread that
     /// reads the editor's messages, which is the one that hears the answer.
-    fn land_text(
+    pub(super) fn land_text(
         &self,
         project: &Project,
         file: &str,
@@ -326,8 +326,9 @@ impl Server {
 impl Server {
     /// A task's reply placed where Jev says: under the task's instruction, or in the task's
     /// note opened beside; without Jev's answer it waits on the instruction's line with both
-    /// actions. Either way it is kept with where it is (`Server::task_replies`), so its line
-    /// says so and it can be moved or dismissed. `None` when the project does not open.
+    /// actions. A report is kept with where it is (`Server::task_replies`), so its line says so
+    /// and it can be moved or dismissed; a question is kept by the task's record and put up by
+    /// `ask_question`. `None` when the project does not open.
     pub(super) fn place_task_reply(self: &Arc<Self>, reply: &TaskReply) -> Option<ReplyPlace> {
         let project = self.project()?;
         let task = reply.task;
@@ -345,7 +346,7 @@ impl Server {
             asked: asked_text(&task.instruction),
             reply: reply.text.to_string(),
             kind: reply.kind,
-            options: None,
+            options: reply.options.cloned(),
             asked_in: task_asked_in(task, marks.is_some()),
             around: around_text(&text, asked_at),
         };
@@ -358,7 +359,9 @@ impl Server {
             &Cancel::default(),
         )?;
         self.say_when_jev_cannot_read(placed.jev_window);
-        self.keep_reply(reply, placed.placed.clone());
+        if reply.kind != ReplyKind::Question {
+            self.keep_reply(reply, placed.placed.clone());
+        }
         Some(placed.placed.place)
     }
 
@@ -374,7 +377,11 @@ impl Server {
     /// How a task's reply is written in the file it was asked in: as a comment, unless the
     /// instruction is prose (a note, a paragraph of a document) or the language has no
     /// comments.
-    fn task_marks_of(&self, project: &Project, task: &TaskRecord) -> Option<CommentMarks> {
+    pub(super) fn task_marks_of(
+        &self,
+        project: &Project,
+        task: &TaskRecord,
+    ) -> Option<CommentMarks> {
         let in_prose = self
             .task_region(project, task)
             .is_some_and(|record| record.region.place == RegionPlace::Prose);
@@ -391,7 +398,7 @@ impl Server {
             .get(&region_id(&task.file, &task.instruction))
     }
 
-    fn task_place_deps(
+    pub(super) fn task_place_deps(
         self: &Arc<Self>,
         project: &Project,
         reply: &TaskReply,
@@ -406,6 +413,7 @@ impl Server {
                 project: project.clone(),
                 task: reply.task.clone(),
                 title: reply.title.to_string(),
+                kind: reply.kind,
             }),
         })
     }
@@ -606,6 +614,7 @@ impl KeptReply {
             title: &self.title,
             text: &self.text,
             kind: ReplyKind::Report,
+            options: None,
         }
     }
 }
@@ -616,31 +625,54 @@ struct TaskPlaces {
     project: Project,
     task: TaskRecord,
     title: String,
+    kind: ReplyKind,
 }
 
 impl ReplyPlaces for TaskPlaces {
+    /// The reply under the instruction. A question goes without its origin line, so the answer
+    /// is typed right under it. A running task's look at the file moves to the text with it,
+    /// so its next `write_file` there is not refused for lackey's own lines.
     fn write_inline(&self, reply: &str, origin: &str) -> Option<String> {
         let marks = self.server.task_marks_of(&self.project, &self.task);
         let asking = |text: &str| instruction_lines(text, &self.task);
-        self.server.write_under_lines(
+        let text = match self.kind {
+            ReplyKind::Question => reply.to_string(),
+            _ => format!("{reply}\n{origin}"),
+        };
+        let written = self.server.write_under_lines(
             &self.project,
             &self.task.file,
             &asking,
-            &format!("{reply}\n{origin}"),
+            &text,
             marks.as_ref(),
-        )
+        )?;
+        let path = self.server.root.join(&self.task.file);
+        let now = self.server.text_now(&path);
+        self.server
+            .task_look_moves(&self.task.id, Path::new(&self.task.file), &now);
+        Some(written)
     }
 
-    /// The reply added to the task's note. A note the person has typed in and not saved gets
-    /// it in the buffer, as an edit; else the file gets it and the editor reads it again.
+    /// The reply added to the task's note. A question goes under a `## lackey asks` heading,
+    /// so the answer is what follows it. A note the person has typed in and not saved gets it
+    /// in the buffer, as an edit; else the file gets it and the editor reads it again.
     fn write_note(&self, reply: &str, origin: &str) -> Option<String> {
         let notes = NotesDir::for_project(&self.project);
         let path = notes.task_note_path(&self.task);
         let relative = forward_slashes(path.strip_prefix(&self.project.root).ok()?);
-        let text = format!("{reply}\n\n{origin}");
+        let (title, text) = match self.kind {
+            ReplyKind::Question => (
+                "lackey asks".to_string(),
+                reply
+                    .strip_prefix(QUESTION_START)
+                    .unwrap_or(reply)
+                    .to_string(),
+            ),
+            _ => (self.title.clone(), format!("{reply}\n\n{origin}")),
+        };
+        let entry = task_note_entry(&self.task, &title, &text);
         match self.server.unsaved_note(&path) {
             Some((version, typed)) => {
-                let entry = task_note_entry(&self.task, &self.title, &text);
                 let after = format!("{}\n\n{entry}\n", typed.trim_end_matches('\n'));
                 let landed =
                     self.server
@@ -648,8 +680,12 @@ impl ReplyPlaces for TaskPlaces {
                 (landed == Landed::Applied).then_some(())?;
             }
             None => {
-                notes.add_task_reply(&self.task, &self.title, &text).ok()?;
+                notes.add_task_reply(&self.task, &title, &text).ok()?;
             }
+        }
+        if self.kind != ReplyKind::Question {
+            self.server
+                .said_in_the_note(&self.task.id, &relative, &entry);
         }
         self.server.open_note(&path);
         Some(relative)
@@ -659,7 +695,7 @@ impl ReplyPlaces for TaskPlaces {
 /// Where a task's instruction is in the text now: the run of lines equal to its own (spaces
 /// at their ends aside, since the instruction was kept trimmed), nearest the line it was asked
 /// at.
-fn instruction_lines(text: &str, task: &TaskRecord) -> Option<Span> {
+pub(super) fn instruction_lines(text: &str, task: &TaskRecord) -> Option<Span> {
     let wanted: Vec<&str> = task.instruction.lines().map(str::trim).collect();
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     if wanted.is_empty() || wanted.len() > lines.len() {
@@ -688,7 +724,7 @@ fn is_a_note(file: &str) -> bool {
 }
 
 /// A task's reply's origin line names the task; its cost is the task's, counted at its end.
-fn task_origin(task: &TaskRecord) -> Origin {
+pub(super) fn task_origin(task: &TaskRecord) -> Origin {
     Origin {
         by: format!("task {}", task.id),
         cost_usd: None,

@@ -372,7 +372,7 @@ named as the provider's `runner` in the project's config (VS Code on macOS may p
 shell's PATH, with the real `claude`, before the test's), trusts the project with the built `conjure trust` (config and cache
 directories of the run's own: `XDG_*`, or `APPDATA` and `LOCALAPPDATA`), and launches VS Code;
 `test/e2e/conjure.test.ts` runs *Conjure here*, sees the unsaved change in the buffer with the disk
-unchanged, the new test file open and the mark, then *conjure: Undo*. Ubuntu and Windows run it.
+unchanged, the new test file open and the mark, then *conjure: Undo*. Ubuntu and Windows run it. The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server.
 
 **Neovim** (`sorcerer.nvim`, `lua/sorcerer/conjure.lua`; off by default, `conjure = { enabled =
 true }`). `M.attach(buf)` starts `vim.lsp.start({ name = "conjure", cmd, root_dir, flags = {

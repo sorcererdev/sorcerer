@@ -50,7 +50,8 @@ would offer on the cursor's line:
 
 | keys | does |
 |---|---|
-| `ctrl+m a`, `ctrl+m l a` | do this, whatever its price |
+| `ctrl+m a`, `ctrl+m l a` | do this, whatever its price; on a question of lackey's or the answer you typed under it, send the answer |
+| `ctrl+m l r` | go to lackey's question: the cursor lands on the answer line under it |
 | `ctrl+m q`, `ctrl+m l q` | stop the running task |
 | `ctrl+m l d` | show the diff of the task in this file |
 | `ctrl+m l z` | undo the task |
