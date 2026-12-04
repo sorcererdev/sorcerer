@@ -3,15 +3,23 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use lackey::adapters::task_runner::TaskRunner;
 use lackey::domain::agent_event::{AgentEvent, Finished};
+use lackey::domain::edits_text::FileEdit;
+use lackey::domain::loopback_message::RequestBody;
+use lackey::domain::mediums::{Ask, MarkSeverity};
+use lackey::domain::placement::ReplyPlace;
 use lackey::domain::plan::{Step as PlanStep, StepState};
+use lackey::domain::status::TaskProgress;
 use lackey::domain::task::{FilesSettled, OpenQuestion, TaskRecord, TaskState};
 use lackey::domain::token_cost::TokenUsage;
 use lackey::ports::agent::{Session, SessionId};
-use lackey::usecases::run_task::TaskDeps;
+use lackey::ports::editor::{Asked, Editor, TaskReply, Written};
+use lackey::usecases::run_task::{LiveTask, TaskDeps, answer_request};
 use lackey::usecases::run_task::{ResumeOrder, ResumeRefused, TaskOrder, TaskRefused};
 use serde_json::{Value, json};
 use sorcerer_core::domain::errand::Errand;
@@ -1839,4 +1847,102 @@ fn a_resumed_tasks_clock_counts_its_earlier_runs_and_not_the_wait() {
         resumed.seconds_run, 240,
         "the second run took no time on the clock"
     );
+}
+
+/// 2026-12-04: the task's thread read its line, a helper's request changed it and showed it,
+/// then the task's thread sent what it had read, and the line said the older thing.
+#[test]
+fn a_line_held_up_on_its_way_to_the_editor_is_never_overtaken_by_a_newer_one() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let (reached, first_line_waits) = mpsc::channel();
+    let (open_gate, gate) = mpsc::channel();
+    let (line_sent, lines_sent) = mpsc::channel();
+    let editor = Arc::new(FirstLineHeldAtAGate {
+        inner: RecordingEditor::at(&project.root),
+        reached: Mutex::new(Some(reached)),
+        gate: Mutex::new(Some(gate)),
+        line_sent,
+    });
+    let deps = project.deps(editor.clone(), Arc::new(ScriptedAgent::playing(Vec::new())));
+    let live = LiveTask::new(TaskRecord::started(
+        "t-1",
+        "Refuse late cancellations.",
+        "src/cancel.txt",
+        1,
+        "2026-11-26T20:00:00Z".parse().unwrap(),
+    ));
+    // a command naming a fenced path is denied at once, and the line says so
+    let denied = |command: &str| RequestBody::Permission {
+        tool: "Bash".into(),
+        input: json!({ "command": command }),
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| answer_request(&live, &denied("ls .git"), &deps));
+        first_line_waits.recv().unwrap();
+        scope.spawn(|| answer_request(&live, &denied("cat .git/config"), &deps));
+        // nothing holds the second line up but the first: unheld, it is sent well within this
+        let _ = lines_sent.recv_timeout(Duration::from_millis(300));
+        open_gate.send(()).unwrap();
+    });
+    let progress = editor.inner.progress.lock().unwrap().clone();
+    assert!(
+        progress
+            .last()
+            .is_some_and(|line| line.contains("denied: cat")),
+        "{progress:?}"
+    );
+}
+
+/// A recording editor whose first status line waits at a gate, after saying it got there.
+struct FirstLineHeldAtAGate {
+    inner: RecordingEditor,
+    reached: Mutex<Option<mpsc::Sender<()>>>,
+    gate: Mutex<Option<mpsc::Receiver<()>>>,
+    line_sent: mpsc::Sender<()>,
+}
+
+impl Editor for FirstLineHeldAtAGate {
+    fn progress(&self, task: &str, progress: &TaskProgress) {
+        // taken first: a guard in the `if let` would keep the next line out while this one waits
+        let first = self.reached.lock().unwrap().take();
+        if let Some(reached) = first {
+            reached.send(()).unwrap();
+            let gate = self.gate.lock().unwrap().take().unwrap();
+            gate.recv().unwrap();
+        }
+        self.inner.progress(task, progress);
+        let _ = self.line_sent.send(());
+    }
+
+    fn notify(&self, text: &str) {
+        self.inner.notify(text);
+    }
+
+    fn mark(&self, task: &str, file: &Path, line: u32, text: &str, severity: MarkSeverity) {
+        self.inner.mark(task, file, line, text, severity);
+    }
+
+    fn ghost(&self, file: &Path, line: u32, lines: &[String]) {
+        self.inner.ghost(file, line, lines);
+    }
+
+    fn write_file(&self, task: &str, file: &Path, text: &str) -> Written {
+        self.inner.write_file(task, file, text)
+    }
+
+    fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace> {
+        self.inner.reply(reply)
+    }
+
+    fn ask(&self, task: &str, ask: &Ask, wait: Duration) -> Asked {
+        self.inner.ask(task, ask, wait)
+    }
+
+    fn edits_since_look(&self, task: &str) -> Vec<FileEdit> {
+        self.inner.edits_since_look(task)
+    }
+
+    fn finished(&self, task: &TaskRecord, done_text: &str) {
+        self.inner.finished(task, done_text);
+    }
 }
