@@ -2,7 +2,7 @@
 //!
 //! On a line: a region's actions (*Show code*, *Open the answer*, *Keep this answer*,
 //! *Dismiss*, the offer, the four labels), a waiting question's options, a finished task's (*Show diff*, *Undo this
-//! task*, *Show journal*) and a running task's *Stop this task*.
+//! task*, *Show journal*) and a running task's *Stop this task* and *Show journal*.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -84,6 +84,11 @@ impl Server {
             actions.push(action(
                 "lackey: Stop this task",
                 "lackey.stop",
+                json!([task]),
+            ));
+            actions.push(action(
+                "lackey: Show journal",
+                "lackey.journal",
                 json!([task]),
             ));
         }

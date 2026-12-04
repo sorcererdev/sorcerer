@@ -871,6 +871,50 @@ fn two_do_this_at_once_start_one_task_and_it_can_be_stopped() {
     s.stop();
 }
 
+/// 2026-12-03: the journal could be opened only once the task was over, so a task that looked
+/// dead could not be read. *Show journal* is offered while it runs, with what the agent said.
+#[test]
+fn the_journal_can_be_opened_while_the_task_runs() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Event(AgentEvent::Text {
+            text: "Reading the booking first.".into(),
+            parent: None,
+        }),
+        Step::Hang,
+    ]));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    s.settle(Duration::from_millis(500));
+    let titles = s.titles(FILE, 5);
+    assert!(
+        titles.contains(&"lackey: Show journal".to_string()),
+        "{titles:?}"
+    );
+    s.run_action(FILE, 5, "lackey: Show journal");
+    let shown = s.shown_document();
+    let journal =
+        std::fs::read_to_string(sorcerer_lsp::path_of(&shown.parse().unwrap()).unwrap()).unwrap();
+    assert!(
+        journal.contains("## said\n\nReading the booking first."),
+        "{journal}"
+    );
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    s.shown_message("lackey: stopped");
+    s.stop();
+}
+
 /// S9: an editor that answers the picker with an error gets a command's permission question as
 /// choices on the instruction's line, and a question of several lines shows its first line
 /// there, the rest in the mark's hover text.
