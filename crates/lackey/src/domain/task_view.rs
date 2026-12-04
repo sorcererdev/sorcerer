@@ -12,11 +12,14 @@
 //!   "steps": [ { "text": "models/order.txt", "state": "done" } ],
 //!   "question": null,
 //!   "files": [ { "uri": "file:///p/models/order.txt", "relative": "models/order.txt",
-//!                "line": 12, "added": 12, "taken": 12, "unsaved": true, "new": false } ],
+//!                "line": 12, "added": 12, "taken": 12, "saved": "unsaved", "new": false } ],
 //!   "journal": [ { "seconds": 242, "kind": "said", "text": "Now the billing package." } ] }
 //! ```
 //!
-//! Lines count from 0, as in `sorcerer/working`.
+//! Lines count from 0, as in `sorcerer/working`. `startedAt` is this run's start and
+//! `earlierSeconds` what the task's earlier runs took; an editor ticks the clock only while the
+//! agent runs (`state` is `running` or `asking`), and otherwise shows `earlierSeconds`, which
+//! then holds every run's.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -41,9 +44,12 @@ pub struct TaskView {
     /// What the task does now, without its title or clock, while it runs: `5 of 16 · writing
     /// invoice.txt · $0.61`; once it has ended, its done message.
     pub text: String,
-    /// When this run of the task started; the editor ticks its clock from it.
+    /// When this run of the task started; the editor ticks its clock from it while the agent
+    /// runs.
     pub started_at: DateTime<Utc>,
-    /// The seconds of the task's earlier runs, added to the clock; 0 in its first run.
+    /// While the agent runs, the seconds of the task's earlier runs, added to the clock (0 in
+    /// its first run); once its run has ended (done, or waiting on its question), the seconds
+    /// of all its runs, which is the clock.
     pub earlier_seconds: u64,
     /// What the task has spent, every run of it, in dollars.
     pub spent_usd: f64,
@@ -93,11 +99,24 @@ pub struct FileView {
     /// Lines added and taken since before the task.
     pub added: usize,
     pub taken: usize,
-    /// Whether the editor holds text of the task's that is not saved: set by each write of the
-    /// task, cleared by a save of the file.
-    pub unsaved: bool,
+    /// Whether the task's text in it is saved: `saved`, `unsaved`, or `closedUnsaved`.
+    pub saved: FileSaved,
     /// Whether the task created it.
     pub new: bool,
+}
+
+/// Where the task's text in a file stands. A task never saves: the person does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileSaved {
+    /// Saved since the task last wrote it (or the task was undone).
+    Saved,
+    /// The editor holds the task's last write, not saved yet: a save keeps it.
+    Unsaved,
+    /// The file was closed without saving the task's last write, so that change is lost: the
+    /// disk has what was there before it, and there is no buffer to save. It is not counted as
+    /// not saved. A later write of the task makes it `Unsaved` again.
+    ClosedUnsaved,
 }
 
 /// The question the task waits on, and where it is.
@@ -149,28 +168,37 @@ impl JournalTail {
     }
 }
 
-/// The view of a task from its record (id, state, start, the spend once it has ended), what it
-/// last said about itself (title, steps, text, spend while it runs, cap, standing) and where it
-/// was asked. Its files, journal and question are added with [`TaskView::with_files`],
+/// The view of a task from its record (id, state, the spend and seconds once its run has
+/// ended), what it last said about itself (title, steps, text, spend while it runs, cap,
+/// standing), when this run started and where it was asked. Its files, journal and question are added with [`TaskView::with_files`],
 /// [`TaskView::with_journal`] and [`TaskView::asking`].
 ///
 /// Example: a running task at 5 of 16 steps that has spent $0.61 of $2.00 is `state: running`,
 /// `standing: working`, `text: 5 of 16 · writing invoice.txt · $0.61`, `spentUsd: 0.61`,
 /// `capUsd: 2.0`.
-pub fn task_view_of(record: &TaskRecord, progress: &TaskProgress, home: Place) -> TaskView {
-    let ended = record.state.is_over();
+pub fn task_view_of(
+    record: &TaskRecord,
+    progress: &TaskProgress,
+    run_started: DateTime<Utc>,
+    home: Place,
+) -> TaskView {
+    let runs = record.state.agent_runs();
     TaskView {
         task: record.id.clone(),
         title: progress.title.clone(),
         state: record.state,
         standing: standing_of(record, progress),
         text: progress_text(progress),
-        started_at: record.started,
-        earlier_seconds: progress.earlier_seconds,
-        spent_usd: if ended {
-            record.cost_usd
+        started_at: run_started,
+        earlier_seconds: if runs {
+            progress.earlier_seconds
         } else {
+            record.seconds_run
+        },
+        spent_usd: if runs {
             progress.spent_usd
+        } else {
+            record.cost_usd
         },
         cap_usd: progress.cap_usd,
         home,
@@ -197,8 +225,9 @@ impl TaskView {
         TaskView { question, ..self }
     }
 
-    /// An ended task's text is its done message: `lackey: done · rename Order · 16 files, 14
-    /// not saved · $1.71 · 12m40s`.
+    /// The text of a task whose run has ended is what that end said: its done message
+    /// (`lackey: done · rename Order · 16 files, 14 not saved · $1.71 · 12m40s`), or the
+    /// message of a task now waiting on its question.
     pub fn ended_with(self, done_text: &str) -> TaskView {
         TaskView {
             text: done_text.to_string(),
@@ -211,7 +240,7 @@ fn standing_of(record: &TaskRecord, progress: &TaskProgress) -> TaskStanding {
     if record.state.is_over() {
         return TaskStanding::Ended;
     }
-    if record.state == TaskState::Asking {
+    if matches!(record.state, TaskState::Asking | TaskState::Waiting) {
         return TaskStanding::WaitingForAnswer;
     }
     match progress.standing {
@@ -272,6 +301,10 @@ mod tests {
         }
     }
 
+    fn first_run_start() -> DateTime<Utc> {
+        running_record().started
+    }
+
     fn home() -> Place {
         Place {
             uri: "file:///p/models/order.txt".into(),
@@ -281,7 +314,12 @@ mod tests {
 
     #[test]
     fn the_view_names_title_state_spend_and_cap() {
-        let view = task_view_of(&running_record(), &progress_at_five_of_sixteen(), home());
+        let view = task_view_of(
+            &running_record(),
+            &progress_at_five_of_sixteen(),
+            first_run_start(),
+            home(),
+        );
         let sent = serde_json::to_value(&view).unwrap();
         assert_eq!(sent["task"], "t7");
         assert_eq!(sent["title"], "rename Order to Purchase");
@@ -312,8 +350,13 @@ mod tests {
             cost_usd: 0.71,
             ..running_record()
         };
-        let ended = task_view_of(&done, &progress_at_five_of_sixteen(), home())
-            .ended_with("lackey: done \u{b7} rename Order to Purchase");
+        let ended = task_view_of(
+            &done,
+            &progress_at_five_of_sixteen(),
+            first_run_start(),
+            home(),
+        )
+        .ended_with("lackey: done \u{b7} rename Order to Purchase");
         assert_eq!(ended.standing, TaskStanding::Ended);
         assert_eq!(ended.spent_usd, 0.71);
         assert_eq!(ended.text, "lackey: done \u{b7} rename Order to Purchase");
@@ -323,7 +366,12 @@ mod tests {
             state: TaskState::Asking,
             ..running_record()
         };
-        let view = task_view_of(&asking, &progress_at_five_of_sixteen(), home());
+        let view = task_view_of(
+            &asking,
+            &progress_at_five_of_sixteen(),
+            first_run_start(),
+            home(),
+        );
         assert_eq!(
             serde_json::to_value(view.standing).unwrap(),
             "waitingForAnswer"
@@ -332,14 +380,41 @@ mod tests {
 
     #[test]
     fn a_resumed_task_carries_its_earlier_seconds() {
+        // ran 10 minutes, waited on its question, and was answered at 23:30
+        let answered: DateTime<Utc> = "2026-12-03T23:30:00Z".parse().unwrap();
         let resumed = TaskProgress {
             earlier_seconds: 600,
             ..progress_at_five_of_sixteen()
         };
-        let view = task_view_of(&running_record(), &resumed, home());
-        assert_eq!(serde_json::to_value(&view).unwrap()["earlierSeconds"], 600);
-        let first_run = task_view_of(&running_record(), &progress_at_five_of_sixteen(), home());
+        let view = task_view_of(&running_record(), &resumed, answered, home());
+        let sent = serde_json::to_value(&view).unwrap();
+        assert_eq!(sent["earlierSeconds"], 600);
+        assert_eq!(
+            sent["startedAt"], "2026-12-03T23:30:00Z",
+            "this run's start"
+        );
+        let first_run = task_view_of(
+            &running_record(),
+            &progress_at_five_of_sixteen(),
+            first_run_start(),
+            home(),
+        );
         assert_eq!(first_run.earlier_seconds, 0);
+
+        // parked again on a question after 2 more minutes: the clock stands at every run's
+        // seconds, the task waits for its answer, and its text is what the pause said
+        let waiting = TaskRecord {
+            state: TaskState::Waiting,
+            seconds_run: 720,
+            cost_usd: 0.9,
+            ..running_record()
+        };
+        let parked = task_view_of(&waiting, &resumed, answered, home())
+            .ended_with("lackey: waiting for your answer");
+        assert_eq!(parked.earlier_seconds, 720);
+        assert_eq!(parked.spent_usd, 0.9);
+        assert_eq!(parked.standing, TaskStanding::WaitingForAnswer);
+        assert_eq!(parked.text, "lackey: waiting for your answer");
     }
 
     #[test]
@@ -353,8 +428,13 @@ mod tests {
         assert_eq!(tail.lines().len(), 30);
         assert_eq!(tail.lines()[0], line(1));
         assert_eq!(tail.lines()[29], line(30));
-        let view = task_view_of(&running_record(), &progress_at_five_of_sixteen(), home())
-            .with_journal(&tail);
+        let view = task_view_of(
+            &running_record(),
+            &progress_at_five_of_sixteen(),
+            first_run_start(),
+            home(),
+        )
+        .with_journal(&tail);
         let sent = serde_json::to_value(&view).unwrap();
         assert_eq!(
             sent["journal"][29],
@@ -373,15 +453,24 @@ mod tests {
             line: 12,
             added: 12,
             taken: 12,
-            unsaved: true,
+            saved: FileSaved::Unsaved,
             new: false,
         };
-        let view = task_view_of(&running_record(), &progress_at_five_of_sixteen(), home())
-            .with_files(vec![file]);
+        let view = task_view_of(
+            &running_record(),
+            &progress_at_five_of_sixteen(),
+            first_run_start(),
+            home(),
+        )
+        .with_files(vec![file]);
         assert_eq!(
             serde_json::to_value(&view).unwrap()["files"][0],
             json!({ "uri": "file:///p/models/order.txt", "relative": "models/order.txt",
-                    "line": 12, "added": 12, "taken": 12, "unsaved": true, "new": false })
+                    "line": 12, "added": 12, "taken": 12, "saved": "unsaved", "new": false })
+        );
+        assert_eq!(
+            serde_json::to_value(FileSaved::ClosedUnsaved).unwrap(),
+            "closedUnsaved"
         );
     }
 }

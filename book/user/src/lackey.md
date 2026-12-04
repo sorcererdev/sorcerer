@@ -211,9 +211,11 @@ says how far along the task is, what it does now, what it has spent and how long
   `denied: ls, cat`.
 - **The spend** is what the calls seen so far would cost at the model's price; from three
   quarters of the task's cap it shows the cap, `$1.52 of $2.00`.
-- **The clock** is the time since the task started. On this line it is redrawn whenever the
-  line changes, so it moves as the agent works; the corner line (Neovim) and the status bar (VS
-  Code) tick it every second.
+- **The clock** is the time the task has run. On this line it is redrawn whenever the line
+  changes, so it moves as the agent works; the corner line (Neovim) and the status bar (VS Code)
+  tick it every second. A task resumed by your answer goes on from what its earlier runs took,
+  the wait for your answer left out: 4 minutes before it asked, and the resumed run starts at
+  `4m00s`. While it waits on its question the corner line's clock stands still.
 - **`no news for 40s`** replaces what it does when nothing at all has come from the agent for
   30 seconds, and says it again every 10 seconds, so a long wait on the model is not mistaken for
   a hang. A task waiting for your answer or your yes is not called quiet, and the 30 seconds
@@ -232,7 +234,7 @@ list. *Stop this task* and *Show journal* are offered on any line while it runs:
 **When it ends**: one message, `lackey: done · refuse late cancellations · 16 files, 14 not saved
 · $0.71 · 1m35s` (the unsaved count is the changed files your editor still holds unsaved: lackey
 never saves for you, so the message says how many are waiting; with none unsaved it says just `16
-files`), and on the first changed line of each file it changed a mark that says what it is, `✦
+files`; a file you closed without saving is not counted, as its change is gone), and on the first changed line of each file it changed a mark that says what it is, `✦
 lackey changed this line in task "refuse late cancellations" · 1 file · $0.71` (on a file other
 than the one you asked in, `· asked in another file ·` in place of the count), with *Show diff* (the file before the task against now, in your
 editor's diff view), *Undo this task* (every file back to its text before, in one undoable edit;
@@ -536,7 +538,7 @@ Notes are in `.sorcerer/notes/` (above). Everything else is under `.sorcerer/sta
 which git never sees: `tasks.jsonl` (one line each time a task changes state; a task that
 paused on a question is `waiting` there with the question, and lackey starting again leaves it
 waiting; each line also holds the session's spend, the last total Claude reported and what lackey
-counted since, so a resumed run counts only its own cost, and `runner`, the id of the lackey
+counted since, so a resumed run counts only its own cost, the seconds its runs took, and `runner`, the id of the lackey
 process that follows the task, so a task whose lackey was killed is not taken as running),
 `tasks/<id>/journal.md` (every message the agent sent and through which medium, every question
 and answer, every refused write, the diffs it was fed), `tasks/<id>/before/<path>` (each changed

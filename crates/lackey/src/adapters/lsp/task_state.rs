@@ -13,7 +13,7 @@ use sorcerer_lsp::uri_of;
 
 use crate::domain::log_text::title_of;
 use crate::domain::status::TaskProgress;
-use crate::domain::task::TaskRecord;
+use crate::domain::task::{TaskRecord, TaskState};
 use crate::domain::task_view::{
     FileView, JournalLine, JournalTail, Place, QuestionView, TaskView, lines_added_and_taken,
     task_view_of,
@@ -25,9 +25,6 @@ use super::tasks::ShownFile;
 
 /// The notification an editor lists in `initializationOptions.handles` to be sent the view.
 const TASK_METHOD: &str = "sorcerer/task";
-
-/// The view is sent at most once in this time: four times a second.
-const SENT_AT_MOST_EVERY: Duration = Duration::from_millis(250);
 
 /// What the latest task said about itself that its record does not hold.
 #[derive(Debug, Clone)]
@@ -69,18 +66,19 @@ enum SendTurn {
 }
 
 impl TaskSends {
-    /// Whether a change seen at `now` is sent now, later, or by the send already waiting.
+    /// Whether a change seen at `now` is sent now, later, or by the send already waiting, when
+    /// a view is sent at most once `every` so long.
     ///
-    /// Example: sent at 0 ms, a change at 100 ms is sent after 150 ms, and one at 120 ms rides
-    /// with it.
-    fn turn(&mut self, now: Instant) -> SendTurn {
+    /// Example: every 250 ms and sent at 0 ms, a change at 100 ms is sent after 150 ms, and one
+    /// at 120 ms rides with it.
+    fn turn(&mut self, now: Instant, every: Duration) -> SendTurn {
         if self.waiting {
             return SendTurn::AlreadyWaiting;
         }
         match self.last_sent.map(|last| now.duration_since(last)) {
-            Some(since) if since < SENT_AT_MOST_EVERY => {
+            Some(since) if since < every => {
                 self.waiting = true;
-                SendTurn::After(SENT_AT_MOST_EVERY - since)
+                SendTurn::After(every - since)
             }
             _ => {
                 self.last_sent = Some(now);
@@ -97,15 +95,18 @@ impl TaskSends {
 }
 
 impl Server {
-    /// The view of the task now: the running one, else the last finished one with a mark left;
-    /// `None` when there is neither.
+    /// The view of the task now: the running one, else the last finished one that waits on its
+    /// question or has a mark left; `None` when there is neither.
     pub(super) fn task_view(&self) -> Option<TaskView> {
         let running = lock(&self.live_task).as_ref().map(|live| live.id.clone());
         let id = running.or_else(|| {
             lock(&self.shown)
                 .iter()
                 .rev()
-                .find(|task| task.files.iter().any(|file| !file.settled))
+                .find(|task| {
+                    task.record.state == TaskState::Waiting
+                        || task.files.iter().any(|file| !file.settled)
+                })
                 .map(|task| task.record.id.clone())
         })?;
         self.view_of(&id)
@@ -154,7 +155,7 @@ impl Server {
         // held while the view is sent, so two sends never cross: a waiting send can never land
         // after the one that says the task ended
         let mut sends = lock(&self.task_sends);
-        match sends.turn(Instant::now()) {
+        match sends.turn(Instant::now(), self.cfg.task_view_every) {
             SendTurn::Now => self.send_view_of(task),
             SendTurn::After(wait) => {
                 let server = Arc::clone(self);
@@ -191,8 +192,10 @@ impl Server {
         }
         let mut sends = lock(&self.task_sends);
         sends.sent(Instant::now());
-        self.client
-            .notify_sorcerer(TASK_METHOD, json!(self.view_from(record, files)));
+        self.client.notify_sorcerer(
+            TASK_METHOD,
+            json!(self.view_from(record, record.started, files)),
+        );
     }
 
     fn send_waiting_view(&self, task: &str) {
@@ -214,30 +217,32 @@ impl Server {
     fn view_of(&self, id: &str) -> Option<TaskView> {
         let live = lock(&self.live_task).clone().filter(|live| live.id == id);
         if let Some(live) = live {
-            return Some(self.view_from(&live.record(), &self.running_files(id)));
+            return Some(self.view_from(&live.record(), live.run_started, &self.files_of_task(id)));
         }
         let shown = lock(&self.shown)
             .iter()
             .find(|task| task.record.id == id)
             .cloned()?;
-        Some(self.view_from(&shown.record, &shown.files))
+        Some(self.view_from(&shown.record, shown.record.started, &shown.files))
     }
 
-    fn running_files(&self, id: &str) -> Vec<ShownFile> {
-        lock(&self.writing).get(id).cloned().unwrap_or_default()
-    }
-
-    fn view_from(&self, record: &TaskRecord, files: &[ShownFile]) -> TaskView {
+    /// The view of a task from its record, when its run started and its files.
+    fn view_from(
+        &self,
+        record: &TaskRecord,
+        run_started: DateTime<Utc>,
+        files: &[ShownFile],
+    ) -> TaskView {
         let viewed = lock(&self.viewed)
             .clone()
             .filter(|viewed| viewed.id == record.id)
             .unwrap_or_else(|| ViewedTask::of(record));
-        let view = task_view_of(record, &viewed.progress, self.home_of(record))
+        let view = task_view_of(record, &viewed.progress, run_started, self.home_of(record))
             .with_files(files.iter().map(file_view_of).collect())
             .with_journal(&viewed.journal)
             .asking(self.question_of(&record.id));
         match &viewed.done_text {
-            Some(done_text) if record.state.is_over() => view.ended_with(done_text),
+            Some(done_text) if !record.state.agent_runs() => view.ended_with(done_text),
             _ => view,
         }
     }
@@ -291,7 +296,7 @@ fn file_view_of(file: &ShownFile) -> FileView {
         line: file.first_changed_line.saturating_sub(1),
         added,
         taken,
-        unsaved: file.unsaved,
+        saved: file.saved,
         new: file.new,
     }
 }
@@ -312,19 +317,20 @@ mod tests {
     fn a_change_within_a_quarter_second_of_a_send_waits_its_turn_and_the_next_rides_with_it() {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
+        let every = Duration::from_millis(250);
         let mut sends = TaskSends::default();
-        assert_eq!(sends.turn(at(0)), SendTurn::Now);
+        assert_eq!(sends.turn(at(0), every), SendTurn::Now);
         assert_eq!(
-            sends.turn(at(100)),
+            sends.turn(at(100), every),
             SendTurn::After(Duration::from_millis(150))
         );
-        assert_eq!(sends.turn(at(120)), SendTurn::AlreadyWaiting);
+        assert_eq!(sends.turn(at(120), every), SendTurn::AlreadyWaiting);
         sends.sent(at(250));
         assert_eq!(
-            sends.turn(at(300)),
+            sends.turn(at(300), every),
             SendTurn::After(Duration::from_millis(200))
         );
         sends.sent(at(500));
-        assert_eq!(sends.turn(at(800)), SendTurn::Now);
+        assert_eq!(sends.turn(at(800), every), SendTurn::Now);
     }
 }

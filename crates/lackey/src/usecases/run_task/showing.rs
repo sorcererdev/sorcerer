@@ -138,6 +138,7 @@ fn progress_of(live: &LiveTask, deps: &TaskDeps) -> TaskProgress {
         spent_usd: live.spent_so_far(deps.price_of),
         cap_usd: deps.config.budget_per_task,
         elapsed_seconds: (now - live.run_started).num_seconds().max(0) as u64,
+        earlier_seconds: live.earlier_seconds,
         standing: standing_of(&shown, now),
         ..TaskProgress::of(&live.title, &shown.activity)
     }

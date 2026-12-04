@@ -25,6 +25,9 @@ use crate::ports::clock::Clock;
 /// How long after the last keystroke a file is looked at (the idle clock).
 pub const IDLE: Duration = Duration::from_millis(1500);
 
+/// The task's view is sent at most once in this time: four times a second.
+pub const TASK_VIEW_EVERY: Duration = Duration::from_millis(250);
+
 /// What the server is built from. The live server takes the real environment, the user's
 /// grammar cache and trust list, the system clock, `claude`, Jev and the project's researcher
 /// ([`ServerConfig::live`]); tests give doubles.
@@ -40,6 +43,9 @@ pub struct ServerConfig {
     pub researcher: WireResearcher,
     /// How long after the last keystroke triage runs.
     pub idle: Duration,
+    /// The task's view (`sorcerer/task`) is sent at most once in this time; a change within it
+    /// is sent when it is over, with every other change made meanwhile.
+    pub task_view_every: Duration,
 }
 
 pub type OpenProject = Box<dyn Fn(&Path) -> anyhow::Result<Project> + Send + Sync>;
@@ -67,6 +73,7 @@ impl ServerConfig {
             }),
             researcher: Box::new(move |project, view| researcher_for(project, &*env, view).ok()),
             idle: IDLE,
+            task_view_every: TASK_VIEW_EVERY,
         }
     }
 

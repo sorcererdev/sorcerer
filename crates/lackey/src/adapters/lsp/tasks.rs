@@ -24,6 +24,7 @@ use crate::domain::edits_text::FileEdit;
 use crate::domain::log_text::title_of;
 use crate::domain::placement::PLACE_VERB;
 use crate::domain::task::{TaskRecord, TaskState};
+use crate::domain::task_view::FileSaved;
 use crate::ports::journal::Journal;
 use crate::usecases::end_task::record_task_end;
 use crate::usecases::offer_task::offer_text;
@@ -54,9 +55,9 @@ pub(super) struct ShownFile {
     pub first_changed_line: u32,
     /// Saved, or undone: its mark is gone.
     pub settled: bool,
-    /// Whether the editor holds the task's text unsaved: set by each write of the task,
-    /// cleared by a save of the file or the task's undo.
-    pub unsaved: bool,
+    /// Whether the task's text in it is saved: `Unsaved` at each write of the task, `Saved` at a
+    /// save of the file or the task's undo, `ClosedUnsaved` when the file is closed unsaved.
+    pub saved: FileSaved,
 }
 
 impl ShownFile {
@@ -75,7 +76,7 @@ impl ShownFile {
             before,
             after,
             settled: false,
-            unsaved: true,
+            saved: FileSaved::Unsaved,
         }
     }
 
@@ -85,7 +86,7 @@ impl ShownFile {
         ShownFile {
             first_changed_line: changed_line(self.before.as_deref(), &after),
             after,
-            unsaved: true,
+            saved: FileSaved::Unsaved,
             ..self
         }
     }
@@ -93,9 +94,18 @@ impl ShownFile {
     /// The person saved it.
     pub fn saved(self) -> ShownFile {
         ShownFile {
-            unsaved: false,
+            saved: FileSaved::Saved,
             ..self
         }
+    }
+
+    /// The person closed it: the task's write is lost if it was not saved.
+    pub fn closed(self) -> ShownFile {
+        let saved = match self.saved {
+            FileSaved::Unsaved => FileSaved::ClosedUnsaved,
+            standing => standing,
+        };
+        ShownFile { saved, ..self }
     }
 }
 
@@ -496,6 +506,37 @@ impl Server {
         })
     }
 
+    /// A file closed in the editor: a task's write in it that was not saved is lost
+    /// (`FileSaved::ClosedUnsaved`), in the running task's list and in the finished tasks';
+    /// each task that lost one has its view sent again.
+    ///
+    /// Example: a task wrote `a.txt` and the person closed it with `:bd!`: the task's view
+    /// shows `a.txt` as `closedUnsaved`, and the done message no longer counts it as not
+    /// saved.
+    pub(super) fn file_closed(self: &Arc<Self>, path: &Path) {
+        let running: Vec<String> = lock(&self.writing)
+            .iter_mut()
+            .filter_map(|(task, files)| lost_on_close(files, path).then(|| task.clone()))
+            .collect();
+        let finished: Vec<String> = lock(&self.shown)
+            .iter_mut()
+            .filter_map(|task| lost_on_close(&mut task.files, path).then(|| task.record.id.clone()))
+            .collect();
+        for task in running.iter().chain(&finished) {
+            self.task_changed(task);
+        }
+    }
+
+    /// The files of task `id`, running or finished and still listed, as its view shows them.
+    pub(super) fn files_of_task(&self, id: &str) -> Vec<ShownFile> {
+        if let Some(files) = lock(&self.writing).get(id) {
+            return files.clone();
+        }
+        self.shown_task(id)
+            .map(|shown| shown.files)
+            .unwrap_or_default()
+    }
+
     /// The finished tasks marked on a line (from 1) of a file.
     pub(super) fn tasks_marked_at(&self, path: &Path, line: u32) -> Vec<String> {
         lock(&self.shown)
@@ -508,6 +549,17 @@ impl Server {
             .map(|shown| shown.record.id.clone())
             .collect()
     }
+}
+
+/// Marks the file at `path` closed in `files`; answers whether a task's unsaved write was lost.
+fn lost_on_close(files: &mut [ShownFile], path: &Path) -> bool {
+    files
+        .iter_mut()
+        .filter(|file| file.editor_path == path && file.saved == FileSaved::Unsaved)
+        .fold(false, |_, file| {
+            *file = file.clone().closed();
+            true
+        })
 }
 
 fn undo_refused_text(kept: &[String]) -> String {
@@ -530,15 +582,36 @@ mod tests {
             Some("x = 1\n".into()),
             "x = 2\n".into(),
         );
-        assert!(written.unsaved);
+        assert_eq!(written.saved, FileSaved::Unsaved);
         let saved = written.saved();
-        assert!(!saved.unsaved);
+        assert_eq!(saved.saved, FileSaved::Saved);
         let again = saved.written_again("x = 3\n".into());
-        assert!(again.unsaved);
+        assert_eq!(again.saved, FileSaved::Unsaved);
         assert_eq!(
             again.before.as_deref(),
             Some("x = 1\n"),
             "the text before stays"
+        );
+    }
+
+    #[test]
+    fn a_file_closed_unsaved_has_lost_the_tasks_write_until_the_task_writes_it_again() {
+        let written = ShownFile::first_written(
+            "a.txt".into(),
+            PathBuf::from("/p/a.txt"),
+            Some("x = 1\n".into()),
+            "x = 2\n".into(),
+        );
+        let closed = written.closed();
+        assert_eq!(closed.saved, FileSaved::ClosedUnsaved);
+        assert_eq!(
+            closed.clone().saved().closed().saved,
+            FileSaved::Saved,
+            "closing a saved file loses nothing"
+        );
+        assert_eq!(
+            closed.written_again("x = 3\n".into()).saved,
+            FileSaved::Unsaved
         );
     }
 }

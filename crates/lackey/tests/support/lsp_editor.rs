@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use lackey::adapters::lsp::{ServerConfig, serve};
+use lackey::adapters::lsp::{ServerConfig, TASK_VIEW_EVERY, serve};
 use lackey::ports::agent::Agent;
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use lsp_types::Diagnostic;
@@ -62,6 +62,17 @@ pub fn served(dir: &Path, doubles: Doubles) -> Served {
 
 /// A served lackey whose editor says it handles these `sorcerer/…` notifications.
 pub fn served_handling(dir: &Path, doubles: Doubles, handles: &[&str]) -> Served {
+    served_paced(dir, doubles, handles, TASK_VIEW_EVERY)
+}
+
+/// A served lackey as [`served_handling`], whose task's view is sent at most once in
+/// `task_view_every`.
+pub fn served_paced(
+    dir: &Path,
+    doubles: Doubles,
+    handles: &[&str],
+    task_view_every: Duration,
+) -> Served {
     let trust_home = TempDir::new().unwrap();
     let trust = TrustList::at(trust_home.path());
     let Doubles {
@@ -83,6 +94,7 @@ pub fn served_handling(dir: &Path, doubles: Doubles, handles: &[&str]) -> Served
         }),
         researcher: Box::new(move |_, _| researcher.clone()),
         idle: Duration::from_millis(50),
+        task_view_every,
     };
     let (server_end, editor_end) = Connection::memory();
     let server = std::thread::spawn(move || serve(server_end, cfg).unwrap());
@@ -228,6 +240,16 @@ impl Served {
             .borrow()
             .get(&self.path(relative))
             .map(|(_, text)| text.clone())
+    }
+
+    /// The editor closes a buffer without saving it (Neovim's `:bd!`): its text is gone.
+    pub fn close(&self, relative: &str) {
+        let path = self.path(relative);
+        self.buffers.borrow_mut().remove(&path);
+        self.notify(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": uri_of(&path).as_str() } }),
+        );
     }
 
     /// The editor saves a buffer to the disk.

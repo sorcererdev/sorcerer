@@ -1688,3 +1688,60 @@ fn the_resume_message_names_the_files_still_unsaved() {
     );
     assert!(prompt.contains("Files may have changed since you stopped: read before you write."));
 }
+
+/// A resumed task's clock goes on from what its earlier runs took, the wait for the answer left
+/// out: 4 minutes run, an hour parked, and the second run starts at 4m00s, not 1h4m.
+#[test]
+fn a_resumed_tasks_clock_counts_its_earlier_runs_and_not_the_wait() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let clock = Arc::new(MovableClock::thanksgiving());
+    let moves = |seconds: i64| {
+        let clock = clock.clone();
+        Step::Do(Arc::new(move || clock.advance(seconds)))
+    };
+    let agent = ScriptedAgent::playing(vec![
+        tool_use("Read", json!({ "file_path": "src/cancel.txt" })),
+        // long enough for the follow loop to have taken the event before the clock moves
+        Step::Sleep(300),
+        moves(240),
+        Step::Sleep(300),
+        Step::Finish(0.1),
+    ])
+    .then(vec![
+        tool_use("Grep", json!({ "pattern": "refuse" })),
+        Step::Sleep(300),
+        Step::Finish(0.1),
+    ]);
+    let runner =
+        TaskRunner::open(project.deps_on(editor.clone(), Arc::new(agent), clock.clone())).unwrap();
+    let first = runner.run(&order()).unwrap();
+    assert_eq!(first.seconds_run, 240);
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(open_question()),
+        ..first.clone()
+    };
+    runner.deps().tasks.append(&waiting).unwrap();
+    clock.advance(3600);
+    editor.progress.lock().unwrap().clear();
+
+    let resumed = runner
+        .answer(&ResumeOrder {
+            task: first.id.clone(),
+            answer: "keep the table".into(),
+            edits_since: None,
+        })
+        .unwrap();
+
+    let progress = editor.progress.lock().unwrap().clone();
+    let searching = progress
+        .iter()
+        .find(|line| line.contains("searching refuse"))
+        .unwrap_or_else(|| panic!("{progress:?}"));
+    assert!(searching.ends_with(" \u{b7} 4m00s"), "{searching}");
+    assert_eq!(
+        resumed.seconds_run, 240,
+        "the second run took no time on the clock"
+    );
+}

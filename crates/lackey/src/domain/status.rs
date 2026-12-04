@@ -137,7 +137,7 @@ pub struct TaskProgress {
     pub spent_usd: f64,
     /// What the task may spend, in dollars; shown beside the spend from three quarters of it.
     pub cap_usd: f64,
-    /// Seconds since the task started.
+    /// Seconds since this run of the task started.
     pub elapsed_seconds: u64,
     /// The seconds of the task's earlier runs, for a task resumed after a pause; 0 for a task
     /// in its first run.
@@ -182,7 +182,7 @@ const CAP_SHOWN_FROM: f64 = 0.75;
 
 /// The status line: the task's title, then the parts that are known, in this order: steps (or
 /// the files written, when the agent keeps no list), what it does now with its detail, the
-/// spend, the clock.
+/// spend, the clock (the task's earlier runs and this one).
 ///
 /// Example: `rename Order · 5 of 16 · writing invoice.txt (212 lines) · $1.52 of $2.00 · 4m12s`;
 /// with no step list, `rename Order · 7 files · reading a.txt · $0.12 · 9s`.
@@ -210,7 +210,9 @@ pub fn progress_text(progress: &TaskProgress) -> String {
 
 fn parts_of(progress: &TaskProgress) -> Vec<String> {
     let mut parts = parts_without_the_clock(progress);
-    parts.push(seconds_text(progress.elapsed_seconds as f64));
+    parts.push(seconds_text(
+        (progress.earlier_seconds + progress.elapsed_seconds) as f64,
+    ));
     parts
 }
 
@@ -370,6 +372,18 @@ mod tests {
             progress_text(&progress),
             "5 of 16 \u{b7} writing invoice.txt (212 lines) \u{b7} $0.61"
         );
+    }
+
+    #[test]
+    fn a_resumed_tasks_clock_counts_its_earlier_runs() {
+        let resumed = TaskProgress {
+            elapsed_seconds: 12,
+            earlier_seconds: 240,
+            ..TaskProgress::of("rename Order", "reading a.txt")
+        };
+        assert!(status_text(&resumed).ends_with(" \u{b7} 4m12s"));
+        assert!(home_text(&resumed).ends_with(" \u{b7} 4m12s"));
+        assert!(!progress_text(&resumed).contains("4m12s"));
     }
 
     #[test]

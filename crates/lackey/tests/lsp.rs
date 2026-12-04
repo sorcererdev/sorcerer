@@ -14,7 +14,7 @@ use lackey::domain::plan::{Step as PlanStep, StepState};
 use serde_json::json;
 use support::{
     Doubles, ScriptedAgent, Served, Step, StubJev, StubResearcher, TempProject, served,
-    served_handling, tool_use,
+    served_handling, served_paced, tool_use,
 };
 
 const FILE: &str = "src/cancel_booking.py";
@@ -2235,8 +2235,8 @@ fn a_client_that_handles_task_gets_steps_files_and_journal() {
         "{file}"
     );
     assert_eq!(
-        (file["unsaved"].as_bool(), file["new"].as_bool()),
-        (Some(true), Some(false))
+        (file["saved"].as_str(), file["new"].as_bool()),
+        (Some("unsaved"), Some(false))
     );
     let journal: Vec<(String, String)> = view["journal"]
         .as_array()
@@ -2339,43 +2339,43 @@ fn the_task_state_command_answers_with_the_current_task_or_null() {
     s.stop();
 }
 
-/// A task that says something every 10 ms is not sent 100 messages a second: at most one in a
-/// quarter of a second, the latest state always arriving, and the end at once.
+/// The view is sent at most once a quarter second (here, once an hour, so no wall clock
+/// decides what is seen): the first change is sent at once, the 60 sentences after it wait for
+/// their turn and ride together, and the end is sent at once, dropping the send that waits; the
+/// ended view still carries the last 30 entries of the journal.
 #[test]
 fn task_messages_are_sent_at_most_four_times_a_second() {
     let project = TempProject::with(&[(FILE, BEFORE)]);
     let mut script = Vec::new();
     for n in 0..60 {
         script.push(said(&format!("sentence {n}")));
-        script.push(Step::Sleep(10));
     }
     script.push(Step::Finish(0.1));
-    let s = task_handled(&project, script);
+    let s = served_paced(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::playing(script)),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+        &["sorcerer/task"],
+        Duration::from_secs(3600),
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
     s.run_action(FILE, 5, "lackey: do this");
     let sent = s.notifications_until("sorcerer/task", |view| view["standing"] == "ended");
-    let running: Vec<Instant> = sent
-        .iter()
-        .filter(|(_, view)| view["standing"] != "ended")
-        .map(|(at, _)| *at)
-        .collect();
-    assert!(running.len() >= 2, "{}", running.len());
-    for pair in running.windows(2) {
-        let apart = pair[1] - pair[0];
-        // a quarter of a second apart when sent; a little less is the receiving thread's jitter
-        assert!(apart >= Duration::from_millis(150), "{apart:?} apart");
-    }
+    let standings: Vec<&serde_json::Value> =
+        sent.iter().map(|(_, view)| &view["standing"]).collect();
+    assert_eq!(standings, [&json!("working"), &json!("ended")], "{sent:?}");
     let (_, ended) = sent.last().unwrap();
     let journal = ended["journal"].as_array().unwrap();
     assert_eq!(journal.len(), 30);
     // the agent's last sentence, then the final text it ended its turn with
     assert_eq!(journal[28]["text"], "sentence 59");
     assert_eq!(journal[29]["kind"], "notify (final text)");
-    assert_eq!(
-        sent.iter()
-            .filter(|(_, view)| view["standing"] == "ended")
-            .count(),
-        1
-    );
     s.stop();
 }
 
@@ -2393,17 +2393,53 @@ fn saving_a_tasks_file_sends_the_task_state_with_it_saved() {
         ],
     );
     s.run_action(FILE, 5, "lackey: do this");
-    s.notifications_until("sorcerer/task", |view| view["files"][0]["unsaved"] == true);
+    s.notifications_until("sorcerer/task", |view| {
+        view["files"][0]["saved"] == "unsaved"
+    });
     s.save(FILE);
-    let sent = s.notifications_until("sorcerer/task", |view| view["files"][0]["unsaved"] == false);
+    let sent = s.notifications_until("sorcerer/task", |view| view["files"][0]["saved"] == "saved");
     let (_, saved) = sent.last().unwrap();
     assert_eq!(saved["state"], "running");
-    assert_eq!(task_state(&s)["files"][0]["unsaved"], false);
+    assert_eq!(task_state(&s)["files"][0]["saved"], "saved");
     s.run_action(FILE, 5, "lackey: Stop this task");
     let done = s.shown_message("lackey: stopped");
     assert!(
         done.contains(" \u{b7} 1 file \u{b7} "),
         "saved, so not counted: {done}"
+    );
+    s.stop();
+}
+
+/// 2026-12-04: a task's file closed without saving (`:bd!`) has lost the task's write: the
+/// task's view says `closedUnsaved`, so the task buffer's `s` can tell there is nothing to save,
+/// and the done message does not count it as not saved.
+#[test]
+fn closing_a_tasks_file_unsaved_says_its_write_is_lost() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = task_handled(
+        &project,
+        vec![
+            // the instruction is unsaved: the first write is refused, the second lands
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Hang,
+        ],
+    );
+    s.run_action(FILE, 5, "lackey: do this");
+    s.notifications_until("sorcerer/task", |view| {
+        view["files"][0]["saved"] == "unsaved"
+    });
+    s.close(FILE);
+    s.notifications_until("sorcerer/task", |view| {
+        view["files"][0]["saved"] == "closedUnsaved"
+    });
+    assert_eq!(task_state(&s)["files"][0]["saved"], "closedUnsaved");
+    s.open(FILE);
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    let done = s.shown_message("lackey: stopped");
+    assert!(
+        done.contains(" \u{b7} 1 file \u{b7} "),
+        "lost, so not counted as not saved: {done}"
     );
     s.stop();
 }

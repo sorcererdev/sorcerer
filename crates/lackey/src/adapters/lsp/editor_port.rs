@@ -21,11 +21,12 @@ use crate::domain::edits_text::FileEdit;
 use crate::domain::mediums::{Ask, MarkSeverity};
 use crate::domain::placement::ReplyPlace;
 use crate::domain::status::{TaskProgress, home_text, status_text};
-use crate::domain::task::{TaskFile, TaskRecord};
+use crate::domain::task::TaskRecord;
 use crate::ports::editor::{Asked, Editor, JournalEntry, TaskReply, Written};
 
 use super::server_state::{SaidMark, Server, lock};
 use super::tasks::ShownFile;
+use crate::domain::task_view::FileSaved;
 
 /// How long the server waits for the editor to answer an edit, and then to report its text.
 pub(super) const APPLIED_WITHIN: Duration = Duration::from_secs(10);
@@ -149,13 +150,8 @@ impl Editor for LspEditor {
     }
 
     fn files_not_saved_named(&self, task: &TaskRecord) -> Vec<String> {
-        self.server().map_or_else(Vec::new, |server| {
-            server
-                .unsaved_of(&task.files)
-                .into_iter()
-                .map(|file| file.path.clone())
-                .collect()
-        })
+        self.server()
+            .map_or_else(Vec::new, |server| server.unsaved_named(&task.id))
     }
 
     fn finished(&self, task: &TaskRecord, done_text: &str) {
@@ -297,26 +293,22 @@ impl Server {
         }
     }
 
-    /// How many of a running task's files the editor holds unsaved: written by the task and not
-    /// saved since (a file the editor never reported counts as unsaved, as it is).
+    /// How many of a task's files hold its write unsaved: written by the task and neither saved
+    /// nor closed since (a file the editor never reported counts as unsaved, as it is; one
+    /// closed unsaved has lost the write and is not counted).
     ///
     /// Example: a task wrote 16 files into the editor's buffers and the person saved two: 14.
     pub(super) fn count_unsaved(&self, task: &str) -> usize {
-        lock(&self.writing)
-            .get(task)
-            .map_or(0, |files| files.iter().filter(|file| file.unsaved).count())
+        self.unsaved_named(task).len()
     }
 
-    /// The task's files the editor holds with text the disk does not have, by their paths.
-    pub(super) fn unsaved_of<'a>(&self, files: &'a [TaskFile]) -> Vec<&'a TaskFile> {
-        files
-            .iter()
-            .filter(|file| {
-                let path = self.editor_path(Path::new(&file.path));
-                self.client.text_of(&path).is_some_and(|(_, held)| {
-                    !same_text(&held, &std::fs::read_to_string(&path).unwrap_or_default())
-                })
-            })
+    /// The task's files that hold its write unsaved, relative with `/`, in the order it first
+    /// wrote them.
+    pub(super) fn unsaved_named(&self, task: &str) -> Vec<String> {
+        self.files_of_task(task)
+            .into_iter()
+            .filter(|file| file.saved == FileSaved::Unsaved)
+            .map(|file| file.relative)
             .collect()
     }
 

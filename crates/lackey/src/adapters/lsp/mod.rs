@@ -32,4 +32,6 @@ mod working;
 // spellbook:end lsp-modules
 
 pub use lackey_server::serve;
-pub use server_config::{IDLE, OpenProject, ServerConfig, WireDecider, WireResearcher};
+pub use server_config::{
+    IDLE, OpenProject, ServerConfig, TASK_VIEW_EVERY, WireDecider, WireResearcher,
+};
