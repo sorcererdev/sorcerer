@@ -19,6 +19,8 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | Go | `.go` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | Java | `.java` | reviewed | imports under `src/main/java` | rules, holes, regions `//`, anchors, fixes | comments, stubs |
 | C# | `.cs` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs |
+| C | `.c`, `.h` | reviewed | `#include "x.h"` followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`abort()`) |
+| C++ | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx` | reviewed | `#include "x.hpp"` followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`throw std::logic_error(…)`) |
 | Bash | `.sh`, `.bash` | reviewed (functions) | `source ./x.sh` followed | rules, holes (`expr`, `block`, `stmt`), regions `#`, `function NAME` anchors, fixes | comments, stubs (`:`) |
 | SQL | `.sql` | reviewed (`CREATE TABLE`, `VIEW`, `INDEX`, `FUNCTION`) | the file alone | rules, holes (`expr`, `stmt`), regions `--` | comments |
 | HTML | `.html`, `.htm` | not reviewed | does not run | rules, holes (`block`), regions `<!-- -->` | comments |
@@ -54,8 +56,9 @@ What the columns mean:
 A file belongs to the first language, in name order, whose `files` match it. To give such a
 file to the other language, take it out of the first one's `files` in your project's
 `.sorcerer/languages/<name>/language.toml`; adding it to the second's alone changes nothing.
-For example, with languages `c` (`**/*.c`, `**/*.h`) and `cpp` (`**/*.cpp`, `**/*.hpp`), a
-C++ project that wants its `.h` headers read as C++ writes both:
+For example, C (`**/*.c`, `**/*.h`) comes before C++ (`**/*.cpp`, `**/*.cc`, `**/*.cxx`,
+`**/*.hpp`, `**/*.hh`, `**/*.hxx`), so a `.h` file is C. A C++ project that wants its `.h`
+headers read as C++ writes both:
 
 ```toml
 # .sorcerer/languages/c/language.toml
@@ -64,7 +67,7 @@ files = ["**/*.c"]
 
 ```toml
 # .sorcerer/languages/cpp/language.toml
-files = ["**/*.cpp", "**/*.hpp", "**/*.h"]
+files = ["**/*.cpp", "**/*.cc", "**/*.cxx", "**/*.hpp", "**/*.hh", "**/*.hxx", "**/*.h"]
 ```
 
 A key you set replaces the shipped key whole, so list every pattern you want kept.
@@ -90,6 +93,14 @@ each grammar got there.
 - **Java** imports are followed under `src/main/java` (Maven's layout).
 - **C#** imports are not followed (`using` names a namespace, not a file). A file-scoped `namespace` does not prefix unit names. In config, the language is
   written `c-sharp` (`language = "c-sharp"` in a generator).
+- **C and C++**: `.h` is C. A C++ project that keeps its headers in `.h` files claims them in its
+  own config ([When two languages match one file](#when-two-languages-match-one-file)). Only a
+  quoted `#include "x.h"` is followed, from the folder of the including file; a system
+  `#include <x.h>` names no file of yours. Units are functions, `struct`, `union` and `enum`
+  definitions with a body, and typedefs; C++ adds classes, methods and `using` aliases, and
+  `namespace` is not a unit. A C++ method is named `Class::method` whether it is written in the
+  class or outside it (`void Booking::close() { … }`). A prototype is no unit, and nor is a C++
+  function written `= default` or `= delete`.
 - **Bash** units are functions (`name() { … }` and `function name { … }`): a script's top-level
   lines are no unit.
 - **SQL** is DerekStride's broad dialect, not one vendor's: vendor syntax (such as Postgres

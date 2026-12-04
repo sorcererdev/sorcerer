@@ -1,0 +1,4 @@
+# The markers removed, then the region set up again in booking/modules.cpp, after its include line, listing the file.
+mode = "init modules"
+exit = 0
+patch = "unmarked.patch"

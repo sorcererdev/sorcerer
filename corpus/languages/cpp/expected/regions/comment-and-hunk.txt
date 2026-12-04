@@ -1,0 +1,4 @@
+comment 10-10 in Booking::close
+  |     // which tables stay open?
+hunk 12-12 in Booking::close
+  |     int kept = 0;
