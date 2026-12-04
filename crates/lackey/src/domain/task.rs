@@ -127,8 +127,14 @@ pub struct TaskRecord {
     /// written before there was one names none.
     #[serde(default)]
     pub runner: Option<u32>,
+    /// When its first run started.
     pub started: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
+    /// The seconds its runs that have ended took, the waits between them left out: a task that
+    /// ran 4 minutes, waited an hour on its question and then ran 2 more has 360. A line written
+    /// before there was one reads 0.
+    #[serde(default)]
+    pub seconds_run: u64,
     /// A short remark: why it failed, what the agent said last.
     pub note: Option<String>,
 }
@@ -153,6 +159,7 @@ impl TaskRecord {
             runner: None,
             started: at,
             ended: None,
+            seconds_run: 0,
             note: None,
         }
     }
