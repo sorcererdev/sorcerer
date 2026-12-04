@@ -11,7 +11,7 @@
 //! told apart by their `index`.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -29,19 +29,19 @@ const TEXT_KEYS: [&str; 2] = ["content", "text"];
 /// Reads the stream line by line, one reader per run. A `stream_event` line becomes at most a
 /// `Composing` event; any other line is read as `events_of_line` reads it.
 ///
-/// Example: the fragments `{"file_path": "/p/g` and `en.py", "content": "a\nb\n` of one block,
-/// read half a second apart, give `Composing { tool: "Write", path: "/p/gen.py", lines: 2 }`.
+/// Example: the fragments `{"file_path": "/p/g` and `en.txt", "content": "a\nb\n` of one block,
+/// read half a second apart, give `Composing { tool: "Write", path: "/p/gen.txt", lines: 2 }`.
 #[derive(Default)]
 pub struct PartialStreamReader {
     /// The tool calls being written, by the index of their block.
     blocks: HashMap<u64, ToolInput>,
-    /// When the last progress event was passed on.
-    last_passed: Option<Instant>,
+    /// When the last progress event was passed on, as the time since the run began.
+    last_passed: Option<Duration>,
 }
 
 impl PartialStreamReader {
-    /// The events of one line, read at `now`.
-    pub fn events_of(&mut self, line: &str, now: Instant) -> Vec<AgentEvent> {
+    /// The events of one line, read `now` after the run began.
+    pub fn events_of(&mut self, line: &str, now: Duration) -> Vec<AgentEvent> {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             return Vec::new();
         };
@@ -54,7 +54,7 @@ impl PartialStreamReader {
     /// What a `stream_event` line says about a file being written, when it says something new
     /// and the last such news was passed on at least half a second ago. A subagent's blocks
     /// are not the task's own and are left alone.
-    fn composing_of(&mut self, message: &Value, now: Instant) -> Option<AgentEvent> {
+    fn composing_of(&mut self, message: &Value, now: Duration) -> Option<AgentEvent> {
         if !message["parent_tool_use_id"].is_null() {
             return None;
         }
@@ -76,13 +76,13 @@ impl PartialStreamReader {
         }
     }
 
-    fn add_fragment(&mut self, index: u64, delta: &Value, now: Instant) -> Option<AgentEvent> {
+    fn add_fragment(&mut self, index: u64, delta: &Value, now: Duration) -> Option<AgentEvent> {
         let fragment = delta["partial_json"].as_str()?;
         let block = self.blocks.get_mut(&index)?;
         let news = block.add(fragment)?;
         let due = self
             .last_passed
-            .is_none_or(|passed| now.duration_since(passed) >= AT_MOST_EVERY);
+            .is_none_or(|passed| now.saturating_sub(passed) >= AT_MOST_EVERY);
         due.then(|| {
             self.last_passed = Some(now);
             news
@@ -246,11 +246,10 @@ mod tests {
     /// Reads every line a second after the one before, so the throttle lets each pass.
     fn read_all(lines: &[String]) -> Vec<AgentEvent> {
         let mut reader = PartialStreamReader::default();
-        let begun = Instant::now();
         lines
             .iter()
             .enumerate()
-            .flat_map(|(at, line)| reader.events_of(line, begun + Duration::from_secs(at as u64)))
+            .flat_map(|(at, line)| reader.events_of(line, Duration::from_secs(at as u64)))
             .collect()
     }
 
@@ -271,7 +270,7 @@ mod tests {
             fragment(1, "{\"file_path\": \"/private/t"),
             fragment(1, "mp/claude-501/"),
             fragment(1, "lackey-measure/g"),
-            fragment(1, "en.py\", \"content\": \"import os\\nx"),
+            fragment(1, "en.txt\", \"content\": \"import os\\nx"),
             fragment(1, " = 1\\ny = 2\\n"),
             fragment(1, "z = 3\"}"),
         ]
@@ -279,8 +278,8 @@ mod tests {
         assert_eq!(
             read_all(&lines),
             [
-                composing("Write", "/private/tmp/claude-501/lackey-measure/gen.py", 1),
-                composing("Write", "/private/tmp/claude-501/lackey-measure/gen.py", 3),
+                composing("Write", "/private/tmp/claude-501/lackey-measure/gen.txt", 1),
+                composing("Write", "/private/tmp/claude-501/lackey-measure/gen.txt", 3),
             ]
         );
     }
@@ -289,7 +288,7 @@ mod tests {
     fn a_newline_split_between_two_fragments_is_counted_once() {
         let lines = [
             start(0, "mcp__lackey__write_file"),
-            fragment(0, "{\"path\": \"a.py\", \"text\": \"a\\"),
+            fragment(0, "{\"path\": \"a.txt\", \"text\": \"a\\"),
             fragment(0, "nb\\\\nc\\n\"}"),
         ];
         // the backslash at the end of the first fragment is half a newline: nothing yet; then
@@ -297,8 +296,8 @@ mod tests {
         assert_eq!(
             read_all(&lines),
             [
-                composing("mcp__lackey__write_file", "a.py", 0),
-                composing("mcp__lackey__write_file", "a.py", 2),
+                composing("mcp__lackey__write_file", "a.txt", 0),
+                composing("mcp__lackey__write_file", "a.txt", 2),
             ]
         );
     }
@@ -308,8 +307,8 @@ mod tests {
         let lines = [
             start(1, "Write"),
             start(2, "Write"),
-            fragment(1, "{\"file_path\": \"one.py\", \"content\": \"a\\nb\\n"),
-            fragment(2, "{\"file_path\": \"two.py\", \"content\": \"c\\n"),
+            fragment(1, "{\"file_path\": \"one.txt\", \"content\": \"a\\nb\\n"),
+            fragment(2, "{\"file_path\": \"two.txt\", \"content\": \"c\\n"),
             fragment(1, "c\\n"),
             // a thinking block's deltas are no tool input
             event(
@@ -321,9 +320,9 @@ mod tests {
         assert_eq!(
             read_all(&lines),
             [
-                composing("Write", "one.py", 2),
-                composing("Write", "two.py", 1),
-                composing("Write", "one.py", 3),
+                composing("Write", "one.txt", 2),
+                composing("Write", "two.txt", 1),
+                composing("Write", "one.txt", 3),
             ]
         );
     }
@@ -331,26 +330,25 @@ mod tests {
     #[test]
     fn partial_events_are_passed_on_at_most_twice_a_second() {
         let mut reader = PartialStreamReader::default();
-        let begun = Instant::now();
-        let at = |ms| begun + Duration::from_millis(ms);
+        let at = Duration::from_millis;
         reader.events_of(&start(1, "Write"), at(0));
-        let first = fragment(1, "{\"file_path\": \"a.py\", \"content\": \"x\\n");
+        let first = fragment(1, "{\"file_path\": \"a.txt\", \"content\": \"x\\n");
         assert_eq!(reader.events_of(&first, at(0)).len(), 1);
         // fifty fragments a second: only the one 500 ms after the last passed is told
         let told: Vec<_> = (1..=30u64)
             .flat_map(|n| reader.events_of(&fragment(1, "x\\n"), at(n * 20)))
             .collect();
-        assert_eq!(told, [composing("Write", "a.py", 26)]);
+        assert_eq!(told, [composing("Write", "a.txt", 26)]);
         assert_eq!(reader.events_of(&fragment(1, "x\\n"), at(1100)).len(), 1);
     }
 
     #[test]
     fn a_block_that_stopped_is_forgotten_and_a_subagents_block_is_not_ours() {
         let mut reader = PartialStreamReader::default();
-        let now = Instant::now();
+        let now = Duration::ZERO;
         reader.events_of(&start(1, "Write"), now);
         reader.events_of(&event(1, json!({ "type": "content_block_stop" })), now);
-        let late = fragment(1, "{\"file_path\": \"a.py\"}");
+        let late = fragment(1, "{\"file_path\": \"a.txt\"}");
         assert!(reader.events_of(&late, now).is_empty());
         let subagent = start(1, "Write").replace(
             "\"parent_tool_use_id\":null",
@@ -364,7 +362,7 @@ mod tests {
     fn a_line_that_is_not_a_partial_one_is_read_as_ever() {
         let mut reader = PartialStreamReader::default();
         let status = json!({ "type": "system", "subtype": "status", "status": "requesting" });
-        let now = Instant::now();
+        let now = Duration::ZERO;
         assert_eq!(
             reader.events_of(&status.to_string(), now),
             [AgentEvent::Thinking]

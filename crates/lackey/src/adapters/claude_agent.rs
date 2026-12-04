@@ -277,9 +277,10 @@ fn read_events(stdout: impl Read + Send + 'static) -> Receiver<AgentEvent> {
     let (sender, receiver) = crossbeam_channel::unbounded();
     std::thread::spawn(move || {
         let mut reader = PartialStreamReader::default();
+        let began = Instant::now();
         for line in BufReader::new(stdout).lines() {
             let Ok(line) = line else { break };
-            for event in reader.events_of(&line, Instant::now()) {
+            for event in reader.events_of(&line, began.elapsed()) {
                 if sender.send(event).is_err() {
                     return;
                 }

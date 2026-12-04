@@ -47,13 +47,13 @@ connections answered at once; past that a connection is closed unanswered.
   `system`/`init` line's session id, the `result` line's `total_cost_usd`, `num_turns`,
   `is_error`. A `system` line is read only for `init`, `status` with `status: requesting`
   (`Thinking`: one before each call to the model, measured), `status: compacting` and `api_retry`
-  (`Trouble`; these two are not measured, from claude's documented stream), and every other
+  (`Trouble`; these two are not measured: matched by name, so a wrong guess shows nothing), and every other
   subtype (`thinking_tokens`, `hook_started`, `hook_response`, any new one) is nothing.
 - `partial_stream.rs`: `PartialStreamReader`, the stateful reader of the `stream_event` lines
   (see *The harness*): `events_of(line, now)` gives a `Composing` for them and defers every
   other line to `events_of_message`. It keeps one `ToolInput` per block `index` (the tool's
   name, the fragments joined, the path once its string has closed, the `\n` escapes counted as
-  they arrive in `TextSoFar`) and passes an event on at most every 500 ms; `now` is a
+  they arrive in `TextSoFar`) and passes an event on at most every 500 ms; `now`, the time since the run began, is a
   parameter so the tests move the clock.
 - `token_cost.rs`: `TokenUsage`, `usage_of` (a message's `usage`, cache writes split 5m / 1h),
   `UsageSeen` (the calls by message id, the last usage of each; `cost` at a model's
