@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use lackey::adapters::lsp::{ServerConfig, serve};
+use lackey::adapters::lsp::{ServerConfig, TASK_VIEW_EVERY, serve};
 use lackey::ports::agent::Agent;
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use lsp_types::Diagnostic;
@@ -53,7 +53,26 @@ pub struct Served {
     _trust_home: TempDir,
 }
 
+/// The notifications of sorcerer's own the editor says it handles, unless a test says others.
+const HANDLED: [&str; 3] = ["sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff"];
+
 pub fn served(dir: &Path, doubles: Doubles) -> Served {
+    served_handling(dir, doubles, &HANDLED)
+}
+
+/// A served lackey whose editor says it handles these `sorcerer/…` notifications.
+pub fn served_handling(dir: &Path, doubles: Doubles, handles: &[&str]) -> Served {
+    served_paced(dir, doubles, handles, TASK_VIEW_EVERY)
+}
+
+/// A served lackey as [`served_handling`], whose task's view is sent at most once in
+/// `task_view_every`.
+pub fn served_paced(
+    dir: &Path,
+    doubles: Doubles,
+    handles: &[&str],
+    task_view_every: Duration,
+) -> Served {
     let trust_home = TempDir::new().unwrap();
     let trust = TrustList::at(trust_home.path());
     let Doubles {
@@ -75,6 +94,7 @@ pub fn served(dir: &Path, doubles: Doubles) -> Served {
         }),
         researcher: Box::new(move |_, _| researcher.clone()),
         idle: Duration::from_millis(50),
+        task_view_every,
     };
     let (server_end, editor_end) = Connection::memory();
     let server = std::thread::spawn(move || serve(server_end, cfg).unwrap());
@@ -104,7 +124,7 @@ pub fn served(dir: &Path, doubles: Doubles) -> Served {
     });
     let options = json!({
         "drawsWorking": true,
-        "handles": ["sorcerer/ghost", "sorcerer/note", "sorcerer/showDiff"],
+        "handles": handles,
         "keys": { "openAnswer": "<leader>mo" }
     });
     let id = s.request(
@@ -222,6 +242,16 @@ impl Served {
             .map(|(_, text)| text.clone())
     }
 
+    /// The editor closes a buffer without saving it (Neovim's `:bd!`): its text is gone.
+    pub fn close(&self, relative: &str) {
+        let path = self.path(relative);
+        self.buffers.borrow_mut().remove(&path);
+        self.notify(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": uri_of(&path).as_str() } }),
+        );
+    }
+
     /// The editor saves a buffer to the disk.
     pub fn save(&self, relative: &str) {
         let path = self.path(relative);
@@ -322,6 +352,11 @@ impl Served {
     /// run a little; they are taken.
     pub fn notifications(&self, method: &str) -> Vec<Value> {
         self.settle(Duration::from_millis(300));
+        self.taken_from_the_inbox(method)
+    }
+
+    /// The notifications of a method already pulled and not yet taken; they are taken.
+    fn taken_from_the_inbox(&self, method: &str) -> Vec<Value> {
         let mut inbox = self.inbox.borrow_mut();
         let (taken, kept): (Vec<Message>, Vec<Message>) = inbox
             .drain(..)
@@ -334,6 +369,37 @@ impl Served {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Every notification of a method, with when it came, until one `until` says is the last;
+    /// they are taken.
+    pub fn notifications_until(
+        &self,
+        method: &str,
+        until: impl Fn(&Value) -> bool,
+    ) -> Vec<(Instant, Value)> {
+        let mut seen = Vec::new();
+        for params in self.taken_from_the_inbox(method) {
+            let last = until(&params);
+            seen.push((Instant::now(), params));
+            if last {
+                return seen;
+            }
+        }
+        let deadline = Instant::now() + WAIT;
+        while let Some(message) = self.pull(deadline) {
+            match message {
+                Message::Notification(n) if n.method == method => {
+                    let last = until(&n.params);
+                    seen.push((Instant::now(), n.params));
+                    if last {
+                        return seen;
+                    }
+                }
+                other => self.inbox.borrow_mut().push_back(other),
+            }
+        }
+        panic!("the last {method} never came; came: {seen:?}");
     }
 
     /// The next notification of a method.

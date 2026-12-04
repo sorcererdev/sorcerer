@@ -25,10 +25,13 @@ mod publisher;
 mod regions;
 mod server_config;
 mod server_state;
+mod task_state;
 mod tasks;
 mod watch;
 mod working;
 // spellbook:end lsp-modules
 
 pub use lackey_server::serve;
-pub use server_config::{IDLE, OpenProject, ServerConfig, WireDecider, WireResearcher};
+pub use server_config::{
+    IDLE, OpenProject, ServerConfig, TASK_VIEW_EVERY, WireDecider, WireResearcher,
+};

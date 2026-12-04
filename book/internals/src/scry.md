@@ -861,7 +861,8 @@ These three files, `src/binary.ts`, `src/download.ts` and `src/offer.ts`, are sh
 Conjure, Spellbook and Lackey extensions (`editors/vscode/{conjure,spellbook,lackey}/`) by
 product name: the product is the first parameter, and the other extensions hold byte-identical
 copies, which CI's `vscode` job `diff`s (change one, copy it to the others; conjure and
-lackey also copy `working.ts` and `inline.ts`). The conjure extension is described in the
+lackey also copy `working.ts` and `inline.ts`, whose `Working` takes a product's own
+status-bar sentence through `say`, as lackey's running task). The conjure extension is described in the
 conjure chapter, lackey's in the lackey chapter.
 
 ## Test support

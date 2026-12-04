@@ -70,6 +70,7 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
     let record = live.update(|record| {
         record.state = state_after(&ending, record);
         record.ended = Some(now);
+        record.seconds_run += live.run_seconds(now).round() as u64;
         record.cost_usd += run.cost;
         record.session_spend = run.spend;
         match &ending {
