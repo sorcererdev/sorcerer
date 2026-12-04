@@ -119,9 +119,9 @@ fn file_name_of(path: &str, root: &Path) -> String {
 /// What a running task says about itself, in parts. Each part is shown only when it is known:
 /// steps, files, activity (with its detail), spend, clock.
 ///
-/// Example: `TaskProgress::of("rename Order", "writing invoice.py")` with 5 of 16 steps done, $0.61
-/// spent and 4m12s gone has `status_text` `rename Order · 5 of 16 · writing invoice.py · $0.61 ·
-/// 4m12s` and `home_text` `5 of 16 · writing invoice.py · $0.61 · 4m12s`.
+/// Example: `TaskProgress::of("rename Order", "writing invoice.txt")` with 5 of 16 steps done, $0.61
+/// spent and 4m12s gone has `status_text` `rename Order · 5 of 16 · writing invoice.txt · $0.61 ·
+/// 4m12s` and `home_text` `5 of 16 · writing invoice.txt · $0.61 · 4m12s`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskProgress {
     pub title: String,
@@ -180,8 +180,8 @@ const CAP_SHOWN_FROM: f64 = 0.75;
 /// the files written, when the agent keeps no list), what it does now with its detail, the
 /// spend, the clock.
 ///
-/// Example: `rename Order · 5 of 16 · writing invoice.py (212 lines) · $1.52 of $2.00 · 4m12s`;
-/// with no step list, `rename Order · 7 files · reading a.py · $0.12 · 9s`.
+/// Example: `rename Order · 5 of 16 · writing invoice.txt (212 lines) · $1.52 of $2.00 · 4m12s`;
+/// with no step list, `rename Order · 7 files · reading a.txt · $0.12 · 9s`.
 pub fn status_text(progress: &TaskProgress) -> String {
     let mut parts = vec![progress.title.clone()];
     parts.extend(parts_of(progress));
@@ -191,7 +191,7 @@ pub fn status_text(progress: &TaskProgress) -> String {
 /// The same without the title: what the end of the task's own line says, since the line
 /// already shows what was asked.
 ///
-/// Example: `5 of 16 · writing invoice.py (212 lines) · $0.61 · 4m12s`.
+/// Example: `5 of 16 · writing invoice.txt (212 lines) · $0.61 · 4m12s`.
 pub fn home_text(progress: &TaskProgress) -> String {
     parts_of(progress).join(" \u{b7} ")
 }
@@ -322,14 +322,14 @@ mod tests {
             plan: Some(PlanProgress {
                 done: 5,
                 total: 16,
-                current: Some("billing/invoice.py".into()),
+                current: Some("billing/invoice.txt".into()),
             }),
             files_written: 7,
             detail: Some("212 lines".into()),
             spent_usd: 0.61,
             cap_usd: 2.0,
             elapsed_seconds: 252,
-            ..TaskProgress::of("rename Order to Purchase", "writing invoice.py")
+            ..TaskProgress::of("rename Order to Purchase", "writing invoice.txt")
         }
     }
 
@@ -338,11 +338,11 @@ mod tests {
         let progress = progress_at_five_of_sixteen();
         assert_eq!(
             status_text(&progress),
-            "rename Order to Purchase \u{b7} 5 of 16 \u{b7} writing invoice.py (212 lines) \u{b7} $0.61 \u{b7} 4m12s"
+            "rename Order to Purchase \u{b7} 5 of 16 \u{b7} writing invoice.txt (212 lines) \u{b7} $0.61 \u{b7} 4m12s"
         );
         assert_eq!(
             home_text(&progress),
-            "5 of 16 \u{b7} writing invoice.py (212 lines) \u{b7} $0.61 \u{b7} 4m12s"
+            "5 of 16 \u{b7} writing invoice.txt (212 lines) \u{b7} $0.61 \u{b7} 4m12s"
         );
     }
 
@@ -363,11 +363,11 @@ mod tests {
     fn with_no_step_list_the_files_written_are_counted() {
         let progress = TaskProgress {
             files_written: 7,
-            ..TaskProgress::of("rename Order", "reading a.py")
+            ..TaskProgress::of("rename Order", "reading a.txt")
         };
         assert_eq!(
             status_text(&progress),
-            "rename Order \u{b7} 7 files \u{b7} reading a.py \u{b7} $0.00 \u{b7} 0s"
+            "rename Order \u{b7} 7 files \u{b7} reading a.txt \u{b7} $0.00 \u{b7} 0s"
         );
         let none_yet = TaskProgress::of("rename Order", "starting");
         assert_eq!(
