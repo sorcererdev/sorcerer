@@ -141,7 +141,7 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
     let done = s.shown_message("lackey: done");
     assert!(
         done.starts_with(
-            "lackey: done · cancelling less than two hours before the slot… · 1 file · $0.71"
+            "lackey: done · cancelling less than two hours before the slot… · 1 file, 1 not saved · $0.71"
         ),
         "{done}"
     );
@@ -912,6 +912,50 @@ fn the_journal_can_be_opened_while_the_task_runs() {
     );
     s.run_action(FILE, 5, "lackey: Stop this task");
     s.shown_message("lackey: stopped");
+    s.stop();
+}
+
+/// 2026-12-03: lackey never saves, so a task that wrote 16 files left 16 unsaved ones the person
+/// did not know of. The done message counts them.
+#[test]
+fn the_done_message_counts_the_files_not_saved() {
+    const TEST_FILE: &str = "src/cancel_booking__test.py";
+    const TEST_BEFORE: &str = "def test_nothing():\n    pass\n";
+    const TEST_AFTER: &str =
+        "def test_nothing():\n    pass\n\n\ndef test_too_late():\n    assert True\n";
+    let project = TempProject::with(&[(FILE, BEFORE), (TEST_FILE, TEST_BEFORE)]);
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool(
+            "write_file",
+            json!({ "path": TEST_FILE, "text": TEST_AFTER }),
+        ),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Finish(0.1),
+    ]));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.open(TEST_FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.starts_with("lackey: I can do this"))
+    });
+    s.run_action(FILE, 5, "lackey: do this");
+    let done = s.shown_message("lackey: done");
+    assert!(
+        done.contains(" \u{b7} 2 files, 2 not saved \u{b7} "),
+        "{done}"
+    );
     s.stop();
 }
 

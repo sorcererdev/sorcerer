@@ -68,6 +68,11 @@ pub trait Editor: Send + Sync {
     /// tool). The journal file is written already; an editor that shows the journal live takes
     /// the entry here.
     fn journal_entry(&self, _task: &str, _entry: &JournalEntry) {}
+    /// How many of the files the task changed the editor holds unsaved: lackey never saves, so
+    /// the done message says. An editor that writes to the disk has none.
+    fn files_not_saved(&self, _task: &TaskRecord) -> usize {
+        0
+    }
     /// The task ended: its done message, its marks on the files it changed, the status line
     /// ended.
     fn finished(&self, task: &TaskRecord, done_text: &str);
