@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-Fifteen more languages (thirty-one in all), and no shipped language names a test file.
+Fifteen more languages (thirty-one in all), lackey tells you how a long task is going, and Jev reads
+a whole session.
+
+### Languages
 
 - **Fifteen languages are shipped.** C, C++, Kotlin, Scala, Swift, Dart, Zig, Ruby, PHP, Lua,
   Elixir, R, Elm, Haskell and OCaml. Each is reviewed by scry, conjured in, and has stubs, rules,
@@ -23,16 +26,6 @@ Fifteen more languages (thirty-one in all), and no shipped language names a test
     function written in several equations is one unit per equation.
   - A release now carries 310 grammar files (31 languages, two files each, on five platforms).
     A tool downloads only the grammars your files use, once per version.
-- **lackey places each reply where it fits.** An answer on save lands by itself, either under the
-  question (a short reply) or in a note of its own beside your code (steps, a list, a table, code,
-  several paragraphs), named like `2026-12-03-<question>.md`; Jev decides, within the day's triage
-  cap, and without Jev nothing is placed. *Put inline* and *Move to a note* overrule the choice;
-  *Keep this answer* is gone. A task's `note` and its final text are placed the same way.
-- **lackey tasks wait for your answer and resume.** A task that ends with a question still open is
-  `waiting`, and `lackey answer TASK "text"` runs its Claude Code
-  session again with your answer, with every fence it started with. `budget_per_task` now counts
-  every run of the task: lackey stops a task whose spend reaches it. A waiting task stays waiting
-  when lackey restarts.
 - **No shipped language names a test file any more.** Python, Rust, Go, Java, JavaScript,
   TypeScript and TSX lose their `[test]` table: where tests live is each project's choice. A
   project that wants conjure to read its test file writes the table alone in
@@ -40,6 +33,68 @@ Fifteen more languages (thirty-one in all), and no shipped language names a test
   `tests_for = "{= dir =}/{= stem =}_test.py"` (the user book's conjure chapter, *Where your
   tests live*). Until then conjure works from the file and its imports, and `conjure doctor`
   lists the language without `tests`.
+- **`conjure doctor` says when a language you use has no test convention.** A new
+  `test convention` row names each such language, the file to write
+  (`.sorcerer/languages/<name>/language.toml`) and a `[test] tests_for` line to put in it. It
+  is a `warn` row (a notice), so doctor still exits 0; languages with no units never get it.
+  `Finding`, with its `ok`/`warn`/`FAIL` words, now lives in core and conjure and lackey share it.
+
+### lackey: you can see how a task is going
+
+- **Progress on long tasks.** The mark stays on your instruction line, whatever files the task
+  writes. Beside it, lackey says the steps the agent listed (on work over three files), what the
+  task has spent (against the cap, once it passes 75%), and a clock. While a file is written the
+  line reads `writing gen.py (212 lines)`, and `thinking` while the model is working. After 40
+  seconds of silence it says `no news for 40s`, never while it waits for you. *Show journal* is
+  offered while a task runs, and the done message counts the files not yet saved
+  (`16 files, 14 not saved`).
+- **A corner line and a status bar.** In Neovim the task's state sits in a corner line; in VS Code
+  it is the status bar (a clock, a warning colour while the task waits for you, a click to the
+  instruction line).
+- **The task buffer and the task view.** Neovim opens the whole task, with its steps, question,
+  files and journal, on `<leader>mlt`. VS Code has a *Lackey task* view in the Explorer (`ctrl+m l t`
+  or a click on the status bar) with the same rows and actions to open, diff, save, go to the
+  question and stop.
+- **Keep this task.** A finished task's mark offers *Keep this task (save its N files)*, which asks
+  the editor to save the files the task wrote; lackey never saves by itself. A file you closed
+  unsaved is named, not saved.
+
+### lackey: replies, questions and waiting
+
+- **Jev places each reply where it fits.** An answer lands by itself, either under the question (a
+  short reply) or in a note of its own beside your code (steps, a list, a table, code, several
+  paragraphs), named like `2026-12-03-<question>.md`. Jev decides within the day's triage cap;
+  without Jev nothing is placed and the reply waits on your line. *Put inline* and *Move to a
+  note* overrule the choice; *Keep this answer* is gone. A task's `note` and its final text are
+  placed the same way.
+- **Questions are text.** lackey's question is text in a file, of any length, with two to four
+  options if it has them. You answer in your own words under it and send it with `<leader>ma`
+  (`ctrl+m l r` in VS Code); saving never sends. *Go to lackey's question* finds it from any line.
+- **Tasks park and resume.** A task that ends with a question still open is `waiting`. Your answer
+  runs its Claude Code session again, with every fence it started with, and so does
+  `lackey answer TASK "text"` from the terminal. A waiting task stays waiting when lackey
+  restarts.
+- **One $2 cap for the whole task.** `budget_per_task` counts every run of a task, and lackey
+  stops a task whose spend reaches it.
+
+### Jev reads the whole session
+
+- **Nothing is cut.** Triage gives Jev the whole session diff and the whole latest change, with no
+  size limit of lackey's own. When a request is over what Jev can read, it is retried once with
+  Jev's long context; if that fails too, lackey makes no offer and says plainly that the session is
+  larger than Jev can read.
+
+### Fixes
+
+- **A waiting task no longer ends when its files are saved.** Saving a waiting task's files (or
+  undoing it) used to end the wait, so your answer could not resume it. It stays waiting.
+- **Stale marks and status-line races.** A newer list of marks or a newer status line is never
+  overtaken by an older one on its way to the editor, so `writing…` no longer drops while a task
+  runs and `thinking` no longer lands over `waiting for you`.
+- **Flaky tests.** Four tests that flaked under load or on Windows now wait on what they need;
+  `scripts/book-check` no longer refuses one run in five.
+- **VS Code test runners take no shell environment.** The conjure, scry, spellbook and lackey
+  end-to-end runs drop the model keys and your shell's variables.
 
 ## 0.14.1 — 2026-12-03
 

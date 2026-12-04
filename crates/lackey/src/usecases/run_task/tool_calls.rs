@@ -11,10 +11,11 @@ use sorcerer_core::domain::paths::forward_slashes;
 use crate::domain::loopback_message::LoopbackReply;
 use crate::domain::mediums::{Ask, ToolCall, tool_call_of};
 use crate::domain::paths::{is_never_written, project_relative};
-use crate::domain::placement::{ReplyKind, ReplyPlace};
-use crate::domain::task::TaskState;
+use crate::domain::placement::{QuestionOptions, ReplyKind, ReplyPlace, question_reply_text};
+use crate::domain::task::{OpenQuestion, TaskState};
 use crate::ports::editor::{Asked, TaskReply, Written};
 
+use super::showing::{show_activity, show_waiting_for_the_answer};
 use super::task_deps::{LiveTask, TaskDeps};
 
 /// Answers one call of a medium tool (named without its prefix): what the agent's tool result
@@ -71,6 +72,7 @@ pub fn answer_tool_call(
                 title: &title,
                 text: &text,
                 kind: ReplyKind::Report,
+                options: None,
             };
             match deps.editor.reply(&reply) {
                 Ok(place) => {
@@ -150,34 +152,110 @@ fn placed_text(place: &ReplyPlace) -> String {
     }
 }
 
-/// A question: the task waits, `asking`, for the answer or the timeout.
+/// A question of the agent's (R1, R3):
+///
+/// 0. One question waits at a time: while an earlier one of this run has no answer yet, a new
+///    one is not put to the person. The agent is told so and to ask again once it is resumed,
+///    so an answer always belongs to the one question the task waits on.
+/// 1. Placed like any reply, by Jev: under the instruction or in the task's note
+///    (`placed_question`).
+/// 2. Kept on the task's record, so it outlives the run and the server; the task is `asking`.
+/// 3. Put to the person and waited on, up to `ask_timeout_seconds` (120), with the session
+///    alive: an answer within the wait is the call's result, and the question is closed.
+/// 4. No answer yet: the agent is told to finish what does not depend on it and stop. The
+///    question stays on the record, so the end of the turn parks the task `waiting`, and the
+///    answer, whenever it comes, resumes the session.
+///
+/// Example: `ask("Rename the orders table too?")` answered `keep the table` within the wait
+/// gives back `the person answered: keep the table`.
 fn ask_the_person(live: &LiveTask, ask: &Ask, deps: &TaskDeps) -> LoopbackReply {
-    let asking = live.set_state(TaskState::Asking);
-    let _ = deps.tasks.append(&asking);
-    let wait = Duration::from_secs(deps.config.ask_timeout_seconds);
-    let asked = deps.editor.ask(&live.id, ask, wait);
-    if live.is_live() {
-        let running = live.set_state(TaskState::Running);
-        let _ = deps.tasks.append(&running);
+    if let Some(waits) = live.record().question {
+        let entry = format!("{}\n→ not put: a question already waits", ask.question);
+        let reply = LoopbackReply::text(a_question_already_waits_text(&waits));
+        return journaled(live, deps, "ask", &entry, reply);
     }
+    let question = placed_question(live, ask, deps);
+    let asking = live.update(|record| {
+        record.state = TaskState::Asking;
+        record.question = Some(question.clone());
+    });
+    let _ = deps.tasks.append(&asking);
+    show_waiting_for_the_answer(live, deps);
+    let wait = Duration::from_secs(deps.config.ask_timeout_seconds);
+    let asked = deps.editor.ask(&asking, &question, wait);
+    let after = live.update(|record| {
+        if record.state == TaskState::Asking {
+            record.state = TaskState::Running;
+        }
+        if asked != Asked::NotYet {
+            record.question = None;
+        }
+    });
+    let _ = deps.tasks.append(&after);
+    show_activity(live, "carrying on", deps);
     let (entry, reply) = match asked {
         Asked::Answered(answer) => (
             format!("{}\n→ {answer}", ask.question),
-            LoopbackReply::text(format!("the person chose: {answer}")),
+            format!("the person answered: {answer}"),
         ),
-        Asked::NoAnswer => (
-            format!("{}\n→ no answer", ask.question),
-            LoopbackReply::text(no_answer_text(ask)),
+        Asked::NotYet => (
+            format!("{}\n→ no answer yet", ask.question),
+            no_answer_yet_text(),
         ),
+        Asked::Dismissed => (format!("{}\n→ dismissed", ask.question), dismissed_text()),
     };
-    journaled(live, deps, "ask", &entry, reply)
+    journaled(live, deps, "ask", &entry, LoopbackReply::text(reply))
 }
 
-fn no_answer_text(ask: &Ask) -> String {
-    match &ask.default {
-        Some(default) => format!("no answer yet; carry on with the default ({default})"),
-        None => "no answer yet; carry on with the default".to_string(),
+/// The question placed where the person reads it, and kept with where it went.
+fn placed_question(live: &LiveTask, ask: &Ask, deps: &TaskDeps) -> OpenQuestion {
+    let record = live.record();
+    let options = QuestionOptions {
+        options: ask.options.clone(),
+        default: ask.default.clone(),
+    };
+    let text = question_reply_text(&ask.question);
+    let reply = TaskReply {
+        task: &record,
+        title: &live.title,
+        text: &text,
+        kind: ReplyKind::Question,
+        options: Some(&options),
+    };
+    let placed = deps.editor.reply(&reply).unwrap_or_default();
+    OpenQuestion {
+        id: question_id(live, deps),
+        text: ask.question.trim().to_string(),
+        options: ask.options.clone(),
+        default: ask.default.clone(),
+        placed,
     }
+}
+
+/// A question's id: the task's, and the moment it was asked, so no two questions of a task
+/// (across its runs) share one.
+///
+/// Example: `t3f9a01c2-q1764183600123`.
+pub(super) fn question_id(live: &LiveTask, deps: &TaskDeps) -> String {
+    format!("{}-q{}", live.id, deps.clock.now().timestamp_millis())
+}
+
+/// What the agent is told when no answer came within the wait (R3).
+fn no_answer_yet_text() -> String {
+    "No answer yet. Finish what does not depend on it, then stop; you will be resumed with the answer.".into()
+}
+
+/// What the agent is told when it asks while its earlier question still waits.
+fn a_question_already_waits_text(waits: &OpenQuestion) -> String {
+    format!(
+        "Not asked: your earlier question still waits for the person's answer, and one question waits at a time. It was: {}\nFinish what does not depend on either, then stop. You will be resumed with the answer; ask this one again then, if you still need it.",
+        waits.text
+    )
+}
+
+/// What the agent is told when the person dismissed its question.
+fn dismissed_text() -> String {
+    "The person dismissed the question: do not ask it again. Finish what you can without it, then stop.".into()
 }
 
 /// A path the agent may name in a mark or a ghost: inside the project and not fenced.

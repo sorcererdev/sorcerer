@@ -51,7 +51,8 @@ pub const TASK_VERB: &str = "task";
 
 /// Records the end of the task's run, its errand and tells the editor.
 ///
-/// 1. The record: the state (`done`, `failed`, `stopped`, `waiting`), the end time, the turns and the
+/// 1. The record: the state (`done`, `failed`, `stopped`, `waiting`; `kept` or `undone` when
+///    the person settled every file while it waited and the run wrote none), the end time, the turns and the
 ///    cost, each added to what the task's earlier runs spent and took. The run's cost comes
 ///    from claude's report, which is the whole session's so far (`run_cost`). A stopped run is
 ///    charged what its stream showed (the tokens of the calls seen, at the model's price); one
@@ -68,8 +69,9 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
     let now = deps.clock.now();
     let run = run_cost(live, &ending, deps);
     let record = live.update(|record| {
-        record.state = state_after(&ending, record);
+        record.state = record.ends_in(state_after(&ending, record));
         record.ended = Some(now);
+        record.seconds_run += live.run_seconds(now).round() as u64;
         record.cost_usd += run.cost;
         record.session_spend = run.spend;
         match &ending {

@@ -87,6 +87,14 @@ Everything a newcomer needs, in order. The rest of this chapter is reference.
    `<leader>mld` (`ctrl+m l d`) shows the diff, `<leader>mu` (`ctrl+m u`) undoes the task, and
    saving the file keeps it.
 
+   If the agent needs a decision it asks you in the file: Jev writes a quick question under
+   your instruction (`# lackey asks: Rename the orders table too?`) or puts an open one in the
+   task's note beside your code. Type your answer under it, in your own words, and press
+   `<leader>ma` (`ctrl+m a`): only that key sends it, saving never does. `<leader>mlr`
+   (`ctrl+m l r`) takes you to the question from anywhere. Answer within two minutes and the
+   task carries on; later, it has paused (`lackey: paused with a question`) and your answer
+   resumes it.
+
 7. **Ask a question.** Write `# Where is total called with a non-zero discount?` and save:
    a short answer is written under your question, with the code it cites and a quiet line
    saying who wrote it (`# — lackey · sonnet · $0.01 · 2026-12-03`); a long one opens in a
@@ -124,15 +132,19 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   you want it answered, checked or done now? Jev reads the region with its context, not alone:
   the 20 lines above it and 10 below, for a paragraph the heading it sits under and whether
   that section holds anything else, and your session's changes (everything changed since the
-  branch split off `origin/HEAD`, else `main` or `master`, your file first, up to about 3,000
-  tokens), then what you typed since the last look. So `Fill this in` under an empty
+  branch split off `origin/HEAD`, else `main` or `master`, your file first, all of it, never
+  cut), then what you typed since the last look. When the branch's changes are larger than Jev can
+  read (over 262,000 tokens, which only a very large branch reaches), nothing Jev would classify
+  is offered for that look, and you are told once a session (`lackey: this branch's changes are
+  larger than Jev can read; no offers until they shrink`); the failed call's row in the
+  project's ledger (`.sorcerer/state/ledger.jsonl`) says why. So `Fill this in` under an empty
   `## Example` heading is offered, and the same words in a finished section, or `TODO(ada):
   later`, are not. A fenced file never goes, as a region or in the session's changes. It acts
   when Jev gives the kinds other than aside together at least 0.25 and "now" at least 0.12
   (low cuts, set on a labelled corpus where Jev keeps most of its weight on aside even for real
   asks); anything else is nothing and shows nothing. A body that does nothing yet is an
-  instruction without asking. A triage costs about $0.00016 (3,800 input tokens) and a tenth of
-  a second; Jev is cheap, not free: it has its own cap (`triage_per_day`). Without
+  instruction without asking. A triage costs about $0.00016 (3,800 input tokens; $0.0013 for a 30,000-token session) and a
+  tenth of a second; Jev is cheap, not free: it has its own cap (`triage_per_day`). Without
   `JEV_API_KEY` (free at [typesafe.ai](https://typesafe.ai)) only the empty bodies are offered.
 
   Only your typing is triaged. Left out are the lines a Sorcerer tool landed in the file in the
@@ -208,11 +220,17 @@ says how far along the task is, what it does now, what it has spent and how long
   allowed: uv` until it is allowed (by a line you allowed always, or by you), and one waiting for
   your permission says `waiting for you: ls`, then `running ls`, or `denied: ls` when you said
   no. A chain is named by its programs, each once and at most three: `ls; cat pyproject.toml` is
-  `denied: ls, cat`.
+  `denied: ls, cat`. While the agent writes a long file the line follows it as it goes,
+  `writing invoice.py (212 lines)`, up to twice a second, instead of standing still until the
+  whole file has been written; `thinking` shows while it waits on the model, and `waiting on
+  Claude (retrying (attempt 2 of 10))` when Claude is retrying or compacting the conversation.
 - **The spend** is what the calls seen so far would cost at the model's price; from three
   quarters of the task's cap it shows the cap, `$1.52 of $2.00`.
-- **The clock** is the time since the task started. It is redrawn whenever the line changes, so
-  it moves as the agent works.
+- **The clock** is the time the task has run. On this line it is redrawn whenever the line
+  changes, so it moves as the agent works; the corner line (Neovim) and the status bar (VS Code)
+  tick it every second. A task resumed by your answer goes on from what its earlier runs took,
+  the wait for your answer left out: 4 minutes before it asked, and the resumed run starts at
+  `4m00s`. While it waits on its question the corner line's clock stands still.
 - **`no news for 40s`** replaces what it does when nothing at all has come from the agent for
   30 seconds, and says it again every 10 seconds, so a long wait on the model is not mistaken for
   a hang. A task waiting for your answer or your yes is not called quiet, and the 30 seconds
@@ -220,27 +238,88 @@ says how far along the task is, what it does now, what it has spent and how long
 
 The place it writes shows a second mark, `⟳ lackey: writing…`, on the first changed line. The
 editor's status line says the same with the task's title in front (`lackey: refuse late
-cancellations · 5 of 16 · writing invoice.py · $0.61 · 4m12s`). Its changes land in your buffers,
-unsaved, each one undoable with your editor's undo. A question it asks on a line is a mark there
-(`lackey asks: …`) with one code action per option; a command it wants to run is asked in a
-list. *Stop this task* and *Show journal* are offered on any line while it runs: the journal
+cancellations · 5 of 16 · writing invoice.py · $0.61 · 4m12s`); Neovim's corner line and VS
+Code's status bar say it without a status line of yours (below). Its changes land in your buffers,
+unsaved, each one undoable with your editor's undo. A question it asks is text in a file (see
+[Questions](#questions)); a command it wants to run is asked in a list. *Stop this task* and *Show journal* are offered on any line while it runs: the journal
 (`.sorcerer/state/lackey/tasks/<id>/journal.md`) holds what the agent said, each step it ticked
 (`step done`) and each tool it called, as they happen.
 
 **When it ends**: one message, `lackey: done · refuse late cancellations · 16 files, 14 not saved
 · $0.71 · 1m35s` (the unsaved count is the changed files your editor still holds unsaved: lackey
 never saves for you, so the message says how many are waiting; with none unsaved it says just `16
-files`), and on the first changed line of each file it changed a mark that says what it is, `✦
+files`; a file you closed without saving is not counted, as its change is gone), and on the first changed line of each file it changed a mark that says what it is, `✦
 lackey changed this line in task "refuse late cancellations" · 1 file · $0.71` (on a file other
 than the one you asked in, `· asked in another file ·` in place of the count), with *Show diff* (the file before the task against now, in your
 editor's diff view), *Undo this task* (every file back to its text before, in one undoable edit;
 a file you edited since is left alone and named; a final newline your editor added, or its line
 endings, are not an edit; the task's marks go with it) and *Show journal*. Review the hunks with your
 usual tools (gitsigns, the SCM view); saving every file it changed keeps the task, and its marks
-go. A task the server was running when it stopped is recorded `interrupted`. If the server ends
+go. A task that waits on its question keeps waiting when you save (or undo) all its files: only
+your answer ends the wait, and `lackey answer` still resumes it. Lackey tells the agent, with
+your answer, that you saved or undid its files, so it does not write undone edits again unless
+you ask; when it then finishes without writing anything more, the task is `kept` (or `undone`).
+*Keep this task (save its 14 files)* does the saving for you, when you ask: lackey never saves by
+itself, so the action asks your editor to save the task's files that are not saved yet, and nothing
+else (VS Code and Neovim do; any other editor is told which files to save). It counts only the files
+that can still be saved: a file you closed without saving has lost the task's change, so the action's
+title says so (`save its 3 files; 1 closed unsaved`; with none left, `its 2 files were closed
+unsaved`) and a message names the files. Saving its files this way does not end a wait either. In Neovim the task buffer (below) saves
+them the same way: `s` on a file's row, `S` on all of them, writing what *Keep this task* would.
+A task the server was running when it stopped is recorded `interrupted`. If the server ends
 while a task runs (the editor closes or crashes, or its server is killed), the agent stops after
 its next tool call: that call fails, saying the task is over, and nothing more is read, run or
 spent.
+
+**The task buffer** is the task's home: one read-only buffer that shows the task as it goes (the
+editor clients below say how to open it). From the top:
+
+```
+lackey · rename Order to Purchase                          running · 4m12s · $0.61 of $2.00
+  5 of 16 · writing billing/invoice.py (212 lines) · $0.61
+
+Steps  5 of 16
+  ✔ models/order.py
+  ◐ billing/invoice.py
+  ○ billing/refund.py
+  ○ …11 more
+
+Question
+  (none)
+
+Files  6 touched · 5 not saved
+  ● models/order.py        +12 −12
+  ✗ billing/invoice.py     +8 −8   closed unsaved: the task's change is lost, there is nothing to save
+
+Journal
+  4m02s  said: Now the billing package: four files import Order.
+  4m08s  writing billing/invoice.py
+
+  ⏎ open   d diff   s save   S save all   a question   J whole journal   x stop   q close
+```
+
+- **The header** is the task's title, its state (`running`, `waiting for your answer`, `done`,
+  `stopped`, `kept`, …), its clock and what it has spent against its cap; the line under it is the
+  sentence the instruction line shows, or, once the task has ended, its done message.
+- **Steps** are the agent's own list: `✔` done, `◐` doing, `○` waiting. The waiting steps after
+  the next one are folded into `○ …11 more`; `zo` opens the fold. A task that kept no list says
+  `no list kept · 7 files`.
+- **Question** is the open question's first line and where it is (`in models/order.py:12`, or `in
+  the task's note`). A task parked on its question still shows it, at the instruction's line,
+even after you saved all its files. You do not answer in this buffer; `a` takes you to it.
+- **Files** are every file the task wrote, with `●` on one whose change is not saved yet and the
+  lines added and taken. A file you closed without saving has lost the task's change, so its row
+  says so (`✗`), it is not counted as not saved and `s` has nothing to write there.
+- **Journal** shows every entry of the task's journal, oldest first, so the newest is last. What
+  does not fit the window beside the rest is folded into `… 47 earlier entries` (`zo` opens it);
+  nothing is cut off. `J` opens the whole journal file, which also holds what the buffer does not
+  (tool inputs, the question and its answer).
+
+The keys act on the row under the cursor: `<CR>` opens the file there at its first changed line
+(on the question, takes you to it), `d` shows that file's diff against before the task, `s`
+saves that file, `S` saves every file of the task that is not saved, `a` goes to the open
+question, `J` opens the whole journal, `x` stops the task and `q` closes the window. The buffer
+is redrawn each time the task changes and keeps the cursor on the same file or step.
 
 The editor clients for Neovim and VS Code are below. Any other editor that speaks LSP
 gets the marks, the code actions, the questions in a list, the edits and the notes (opened over
@@ -273,17 +352,34 @@ are your code-action key's. The keys:
 
 | key | does |
 |---|---|
-| `<leader>ma`, `<leader>mla` | do this: `lackey: do this` on the line, whatever its price; on a line with no offer it says `lackey: no offer on this line` and why |
+| `<leader>ma`, `<leader>mla` | do this: `lackey: do this` on the line, whatever its price; on an answer you typed under lackey's question, `lackey: send this answer`; on a line with neither it says `lackey: no offer on this line` and why |
 | `<leader>mq`, `<leader>mlq` | stop the running task (`lackey: Stop this task`) |
 | `<leader>mld` | show the diff of the task in this file (`lackey: Show diff`) |
 | `<leader>mlz` | undo the task (`lackey: Undo this task`) |
 | `<leader>mlj` | the task's journal (`lackey: Show journal`) |
 | `<leader>mlo` | open the answer: the note Jev placed an answer in, beside your code (`lackey: Open the answer`) |
-| `<leader>mlx` | dismiss lackey's answer or verdict on the line (`lackey: Dismiss`) |
+| `<leader>mlx` | dismiss lackey's answer or verdict on the line, or its question (`lackey: Dismiss`) |
+| `<leader>mlr` | go to lackey's question, from any line: the cursor on an empty answer line under it (`lackey: Go to lackey's question`) |
 | `<leader>mll` | label what you wrote: the four labels, to pick one |
+| `<leader>mlt` | the task buffer: the running task, or the last one still marked, in a window at the bottom (`q` closes it); `lackey: no task` when there is none |
 
 `<leader>mu` undoes the last change whichever tool made it, so after a task it is *Undo this
 task* on the task's mark; the whole table is in [Editors](editor.md#keys).
+
+While a task runs, or waits for you, the **corner line** says what it does in one line at the
+bottom right of the editor, wherever you are working, so you need not keep the instruction's
+line in view:
+
+```
+⟳ lackey: rename Order to Purchase · 5 of 16 · writing invoice.py (212 lines) · $0.61 · 4m12s · <leader>mlt
+```
+
+It is the instruction line's sentence with the task's title in front and the key that shows the
+task behind, and its clock ticks every second. It never takes the cursor, is cut on the left
+when the editor is narrow, turns to the warning colour (`SorcererCornerWaiting`) while the task
+waits for your answer, and is gone when the task ends. A click on it opens the task buffer, as
+`<leader>mlt` does (the click also reaches the window under the line, as any click there would).
+`working = { corner = false }` in setup turns it off; its highlight is `SorcererCorner`.
 
 The `⟳` at the end of a line being worked on (`SorcererWorking`; scry's `reviewing…` and
 conjure's `writing…` too) spins while the work runs; `working = { animate = false }` in setup
@@ -305,7 +401,10 @@ It starts one `lackey lsp` per workspace folder, for every file under it, and se
 your edits at once (so a task never writes over what you typed a moment ago). Marks are VS
 Code's diagnostics and the code actions are the lightbulb's; the progress of a task, and of a
 question being answered, is in the status bar (a spinning `$(sync~spin)` while anything is
-worked on, beside grey `⟳ lackey: researching…` at the end of its line); the agent's messages are notifications, and a command it wants to run is a
+worked on, beside grey `⟳ lackey: researching…` at the end of its line). While a task runs the
+status bar says the task, as Neovim's corner line does: `$(sync~spin) lackey: rename Order ·
+5 of 16 · writing invoice.py · $0.61 · 4m12s`, its clock ticking every second, in the warning
+colour while the task waits for your answer; a click on it opens the task view (below); the agent's messages are notifications, and a command it wants to run is a
 notification with *Allow once*, *Always for this project (…)* and *Deny*: closing it, or leaving
 it for two minutes, denies the command. With *Do Not Disturb* on the question is hidden under
 the bell, so it is denied when the two minutes are up unless you open it there. What the
@@ -317,18 +416,48 @@ line a finished task changed. The keys, the same letters as Neovim's:
 
 | keys | does |
 |---|---|
-| `ctrl+m a`, `ctrl+m l a` | do this, whatever its price |
+| `ctrl+m a`, `ctrl+m l a` | do this, whatever its price; on your answer under lackey's question, send it |
 | `ctrl+m q`, `ctrl+m l q` | stop the running task |
 | `ctrl+m l d` | show the diff of the task in this file |
 | `ctrl+m l z` | undo the task |
 | `ctrl+m l j` | the task's journal |
 | `ctrl+m l o` | open the answer: the note Jev placed an answer in, beside your code |
 | `ctrl+m l x` | dismiss lackey's answer or verdict on the line |
+| `ctrl+m l r` | go to lackey's question, from any line |
 | `ctrl+m l l` | label what you wrote: the four labels, to pick one |
+| `ctrl+m l t` | the task view: the running task (or the last one still marked), from anywhere |
 | `ctrl+m u` | undo the last change, when a lackey task made it |
 
 In the Command Palette they are under **lackey** (**lackey: Do this**). On macOS `ctrl` is the Control key. Change a binding in Keyboard Shortcuts (search
 `lackey.keys`).
+
+### The task view
+
+The **Lackey task** view sits in the Explorer side bar and is the VS Code counterpart of
+Neovim's task buffer: it shows one task, the one running or waiting, else the last that still has
+marks, and it follows the task as it works. `ctrl+m l t`, **lackey: Show the task** or a click
+on the status bar reveals it; with no task it says so (`lackey: no task`). It has five rows:
+
+- the **header**: the task's title, then its state (`running`, `waiting for your answer`,
+  `waiting for you`, `done`, `kept`, ...), its clock and its spend (`running · 4m12s · $0.61 of
+  $2.00`); the clock ticks while the agent runs, and a click goes to the instruction's line;
+- **Steps**: the agent's list, `check` done, a spinner for the step in hand, a circle for each one
+  still to do, and how many are done (`5 of 16`); with no list it says `no list kept · 7 files`;
+- **Question**: the question the task waits on, its first line and where it is (`in
+  models/order.py:12`, or `in the task's note`); a click puts the cursor on the answer line under it. You answer on the line, not
+  in the view;
+- **Files**: every file the task wrote, with the lines added and taken and `not saved` on the ones
+  you have not saved since the task last wrote them (`6 touched · 5 not saved`). A file you closed
+  without saving has lost the task's change, and its row says so; it is not counted as not saved.
+  A click opens the file at its first changed line; the row's buttons show its diff and save it; the
+  title bar's **Save all** saves every unsaved file. Saving here is an ordinary save, so saving them
+  all keeps the task;
+- **Journal**: every entry, oldest first (what the agent said, the steps ticked, the tool calls).
+  It starts folded; open it and scroll. The journal file, with what the view leaves out, is the
+  book button in the title bar (the same as `ctrl+m l j`).
+
+The title bar also has **Stop the task** while the agent runs. Nothing in the view is cut off by a
+count; the view folds and scrolls.
 
 ## What a task is
 
@@ -397,7 +526,7 @@ reading and searching your files, running commands. What it may not do:
 | `ghost` | grey lines under a line, not in the buffer: a line you may want to type |
 | `write_file` | the change in your buffer, undoable |
 | `note` | a reply for you, placed by Jev like an answer: written under your instruction (a short one) or added to the task's note beside your code (see [Notes](#notes)); without Jev it waits on the instruction's line, `lackey said more: …`, with *Put inline* and *Move to a note*. Placed, the instruction's line says where (`lackey: said below`, `lackey: said in t3-….md · <key> opens it`) and offers the other place, and *Dismiss what lackey said* (text written under the instruction is taken out with it) |
-| `ask` | a decision to make: choices on a line, or a list to pick from |
+| `ask` | a question for you, any length, with no options or two to four and a default: placed by Jev like a `note` and answered in your own words under it (see [Questions](#questions)) |
 
 When it ends a turn with text, nothing it says is dropped: Jev sorts the text into a
 question (it asks you to answer or decide, or offers more work), a report (it tells you
@@ -406,6 +535,8 @@ question or a report is placed like a `note`; nothing new is only written in the
 Without Jev, its last text is posted when the turn used no medium (a message when short, else
 placed as a `note`), and a last text that ends in `?` is kept on the instruction's line even
 when the turn used a medium, so a question is never lost without a model deciding anything.
+A last text larger than Jev can read is sorted the same way, and the task's journal says so
+(`final text larger than Jev can read; sorted without Jev`).
 
 **Web research is not asked about.** `WebSearch` and `WebFetch` run unasked, so a task can look
 things up. The other side of that: a prompt injection planted in a file the agent reads (a README,
@@ -425,8 +556,76 @@ message says that lines inside a `spellbook:region` are generated from files (to
 the file, and saving adds its line); so does the answer to a `write_file` of a file that holds
 one.
 
-A question (`ask`) waits for you for two minutes (`ask_timeout_seconds`); then the agent is
-told to carry on with its default.
+### Questions
+
+A question from lackey is real text in a file, and your answer is what you type under it. No
+box, no picker (the picker is only for a command's permission).
+
+- **Where it goes.** Jev places it, as it places every reply, weighing how long a discussion it
+  expects. A quick one (a yes or no, one of the options, a name) is written under your
+  instruction, as a comment in that file's language or a paragraph in prose:
+
+  ```python
+  # Rename the Order model to Purchase everywhere.
+  # lackey asks: The table is named orders. Rename it to purchases, or keep it?
+  class Order(Model):
+  ```
+
+  An open question that needs explaining goes to the task's note, under a `## lackey asks`
+  heading; the note opens beside your code and your cursor stays where it was. A later question
+  of the task that goes to the note is added to the same note. *Put inline* and *Move to a
+  note* move it. Without Jev nothing is written: the question waits on a mark on the
+  instruction's line (its text on hover) with both actions.
+- **How you get there.** A message, `lackey asks (rename Order to Purchase): The table is named
+  orders. … · <leader>mlr to answer`; the corner line (Neovim) and the status bar (VS Code)
+  say `waiting for your answer`. *Go to lackey's question* (`<leader>mlr`, `ctrl+m l r`),
+  offered on every line while a question waits, opens the file at the question and puts your
+  cursor on an empty answer line under it (`# ` in code).
+- **How you answer.** Type under the question, any length. What counts is a rule of position,
+  not a model's guess: in a code or prose file, the lines right under the question up to the
+  first blank line (in code, the comment lines; their comment marks are taken off); in the
+  note, everything after the question up to the next `## lackey asks` or the end, except what
+  lackey itself added there since (a report of the task's): only your lines are the answer. The question
+  carries the mark `lackey waits for your answer: type it below, or pick one`, and your
+  answer the hint `lackey: your answer · <leader>ma sends it`. *lackey: send this answer*
+  (`<leader>ma`, `ctrl+m a`) sends it; saving never does. When the agent gave options, each is
+  an action on the question (*lackey: answer "keep the table"*), and so is its default
+  (*answer with its default (keep the table)*). *Dismiss* (`<leader>mlx`) closes the question:
+  a paused task ends `done` with what it did. On the question's lines and on your answer, the
+  do-this key only sends the answer: no new task is offered there, and the one *Dismiss* is the
+  question's.
+- **An answer is sent once, and never lost.** Within the wait it goes to the agent as it is.
+  If you send it after the wait, while the agent is still finishing the rest, lackey keeps
+  it (`lackey: answer kept · it is sent when the task pauses`) and resumes the task with it
+  the moment it pauses; a *Dismiss* then is kept the same way. A second press sends nothing.
+  If the resumed agent ends before it reads your answer (`lackey: claude ended before it
+  took your answer`), the question is open again and the same key sends it again.
+- **One question at a time.** While a question waits, the agent's next question is not put to
+  you: it is told to finish the rest and ask again once you have answered, so an answer always
+  belongs to the one question the task waits on. Last words that ask, from a task that
+  already waits on a question, are placed for you to read beside it.
+- **No clock you can lose to.** The agent waits up to two minutes (`ask_timeout_seconds`) with
+  its session alive, so a quick answer costs nothing extra. After that it is told to finish
+  what does not depend on the answer and stop, and the task ends `lackey: paused with a
+  question · … · <leader>mlr to answer`: it is `waiting`, spends nothing, keeps its marks and
+  keys on what it wrote so far, and survives an editor restart (its question is up again).
+  Your answer, whenever it comes, says `lackey: answer sent · resuming…` and runs the same
+  session again under the same $2 (see [Usage and the caps](#usage-and-the-caps)); it is
+  refused while another task runs (`lackey: busy with "…"`) or once the task's $2 is spent,
+  and your text is left alone. From the terminal, `lackey answer TASK "text"` does the same.
+- **A question in its last words** (Jev sorts them, or without Jev they end in `?`) is placed
+  and parks the task the same way, even after it wrote files.
+- **Afterwards.** When the task ends (done, stopped or failed), a question written into a code
+  file is taken out with the lines you sent as its answer, so the task's diff and its undo
+  carry no leftover conversation; in a note or a prose file they stay. The journal keeps both.
+  Only what was sent is taken: a line you typed under the question and never sent, or a
+  comment added under your answer afterwards, is left where it is. The lines you sent go even
+  when the agent rewrote the file and dropped the question's own line. The agent is never told
+  your answer as an edit of yours to keep: it gets it as the answer only. When the task's session
+  was gone and nothing took your answer, the question and the answer stay too.
+
+A task from the terminal has no one to type under a question: it is written in the task's note,
+the command prints `asked: … · answer with: lackey answer <task> "…"`, and the task pauses.
 
 ## Usage and the caps
 
@@ -437,7 +636,7 @@ told to carry on with its default.
 | `budget_per_day` | the most lackey may spend in a local day: 5.00. When it is spent, nothing starts |
 | `triage_per_day` | the most Jev may spend in a local day, triage and placement (where an answer or a task's reply goes, and what a task's last text is) together: 0.20 |
 | `max_turns` | the most turns a task may take: 60 |
-| `ask_timeout_seconds` | how long a question waits: 120 |
+| `ask_timeout_seconds` | how long the agent waits on its question with its session alive before the task pauses: 120 |
 | `estimate_start` | what an offer says a task costs before five tasks have finished: 0.50 |
 
 On a subscription you pay no dollars per call: the numbers are *usage*. The cost Claude Code
@@ -495,7 +694,9 @@ the question (`2026-12-03-where-is-total-called.md`; a second answer to the same
 Lackey never writes behind what you typed: a reply for a task's note you have open with
 changes not saved is added to the buffer (one undo takes it out) and the file is left alone,
 and text for a file you typed in at that very moment is not written at all; it waits on its
-line with *Put inline* and *Move to a note*. An answer to a question you reworded while it was
+line with *Put inline* and *Move to a note*. Jev is sent the whole reply; one larger than it can
+read waits the same way, and you are told once a session (`lackey: a reply is larger than Jev
+can read, so it waits on its mark; Put inline or Move to a note places it`). An answer to a question you reworded while it was
 being researched goes to a note, never under the new wording. Only `.sorcerer/state/` is fenced, so a note is a file
 like any other. Write in one and lackey works on it as it does on your code: what you type
 is triaged (a heading and *Give me the step by step files to update here.* is offered as a task),
@@ -515,8 +716,8 @@ whose name is already taken stays where it was).
 Notes are in `.sorcerer/notes/` (above). Everything else is under `.sorcerer/state/lackey/`,
 which git never sees: `tasks.jsonl` (one line each time a task changes state; a task that
 paused on a question is `waiting` there with the question, and lackey starting again leaves it
-waiting; each line also holds the session's spend, the last total Claude reported and what lackey
-counted since, so a resumed run counts only its own cost, and `runner`, the id of the lackey
+waiting, as does saving or undoing all its files, which `files_settled` records beside it; each line also holds the session's spend, the last total Claude reported and what lackey
+counted since, so a resumed run counts only its own cost, the seconds its runs took, and `runner`, the id of the lackey
 process that follows the task, so a task whose lackey was killed is not taken as running),
 `tasks/<id>/journal.md` (every message the agent sent and through which medium, every question
 and answer, every refused write, the diffs it was fed), `tasks/<id>/before/<path>` (each changed

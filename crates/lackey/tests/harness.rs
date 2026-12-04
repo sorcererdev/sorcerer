@@ -244,6 +244,7 @@ fn the_flags_and_the_first_message_are_the_designs() {
     assert_eq!(after("--output-format"), "stream-json");
     assert_eq!(after("--input-format"), "stream-json");
     assert!(args.contains(&"--verbose".to_string()));
+    assert!(args.contains(&"--include-partial-messages".to_string()));
     assert!(args.contains(&"--strict-mcp-config".to_string()));
     assert_eq!(after("--model"), "sonnet");
     assert_eq!(after("--max-budget-usd"), "2");
@@ -276,6 +277,37 @@ fn the_flags_and_the_first_message_are_the_designs() {
             .as_str()
             .unwrap()
             .contains("Refuse late cancellations.")
+    );
+}
+
+#[test]
+fn the_fake_claudes_partial_lines_reach_the_status_line() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let text = "x = 1\n".repeat(40);
+    let fake = Fake::new(json!({
+        "steps": [{
+            "builtin": "Write",
+            "input": { "file_path": "src/gen.py", "content": text },
+            "pause_ms": 30,
+        }],
+    }));
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let runner =
+        TaskRunner::open(project.deps(editor.clone(), Arc::new(agent(&project, &fake)))).unwrap();
+    runner.run(&order()).unwrap();
+    let lines = editor.progress.lock().unwrap().clone();
+    let said = |part: &str| lines.iter().any(|line| line.contains(part));
+    assert!(said("thinking"), "{lines:#?}");
+    // the lines so far, while the file is being written (the fragments take over a second;
+    // a slow machine may first tell `(1 line)`)
+    assert!(said("writing gen.py ("), "{lines:#?}");
+    // the agent's full call replaces them with the plain line
+    let last_write = lines
+        .iter()
+        .rposition(|line| line.contains("writing gen.py"));
+    assert!(
+        last_write.is_some_and(|at| !lines[at].contains("lines)")),
+        "{lines:#?}"
     );
 }
 
@@ -560,6 +592,7 @@ fn park(runner: &TaskRunner, record: lackey::domain::task::TaskRecord) {
             text: "Refuse at two hours, or at one?".into(),
             options: Vec::new(),
             default: None,
+            placed: Default::default(),
         }),
         ..record
     };
@@ -654,6 +687,40 @@ fn a_resumed_task_passes_resume_and_every_fence_again() {
             .as_str()
             .unwrap()
             .contains("They answered, in their words:\n\nat two hours")
+    );
+}
+
+/// A resumed run gets `--include-partial-messages` with every other flag, so its line follows a
+/// long write as a new run's does.
+#[test]
+fn a_resumed_run_still_asks_for_partial_messages() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let fake = Fake::new(json!({ "session": "s-partial", "cost": 0.10, "steps": [] }));
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let runner =
+        TaskRunner::open(project.deps(editor.clone(), Arc::new(agent(&project, &fake)))).unwrap();
+    let first = runner.run(&order()).unwrap();
+    park(&runner, first.clone());
+    fake.rescript(json!({ "cost": 0.20, "steps": [{
+        "tool": "write_file",
+        "arguments": { "path": "src/gen.py", "text": "x = 1\n".repeat(40) },
+        "pause_ms": 30,
+    }] }));
+    runner.answer(&answer(&first.id, "go on")).unwrap();
+
+    let resumed_args = fake.args();
+    assert!(
+        resumed_args.contains(&"--resume".to_string()),
+        "{resumed_args:?}"
+    );
+    assert!(
+        resumed_args.contains(&"--include-partial-messages".to_string()),
+        "{resumed_args:?}"
+    );
+    let lines = editor.progress.lock().unwrap().clone();
+    assert!(
+        lines.iter().any(|line| line.contains("writing gen.py (")),
+        "{lines:#?}"
     );
 }
 

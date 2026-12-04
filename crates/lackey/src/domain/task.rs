@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use sorcerer_core::domain::fnv::fnv64;
 
+use crate::domain::placement::ReplyPlace;
 use crate::domain::session_spend::SessionSpend;
 
 /// The record's shape; a line of another version is skipped when read.
@@ -48,6 +49,29 @@ impl TaskState {
     }
 }
 
+/// What the person did with every file a task changed: saved them all, or took them back.
+///
+/// It is the task's end when the task is over (`kept`, `undone`). A task that waits on its
+/// question keeps waiting, and its record keeps this beside it for the end that comes later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FilesSettled {
+    /// Every file is saved.
+    Kept,
+    /// Every file is back to its text before the task.
+    Undone,
+}
+
+impl FilesSettled {
+    /// The state a task that is over ends in.
+    pub fn end_state(self) -> TaskState {
+        match self {
+            FilesSettled::Kept => TaskState::Kept,
+            FilesSettled::Undone => TaskState::Undone,
+        }
+    }
+}
+
 /// A question the agent asked that the person has not answered yet, kept on the task's record
 /// so it outlives the run that asked it (and the server).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +83,11 @@ pub struct OpenQuestion {
     pub options: Vec<String>,
     /// The answer it would take, when it named one.
     pub default: Option<String>,
+    /// Where the question was placed: under the instruction, in the task's note, or waiting on
+    /// the instruction's line (Jev could not be asked). A line written before questions were
+    /// placed reads as waiting on its mark.
+    #[serde(default)]
+    pub placed: ReplyPlace,
 }
 
 /// One file a task changed: its path relative to the root, written with `/`, and whether the
@@ -95,13 +124,23 @@ pub struct TaskRecord {
     /// The question the task waits on, if any; a line written before there were any has none.
     #[serde(default)]
     pub question: Option<OpenQuestion>,
+    /// Whether the person saved or took back every file the task changed while the task was
+    /// not over (it waited on its question); a line written before there was one says neither.
+    #[serde(default)]
+    pub files_settled: Option<FilesSettled>,
     /// The process that follows the task's run and writes its end (its process id), so a task
     /// left `running` by a process that was killed is not taken as running for ever. A line
     /// written before there was one names none.
     #[serde(default)]
     pub runner: Option<u32>,
+    /// When its first run started.
     pub started: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
+    /// The seconds its runs that have ended took, the waits between them left out: a task that
+    /// ran 4 minutes, waited an hour on its question and then ran 2 more has 360. A line written
+    /// before there was one reads 0.
+    #[serde(default)]
+    pub seconds_run: u64,
     /// A short remark: why it failed, what the agent said last.
     pub note: Option<String>,
 }
@@ -122,9 +161,11 @@ impl TaskRecord {
             turns: 0,
             session_spend: SessionSpend::default(),
             question: None,
+            files_settled: None,
             runner: None,
             started: at,
             ended: None,
+            seconds_run: 0,
             note: None,
         }
     }
@@ -151,6 +192,47 @@ impl TaskRecord {
             TaskState::Asking if resumable => Some(TaskState::Waiting),
             TaskState::Asking => Some(TaskState::Interrupted),
             _ => None,
+        }
+    }
+
+    /// The record once the person has saved, or taken back, every file the task changed.
+    ///
+    /// A task that is over ends there: `kept` or `undone`. A task that is not over keeps its
+    /// state, so a waiting task still waits on its question and its answer still resumes it:
+    /// only an answer, a dismiss or a stop ends a wait. Its record says how the files were
+    /// settled, for that later end.
+    ///
+    /// Example: a `done` task whose 3 files are saved is `kept`, ended now; a `waiting` task
+    /// whose 3 files are saved is still `waiting`, with its question and `files_settled: kept`.
+    pub fn with_files_settled(self, settled: FilesSettled, now: DateTime<Utc>) -> TaskRecord {
+        if self.state.is_over() {
+            TaskRecord {
+                state: settled.end_state(),
+                ended: self.ended.or(Some(now)),
+                ..self
+            }
+        } else {
+            TaskRecord {
+                files_settled: Some(settled),
+                ..self
+            }
+        }
+    }
+
+    /// The state a run's end leaves the task in, from the state the run ended in.
+    ///
+    /// An end that is over takes how the person settled the task's files while it waited:
+    /// `kept` or `undone`, since no file waits on them any more. A run that wrote a file has no
+    /// settled files left (`LiveTask::changed_file`), so it ends as it ended; so does an end
+    /// that waits again.
+    ///
+    /// Example: a task whose 3 files were saved while it waited is answered and ends `done`
+    /// having written nothing more: it is `kept`. Had the run written a fourth file, it would be
+    /// `done`, and saving that file keeps it.
+    pub fn ends_in(&self, state: TaskState) -> TaskState {
+        match self.files_settled {
+            Some(settled) if state.is_over() => settled.end_state(),
+            _ => state,
         }
     }
 
@@ -247,6 +329,9 @@ mod tests {
             text: "Rename the orders table too?".into(),
             options: vec!["rename the table".into(), "keep the table".into()],
             default: Some("keep the table".into()),
+            placed: ReplyPlace::Inline {
+                written: "# lackey asks: Rename the orders table too?\n".into(),
+            },
         }
     }
 
@@ -280,6 +365,47 @@ mod tests {
             None
         );
         assert_eq!(after(task(TaskState::Done, Some("s"), None)), None);
+    }
+
+    #[test]
+    fn a_question_written_before_questions_were_placed_waits_on_its_mark() {
+        let line = r#"{"id":"q1","text":"Rename it?","options":[],"default":null}"#;
+        let question: OpenQuestion = serde_json::from_str(line).unwrap();
+        assert_eq!(question.placed, ReplyPlace::WaitsOnItsMark);
+    }
+
+    #[test]
+    fn saving_every_file_ends_a_finished_task_kept_and_leaves_a_waiting_one_waiting() {
+        let task = |state| TaskRecord {
+            state,
+            session_id: Some("s".into()),
+            question: (state == TaskState::Waiting).then(question),
+            ..TaskRecord::started("t", "do it", "a.txt", 1, at(0))
+        };
+        let done = task(TaskState::Done).with_files_settled(FilesSettled::Kept, at(9));
+        assert_eq!(
+            (done.state, done.ended, done.files_settled),
+            (TaskState::Kept, Some(at(9)), None)
+        );
+        let waiting = task(TaskState::Waiting).with_files_settled(FilesSettled::Undone, at(9));
+        assert_eq!(waiting.state, TaskState::Waiting);
+        assert_eq!(waiting.question, Some(question()));
+        assert_eq!(waiting.ended, None);
+        assert_eq!(waiting.files_settled, Some(FilesSettled::Undone));
+    }
+
+    #[test]
+    fn a_run_that_ends_over_takes_how_its_files_were_settled_while_it_waited() {
+        let settled = |files_settled| TaskRecord {
+            files_settled,
+            ..TaskRecord::started("t", "do it", "a.txt", 1, at(0))
+        };
+        let kept = settled(Some(FilesSettled::Kept));
+        assert_eq!(kept.ends_in(TaskState::Done), TaskState::Kept);
+        assert_eq!(kept.ends_in(TaskState::Waiting), TaskState::Waiting);
+        let undone = settled(Some(FilesSettled::Undone));
+        assert_eq!(undone.ends_in(TaskState::Stopped), TaskState::Undone);
+        assert_eq!(settled(None).ends_in(TaskState::Done), TaskState::Done);
     }
 
     #[test]

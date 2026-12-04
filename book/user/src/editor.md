@@ -200,14 +200,16 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>mbs` | `ctrl+m b s` | sync regions | spellbook |
 | `<leader>mbh` | `ctrl+m b h` | list holes (Neovim: the quickfix list; VS Code: a picker) | spellbook |
 | `<leader>mbm` | | the status buffer, as `<leader>mm` (Neovim only) | spellbook |
-| `<leader>mla` | `ctrl+m l a` | do this | lackey |
+| `<leader>mla` | `ctrl+m l a` | do this; on your answer under lackey's question, send it | lackey |
 | `<leader>mlq` | `ctrl+m l q` | stop the task | lackey |
 | `<leader>mld` | `ctrl+m l d` | show the diff of the task in this file | lackey |
 | `<leader>mlz` | `ctrl+m l z` | undo the task | lackey |
 | `<leader>mlj` | `ctrl+m l j` | the task's journal | lackey |
 | `<leader>mlo` | `ctrl+m l o` | open the answer: the note Jev placed an answer in, beside your code | lackey |
 | `<leader>mlx` | `ctrl+m l x` | dismiss lackey's answer or verdict on the line | lackey |
+| `<leader>mlr` | `ctrl+m l r` | go to lackey's question, from any line | lackey |
 | `<leader>mll` | `ctrl+m l l` | label what you wrote: a question, a claim, an instruction, or nothing | lackey |
+| `<leader>mlt` | `ctrl+m l t` | the task buffer (Neovim) or the task view (VS Code, in the Explorer): the running task (or the last one still marked) with its steps, question, files and journal; save a file, or all of them, from it | lackey |
 
 **A key with nothing to run on the line says why.** In Neovim, `<leader>mn` and `<leader>mcn` on a
 line conjure cannot work on (a `use` line, say) say `conjure: nothing to do on this line ·
@@ -257,8 +259,10 @@ run log (`scry log`).
 - **The trust question**, once a session (below).
 - **A pass was skipped** after its review call, because Jev could not answer one of its
   questions (scry does not judge on a guess): `scry: a pass was skipped: Jev did not answer;
-  nothing it found was stored, and its units are sent again at the next save`. The status line
-  ends with `skipped, see "scry log"`, and the run log holds the review's whole reply.
+  nothing it found was stored, and its units are sent again at the next save`. When what scry
+  asked Jev is larger than Jev can read, even with its long context, the reason reads `the change
+  is larger than Jev can read` instead. The status line ends with `skipped, see "scry log"`, and
+  the run log holds the review's whole reply.
 
 A review call that fails (a model error, a timeout) ends the status line with `review failed,
 see "scry log"` and shows no message.

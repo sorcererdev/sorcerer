@@ -15,10 +15,6 @@ use crate::domain::region::{Region, RegionPlace};
 /// Lines of the file shown above the region, and below it.
 pub const LINES_ABOVE: usize = 20;
 pub const LINES_BELOW: usize = 10;
-/// The most of the session's changes Jev reads, in characters (about 3,000 tokens).
-pub const SESSION_CHARS: usize = 12_000;
-/// The most of the latest change Jev reads, in characters.
-pub const LATEST_CHARS: usize = 4_000;
 
 const SHIPPED_PROSE: &str = include_str!("../../library/prose.toml");
 
@@ -44,11 +40,11 @@ pub struct FileDiff {
 }
 
 /// The session's changes as gathered: the files' diffs in the order to show them (the
-/// region's file first) and how many changed files were left out to stay under the budget.
+/// region's file first). Nothing is cut: Jev reads all of them, and when they are over its
+/// window the call fails (see `Jev::ask`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SessionDiffs {
     pub files: Vec<FileDiff>,
-    pub left_out: usize,
 }
 
 /// The context of a region in the file's text now.
@@ -140,25 +136,17 @@ pub fn section_of(text: &str, span: Span) -> Option<Section> {
     })
 }
 
-/// The session's diffs in their order, at most 12,000 characters of them (a file's diff that
-/// does not fit is counted instead), then the latest change, cut at 4,000.
+/// The session's diffs in their order, whole, then the latest change, whole.
 ///
-/// Example: diffs of 7,000, 6,000 and 2,000 characters show the first and the third, then
-/// `(and 1 more files changed)`.
+/// Example: diffs of 7,000 and 6,000 characters and a latest change of `LATEST` read as the
+/// 13,000 characters and then `LATEST`.
 pub fn session_changes_text(session: &SessionDiffs, latest: &str) -> String {
-    let (mut text, mut left_out) = (String::new(), session.left_out);
-    for file in &session.files {
-        if text.len() + file.diff.len() > SESSION_CHARS {
-            left_out += 1;
-            continue;
-        }
-        text.push_str(&file.diff);
-    }
-    if left_out > 0 {
-        text.push_str(&format!("(and {left_out} more files changed)\n"));
-    }
-    text.push_str(cut_at(latest, LATEST_CHARS));
-    text
+    let diffs: String = session
+        .files
+        .iter()
+        .map(|file| file.diff.as_str())
+        .collect();
+    format!("{diffs}{latest}")
 }
 
 /// The change of the last look, as a diff of the file: `--- a/<file>`, `+++ b/<file>` and
@@ -177,18 +165,6 @@ pub fn added_file_diff(file: &str, text: &str) -> String {
         .unified_diff()
         .header("/dev/null", &format!("b/{file}"))
         .to_string()
-}
-
-/// The text cut to at most `limit` bytes, at a character boundary.
-fn cut_at(text: &str, limit: usize) -> &str {
-    if text.len() <= limit {
-        return text;
-    }
-    let end = (0..=limit)
-        .rev()
-        .find(|&n| text.is_char_boundary(n))
-        .unwrap_or(0);
-    &text[..end]
 }
 
 #[derive(Deserialize)]
@@ -243,18 +219,18 @@ mod tests {
     }
 
     #[test]
-    fn the_session_is_cut_at_its_budget_and_ends_with_the_latest_change() {
+    fn the_session_is_read_whole_and_ends_with_the_latest_change() {
         let file = |path: &str, size: usize| FileDiff {
             path: path.into(),
             diff: "x".repeat(size),
         };
         let session = SessionDiffs {
-            files: vec![file("a", 7_000), file("b", 6_000), file("c", 2_000)],
-            left_out: 1,
+            files: vec![file("a", 70_000), file("b", 60_000)],
         };
-        let text = session_changes_text(&session, "LATEST");
-        assert_eq!(text.len(), 9_000 + "(and 2 more files changed)\n".len() + 6);
-        assert!(text.ends_with("(and 2 more files changed)\nLATEST"));
+        let latest = "y".repeat(9_000);
+        let text = session_changes_text(&session, &latest);
+        assert_eq!(text.len(), 139_000);
+        assert!(text.ends_with(&latest));
     }
 
     #[test]

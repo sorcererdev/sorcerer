@@ -78,7 +78,8 @@ impl ResumeRefused {
 /// 2. Builds the request: a new task's, on the task's session (`Session::Resumed`), with what
 ///    is left of the cap and of the turns.
 /// 3. Builds the first message: the question, the answer in the person's words, the task's
-///    files still unsaved, and the person's edits since it stopped (`answer_message_text`).
+///    files still unsaved, whether the person saved or took back every file while it waited,
+///    and the person's edits since it stopped (`answer_message_text`).
 /// 4. Records the task `running` with its question cleared, journals the answer, hands the
 ///    live task to `before_the_agent` (findable by the agent's helpers, its first look given),
 ///    and starts the agent. The caller follows it as any task: the cap stop, the run's cost
@@ -220,6 +221,7 @@ fn resume_place(
                 .cloned()
                 .collect()
         }),
+        files_settled: task.files_settled,
     }
 }
 

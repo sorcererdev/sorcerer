@@ -90,6 +90,10 @@ describe('lackey (fake claude)', () => {
       // the first write is refused with the buffer's text (the stub is unsaved and the agent
       // read the disk); the agent writes again on it, and that one lands
       steps: [
+        // the step list, and long enough after it for the status bar to be sent it (at most four
+        // times a second, and a task that ends inside the quarter second sends only its end)
+        { builtin: 'TodoWrite', input: { todos: [{ content: 'write tax', status: 'in_progress' }, { content: 'say why', status: 'pending' }] } },
+        { sleep_ms: 600 },
         { tool: 'write_file', arguments: { path: 'cart.py', text: DONE } },
         { tool: 'write_file', arguments: { path: 'cart.py', text: DONE } },
         { tool: 'ghost', arguments: { file: 'cart.py', line: 6, lines: ['    # rounded to cents?'] } },
@@ -112,6 +116,11 @@ describe('lackey (fake claude)', () => {
     await until('the offer', () => actionStarting(uri, 'lackey: do this', 4), 60_000)
       .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
     await press('lackey.keys.do', doc, 4);
+    // the status bar says the task, from sorcerer/task: its title, its step count, its clock
+    // (looked at while the task runs: the fake holds `0 of 2` for 600 ms)
+    const stepCount = until('the step count in the status bar', () => api.status()
+      .find(text => text.startsWith('$(sync~spin) lackey: ') && text.includes(' · 0 of 2 · ')), 60_000);
+    stepCount.catch(() => undefined);
 
     await until('the task\'s text in the buffer', () => (doc.getText() === DONE ? true : undefined), 60_000)
       .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
@@ -140,6 +149,7 @@ describe('lackey (fake claude)', () => {
     assert.ok(drawn.slice(writingAt).some(u => u[1] === 4), JSON.stringify(drawn));
     assert.ok(drawn.every(u => u[0] === uri.toString() && u[2].startsWith('⟳ lackey: ')), JSON.stringify(drawn));
     await until('the working line cleared', () => (api.drawn().length === 0 ? true : undefined), 10_000);
+    await stepCount;
 
     // the ghost hung under line 6 (5 from 0)
     // stored as VS Code spells the document (on Windows the server's drive letter is not)
@@ -204,5 +214,104 @@ describe('lackey (fake claude)', () => {
     await press('lackey.keys.stop', doc, 0);
     await until('the task stopped', () => (/"stopped"/.test(state(ws, 'tasks.jsonl')) ? true : undefined), 20_000)
       .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+  });
+  it('the task view shows the task\'s steps and files, and a save from it marks the file saved', async () => {
+    const line = doc.getText().split('\n').indexOf('def fee(cart):');
+    assert.ok(line > 0, doc.getText());
+    const text = doc.getText().replace('def fee(cart):\n    pass', 'def fee(cart):\n    return 3');
+    writeFileSync(process.env.LACKEY_E2E_SCRIPT!, JSON.stringify({
+      steps: [
+        { builtin: 'TodoWrite', input: { todos: [{ content: 'write fee', status: 'in_progress' }, { content: 'check fee', status: 'pending' }] } },
+        { sleep_ms: 600 },
+        { tool: 'write_file', arguments: { path: 'cart.py', text } },
+        { tool: 'write_file', arguments: { path: 'cart.py', text } },
+      ],
+      cost: 0.05,
+      result: 'done',
+    }));
+    await until('the offer on fee', () => actionStarting(uri, 'lackey: do this', line), 60_000)
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    await press('lackey.keys.do', doc, line);
+    await until('the task\'s text in the buffer', () => (doc.getText() === text ? true : undefined), 60_000)
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+
+    // the view: the header, then the five sections, with the fake's steps and the file not saved
+    const rows = await until('the task view with its file not saved', () => {
+      const files = api.taskRows().find(row => row.kind === 'files');
+      return files?.children.some(file => file.context === 'unsaved') ? api.taskRows() : undefined;
+    }).catch(err => { throw new Error(`${String(err)}\n${JSON.stringify(api.taskRows())}\n${why(ws, uri)}`); });
+    assert.deepEqual(rows.map(row => row.kind), ['header', 'steps', 'question', 'files', 'journal']);
+    assert.match(rows[0].description ?? '', /^(running|done) · /);
+    assert.deepEqual(rows[1].children.map(step => step.label), ['write fee', 'check fee']);
+    const file = rows[3].children[0];
+    assert.equal(file.label, 'cart.py');
+    assert.equal(file.description?.endsWith('not saved'), true, JSON.stringify(file));
+    assert.equal(readFileSync(uri.fsPath, 'utf8').includes('return 3'), false, 'nothing was saved by the task');
+
+    // ctrl+m l t reveals it; saving from its row is an ordinary save, which keeps the task
+    await vscode.commands.executeCommand('lackey.task.show');
+    await vscode.commands.executeCommand('lackey.task.save', file);
+    await until('the file saved from the view', () => (readFileSync(uri.fsPath, 'utf8') === text ? true : undefined))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    await until('the view marking the file saved', () => api.taskRows().find(row => row.kind === 'files')?.children
+      .every(saved => saved.context === 'saved') ? true : undefined)
+      .catch(err => { throw new Error(`${String(err)}\n${JSON.stringify(api.taskRows())}\n${why(ws, uri)}`); });
+    assert.match(api.taskRows()[0].description ?? '', /^kept · /);
+  });
+
+  it('a question is put inline, answered in words under it and sent with the do-this key', async () => {
+    writeFileSync(process.env.LACKEY_E2E_SCRIPT!, JSON.stringify({
+      steps: [{ tool: 'ask', arguments: { question: 'Round to cents?', options: ['round', 'keep'] } }],
+      cost: 0.02,
+      result: 'done',
+    }));
+    const editor = await vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.One });
+    await editor.edit(edit => edit.insert(doc.lineAt(doc.lineCount - 1).range.end, '\n\ndef ship(cart):\n    pass\n'));
+    const asked = doc.lineCount - 3;
+    assert.equal(doc.lineAt(asked).text, 'def ship(cart):');
+    await until('the offer on ship', () => actionStarting(uri, 'lackey: do this', asked), 60_000)
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    await press('lackey.keys.do', doc, asked);
+
+    // with no Jev to place it, the question waits on the instruction's line (R6), and the
+    // person is told the key that goes to it
+    const waits = await until('the question on its mark', () => vscode.languages.getDiagnostics(uri)
+      .find(d => d.source === 'lackey' && d.code === 'question'), 60_000)
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    assert.match(waits.message, /^lackey asks: Round to cents\?/);
+    await until('the message that lackey asks', () => said.find(text => text.includes('Round to cents? · ctrl+m l r to answer')))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+
+    // Put inline writes it under the instruction, as a comment
+    const inline = await until('Put inline', () => actionStarting(uri, 'lackey: Put inline', waits.range.start.line));
+    await vscode.commands.executeCommand(inline.command!.command, ...(inline.command!.arguments ?? []));
+    const lineOf = (text: string) => {
+      const lines = doc.getText().split('\n');
+      const at = lines.findIndex(line => line.includes(text));
+      return at < 0 ? undefined : at;
+    };
+    const question = await until('the question in the buffer', () => lineOf('# lackey asks: Round to cents?'))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}\n${doc.getText()}`); });
+
+    // the answer is what the person types under it, in their own words; its line says the key
+    const indent = doc.lineAt(question).text.match(/^\s*/)![0];
+    await editor.edit(edit => edit.insert(new vscode.Position(question + 1, 0), `${indent}# round to cents, half up\n`));
+    const hint = await until('the send hint on the answer', () => vscode.languages.getDiagnostics(uri)
+      .find(d => d.source === 'lackey' && d.code === 'answer' && d.range.start.line === question + 1))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}\n${doc.getText()}`); });
+    assert.equal(hint.message, 'lackey: your answer · ctrl+m a sends it');
+    // typing it sends nothing: only the key does (R14)
+    assert.ok(!JSON.stringify(fakeLog()).includes('the person answered'), why(ws, uri));
+
+    // the do-this key on the answer sends it: it is the agent's answer, word for word
+    await press('lackey.keys.do', doc, question + 1);
+    await until('the answer at the agent', () => (JSON.stringify(fakeLog()).includes('the person answered: round to cents, half up') ? true : undefined))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    await until('the task done', () => (/"state":"done"/.test(state(ws, 'tasks.jsonl').trim().split('\n').pop() ?? '') ? true : undefined))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}`); });
+    // the question and its answer leave the code file once the task is done (R10); the journal keeps both
+    await until('the question and answer out of the code', () => (lineOf('lackey asks') === undefined && lineOf('half up') === undefined ? true : undefined))
+      .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}\n${doc.getText()}`); });
+    assert.equal(doc.lineAt(asked).text, 'def ship(cart):');
   });
 });

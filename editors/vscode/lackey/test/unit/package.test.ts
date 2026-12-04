@@ -35,7 +35,7 @@ test('each_chord_calls_its_command_in_an_editor_only', () => {
     assert.ok(commands.some((c: { command: string }) => c.command === command), command);
     assert.deepEqual(keybindings.filter((b: { command: string }) => b.command === command), keys.map(key => ({ command, key, when: 'editorTextFocus' })));
   }
-  assert.equal(keybindings.length, KEYS.flatMap(k => k.keys).length + 2);
+  assert.equal(keybindings.length, KEYS.flatMap(k => k.keys).length + 3);
 });
 
 test('ctrl_m_u_undoes_lackeys_task_when_it_is_the_last_change_or_none_is', () => {
@@ -50,4 +50,18 @@ test('the_commands_are_in_the_lackey_category_with_plain_titles', () => {
     assert.equal(c.category, 'lackey');
     assert.doesNotMatch(c.title, /sorcerer|lackey:/i);
   }
+});
+
+test('the_task_view_is_in_the_explorer_and_ctrl_m_l_t_and_the_status_bar_reveal_it', () => {
+  const { views, commands, keybindings, menus } = manifest.contributes;
+  assert.deepEqual(views.explorer.map((view: { id: string }) => view.id), ['lackey.task']);
+  assert.deepEqual(keybindings.filter((b: { command: string }) => b.command === 'lackey.task.show'),
+    [{ command: 'lackey.task.show', key: 'ctrl+m l t' }]);
+  const names = commands.map((c: { command: string }) => c.command);
+  for (const wanted of ['show', 'open', 'goToQuestion', 'diff', 'save', 'saveAll', 'journal', 'stop']) {
+    assert.ok(names.includes(`lackey.task.${wanted}`), wanted);
+  }
+  // the commands that need a row are not in the palette
+  const hidden = menus.commandPalette.map((m: { command: string }) => m.command);
+  assert.deepEqual(hidden, ['lackey.task.open', 'lackey.task.goToQuestion', 'lackey.task.diff', 'lackey.task.save']);
 });

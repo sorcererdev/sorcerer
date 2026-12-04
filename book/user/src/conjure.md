@@ -325,7 +325,9 @@ Some more, as a project would write them:
 | Zig, in the file itself (`test "…"` blocks) | `tests_for = "{= dir =}/{= stem =}.zig"` |
 
 Without a `[test]`, conjure works from the file and its imports alone, and `conjure doctor` lists
-the language without `tests`. A pack can carry the table for the projects made from it: its
+the language without `tests`. Its `test convention` row also names each language your project
+uses that has none, with the file to write and a line to put in it. The row reads `warn`, a
+notice: doctor still exits 0 (only a `FAIL` row makes it exit 2). Languages with no units (JSON, Markdown) are never named. A pack can carry the table for the projects made from it: its
 `.sorcerer/languages/` is copied in with the rest of its `.sorcerer/`.
 
 ## What conjure may write
@@ -386,8 +388,9 @@ total (verb `decide`).
 - A drop that looks unintended, an unsure one, and one Jev was not asked about (no key, the call
   failed, more than 5) are in the step message: `conjure: changed seat_walk_in.rs (1 line) ·
   seat the walk-in · asked again for commands-use-ports · dropped: std::fs::write in
-  seat_walk_in.rs (looks unintended)` (`maybe unintended`, `not checked`). The command line prints
-  `dropped: …` on its own line.
+  seat_walk_in.rs (looks unintended)` (`maybe unintended`, `not checked`). Jev reads both answers
+  whole; when they are larger than it can read, even with its long context, the drops say `not
+  checked: larger than Jev can read`. The command line prints `dropped: …` on its own line.
 - A drop Jev calls legitimate is said quietly: on the change's mark (`dropped on purpose:
   std::fs::write in seat_walk_in.rs (moved elsewhere)`), on the command line, and in the change's
   record (`retry_drops` in `changes.jsonl`, every drop with its verdict).
@@ -448,7 +451,8 @@ conjure: today's budget ($3.00) is spent. Conjuring resumes tomorrow; "conjure c
 - call a model in a test: its tests and its eval replay recorded replies.
 
 `conjure doctor` prints a row for git, the provider and what its aliases mean, your settings, the
-languages (and whether each has its test and import tables), scry's findings file, whether changes
+languages (and whether each has its test and import tables), the languages that still need a
+test convention, scry's findings file, whether changes
 are checked against spellbook's rules, the ledger,
 the records and whether the editor's server needs the project trusted. `conjure trust` puts the
 project on the same trust list as `scry trust`, for a project whose config runs code or moves

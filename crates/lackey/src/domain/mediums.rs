@@ -49,7 +49,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "ask",
-            description: "Ask the person to decide, with two to four options, and wait for the answer. how: actions (choices on a line, give file and line), picker (a list to pick from). After two minutes with no answer you are told to carry on with the default.",
+            description: "Ask the person a question. Lackey places it where they read it: under the instruction, or in the task's note. They answer in their own words, or pick an option when you give two to four. If no answer comes within two minutes you are told so: finish what does not depend on it and stop; you are resumed with the answer.",
             schema: ask_schema,
         },
         ToolDefinition {
@@ -119,26 +119,17 @@ fn note_schema() -> Value {
 fn ask_schema() -> Value {
     object(
         &[
-            ("question", text_field("the question, one sentence")),
+            ("question", text_field("the question, as long as it needs")),
             (
                 "options",
-                json!({ "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 4 }),
+                json!({ "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 4, "description": "answers to pick from, when there are some: two to four" }),
             ),
-            (
-                "how",
-                json!({ "type": "string", "enum": ["actions", "picker", "edit"] }),
-            ),
-            (
-                "file",
-                text_field("where to ask, relative to the root (for actions)"),
-            ),
-            ("line", number_field("the line, from 1")),
             (
                 "default",
-                text_field("the option you will take if no answer comes"),
+                text_field("the option you would take, when you would take one"),
             ),
         ],
-        &["question", "options"],
+        &["question"],
     )
 }
 
@@ -177,25 +168,13 @@ pub enum MarkSeverity {
     Hint,
 }
 
-/// How a question is put to the person.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AskWay {
-    /// One code action per option on the line.
-    Actions,
-    /// A list to pick from (`window/showMessageRequest`).
-    Picker,
-    /// A mark answered by editing the line; this prototype offers it as actions.
-    Edit,
-}
-
-/// A question for the person.
+/// A question the agent asks the person: any length, answered in their own words or by one of
+/// its options (none, or two to four).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     pub question: String,
     pub options: Vec<String>,
-    pub how: AskWay,
-    /// Where to ask: a file relative to the root and a line from 1.
-    pub at: Option<(String, u32)>,
+    /// The option the agent would take, when it named one.
     pub default: Option<String>,
 }
 
@@ -274,25 +253,15 @@ pub fn tool_call_of(name: &str, arguments: &Value) -> Result<ToolCall, String> {
     }
 }
 
+/// An `ask`: its question, and its options when it gives two to four.
 fn ask_of(arguments: &Value, question: String) -> Result<ToolCall, String> {
     let options = strings_of(&arguments["options"]);
-    if options.len() < 2 {
-        return Err("ask needs two to four options".to_string());
+    if options.len() == 1 || options.len() > 4 {
+        return Err("ask takes no options, or two to four".to_string());
     }
-    let how = match arguments["how"].as_str() {
-        Some("picker") => AskWay::Picker,
-        Some("edit") => AskWay::Edit,
-        _ => AskWay::Actions,
-    };
-    let at = arguments["file"].as_str().map(|file| {
-        let line = arguments["line"].as_u64().unwrap_or(1).max(1) as u32;
-        (file.to_string(), line)
-    });
     Ok(ToolCall::Ask(Ask {
         question,
-        options: options.into_iter().take(4).collect(),
-        how,
-        at,
+        options,
         default: arguments["default"].as_str().map(String::from),
     }))
 }
@@ -361,17 +330,41 @@ mod tests {
     }
 
     #[test]
-    fn an_ask_needs_two_options_and_takes_at_most_four() {
-        assert!(tool_call_of("ask", &json!({ "question": "q", "options": ["a"] })).is_err());
-        let Ok(ToolCall::Ask(ask)) = tool_call_of(
-            "ask",
-            &json!({ "question": "q", "options": ["a", "b", "c", "d", "e"], "how": "picker", "file": "x.txt", "line": 4 }),
-        ) else {
-            panic!();
-        };
-        assert_eq!(ask.options.len(), 4);
-        assert_eq!(ask.how, AskWay::Picker);
-        assert_eq!(ask.at, Some(("x.txt".into(), 4)));
+    fn an_ask_takes_no_options_or_two_to_four_and_a_default() {
+        let ask = |arguments: Value| tool_call_of("ask", &arguments);
+        assert_eq!(
+            ask(json!({ "question": "Which tables does it touch, and why?" })),
+            Ok(ToolCall::Ask(Ask {
+                question: "Which tables does it touch, and why?".into(),
+                options: Vec::new(),
+                default: None,
+            }))
+        );
+        assert_eq!(
+            ask(json!({ "question": "q", "options": ["a"] })),
+            Err("ask takes no options, or two to four".into())
+        );
+        assert!(ask(json!({ "question": "q", "options": ["a", "b", "c", "d", "e"] })).is_err());
+        assert_eq!(
+            ask(
+                json!({ "question": "Rename the table?", "options": ["rename it", "keep it"], "default": "keep it" })
+            ),
+            Ok(ToolCall::Ask(Ask {
+                question: "Rename the table?".into(),
+                options: vec!["rename it".into(), "keep it".into()],
+                default: Some("keep it".into()),
+            }))
+        );
+    }
+
+    #[test]
+    fn the_ask_schema_has_no_place_and_no_way_to_ask() {
+        let schema = ask_schema();
+        let properties = schema["properties"].as_object().unwrap();
+        let mut names: Vec<&str> = properties.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["default", "options", "question"]);
+        assert_eq!(schema["required"], json!(["question"]));
     }
 
     #[test]

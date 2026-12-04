@@ -48,6 +48,11 @@
         "category": "lackey"
       },
       {
+        "command": "lackey.keys.goToQuestion",
+        "title": "Go to lackey's question",
+        "category": "lackey"
+      },
+      {
         "command": "lackey.keys.stop",
         "title": "Stop the running task",
         "category": "lackey"
@@ -86,6 +91,51 @@
         "command": "lackey.keys.undoLast",
         "title": "Undo the last change",
         "category": "lackey"
+      },
+      {
+        "command": "lackey.task.show",
+        "title": "Show the task",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.task.open",
+        "title": "Open the file",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.task.goToQuestion",
+        "title": "Go to the question",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.task.diff",
+        "title": "Show the file's diff",
+        "category": "lackey",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "lackey.task.save",
+        "title": "Save the file",
+        "category": "lackey",
+        "icon": "$(save)"
+      },
+      {
+        "command": "lackey.task.saveAll",
+        "title": "Save all the task's files",
+        "category": "lackey",
+        "icon": "$(save-all)"
+      },
+      {
+        "command": "lackey.task.journal",
+        "title": "Show the task's journal",
+        "category": "lackey",
+        "icon": "$(book)"
+      },
+      {
+        "command": "lackey.task.stop",
+        "title": "Stop the task",
+        "category": "lackey",
+        "icon": "$(debug-stop)"
       }
     ],
     "keybindings": [
@@ -102,6 +152,11 @@
       {
         "command": "lackey.keys.stop",
         "key": "ctrl+m q",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.goToQuestion",
+        "key": "ctrl+m l r",
         "when": "editorTextFocus"
       },
       {
@@ -148,8 +203,85 @@
         "command": "lackey.keys.undoLast",
         "key": "ctrl+m u",
         "when": "editorTextFocus && !sorcerer.lastChange"
+      },
+      {
+        "command": "lackey.task.show",
+        "key": "ctrl+m l t"
       }
-    ]
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "lackey.task",
+          "name": "Lackey task"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "lackey.task",
+        "contents": "No lackey task yet. Ask for something on a line (ctrl+m a), and the task shows here."
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "lackey.task.open",
+          "when": "false"
+        },
+        {
+          "command": "lackey.task.goToQuestion",
+          "when": "false"
+        },
+        {
+          "command": "lackey.task.diff",
+          "when": "false"
+        },
+        {
+          "command": "lackey.task.save",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "lackey.task.saveAll",
+          "when": "view == lackey.task && lackey.taskUnsaved",
+          "group": "navigation@1"
+        },
+        {
+          "command": "lackey.task.journal",
+          "when": "view == lackey.task",
+          "group": "navigation@2"
+        },
+        {
+          "command": "lackey.task.stop",
+          "when": "view == lackey.task && lackey.taskRunning",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "lackey.task.diff",
+          "when": "view == lackey.task && viewItem =~ /^lackeyFile\\.(saved|unsaved)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "lackey.task.save",
+          "when": "view == lackey.task && viewItem == lackeyFile.unsaved",
+          "group": "inline@2"
+        },
+        {
+          "command": "lackey.task.open",
+          "when": "view == lackey.task && viewItem =~ /^lackeyFile\\./",
+          "group": "1_open"
+        },
+        {
+          "command": "lackey.task.goToQuestion",
+          "when": "view == lackey.task && viewItem == lackey.ask",
+          "group": "1_open"
+        }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run build",

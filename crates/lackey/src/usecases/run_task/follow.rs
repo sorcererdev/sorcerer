@@ -10,18 +10,22 @@ use crate::domain::budget::{spent_today, triage_allows, triage_spent_today};
 use crate::domain::final_text::{
     FinalTextKind, ends_in_a_question, final_text_kind_of, final_text_question,
 };
+use crate::domain::jev_window::JevWindow;
 use crate::domain::mediums::is_a_medium;
-use crate::domain::placement::ReplyKind;
+use crate::domain::placement::{QuestionOptions, ReplyKind, question_reply_text};
 use crate::domain::session_spend::SessionSpend;
 use crate::domain::status::{CommandVerdict, activity_of, command_activity};
-use crate::domain::task::{TaskRecord, TaskState};
+use crate::domain::task::{OpenQuestion, TaskRecord, TaskState};
 use crate::ports::agent::NextEvent;
 use crate::ports::editor::{JournalEntry, TaskReply};
 
 use super::finish::{Ending, finish_task};
-use super::showing::{heard_from_the_agent, show_activity, show_quiet_when_due, show_steps};
+use super::showing::{
+    heard_from_the_agent, show_activity, show_composing, show_quiet_when_due, show_steps,
+};
 use super::start::StartedTask;
 use super::task_deps::{LiveTask, TaskDeps};
+use super::tool_calls::question_id;
 
 /// How long one look at the agent waits before checking for a stop.
 const LOOK: Duration = Duration::from_millis(200);
@@ -119,8 +123,19 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
             model,
             usage,
         } => live.used(message_id, model, *usage),
+        AgentEvent::Thinking => show_activity(live, "thinking", deps),
+        AgentEvent::Trouble { what } => show_activity(live, &trouble_text(what), deps),
+        AgentEvent::Composing { tool, path, lines } => {
+            show_composing(live, tool, path, *lines, deps);
+        }
         AgentEvent::Text { .. } | AgentEvent::Finished(_) | AgentEvent::SessionGone => {}
     }
+}
+
+/// What the line says while the agent waits on Claude: `waiting on Claude (retrying (attempt 2
+/// of 10))`.
+fn trouble_text(what: &str) -> String {
+    format!("waiting on Claude ({what})")
 }
 
 /// Keeps the session's id on the record. A run that finds itself in another session than the
@@ -161,8 +176,9 @@ fn saw_tool_use(live: &LiveTask, name: &str, input: &Value, parent: Option<&str>
     }
 }
 
-/// One entry in the journal file, and the editor told of it.
-fn journal(live: &LiveTask, heading: &str, text: &str, deps: &TaskDeps) {
+/// One entry in the journal file, and the editor told of it (its view of the task shows the
+/// last ones). Every entry the person would want to see live goes through here.
+pub(super) fn journal(live: &LiveTask, heading: &str, text: &str, deps: &TaskDeps) {
     let _ = deps.journal.write(&live.id, heading, text);
     deps.editor.journal_entry(
         &live.id,
@@ -176,7 +192,8 @@ fn journal(live: &LiveTask, heading: &str, text: &str, deps: &TaskDeps) {
 /// The agent's final text, so nothing it decided to say is lost (R8):
 ///
 /// 1. Jev sorts it (`final_text_kind`): a question or a report is placed like any reply, and
-///    nothing new is only journaled.
+///    nothing new is only journaled. A question parks the task on it; when the task already
+///    waits on a question it asked with `ask`, the text is placed as a report beside it.
 /// 2. Without Jev's answer, the rule without a model: posted when the turn used no medium (a
 ///    notification when short, else a reply), and kept as a question when it ends in `?`.
 ///
@@ -188,7 +205,12 @@ fn post_final_text(live: &LiveTask, finished: &Finished, deps: &TaskDeps) {
         return;
     }
     match sorted_by_jev(live, text, deps).or_else(|| sorted_without_jev(live, text)) {
-        Some(FinalTextKind::Question) => post_reply(live, text, ReplyKind::Question, deps),
+        // one question waits at a time: the task parks on the one it asked, and these last
+        // words are placed for the person to read with it
+        Some(FinalTextKind::Question) if live.record().question.is_some() => {
+            post_reply(live, text, ReplyKind::Report, deps);
+        }
+        Some(FinalTextKind::Question) => park_on_the_question(live, text, deps),
         Some(FinalTextKind::Report) => post_reply(live, text, ReplyKind::Report, deps),
         Some(FinalTextKind::Nothing) => journal(live, "nothing new (final text)", text, deps),
         None => {
@@ -212,9 +234,20 @@ fn sorted_by_jev(live: &LiveTask, text: &str, deps: &TaskDeps) -> Option<FinalTe
         return None;
     }
     let question = final_text_question(text, &live.told_so_far());
-    let answers = decider.ask(&[question], &live.cancel).ok()?;
-    answers.first().and_then(final_text_kind_of)
+    match decider.ask(&[question], &live.cancel) {
+        Ok(answers) => answers.first().and_then(final_text_kind_of),
+        Err(error) => {
+            if JevWindow::of_failure(&error) == JevWindow::Exceeded {
+                journal(live, FINAL_TEXT_TOO_LARGE, &error.to_string(), deps);
+            }
+            None
+        }
+    }
 }
+
+/// The journal's heading when the final text, with what the turn told, is larger than Jev can
+/// read: it is sorted by the rule without Jev instead, and nothing is cut to make it fit.
+const FINAL_TEXT_TOO_LARGE: &str = "final text larger than Jev can read; sorted without Jev";
 
 /// The rule without Jev: a text that ends in `?` is a question; one the turn did not cover
 /// with a medium is posted, a notification when short and on one line (`None`), else a report;
@@ -229,6 +262,31 @@ fn sorted_without_jev(live: &LiveTask, text: &str) -> Option<FinalTextKind> {
     }
 }
 
+/// A final text that asks (R8): placed as a question and kept on the record, so the task parks
+/// `waiting` on it and the answer resumes the session, as a question asked with `ask` does.
+fn park_on_the_question(live: &LiveTask, text: &str, deps: &TaskDeps) {
+    let record = live.record();
+    let options = QuestionOptions::default();
+    let asked = question_reply_text(text);
+    let reply = TaskReply {
+        task: &record,
+        title: &live.title,
+        text: &asked,
+        kind: ReplyKind::Question,
+        options: Some(&options),
+    };
+    let question = OpenQuestion {
+        id: question_id(live, deps),
+        text: text.to_string(),
+        options: Vec::new(),
+        default: None,
+        placed: deps.editor.reply(&reply).unwrap_or_default(),
+    };
+    let asking = live.update(|record| record.question = Some(question.clone()));
+    let _ = deps.editor.ask(&asking, &question, Duration::ZERO);
+    journal(live, "question (final text)", text, deps);
+}
+
 /// The final text sent to the editor to be placed, and journaled.
 fn post_reply(live: &LiveTask, text: &str, kind: ReplyKind, deps: &TaskDeps) {
     let record = live.record();
@@ -237,6 +295,7 @@ fn post_reply(live: &LiveTask, text: &str, kind: ReplyKind, deps: &TaskDeps) {
         title: &live.title,
         text,
         kind,
+        options: None,
     };
     let _ = deps.editor.reply(&reply);
     journal(live, &format!("{} (final text)", kind.word()), text, deps);
@@ -262,7 +321,6 @@ mod tests {
     use chrono::DateTime;
 
     use super::*;
-    use crate::domain::task::OpenQuestion;
 
     fn finished(is_error: bool) -> Ending {
         Ending::Finished(Finished {
@@ -284,6 +342,7 @@ mod tests {
                 text: "Rename the table too?".into(),
                 options: Vec::new(),
                 default: None,
+                placed: Default::default(),
             }),
             ..plain.clone()
         };

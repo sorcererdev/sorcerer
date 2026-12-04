@@ -35,9 +35,10 @@ Conjure is in five layers (see [Architecture](architecture.md)).
 - `conjure_change/retry_drops.rs`: `drops_of_retry(TwoAnswers, deps)`: `names_of_the_change`
   reads each touched file before, after the first answer and after the retry
   (`ProjectContext::names_in`), `dropped_by_retry` finds what the first added and the retry lost,
-  and `verdicts_of` asks `ChangeDeps::decider` (Jev; `None` gives `DropVerdict::NotChecked`) with
+  and `verdicts_of` asks `ChangeDeps::decider` (Jev; `None` or a failed call gives
+  `DropVerdict::NotChecked`, `Error::TooLong` gives `DropVerdict::TooLargeForJev`) with
   `drop_questions` over `retry_asked` (the broken rules, the retry's goal, both answers as unified
-  diffs). Never holds a change back.
+  diffs, each whole: nothing is cut to fit). Never holds a change back.
 - `conjure_change/rules_check.rs`: `rules_broken_by(files, deps)`: the new texts through
   `ChangeDeps::checker`; only when they have an error, the old texts too; `rules_broken` between
   them. Texts that cannot be checked break nothing.
@@ -142,7 +143,9 @@ made against what the writer was shown and a disk that moved on meanwhile is see
 
 **Command line** (`src/cli/`): `arguments.rs` (the clap types), `run_cli.rs` (`main`, `main_with`,
 `run_command`), `console.rs`, `run.rs`
-(`conjure FILE:LINE`), `doctor.rs`, `cost.rs`, `log.rs`, `trust.rs`, `lsp.rs` (`conjure lsp`:
+(`conjure FILE:LINE`), `doctor.rs` (a `DoctorRow` each with a `Finding`, core's `domain/doctor.rs`: `Ok`, `Warn` or
+`Fail`; `test_convention_row` and `missing_test_convention_text` give a `Warn` naming the used
+languages with units and no `[test] tests_for`), `cost.rs`, `log.rs`, `trust.rs`, `lsp.rs` (`conjure lsp`:
 `serve` over stdio with `ServerConfig::live`), `format.rs`.
 
 ## One change, end to end
@@ -369,7 +372,7 @@ named as the provider's `runner` in the project's config (VS Code on macOS may p
 shell's PATH, with the real `claude`, before the test's), trusts the project with the built `conjure trust` (config and cache
 directories of the run's own: `XDG_*`, or `APPDATA` and `LOCALAPPDATA`), and launches VS Code;
 `test/e2e/conjure.test.ts` runs *Conjure here*, sees the unsaved change in the buffer with the disk
-unchanged, the new test file open and the mark, then *conjure: Undo*. Ubuntu and Windows run it.
+unchanged, the new test file open and the mark, then *conjure: Undo*. Ubuntu and Windows run it. The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server.
 
 **Neovim** (`sorcerer.nvim`, `lua/sorcerer/conjure.lua`; off by default, `conjure = { enabled =
 true }`). `M.attach(buf)` starts `vim.lsp.start({ name = "conjure", cmd, root_dir, flags = {

@@ -33,8 +33,8 @@ struct LackeyServer {
 impl LackeyServer {
     /// The server for the root the editor sent (the working directory when it sent none). A
     /// task a server that died left running is recorded `interrupted` (one asking with its
-    /// question kept, `waiting`; a waiting one is left waiting), and notes kept in their old
-    /// place are moved to `.sorcerer/notes/`.
+    /// question kept, `waiting`; a waiting one is left waiting, its question up again), and
+    /// notes kept in their old place are moved to `.sorcerer/notes/`.
     fn start(cfg: ServerConfig, client: Client, root: Option<PathBuf>) -> LackeyServer {
         let root = root.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
         let server = Arc::new(Server::new(cfg, client, root));
@@ -63,11 +63,15 @@ impl Server {
         };
         let store = JsonlTaskStore::at(state.tasks());
         let Ok(rows) = store.read() else { return };
-        for task in &rows.tasks {
-            if let Some(state) = task.after_its_runner_ended() {
-                record_task_end(task, state, &store, self.cfg.clock.as_ref());
-            }
-        }
+        let now: Vec<_> = rows
+            .tasks
+            .into_iter()
+            .map(|task| match task.after_its_runner_ended() {
+                Some(state) => record_task_end(&task, state, &store, self.cfg.clock.as_ref()),
+                None => task,
+            })
+            .collect();
+        self.questions_left_waiting(&now);
     }
 }
 
@@ -91,6 +95,7 @@ impl Product for LackeyServer {
     }
 
     fn closed(&mut self, path: &Path) {
+        self.server.file_closed(path);
         self.server.client.publish(path, Vec::new());
     }
 

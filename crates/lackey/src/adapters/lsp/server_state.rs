@@ -14,11 +14,13 @@ use sorcerer_lsp::{Client, Jobs, WorkDone};
 
 use crate::adapters::task_runner::TaskRunner;
 use crate::domain::mediums::MarkSeverity;
+use crate::usecases::run_task::LiveTask;
 
-use super::asks::PendingAsk;
+use super::asks::{PendingAsk, PendingChoice};
 use super::placed::TaskReplies;
 use super::server_config::ServerConfig;
-use super::tasks::ShownTask;
+use super::task_state::{TaskSends, ViewedTask};
+use super::tasks::{ShownFile, ShownTask};
 use super::working::WorkingOn;
 
 /// The server, shared by the main loop, the idle jobs, the task's thread and its helpers'.
@@ -37,8 +39,9 @@ pub(super) struct Server {
     pub runner: Mutex<Option<Arc<TaskRunner>>>,
     /// Each running task's look at each file (relative): what it last saw or wrote.
     pub task_looks: Mutex<HashMap<String, HashMap<PathBuf, String>>>,
-    /// What each task last wrote to each file (relative), for its undo.
-    pub written: Mutex<HashMap<String, HashMap<PathBuf, String>>>,
+    /// The files each running task has written, in the order it first wrote them: its text
+    /// before and after, for its undo, its diff and its view.
+    pub writing: Mutex<HashMap<String, Vec<ShownFile>>>,
     /// The files (relative) each running task was sent the editor's unsaved text of, so its
     /// next `write_file` there may land.
     pub told_unsaved: Mutex<HashMap<String, HashSet<PathBuf>>>,
@@ -50,10 +53,20 @@ pub(super) struct Server {
     pub shown: Mutex<Vec<ShownTask>>,
     /// The marks a task's agent put, by the editor's path.
     pub said: Mutex<HashMap<PathBuf, Vec<SaidMark>>>,
-    pub asks: Mutex<Vec<PendingAsk>>,
+    /// The permission questions waiting on a line (an editor with no picker).
+    pub asks: Mutex<Vec<PendingChoice>>,
+    /// The agent's questions up in the editor: waited on, parked, or answered and kept until
+    /// their task ends.
+    pub questions: Mutex<Vec<PendingAsk>>,
     /// How many questions have been put on a line: each one's id is `<task>-<count>`, never
     /// reused, even when two subagents ask at once and an earlier question is gone.
     pub asks_put: AtomicU64,
+    /// The running task, as its view reads it (its record, its start).
+    pub live_task: Mutex<Option<Arc<LiveTask>>>,
+    /// What the latest task said about itself, for its view (`sorcerer/task`).
+    pub viewed: Mutex<Option<ViewedTask>>,
+    /// When the view was last sent, so it is sent at most four times a second.
+    pub task_sends: Mutex<TaskSends>,
     /// A task's replies, each with where it is: placed by Jev, moved by the person, or waiting
     /// on its instruction's line.
     pub task_replies: Mutex<TaskReplies>,
@@ -82,14 +95,18 @@ impl Server {
             head: Mutex::default(),
             runner: Mutex::default(),
             task_looks: Mutex::default(),
-            written: Mutex::default(),
+            writing: Mutex::default(),
             told_unsaved: Mutex::default(),
             progress: Mutex::default(),
             working: Mutex::default(),
             shown: Mutex::default(),
             said: Mutex::default(),
             asks: Mutex::default(),
+            questions: Mutex::default(),
             asks_put: AtomicU64::new(0),
+            live_task: Mutex::default(),
+            viewed: Mutex::default(),
+            task_sends: Mutex::default(),
             task_replies: Mutex::default(),
             placing: Mutex::default(),
         }
@@ -179,4 +196,66 @@ pub(super) const NOT_TRUSTED: &str =
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Reads what a mutex holds and sends it, keeping the lock until the send is done, so no other
+/// thread can change it and send in between: the last thing sent is always the newest.
+///
+/// Example: the main thread reads the marks to send after the person typed, and the task's
+/// thread adds a `writing…` mark. Had the lock been let go between the read and the send, the
+/// task's thread could send both marks first and the main thread then send its older list,
+/// leaving the editor without the `writing…` mark.
+///
+/// The send must not wait on this lock or on anything that waits on it. Lackey's sends hand a
+/// message to the connection's writer thread and wait until it takes it (the channel holds no
+/// message, so a send waits while the one before is written to the editor); the writer thread
+/// takes no lock of the server's, so the wait always ends while the editor reads.
+pub(super) fn send_newest<T, S>(
+    mutex: &Mutex<T>,
+    read: impl FnOnce(&T) -> S,
+    send: impl FnOnce(S),
+) {
+    let held = lock(mutex);
+    send(read(&held));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    /// 2026-12-04: the main thread read the marks, the task's thread added one and sent, then
+    /// the main thread sent what it had read, and the editor lost the new mark.
+    #[test]
+    fn a_send_held_up_after_its_read_is_never_overtaken_by_a_newer_one() {
+        let (marks, sent) = (&Mutex::new(1), &Mutex::new(Vec::new()));
+        let (in_send, older_is_sending) = mpsc::channel();
+        let (open_gate, gate) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let older = scope.spawn(move || {
+                send_newest(
+                    marks,
+                    |marks| *marks,
+                    |marks| {
+                        in_send.send(()).unwrap();
+                        gate.recv().unwrap();
+                        lock(sent).push(marks);
+                    },
+                );
+            });
+            older_is_sending.recv().unwrap();
+            let changed_while_older_sends = marks.try_lock().map(|mut marks| *marks = 2).is_ok();
+            if changed_while_older_sends {
+                send_newest(marks, |marks| *marks, |marks| lock(sent).push(marks));
+            }
+            open_gate.send(()).unwrap();
+            older.join().unwrap();
+            if !changed_while_older_sends {
+                *lock(marks) = 2;
+                send_newest(marks, |marks| *marks, |marks| lock(sent).push(marks));
+            }
+        });
+        let sent = lock(sent).clone();
+        assert_eq!(sent.last(), Some(&2), "sent: {sent:?}");
+    }
 }

@@ -3,15 +3,23 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use lackey::adapters::task_runner::TaskRunner;
 use lackey::domain::agent_event::{AgentEvent, Finished};
+use lackey::domain::edits_text::FileEdit;
+use lackey::domain::loopback_message::RequestBody;
+use lackey::domain::mediums::MarkSeverity;
+use lackey::domain::placement::ReplyPlace;
 use lackey::domain::plan::{Step as PlanStep, StepState};
-use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
+use lackey::domain::status::TaskProgress;
+use lackey::domain::task::{FilesSettled, OpenQuestion, TaskRecord, TaskState};
 use lackey::domain::token_cost::TokenUsage;
 use lackey::ports::agent::{Session, SessionId};
-use lackey::usecases::run_task::TaskDeps;
+use lackey::ports::editor::{Asked, Editor, PermissionAsk, TaskReply, Written};
+use lackey::usecases::run_task::{LiveTask, TaskDeps, answer_request};
 use lackey::usecases::run_task::{ResumeOrder, ResumeRefused, TaskOrder, TaskRefused};
 use serde_json::{Value, json};
 use sorcerer_core::domain::errand::Errand;
@@ -377,35 +385,154 @@ fn a_write_to_an_agents_or_a_tools_config_is_refused() {
 }
 
 #[test]
-fn an_ask_is_answered_or_times_out_to_the_default() {
+fn an_answer_within_the_wait_is_the_ask_calls_result() {
     let run = run(
         vec![
             Step::Tool(
                 "ask",
-                json!({ "question": "A clock port?", "options": ["inject a clock port", "call now()"], "file": "src/cancel.txt", "line": 1, "default": "call now()" }),
-            ),
-            Step::Tool(
-                "ask",
-                json!({ "question": "Name it?", "options": ["Clock", "Timer"], "default": "Clock" }),
+                json!({ "question": "A clock port?", "options": ["inject a clock port", "call now()"], "default": "call now()" }),
             ),
             Step::Finish(0.2),
         ],
-        &["inject a clock port"],
+        &["inject a clock port, and name it Clock"],
     );
     assert_eq!(
         replies_text(&run.agent),
-        [
-            "the person chose: inject a clock port",
-            "no answer yet; carry on with the default (Clock)"
-        ]
+        ["the person answered: inject a clock port, and name it Clock"]
     );
-    let asked = run.editor.asked.lock().unwrap().clone();
-    assert_eq!(asked[0].at, Some(("src/cancel.txt".into(), 1)));
+    let asked = run.editor.questions.lock().unwrap().clone();
+    assert_eq!(asked[0].text, "A clock port?");
+    assert_eq!(asked[0].options, ["inject a clock port", "call now()"]);
+    assert_eq!(asked[0].default.as_deref(), Some("call now()"));
+    assert!(
+        run.editor.shown().iter().any(|shown| shown
+            == "reply (question): refuse late cancellations: lackey asks: A clock port?"),
+        "placed as a question: {:?}",
+        run.editor.shown()
+    );
+    assert_eq!(run.record.state, TaskState::Done);
+    assert_eq!(run.record.question, None);
     let journal = run
         .project
         .state(&format!("tasks/{}/journal.md", run.record.id));
     assert!(
-        journal.contains("A clock port?\n→ inject a clock port"),
+        journal.contains("A clock port?\n→ inject a clock port, and name it Clock"),
+        "{journal}"
+    );
+}
+
+#[test]
+fn an_ask_nobody_answers_parks_the_task_waiting_and_charges_the_run() {
+    let run = run(
+        vec![
+            Step::Tool(
+                "ask",
+                json!({ "question": "How should the migration handle the foreign keys?" }),
+            ),
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/cancel.txt", "text": "refuse()\n" }),
+            ),
+            Step::Finish(0.4),
+        ],
+        &[],
+    );
+    assert_eq!(
+        replies_text(&run.agent)[0],
+        "No answer yet. Finish what does not depend on it, then stop; you will be resumed with the answer."
+    );
+    assert_eq!(run.record.state, TaskState::Waiting);
+    let question = run.record.question.clone().expect("the question is kept");
+    assert_eq!(
+        question.text,
+        "How should the migration handle the foreign keys?"
+    );
+    assert!(question.options.is_empty());
+    assert_eq!(
+        question.placed,
+        lackey::domain::placement::ReplyPlace::Note {
+            path: format!(".sorcerer/notes/{}-note.md", run.record.id)
+        }
+    );
+    assert!(close(run.record.cost_usd, 0.4), "{}", run.record.cost_usd);
+    let ledger = run.project.state("../ledger.jsonl");
+    assert!(ledger.contains("\"verb\":\"task\""), "{ledger}");
+    let (finished, done) = run.editor.finished.lock().unwrap()[0].clone();
+    assert_eq!(finished.state, TaskState::Waiting);
+    assert!(done.starts_with("lackey: paused with a question"), "{done}");
+}
+
+#[test]
+fn a_final_text_that_asks_is_placed_and_parks_the_task_even_after_a_write() {
+    let run = run(
+        vec![
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/cancel.txt", "text": "refuse()\n" }),
+            ),
+            Step::Event(AgentEvent::Finished(Finished {
+                cost: Some(lackey::domain::session_spend::CostReported::WholeSession(
+                    0.3,
+                )),
+                session_id: Some("s1".into()),
+                is_error: false,
+                text: "Refused under two hours. Should one hour be the cut instead?".into(),
+                turns: 2,
+            })),
+        ],
+        &[],
+    );
+    assert_eq!(run.record.state, TaskState::Waiting);
+    let question = run.record.question.clone().unwrap();
+    assert_eq!(
+        question.text,
+        "Refused under two hours. Should one hour be the cut instead?"
+    );
+    let asked = run.editor.questions.lock().unwrap().clone();
+    assert_eq!(asked, [question]);
+}
+
+#[test]
+fn a_second_ask_while_one_waits_is_not_put_and_the_task_parks_on_the_first() {
+    let run = run(
+        vec![
+            Step::Tool("ask", json!({ "question": "Rename the table too?" })),
+            Step::Tool("ask", json!({ "question": "And the foreign keys?" })),
+            Step::Event(AgentEvent::Finished(Finished {
+                cost: Some(lackey::domain::session_spend::CostReported::WholeSession(
+                    0.3,
+                )),
+                session_id: Some("s1".into()),
+                is_error: false,
+                text: "Eleven files are done. Which of the two do you want?".into(),
+                turns: 2,
+            })),
+        ],
+        &[],
+    );
+    let replies = replies_text(&run.agent);
+    assert!(replies[0].starts_with("No answer yet."), "{}", replies[0]);
+    assert!(
+        replies[1].starts_with("Not asked: your earlier question still waits")
+            && replies[1].contains("It was: Rename the table too?"),
+        "{}",
+        replies[1]
+    );
+    // one question was put to the person, and it is the one the task waits on: neither the
+    // second ask nor the last words that ask took its place
+    let asked = run.editor.questions.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(run.record.state, TaskState::Waiting);
+    assert_eq!(run.record.question, Some(asked[0].clone()));
+    assert_eq!(asked[0].text, "Rename the table too?");
+    // the last words are not dropped: placed as a reply beside the question
+    let shown = run.editor.shown.lock().unwrap().join("\n");
+    assert!(shown.contains("Which of the two do you want?"), "{shown}");
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert!(
+        journal.contains("And the foreign keys?\n→ not put: a question already waits"),
         "{journal}"
     );
 }
@@ -804,7 +931,9 @@ fn a_long_report_whose_only_question_is_its_last_line_is_sorted_as_a_question() 
     let run = told_then_ending(&last, Some(Arc::new(ReadingJev)));
     let shown = run.editor.shown();
     assert!(
-        shown[1].starts_with("reply (question): refuse late cancellations: The model is renamed"),
+        shown[1].starts_with(
+            "reply (question): refuse late cancellations: lackey asks: The model is renamed"
+        ),
         "{}",
         &shown[1][..80]
     );
@@ -817,11 +946,49 @@ fn with_no_jev_a_final_text_that_ends_in_a_question_is_kept_after_a_medium() {
         asks.editor.shown(),
         [
             "notify: lackey: renamed 16 files",
-            "reply (question): refuse late cancellations: Renamed. Rename the table too?"
+            "reply (question): refuse late cancellations: lackey asks: Renamed. Rename the table too?"
         ]
     );
     let says = told_then_ending("Renamed.", None::<Arc<StubJev>>);
     assert_eq!(says.editor.shown(), ["notify: lackey: renamed 16 files"]);
+}
+
+/// A Jev whose every request is over what it can read.
+struct TooLargeJev;
+
+impl Decider for TooLargeJev {
+    fn ask(
+        &self,
+        _: &[Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "the request is larger than Jev can read, even with the long context".into(),
+        })
+    }
+}
+
+#[test]
+fn a_final_text_larger_than_jev_can_read_is_sorted_by_the_rule_and_the_journal_says_so() {
+    let run = told_then_ending(
+        "Renamed. Rename the table too?",
+        Some(Arc::new(TooLargeJev)),
+    );
+    assert_eq!(
+        run.editor.shown(),
+        [
+            "notify: lackey: renamed 16 files",
+            "reply (question): refuse late cancellations: lackey asks: Renamed. Rename the table too?"
+        ]
+    );
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert!(
+        journal.contains("## final text larger than Jev can read; sorted without Jev\n\njev: the request is larger than Jev can read"),
+        "{journal}"
+    );
 }
 
 #[test]
@@ -1229,6 +1396,24 @@ fn a_task_with_no_event_for_thirty_seconds_says_no_news() {
     );
 }
 
+/// The task's view in the editor shows the same journal as the file: a command's lines, which
+/// the permission tool writes, and the final text posted, reach the editor too.
+#[test]
+fn a_commands_lines_and_the_final_text_reach_the_editors_journal() {
+    let run = run(vec![Step::Bash("ls -a"), Step::Finish(0.1)], &["Deny"]);
+    let entries = run.editor.journal_entries.lock().unwrap().clone();
+    for wanted in [
+        "tool: waiting for you: ls",
+        "tool: denied: ls",
+        "notify (final text): done",
+    ] {
+        assert!(
+            entries.contains(&wanted.to_string()),
+            "{wanted} in {entries:?}"
+        );
+    }
+}
+
 // Resume and the cap across runs (design 2.5). The first run ends as an ask nobody answered
 // would leave it: parked `waiting` on its question, with its session kept.
 
@@ -1238,6 +1423,7 @@ fn open_question() -> OpenQuestion {
         text: "The table is named orders. Rename it to purchases, or keep it?".into(),
         options: vec!["rename the table".into(), "keep the table".into()],
         default: Some("keep the table".into()),
+        placed: Default::default(),
     }
 }
 
@@ -1345,6 +1531,63 @@ fn an_answer_to_a_waiting_task_resumes_its_session_with_what_is_left_of_the_cap(
             .state(&format!("tasks/{}/journal.md", parked.task))
             .contains("keep the table, but add a TODO")
     );
+}
+
+impl Parked {
+    /// Records that the person saved, or took back, every file while the task waited.
+    fn settle(&self, settled: FilesSettled) {
+        let settled = self
+            .record()
+            .with_files_settled(settled, self.runner.deps().clock.now());
+        assert_eq!(settled.state, TaskState::Waiting);
+        self.runner.deps().tasks.append(&settled).unwrap();
+    }
+}
+
+/// 2026-12-04: saving a waiting task's files leaves it waiting; its end, once answered, keeps
+/// them when the resumed run wrote nothing more.
+#[test]
+fn a_task_whose_files_were_saved_while_it_waited_ends_kept() {
+    let parked = parked(vec![Step::Finish(0.3)], vec![vec![Step::Finish(0.4)]]);
+    parked.settle(FilesSettled::Kept);
+    let record = parked.answer("keep the table").unwrap();
+    assert_eq!(record.state, TaskState::Kept);
+    assert_eq!(parked.record().state, TaskState::Kept);
+}
+
+/// A resumed run that writes a file has a file not yet saved: it ends `done`, and saving that
+/// file keeps it.
+#[test]
+fn a_resumed_run_that_writes_again_ends_done_with_nothing_settled() {
+    let parked = parked(
+        vec![Step::Finish(0.3)],
+        vec![vec![
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/cancel.txt", "text": "cancel\n" }),
+            ),
+            Step::Finish(0.4),
+        ]],
+    );
+    parked.settle(FilesSettled::Kept);
+    let record = parked.answer("rename the table").unwrap();
+    assert_eq!(record.state, TaskState::Done);
+    assert_eq!(record.files_settled, None);
+}
+
+/// Undo on a waiting task takes its writes back and leaves it waiting; the answer tells the
+/// agent so, so it does not write the same edits again.
+#[test]
+fn an_undone_waiting_task_is_told_its_writes_were_taken_back_and_ends_undone() {
+    let parked = parked(vec![Step::Finish(0.3)], vec![vec![Step::Finish(0.4)]]);
+    parked.settle(FilesSettled::Undone);
+    let record = parked.answer("do it the other way").unwrap();
+    let prompt = parked.agent.requests.lock().unwrap()[1].prompt.clone();
+    assert!(
+        prompt.contains("took back every file you wrote"),
+        "{prompt}"
+    );
+    assert_eq!(record.state, TaskState::Undone);
 }
 
 #[test]
@@ -1669,4 +1912,163 @@ fn the_resume_message_names_the_files_still_unsaved() {
         "{prompt}"
     );
     assert!(prompt.contains("Files may have changed since you stopped: read before you write."));
+}
+
+/// A resumed task's clock goes on from what its earlier runs took, the wait for the answer left
+/// out: 4 minutes run, an hour parked, and the second run starts at 4m00s, not 1h4m.
+#[test]
+fn a_resumed_tasks_clock_counts_its_earlier_runs_and_not_the_wait() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let clock = Arc::new(MovableClock::thanksgiving());
+    let moves = |seconds: i64| {
+        let clock = clock.clone();
+        Step::Do(Arc::new(move || clock.advance(seconds)))
+    };
+    let agent = ScriptedAgent::playing(vec![
+        tool_use("Read", json!({ "file_path": "src/cancel.txt" })),
+        // long enough for the follow loop to have taken the event before the clock moves
+        Step::Sleep(300),
+        moves(240),
+        Step::Sleep(300),
+        Step::Finish(0.1),
+    ])
+    .then(vec![
+        tool_use("Grep", json!({ "pattern": "refuse" })),
+        Step::Sleep(300),
+        Step::Finish(0.1),
+    ]);
+    let runner =
+        TaskRunner::open(project.deps_on(editor.clone(), Arc::new(agent), clock.clone())).unwrap();
+    let first = runner.run(&order()).unwrap();
+    assert_eq!(first.seconds_run, 240);
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(open_question()),
+        ..first.clone()
+    };
+    runner.deps().tasks.append(&waiting).unwrap();
+    clock.advance(3600);
+    editor.progress.lock().unwrap().clear();
+
+    let resumed = runner
+        .answer(&ResumeOrder {
+            task: first.id.clone(),
+            answer: "keep the table".into(),
+            edits_since: None,
+        })
+        .unwrap();
+
+    let progress = editor.progress.lock().unwrap().clone();
+    let searching = progress
+        .iter()
+        .find(|line| line.contains("searching refuse"))
+        .unwrap_or_else(|| panic!("{progress:?}"));
+    assert!(searching.ends_with(" \u{b7} 4m00s"), "{searching}");
+    assert_eq!(
+        resumed.seconds_run, 240,
+        "the second run took no time on the clock"
+    );
+}
+
+/// 2026-12-04: the task's thread read its line, a helper's request changed it and showed it,
+/// then the task's thread sent what it had read, and the line said the older thing.
+#[test]
+fn a_line_held_up_on_its_way_to_the_editor_is_never_overtaken_by_a_newer_one() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let (reached, first_line_waits) = mpsc::channel();
+    let (open_gate, gate) = mpsc::channel();
+    let (line_sent, lines_sent) = mpsc::channel();
+    let editor = Arc::new(FirstLineHeldAtAGate {
+        inner: RecordingEditor::at(&project.root),
+        reached: Mutex::new(Some(reached)),
+        gate: Mutex::new(Some(gate)),
+        line_sent,
+    });
+    let deps = project.deps(editor.clone(), Arc::new(ScriptedAgent::playing(Vec::new())));
+    let live = LiveTask::new(TaskRecord::started(
+        "t-1",
+        "Refuse late cancellations.",
+        "src/cancel.txt",
+        1,
+        "2026-11-26T20:00:00Z".parse().unwrap(),
+    ));
+    // a command naming a fenced path is denied at once, and the line says so
+    let denied = |command: &str| RequestBody::Permission {
+        tool: "Bash".into(),
+        input: json!({ "command": command }),
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| answer_request(&live, &denied("ls .git"), &deps));
+        first_line_waits.recv().unwrap();
+        scope.spawn(|| answer_request(&live, &denied("cat .git/config"), &deps));
+        // nothing holds the second line up but the first: unheld, it is sent well within this
+        let _ = lines_sent.recv_timeout(Duration::from_millis(300));
+        open_gate.send(()).unwrap();
+    });
+    let progress = editor.inner.progress.lock().unwrap().clone();
+    assert!(
+        progress
+            .last()
+            .is_some_and(|line| line.contains("denied: cat")),
+        "{progress:?}"
+    );
+}
+
+/// A recording editor whose first status line waits at a gate, after saying it got there.
+struct FirstLineHeldAtAGate {
+    inner: RecordingEditor,
+    reached: Mutex<Option<mpsc::Sender<()>>>,
+    gate: Mutex<Option<mpsc::Receiver<()>>>,
+    line_sent: mpsc::Sender<()>,
+}
+
+impl Editor for FirstLineHeldAtAGate {
+    fn progress(&self, task: &str, progress: &TaskProgress) {
+        // taken first: a guard in the `if let` would keep the next line out while this one waits
+        let first = self.reached.lock().unwrap().take();
+        if let Some(reached) = first {
+            reached.send(()).unwrap();
+            let gate = self.gate.lock().unwrap().take().unwrap();
+            gate.recv().unwrap();
+        }
+        self.inner.progress(task, progress);
+        let _ = self.line_sent.send(());
+    }
+
+    fn notify(&self, text: &str) {
+        self.inner.notify(text);
+    }
+
+    fn mark(&self, task: &str, file: &Path, line: u32, text: &str, severity: MarkSeverity) {
+        self.inner.mark(task, file, line, text, severity);
+    }
+
+    fn ghost(&self, file: &Path, line: u32, lines: &[String]) {
+        self.inner.ghost(file, line, lines);
+    }
+
+    fn write_file(&self, task: &str, file: &Path, text: &str) -> Written {
+        self.inner.write_file(task, file, text)
+    }
+
+    fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace> {
+        self.inner.reply(reply)
+    }
+
+    fn ask(&self, task: &TaskRecord, question: &OpenQuestion, wait: Duration) -> Asked {
+        self.inner.ask(task, question, wait)
+    }
+
+    fn ask_permission(&self, task: &str, ask: &PermissionAsk, wait: Duration) -> Option<String> {
+        self.inner.ask_permission(task, ask, wait)
+    }
+
+    fn edits_since_look(&self, task: &str) -> Vec<FileEdit> {
+        self.inner.edits_since_look(task)
+    }
+
+    fn finished(&self, task: &TaskRecord, done_text: &str) {
+        self.inner.finished(task, done_text);
+    }
 }

@@ -10,10 +10,14 @@ import { Working } from './inline';
 import { registerKeys } from './keyActions';
 import { KEYS, keysByName, UNDO_LAST } from './keys';
 import { type OfferEnding, remembered } from './offer';
+import { parseSave, saveListed } from './save';
 import { BeforeTexts } from './showDiff';
 import { registerTaskMarks } from './taskMarks';
 import { LastChange, registerUndoLast } from './undoLast';
 import { parseWorking, spelledAs, type WorkingUnit } from './working';
+import { TaskBar } from './taskBar';
+import { registerTaskView, TaskTreeView } from './taskTreeView';
+import { parseTaskView, type TaskNode } from './taskView';
 
 const INSTALL_LINE =
   process.platform === 'win32'
@@ -22,7 +26,7 @@ const INSTALL_LINE =
 
 // the sorcerer/… notifications this extension draws; the server sends them only to an editor
 // that lists them, and falls back to what every editor shows otherwise
-const HANDLED = ['sorcerer/ghost', 'sorcerer/note', 'sorcerer/showDiff'];
+const HANDLED = ['sorcerer/ghost', 'sorcerer/note', 'sorcerer/showDiff', 'sorcerer/task', 'sorcerer/save'];
 
 // a notification the server ignores: sending it makes the client send the person's edits now,
 // not 250 ms later (see startFor)
@@ -34,9 +38,10 @@ const ASKED = 'lackey.declined';
 const DOWNLOAD = 'Download';
 const MYSELF = "I'll install it myself";
 
-// what each workspace folder's server draws: what it works on, and its ghosts
+// what each workspace folder's server draws: what it works on, its running task, and its ghosts
 interface Drawing {
   working: Working;
+  task: TaskBar;
   ghosts: Ghosts;
 }
 
@@ -50,6 +55,8 @@ const drawings = new Map<string, Drawing>();
 export interface LackeyApi {
   drawn(): WorkingUnit[];
   everDrawn(): WorkingUnit[];
+  status(): string[];
+  taskRows(): TaskNode[];
   ghosts(): Ghost[];
   everGhosts(): Ghost[];
   diffs(): ShownDiff[];
@@ -60,10 +67,11 @@ export interface LackeyApi {
 // 2. the person's edits reach it at once: VS Code's client holds a whole-text change back up to
 //    250 ms, and a task's write must never land over what was typed a moment ago (the server
 //    checks the buffer's version), so each change is followed by a notification that sends it;
-// 3. `sorcerer/working`, `sorcerer/ghost`, `sorcerer/note` and `sorcerer/showDiff` are drawn
-//    (Working, Ghosts, a note beside, BeforeTexts); everything else (marks, code actions, the
-//    picker, edits, progress) is VS Code's own.
-function startFor(binary: string, folder: vscode.WorkspaceFolder, before: BeforeTexts): void {
+// 3. `sorcerer/working`, `sorcerer/task`, `sorcerer/ghost`, `sorcerer/note` and
+//    `sorcerer/showDiff` are drawn (Working and its status bar, the task view, Ghosts, a note
+//    beside, BeforeTexts); everything else (marks, code actions, the picker, edits, progress) is VS
+//    Code's own.
+function startFor(binary: string, folder: vscode.WorkspaceFolder, before: BeforeTexts, tree: TaskTreeView): void {
   const key = folder.uri.toString();
   if (clients.has(key) || folder.uri.scheme !== 'file') return;
   const server: ServerOptions = { command: binary, args: ['lsp'], options: { env: { ...process.env } } };
@@ -82,10 +90,17 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder, before: Before
   };
   const lc: LanguageClient = new LanguageClient('lackey', 'Lackey', server, options);
   clients.set(key, lc);
-  const drawing: Drawing = { working: new Working(), ghosts: new Ghosts() };
+  const working = new Working();
+  const drawing: Drawing = { working, task: new TaskBar(working), ghosts: new Ghosts() };
   drawings.set(key, drawing);
   lc.onNotification('sorcerer/working', params =>
     drawing.working.show(spelledAs(parseWorking(params), spelledAsVsCode)));
+  lc.onNotification('sorcerer/task', params => {
+    const task = parseTaskView(params);
+    if (!task) return;
+    drawing.task.show({ ...task, home: { ...task.home, uri: spelledAsVsCode(task.home.uri) } });
+    tree.show(task, key);
+  });
   lc.onNotification('sorcerer/ghost', params => {
     const ghost = parseGhost(params);
     if (ghost) drawing.ghosts.show({ ...ghost, uri: spelledAsVsCode(ghost.uri) });
@@ -95,9 +110,13 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder, before: Before
     const diff = parseShowDiff(params);
     if (diff) void before.show(diff);
   });
+  lc.onNotification('sorcerer/save', params =>
+    void saveListed(parseSave(params), vscode.workspace.textDocuments, spelledAsVsCode));
   // a server that ends mid-work says no more: what it was working on, and its ghosts, go
   lc.onDidChangeState(e => {
     if (e.newState !== State.Stopped) return;
+    drawing.task.clear();
+    tree.clear(key);
     drawing.working.clear();
     drawing.ghosts.clear();
   });
@@ -124,6 +143,7 @@ async function openBeside(uri: string | undefined): Promise<void> {
 
 function disposeDrawing(key: string): void {
   const drawing = drawings.get(key);
+  drawing?.task.dispose();
   drawing?.working.dispose();
   drawing?.ghosts.dispose();
   drawings.delete(key);
@@ -145,18 +165,23 @@ export function activate(context: vscode.ExtensionContext): LackeyApi {
   registerKeys(context);
   registerUndoLast(context, UNDO_LAST, last);
   registerTaskMarks(context);
+  const tree = new TaskTreeView(spelledAsVsCode);
+  context.subscriptions.push(tree);
+  registerTaskView(context, tree);
   const before = new BeforeTexts();
   context.subscriptions.push(before);
   const version = String(context.extension.packageJSON.version);
   const storage = context.globalStorageUri.fsPath;
   const setting = vscode.workspace.getConfiguration('lackey').get<string>('path', '');
   const binary = find(candidates('lackey', setting, process.env, homedir(), process.platform, binDir(storage, version)), isExecutable);
-  if (binary) serve(context, binary, before);
-  else void offerDownload(context, version, storage).then(downloaded => downloaded && serve(context, downloaded, before));
+  if (binary) serve(context, binary, before, tree);
+  else void offerDownload(context, version, storage).then(downloaded => downloaded && serve(context, downloaded, before, tree));
   const all = () => [...drawings.values()];
   return {
     drawn: () => all().flatMap(drawing => drawing.working.drawn()),
     everDrawn: () => all().flatMap(drawing => drawing.working.everDrawn()),
+    status: () => all().flatMap(drawing => drawing.working.statusShown() ?? []),
+    taskRows: () => tree.rows(),
     ghosts: () => all().flatMap(drawing => drawing.ghosts.drawn()),
     everGhosts: () => all().flatMap(drawing => drawing.ghosts.everDrawn()),
     diffs: () => before.everShown(),
@@ -164,10 +189,10 @@ export function activate(context: vscode.ExtensionContext): LackeyApi {
 }
 
 // serve starts a server for every open folder and for each folder added later.
-function serve(context: vscode.ExtensionContext, binary: string, before: BeforeTexts): void {
-  for (const folder of vscode.workspace.workspaceFolders ?? []) startFor(binary, folder, before);
+function serve(context: vscode.ExtensionContext, binary: string, before: BeforeTexts, tree: TaskTreeView): void {
+  for (const folder of vscode.workspace.workspaceFolders ?? []) startFor(binary, folder, before, tree);
   context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(e => {
-    for (const folder of e.added) startFor(binary, folder, before);
+    for (const folder of e.added) startFor(binary, folder, before, tree);
     for (const folder of e.removed) void stopFor(folder);
   }));
 }

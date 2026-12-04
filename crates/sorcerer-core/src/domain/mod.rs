@@ -6,6 +6,7 @@ pub mod captures;
 pub mod compare;
 pub mod config;
 pub mod cost;
+pub mod doctor;
 pub mod errand;
 pub mod facts;
 pub mod fences;

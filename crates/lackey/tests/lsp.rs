@@ -7,13 +7,15 @@
 mod support;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use lackey::domain::agent_event::AgentEvent;
 use lackey::domain::plan::{Step as PlanStep, StepState};
 use serde_json::json;
 use support::{
-    Doubles, ScriptedAgent, Served, Step, StubJev, StubResearcher, TempProject, served, tool_use,
+    Doubles, ScriptedAgent, Served, Step, StubJev, StubResearcher, TempProject, WAIT, path_of,
+    served, served_handling, served_paced, tool_use,
 };
 
 const FILE: &str = "src/cancel_booking.py";
@@ -54,7 +56,7 @@ fn walk_agent() -> Arc<ScriptedAgent> {
         Step::Hook,
         Step::Tool(
             "ask",
-            json!({ "question": "A clock?", "options": ["inject a clock port", "call datetime.now() in handle"], "file": FILE, "line": 2 }),
+            json!({ "question": "A clock?", "options": ["inject a clock port", "call datetime.now() in handle"] }),
         ),
         Step::Bash("uv run pytest -q"),
         Step::Tool(
@@ -126,15 +128,14 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
         .borrow_mut()
         .push_back("Always for this project (uv run pytest -q)".into());
     s.run_action(FILE, 5, "lackey: do this");
-    assert_eq!(
-        s.shown_message("lackey asks:"),
-        format!("lackey asks: A clock? (choices on {FILE}:2)")
-    );
+    let asks = s.shown_message("lackey asks (");
+    assert!(asks.contains("): A clock? · "), "{asks}");
+    // no Jev placed it: it waits on the instruction's line with its options (R6)
     assert!(
-        s.titles(FILE, 2)
-            .contains(&"lackey: inject a clock port".to_string())
+        s.titles(FILE, 5)
+            .contains(&"lackey: answer \"inject a clock port\"".to_string())
     );
-    s.run_action(FILE, 2, "lackey: inject a clock port");
+    s.run_action(FILE, 5, "lackey: answer \"inject a clock port\"");
     assert_eq!(
         s.shown_message("lackey: late"),
         "lackey: late cancellations are refused"
@@ -156,7 +157,7 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
         replies[0],
         format!("written: {FILE} (in the editor, unsaved)")
     );
-    assert_eq!(replies[2], "the person chose: inject a clock port");
+    assert_eq!(replies[2], "the person answered: inject a clock port");
     assert!(
         replies[3].contains(r#""behavior":"allow""#),
         "{}",
@@ -995,7 +996,7 @@ fn a_fenced_file_open_in_the_editor_never_reaches_the_agent() {
     let agent = Arc::new(ScriptedAgent::playing(vec![
         Step::Tool(
             "ask",
-            json!({ "question": "Which?", "options": ["this one", "that one"], "file": FILE, "line": 2 }),
+            json!({ "question": "Which?", "options": ["this one", "that one"] }),
         ),
         Step::Hook,
         Step::Finish(0.1),
@@ -1021,13 +1022,13 @@ fn a_fenced_file_open_in_the_editor_never_reaches_the_agent() {
     s.run_action(FILE, 5, "lackey: do this");
 
     // during the task, after its first look: these would be in the hook's diff
-    s.shown_message("lackey asks:");
+    s.shown_message("lackey asks (");
     s.type_text(".env", "STRIPE_KEY=sk_live_during\n");
     s.type_text("docs/plans/launch.md", "# Launch\nsecret plan during\n");
     s.type_text(JOURNAL, "# an old task\njournal line during\n");
     s.type_text(FILE, &format!("{}# the person's edit\n", with_claim()));
     s.settle(Duration::from_millis(100));
-    s.run_action(FILE, 2, "lackey: this one");
+    s.run_action(FILE, 5, "lackey: answer \"this one\"");
     s.shown_message("lackey: done");
 
     let prompt = agent.requests.lock().unwrap()[0].prompt.clone();
@@ -1505,6 +1506,7 @@ fn a_tasks_line_shows_working_from_the_start() {
     s.settle(Duration::from_millis(200));
     s.run_action("NOTES.md", 5, "lackey: do this");
     s.shown_message("lackey: done");
+    assert!(working_cleared(&s), "the task's line was never cleared");
     let working = working_sent(&s);
     assert_eq!(
         working.first(),
@@ -1516,8 +1518,23 @@ fn a_tasks_line_shows_working_from_the_start() {
         working.contains(&vec![(4, reading.to_string())]),
         "{working:?}"
     );
-    assert_eq!(working.last(), Some(&vec![]));
+    assert!(
+        !working.contains(&vec![]),
+        "cleared once, at the end: {working:?}"
+    );
     s.stop();
+}
+
+/// Whether the editor was told to clear the task's line (a `sorcerer/working` with no lines),
+/// waiting for it: the done message can reach the editor first, so a test that reads the lines
+/// as soon as it sees "done" can miss the clear on a slow machine.
+fn working_cleared(s: &Served) -> bool {
+    s.wait_for(support::WAIT, |message| {
+        matches!(message, lsp_server::Message::Notification(note)
+            if note.method == "sorcerer/working"
+                && note.params["units"].as_array().is_some_and(|units| units.is_empty()))
+    })
+    .is_some()
 }
 
 /// 2026-12-03 review: once the mark stayed home, it stayed at a line number: lines added above
@@ -1701,7 +1718,9 @@ fn notes_in_the_old_place_move_when_the_server_starts() {
         },
     );
     s.open("src/cart.py");
-    s.settle(Duration::from_millis(100));
+    // The server moves the notes before it reads what the editor sent, and answers in order:
+    // once it answers a request, the move is done, however slow the machine.
+    s.actions("src/cart.py", 1);
     let moved = project.root.join(".sorcerer/notes/t1-why.md");
     assert_eq!(
         std::fs::read_to_string(&moved).unwrap(),
@@ -2128,6 +2147,613 @@ fn answered(marks: &[lsp_types::Diagnostic]) -> bool {
             .all(|mark| !mark.message.contains("when you save"))
 }
 
+/// What `lackey.taskState` answers now.
+fn task_state(s: &Served) -> serde_json::Value {
+    let id = s.request(
+        "workspace/executeCommand",
+        json!({ "command": "lackey.taskState", "arguments": [] }),
+    );
+    s.response(id).response_result.unwrap()
+}
+
+/// A served lackey whose editor handles `sorcerer/task`, running an instruction on `FILE`'s
+/// claim with the agent playing `script`.
+fn task_handled(project: &TempProject, script: Vec<Step>) -> Served {
+    let s = served_handling(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::playing(script)),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+        &["sorcerer/task"],
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s
+}
+
+fn plan_of(states: &[(&str, StepState)]) -> Step {
+    let steps = states
+        .iter()
+        .map(|(text, state)| PlanStep {
+            text: text.to_string(),
+            state: *state,
+        })
+        .collect();
+    Step::Event(AgentEvent::Plan { steps })
+}
+
+fn said(text: &str) -> Step {
+    Step::Event(AgentEvent::Text {
+        text: text.into(),
+        parent: None,
+    })
+}
+
+/// 2026-12-03 (R5): an editor that handles `sorcerer/task` is sent the task's whole state, to
+/// draw its corner line and task buffer from: the steps, the files with their saved state, the
+/// journal's tail; once more when it ends.
+#[test]
+fn a_client_that_handles_task_gets_steps_files_and_journal() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = task_handled(
+        &project,
+        vec![
+            plan_of(&[
+                ("add the check", StepState::Doing),
+                ("run the tests", StepState::Waiting),
+            ]),
+            said("Reading the booking first."),
+            // the first write is refused with the buffer's unsaved text, the second lands
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            plan_of(&[
+                ("add the check", StepState::Done),
+                ("run the tests", StepState::Doing),
+            ]),
+            Step::Hang,
+        ],
+    );
+    s.run_action(FILE, 5, "lackey: do this");
+    let sent = s.notifications_until("sorcerer/task", |view| {
+        view["steps"][0]["state"] == "done"
+            && view["files"].as_array().is_some_and(|f| !f.is_empty())
+    });
+    let (_, view) = sent.last().unwrap();
+    assert!(view["task"].as_str().unwrap().starts_with('t'), "{view}");
+    assert_eq!(
+        view["title"],
+        "cancelling less than two hours before the slot\u{2026}"
+    );
+    assert_eq!(view["state"], "running");
+    assert_eq!(view["standing"], "working");
+    assert_eq!(view["startedAt"], "2026-11-26T20:00:00Z");
+    assert_eq!(view["earlierSeconds"], 0);
+    assert_eq!(view["capUsd"], 2.0);
+    assert_eq!(view["home"], json!({ "uri": s.uri(FILE), "line": 4 }));
+    assert!(
+        view["text"].as_str().unwrap().starts_with("1 of 2 \u{b7} "),
+        "{view}"
+    );
+    assert_eq!(
+        view["steps"],
+        json!([{ "text": "add the check", "state": "done" }, { "text": "run the tests", "state": "doing" }])
+    );
+    let file = &view["files"][0];
+    assert_eq!(file["uri"], s.uri(FILE));
+    assert_eq!(file["relative"], FILE);
+    // the claim was in the buffer before: the task added the two lines of the check under it
+    assert_eq!(file["line"], 6);
+    assert_eq!(
+        (file["added"].as_u64(), file["taken"].as_u64()),
+        (Some(2), Some(0)),
+        "{file}"
+    );
+    assert_eq!(
+        (file["saved"].as_str(), file["new"].as_bool()),
+        (Some("unsaved"), Some(false))
+    );
+    let journal: Vec<(String, String)> = view["journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["kind"].as_str().unwrap().into(),
+                entry["text"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    for wanted in [
+        ("said", "Reading the booking first."),
+        ("step done", "add the check"),
+    ] {
+        assert!(
+            journal.contains(&(wanted.0.to_string(), wanted.1.to_string())),
+            "{wanted:?} in {journal:?}"
+        );
+    }
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    let sent = s.notifications_until("sorcerer/task", |view| view["standing"] == "ended");
+    let (_, ended) = sent.last().unwrap();
+    assert_eq!(ended["state"], "stopped");
+    assert!(
+        ended["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("lackey: stopped"),
+        "{ended}"
+    );
+    assert_eq!(ended["files"][0]["relative"], FILE);
+    s.stop();
+}
+
+/// An editor that does not list `sorcerer/task` is never sent it: it has the progress line and
+/// the marks, as before.
+#[test]
+fn a_client_that_does_not_handle_task_gets_no_task_message() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::playing(vec![
+                said("Reading the booking first."),
+                Step::Hang,
+            ])),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    s.settle(Duration::from_millis(500));
+    assert!(s.notifications("sorcerer/task").is_empty());
+    assert_eq!(task_state(&s)["state"], "running", "it can still ask");
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    s.shown_message("lackey: stopped");
+    assert!(s.notifications("sorcerer/task").is_empty());
+    s.stop();
+}
+
+/// A task buffer opened cold asks for the task: the running one, else the last one still
+/// marked, else `null`.
+#[test]
+fn the_task_state_command_answers_with_the_current_task_or_null() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = task_handled(
+        &project,
+        vec![
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Hang,
+        ],
+    );
+    assert_eq!(task_state(&s), json!(null), "before any task");
+    s.run_action(FILE, 5, "lackey: do this");
+    s.notifications_until("sorcerer/task", |view| {
+        view["files"].as_array().is_some_and(|f| !f.is_empty())
+    });
+    let running = task_state(&s);
+    assert_eq!(running["state"], "running");
+    assert_eq!(running["files"][0]["relative"], FILE);
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    s.shown_message("lackey: stopped");
+    let stopped = task_state(&s);
+    assert_eq!(
+        (stopped["state"].as_str(), stopped["standing"].as_str()),
+        (Some("stopped"), Some("ended"))
+    );
+    assert_eq!(stopped["task"], running["task"]);
+    // saving its one file keeps it: nothing is marked, so there is no task to show
+    s.save(FILE);
+    s.settle(Duration::from_millis(300));
+    assert_eq!(task_state(&s), json!(null));
+    s.stop();
+}
+
+/// The view is sent at most once a quarter second (here, once an hour, so no wall clock
+/// decides what is seen): the first change is sent at once, the 60 sentences after it wait for
+/// their turn and ride together, and the end is sent at once, dropping the send that waits; the
+/// ended view carries every entry of the journal, not a tail: 60 sentences and the final text.
+#[test]
+fn task_messages_are_sent_at_most_four_times_a_second() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let mut script = Vec::new();
+    for n in 0..60 {
+        script.push(said(&format!("sentence {n}")));
+    }
+    script.push(Step::Finish(0.1));
+    let s = served_paced(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::playing(script)),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+        &["sorcerer/task"],
+        Duration::from_secs(3600),
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    let sent = s.notifications_until("sorcerer/task", |view| view["standing"] == "ended");
+    let standings: Vec<&serde_json::Value> =
+        sent.iter().map(|(_, view)| &view["standing"]).collect();
+    assert_eq!(standings, [&json!("working"), &json!("ended")], "{sent:?}");
+    let (_, ended) = sent.last().unwrap();
+    let journal = ended["journal"].as_array().unwrap();
+    assert_eq!(journal.len(), 61);
+    assert_eq!(journal[0]["text"], "sentence 0");
+    // the agent's last sentence, then the final text it ended its turn with
+    assert_eq!(journal[59]["text"], "sentence 59");
+    assert_eq!(journal[60]["kind"], "notify (final text)");
+    s.stop();
+}
+
+/// 2026-12-03: lackey never saves, and the person saves a task's files themselves: the task's
+/// view says at once which are saved, so a task buffer's `●` goes when the file is written.
+#[test]
+fn saving_a_tasks_file_sends_the_task_state_with_it_saved() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = task_handled(
+        &project,
+        vec![
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Hang,
+        ],
+    );
+    s.run_action(FILE, 5, "lackey: do this");
+    s.notifications_until("sorcerer/task", |view| {
+        view["files"][0]["saved"] == "unsaved"
+    });
+    s.save(FILE);
+    let sent = s.notifications_until("sorcerer/task", |view| view["files"][0]["saved"] == "saved");
+    let (_, saved) = sent.last().unwrap();
+    assert_eq!(saved["state"], "running");
+    assert_eq!(task_state(&s)["files"][0]["saved"], "saved");
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    let done = s.shown_message("lackey: stopped");
+    assert!(
+        done.contains(" \u{b7} 1 file \u{b7} "),
+        "saved, so not counted: {done}"
+    );
+    s.stop();
+}
+
+/// 2026-12-04: a task's file closed without saving (`:bd!`) has lost the task's write: the
+/// task's view says `closedUnsaved`, so the task buffer's `s` can tell there is nothing to save,
+/// and the done message does not count it as not saved.
+#[test]
+fn closing_a_tasks_file_unsaved_says_its_write_is_lost() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = task_handled(
+        &project,
+        vec![
+            // the instruction is unsaved: the first write is refused, the second lands
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Hang,
+        ],
+    );
+    s.run_action(FILE, 5, "lackey: do this");
+    s.notifications_until("sorcerer/task", |view| {
+        view["files"][0]["saved"] == "unsaved"
+    });
+    s.close(FILE);
+    s.notifications_until("sorcerer/task", |view| {
+        view["files"][0]["saved"] == "closedUnsaved"
+    });
+    assert_eq!(task_state(&s)["files"][0]["saved"], "closedUnsaved");
+    s.open(FILE);
+    s.run_action(FILE, 5, "lackey: Stop this task");
+    let done = s.shown_message("lackey: stopped");
+    assert!(
+        done.contains(" \u{b7} 1 file \u{b7} "),
+        "lost, so not counted as not saved: {done}"
+    );
+    s.stop();
+}
+
+/// 2026-12-04: a finished task that is not the last one the server heard keeps its done message
+/// and its journal, so the task buffer can draw it whole when its save sends its view again.
+#[test]
+fn an_older_finished_tasks_view_keeps_its_done_message_and_journal() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let agent = ScriptedAgent::playing(vec![
+        said("The first task's sentence."),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Finish(0.1),
+    ])
+    .then(vec![said("The second task's sentence."), Step::Finish(0.1)]);
+    let s = served_handling(
+        &project.root,
+        Doubles {
+            agent: Arc::new(agent),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+        &["sorcerer/task"],
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    let first = task_state(&s)["task"].as_str().unwrap().to_string();
+    // another instruction, so another task: the one the server heard last
+    s.type_text(FILE, &AFTER.replace("less than", "more than"));
+    let patience = Instant::now() + Duration::from_secs(10);
+    while s.actions(FILE, 5).is_empty() && Instant::now() < patience {
+        s.settle(Duration::from_millis(100));
+    }
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    s.save(FILE);
+    let sent = s.notifications_until("sorcerer/task", |view| {
+        view["task"] == first.as_str() && view["state"] == "kept"
+    });
+    let (_, view) = sent.last().unwrap();
+    assert!(
+        view["text"].as_str().unwrap().starts_with("lackey: done"),
+        "the done message, not an empty sentence: {view}"
+    );
+    let said: Vec<&str> = view["journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["text"].as_str())
+        .collect();
+    assert!(said.contains(&"The first task's sentence."), "{said:?}");
+    s.stop();
+}
+
+const TEST_FILE: &str = "src/cancel_booking__test.py";
+const TEST_BEFORE: &str = "def test_nothing():\n    pass\n";
+const TEST_AFTER: &str =
+    "def test_nothing():\n    pass\n\n\ndef test_too_late():\n    assert True\n";
+
+/// A task that changed `FILE` and `TEST_FILE` and is done, nothing saved, on an editor that
+/// lists `handles`.
+fn two_files_changed(handles: &[&str]) -> (TempProject, Served) {
+    let project = TempProject::with(&[(FILE, BEFORE), (TEST_FILE, TEST_BEFORE)]);
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool(
+            "write_file",
+            json!({ "path": TEST_FILE, "text": TEST_AFTER }),
+        ),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        Step::Finish(0.1),
+    ]));
+    let s = served_handling(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+        handles,
+    );
+    s.open(FILE);
+    s.open(TEST_FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    s.marks_until(FILE, |marks| {
+        marks.iter().any(|m| m.message.starts_with("\u{2726}"))
+    });
+    (project, s)
+}
+
+/// The uris of the files a `sorcerer/save` names, sorted.
+fn saved_uris(save: &serde_json::Value) -> Vec<String> {
+    let mut uris: Vec<String> = save["uris"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|uri| uri.as_str().unwrap().to_string())
+        .collect();
+    uris.sort();
+    uris
+}
+
+/// 2026-12-04 (R9, design section 6 point 4): *Keep this task (save its N files)* on the
+/// task's mark asks the editor, with `sorcerer/save`, to save the files the task wrote; the
+/// editor's saves then keep the task like any save.
+#[test]
+fn keep_this_task_sends_save_with_its_unsaved_files() {
+    let (project, s) = two_files_changed(&["sorcerer/save"]);
+    let mut wanted = vec![s.uri(FILE), s.uri(TEST_FILE)];
+    wanted.sort();
+    assert!(
+        s.titles(FILE, 7)
+            .contains(&"lackey: Keep this task (save its 2 files)".to_string()),
+        "{:?}",
+        s.titles(FILE, 7)
+    );
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    let save = s.notification("sorcerer/save");
+    assert_eq!(saved_uris(&save), wanted, "both files, nothing else");
+    assert_eq!(
+        project.read(FILE),
+        BEFORE,
+        "lackey asked; it saved nothing itself"
+    );
+    // the editor does what it was asked
+    s.save(FILE);
+    s.save(TEST_FILE);
+    state_holds(&project, &s, "tasks.jsonl", r#""state":"kept""#);
+    s.stop();
+}
+
+#[test]
+fn a_client_without_save_gets_the_list_as_a_message() {
+    let (_project, s) = two_files_changed(&["sorcerer/ghost"]);
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    let said = s.shown_message("lackey: save these");
+    assert!(
+        said.contains(FILE) && said.contains(TEST_FILE),
+        "the list: {said}"
+    );
+    assert!(s.notifications("sorcerer/save").is_empty());
+    s.stop();
+}
+
+/// R9: lackey never saves by itself: not at the task's end, not on a save of one file, not
+/// when the action is not run.
+#[test]
+fn lackey_never_saves_unasked() {
+    let (project, s) = two_files_changed(&["sorcerer/save"]);
+    s.save(FILE);
+    s.settle(Duration::from_millis(300));
+    assert!(s.notifications("sorcerer/save").is_empty());
+    assert_eq!(
+        project.read(TEST_FILE),
+        TEST_BEFORE,
+        "the other is not saved"
+    );
+    s.stop();
+}
+
+/// 2026-12-04: keeping a task that waits on its question asks for its files to be saved and
+/// ends nothing: the task is still `waiting`, with its question, so its answer still resumes
+/// it. (That the saves that follow end nothing either is `fix-kept-waiting`'s.)
+#[test]
+fn keeping_a_waiting_task_saves_its_files_without_ending_its_wait() {
+    use lackey::adapters::jsonl_task_store::JsonlTaskStore;
+    use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
+    use lackey::ports::task_store::TaskStore;
+
+    let (project, s) = two_files_changed(&["sorcerer/save"]);
+    // the turn ended with a question nobody answered yet: the task waits on it
+    let store = JsonlTaskStore::at(project.root.join(".sorcerer/state/lackey/tasks.jsonl"));
+    let ended = store.read().unwrap().tasks.pop().unwrap();
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Refuse at two hours, or at one?".into(),
+            options: Vec::new(),
+            default: None,
+            placed: Default::default(),
+        }),
+        ..ended
+    };
+    store.append(&waiting).unwrap();
+
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    let save = s.notification("sorcerer/save");
+    assert_eq!(saved_uris(&save).len(), 2, "its files are asked for");
+    s.settle(Duration::from_millis(300));
+    let after = store.read().unwrap().tasks.pop().unwrap();
+    assert_eq!(after.state, TaskState::Waiting);
+    assert_eq!(after.question, waiting.question);
+    s.stop();
+}
+
+/// 2026-12-04: the whole of *Keep* on a task that waits on its question: the action asks for
+/// the files, the editor saves them, and the task is still `waiting` with its question, its
+/// view says so, and a second save records nothing more.
+#[test]
+fn keeping_a_waiting_task_then_the_editors_saves_leave_it_waiting() {
+    use lackey::adapters::jsonl_task_store::JsonlTaskStore;
+    use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
+    use lackey::ports::task_store::TaskStore;
+
+    let (project, s) = two_files_changed(&["sorcerer/save"]);
+    let store = JsonlTaskStore::at(project.root.join(".sorcerer/state/lackey/tasks.jsonl"));
+    let ended = store.read().unwrap().tasks.pop().unwrap();
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Refuse at two hours, or at one?".into(),
+            options: Vec::new(),
+            default: None,
+            placed: Default::default(),
+        }),
+        ..ended
+    };
+    store.append(&waiting).unwrap();
+
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    assert_eq!(saved_uris(&s.notification("sorcerer/save")).len(), 2);
+    // what the editor does with the request
+    s.save(FILE);
+    s.save(TEST_FILE);
+    s.settle(Duration::from_millis(500));
+
+    let after = store.read().unwrap().tasks.pop().unwrap();
+    assert_eq!(after.state, TaskState::Waiting);
+    assert_eq!(after.question, waiting.question);
+    let view = task_state(&s);
+    assert_eq!(
+        (view["state"].as_str(), view["standing"].as_str()),
+        (Some("waiting"), Some("waitingForAnswer"))
+    );
+    s.stop();
+}
+
+/// 2026-12-04: a file the person closed unsaved has lost the task's write: the action says
+/// so, saves what can be saved, and never lists the closed file as saved.
+#[test]
+fn a_file_closed_unsaved_is_not_listed_and_the_action_says_so() {
+    let (_project, s) = two_files_changed(&["sorcerer/save"]);
+    s.close(TEST_FILE);
+    let title = "lackey: Keep this task (save its 1 file; 1 closed unsaved)";
+    let mut seen = Vec::new();
+    for _ in 0..50 {
+        seen = s.titles(FILE, 7);
+        if seen.iter().any(|t| t == title) {
+            break;
+        }
+        s.settle(Duration::from_millis(100));
+    }
+    assert!(seen.iter().any(|t| t == title), "{seen:?}");
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    assert_eq!(saved_uris(&s.notification("sorcerer/save")), [s.uri(FILE)]);
+    let said = s.shown_message("lackey: closed without saving");
+    assert!(said.contains(TEST_FILE), "{said}");
+    s.stop();
+}
+
+/// 2026-12-04: when every file the task wrote was closed unsaved, nothing can be saved and the
+/// action says that, sending no `sorcerer/save`.
+#[test]
+fn a_task_whose_files_are_all_closed_unsaved_has_nothing_to_save() {
+    let (_project, s) = two_files_changed(&["sorcerer/save"]);
+    s.close(FILE);
+    s.close(TEST_FILE);
+    s.open(FILE);
+    let title = "lackey: Keep this task (its 2 files were closed unsaved)";
+    let mut seen = Vec::new();
+    for _ in 0..50 {
+        seen = s.titles(FILE, 7);
+        if seen.iter().any(|t| t == title) {
+            break;
+        }
+        s.settle(Duration::from_millis(100));
+    }
+    assert!(seen.iter().any(|t| t == title), "{seen:?}");
+    s.run_action(FILE, 7, "lackey: Keep this task");
+    s.shown_message("lackey: closed without saving");
+    assert!(s.notifications("sorcerer/save").is_empty());
+    s.stop();
+}
+
 /// A task parked with its question costs nothing and waits for the answer, however long: a
 /// server that starts again leaves it waiting, while a task it finds running is interrupted.
 #[test]
@@ -2148,6 +2774,7 @@ fn a_waiting_task_is_still_waiting_after_the_server_restarts() {
             text: "Rename the orders table too?".into(),
             options: Vec::new(),
             default: None,
+            placed: Default::default(),
         }),
         ..TaskRecord::started("t-waiting", "do two", FILE, 2, started)
     };
@@ -2167,5 +2794,1067 @@ fn a_waiting_task_is_still_waiting_after_the_server_restarts() {
     assert_eq!(state_of("t-running"), TaskState::Interrupted);
     assert_eq!(state_of("t-waiting"), TaskState::Waiting);
     assert_eq!(tasks[1].question, waiting.question);
+    // its question is up again, with its actions, so an answer resumes it
+    s.open(FILE);
+    s.marks_until(FILE, |marks| {
+        marks.iter().any(|mark| {
+            mark.message
+                .starts_with("lackey asks: Rename the orders table too?")
+        })
+    });
+    assert!(
+        s.titles(FILE, 2)
+            .contains(&"lackey: Go to lackey's question".to_string())
+    );
     s.stop();
+}
+
+// Questions as text (design 2.2–2.4): a question of the agent's placed by Jev under the
+// instruction or in the task's note, answered in the person's words under it, sent only by
+// *send this answer*, parked after the wait and resumed by a later answer.
+
+const ASKED_IN: &str = "src/cancel.py";
+const QUESTION_LINE: &str = "    # lackey asks: Rename the table too?\n";
+
+fn rename_ask() -> Step {
+    Step::Tool(
+        "ask",
+        json!({ "question": "Rename the table too?", "options": ["rename it", "keep it"], "default": "keep it" }),
+    )
+}
+
+/// A task asked in a comment of `src/cancel.py` (`COMMENTED`, the instruction on line 2) whose
+/// agent plays `script`, then `later` for each resumed run; its live wait is `wait_seconds`.
+struct Asking {
+    project: TempProject,
+    s: Served,
+    agent: Arc<ScriptedAgent>,
+}
+
+fn asking(jev: StubJev, script: Vec<Step>, later: Vec<Vec<Step>>, wait_seconds: u64) -> Asking {
+    asking_handling(jev, script, later, wait_seconds, &["sorcerer/note"])
+}
+
+fn asking_handling(
+    jev: StubJev,
+    script: Vec<Step>,
+    later: Vec<Vec<Step>>,
+    wait_seconds: u64,
+    handles: &[&str],
+) -> Asking {
+    let config = format!("[lackey]\nask_timeout_seconds = {wait_seconds}\n");
+    let project = TempProject::with(&[
+        (
+            ASKED_IN,
+            "def handle(booking_id):\n    delete(booking_id)\n",
+        ),
+        ("README.md", "# Bookings\n"),
+        (".sorcerer/config.toml", config.as_str()),
+    ]);
+    let agent = Arc::new(
+        later
+            .into_iter()
+            .fold(ScriptedAgent::playing(script), ScriptedAgent::then),
+    );
+    let s = served_handling(
+        &project.root,
+        Doubles {
+            agent: agent.clone(),
+            decider: Some(Arc::new(jev)),
+            researcher: None,
+        },
+        handles,
+    );
+    s.open(ASKED_IN);
+    s.settle(Duration::from_millis(100));
+    s.type_text(ASKED_IN, COMMENTED);
+    s.marks_until(ASKED_IN, |marks| !marks.is_empty());
+    s.run_action(ASKED_IN, 2, "lackey: do this");
+    Asking { project, s, agent }
+}
+
+/// Waits until a buffer's text is what `wanted` accepts.
+fn text_becomes(s: &Served, file: &str, wanted: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(text) = s.text(file).filter(|text| wanted(text)) {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "{file}: {:?}", s.text(file));
+        s.settle(Duration::from_millis(50));
+    }
+}
+
+fn with_question() -> String {
+    COMMENTED.replace("two hours\n", &format!("two hours\n{QUESTION_LINE}"))
+}
+
+fn with_answer(answer: &str) -> String {
+    COMMENTED.replace(
+        "two hours\n",
+        &format!("two hours\n{QUESTION_LINE}    # {answer}\n"),
+    )
+}
+
+/// Waits until the question is up: its wait mark is drawn.
+fn question_up(s: &Served) {
+    s.marks_until(ASKED_IN, |marks| {
+        marks
+            .iter()
+            .any(|mark| mark.message.starts_with("lackey waits"))
+    });
+}
+
+fn agent_replies(agent: &ScriptedAgent) -> Vec<String> {
+    agent
+        .replies()
+        .into_iter()
+        .map(|reply| reply.text)
+        .collect()
+}
+
+#[test]
+fn a_quick_question_is_written_under_the_instruction_and_the_line_below_is_the_answer() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    let asks = s.shown_message("lackey asks (refuse cancellations under two hours)");
+    assert!(asks.contains(": Rename the table too? · "), "{asks}");
+    let marks = s.marks_until(ASKED_IN, |marks| {
+        marks
+            .iter()
+            .any(|mark| mark.message == "lackey waits for your answer: type it below, or pick one")
+    });
+    let waits = marks
+        .iter()
+        .find(|mark| mark.message.starts_with("lackey waits"))
+        .unwrap();
+    assert_eq!(waits.range.start.line, 2, "on the question's line");
+    s.type_text(ASKED_IN, &with_answer("keep it, but add a TODO"));
+    s.marks_until(ASKED_IN, |marks| {
+        marks.iter().any(|mark| {
+            mark.message == "lackey: your answer · lackey: send this answer sends it"
+                && mark.range.start.line == 3
+        })
+    });
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: done");
+    assert_eq!(
+        agent_replies(&a.agent)[0],
+        "the person answered: keep it, but add a TODO"
+    );
+    a.s.stop();
+}
+
+#[test]
+fn a_finished_tasks_question_and_answer_leave_the_code_file() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: done");
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    let task: serde_json::Value =
+        serde_json::from_str(a.project.state("tasks.jsonl").lines().next().unwrap()).unwrap();
+    let journal = a.project.state(&format!(
+        "tasks/{}/journal.md",
+        task["id"].as_str().unwrap()
+    ));
+    assert!(
+        journal.contains("Rename the table too?\n→ keep it"),
+        "{journal}"
+    );
+    a.s.stop();
+}
+
+#[test]
+fn an_option_picked_on_the_question_answers_it() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    s.marks_until(ASKED_IN, |marks| {
+        marks
+            .iter()
+            .any(|mark| mark.message.starts_with("lackey waits"))
+    });
+    let titles = s.titles(ASKED_IN, 3);
+    for title in [
+        "lackey: answer \"rename it\"",
+        "lackey: answer \"keep it\"",
+        "lackey: answer with its default (keep it)",
+        "lackey: Move to a note",
+        "lackey: Dismiss",
+    ] {
+        assert!(titles.contains(&title.to_string()), "{title} in {titles:?}");
+    }
+    s.run_action(ASKED_IN, 3, "lackey: answer \"rename it\"");
+    s.shown_message("lackey: done");
+    assert_eq!(agent_replies(&a.agent)[0], "the person answered: rename it");
+    a.s.stop();
+}
+
+#[test]
+fn saving_does_not_send_an_answer() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        Vec::new(),
+        2,
+    );
+    let s = &a.s;
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.save(ASKED_IN);
+    let paused = s.shown_message("lackey: paused with a question");
+    assert!(
+        paused.ends_with("lackey: Go to lackey's question to answer"),
+        "{paused}"
+    );
+    assert_eq!(
+        agent_replies(&a.agent)[0],
+        "No answer yet. Finish what does not depend on it, then stop; you will be resumed with the answer."
+    );
+    state_holds(&a.project, s, "tasks.jsonl", r#""state":"waiting""#);
+    a.s.stop();
+}
+
+#[test]
+fn an_answer_to_a_waiting_task_resumes_its_session_from_the_editor() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        vec![vec![Step::Finish(0.3)]],
+        1,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: done");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        matches!(
+            &requests[1].session,
+            lackey::ports::agent::Session::Resumed(_)
+        ),
+        "{:?}",
+        requests[1].session
+    );
+    assert!(
+        requests[1].prompt.contains("keep it"),
+        "{}",
+        requests[1].prompt
+    );
+    assert!(requests[1].prompt.contains("Rename the table too?"));
+    // the answer reaches the agent as the answer, not also as an edit of the person's to keep
+    assert!(
+        !requests[1].prompt.contains("# keep it") && !requests[1].prompt.contains("lackey asks:"),
+        "{}",
+        requests[1].prompt
+    );
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+/// A step that holds the agent until the gate is opened, and the gate.
+fn gate() -> (Step, Arc<AtomicBool>) {
+    let open = Arc::new(AtomicBool::new(false));
+    let held = open.clone();
+    let wait = move || {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !held.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    (Step::Do(Arc::new(wait)), open)
+}
+
+/// Waits until the agent has had `count` replies to its calls.
+fn agent_has_replies(a: &Asking, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while agent_replies(&a.agent).len() < count {
+        assert!(Instant::now() < deadline, "{:?}", agent_replies(&a.agent));
+        a.s.settle(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn an_answer_sent_while_the_run_goes_on_is_held_and_resumes_the_task_when_it_parks() {
+    let (holds, open) = gate();
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), holds, Step::Finish(0.2)],
+        vec![vec![Step::Finish(0.3)]],
+        1,
+    );
+    let s = &a.s;
+    // the wait is over and the agent finishes what does not depend on the answer
+    agent_has_replies(&a, 1);
+    assert!(agent_replies(&a.agent)[0].starts_with("No answer yet."));
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer kept · it is sent when the task pauses");
+    // closed at once: a second press has nothing to send
+    assert!(
+        !s.titles(ASKED_IN, 4)
+            .contains(&"lackey: send this answer".to_string())
+    );
+    assert_eq!(a.agent.requests.lock().unwrap().len(), 1);
+    open.store(true, Ordering::SeqCst);
+    s.shown_message("lackey: paused with a question");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: done");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2, "the answer was sent once");
+    assert!(
+        requests[1].prompt.contains("keep it") && requests[1].prompt.contains("Rename the table"),
+        "{}",
+        requests[1].prompt
+    );
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn a_question_dismissed_while_the_run_goes_on_ends_the_task_done_when_it_parks() {
+    let (holds, open) = gate();
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), holds, Step::Finish(0.2)],
+        Vec::new(),
+        1,
+    );
+    let s = &a.s;
+    agent_has_replies(&a, 1);
+    s.run_action(ASKED_IN, 3, "lackey: Dismiss");
+    s.shown_message("lackey: question dismissed · the task ends when it pauses");
+    open.store(true, Ordering::SeqCst);
+    s.shown_message("lackey: paused with a question");
+    s.shown_message("lackey: question dismissed · refuse cancellations");
+    state_holds(&a.project, s, "tasks.jsonl", r#""state":"done""#);
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn an_answer_the_agent_never_took_can_be_sent_again() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        // the first resumed run ends before anything comes from it; the second takes the answer
+        vec![Vec::new(), vec![Step::Finish(0.3)]],
+        1,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: claude ended before it took your answer");
+    // the question and the answer are still there, and the question is open again
+    assert_eq!(s.text(ASKED_IN).unwrap(), with_answer("keep it"));
+    question_up(s);
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: done");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 3);
+    assert!(
+        requests[2].prompt.contains("keep it"),
+        "{}",
+        requests[2].prompt
+    );
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn only_the_lines_sent_as_the_answer_leave_the_code_file() {
+    let (holds, open) = gate();
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), holds, Step::Finish(0.2)],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    agent_has_replies(&a, 1);
+    // a comment added right under the answer after it was sent is not the answer
+    let todo = "    # TODO: rename the table in the next migration\n";
+    let with_todo =
+        with_answer("keep it").replace("    # keep it\n", &format!("    # keep it\n{todo}"));
+    s.type_text(ASKED_IN, &with_todo);
+    s.settle(Duration::from_millis(100));
+    open.store(true, Ordering::SeqCst);
+    s.shown_message("lackey: done");
+    let kept = COMMENTED.replace("two hours\n", &format!("two hours\n{todo}"));
+    text_becomes(s, ASKED_IN, |text| text == kept);
+    a.s.stop();
+}
+
+#[test]
+fn a_held_answer_whose_task_is_stopped_is_said_not_sent_and_stays_typed() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Hang],
+        Vec::new(),
+        1,
+    );
+    let s = &a.s;
+    agent_has_replies(&a, 1);
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer kept · it is sent when the task pauses");
+    s.run_action(ASKED_IN, 1, "lackey: Stop this task");
+    assert_eq!(
+        s.shown_message("lackey: your answer was not sent"),
+        "lackey: your answer was not sent · the task ended (stopped) before it paused · it is still where you typed it"
+    );
+    // the question goes with its task; the words never sent are the person's, and stay
+    let kept = COMMENTED.replace("two hours\n", "two hours\n    # keep it\n");
+    text_becomes(s, ASKED_IN, |text| text == kept);
+    assert_eq!(a.agent.requests.lock().unwrap().len(), 1);
+    a.s.stop();
+}
+
+#[test]
+fn the_question_and_answer_of_a_task_whose_session_is_gone_stay_in_the_file() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        vec![vec![Step::Event(AgentEvent::SessionGone)]],
+        1,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: that session is gone · your answer is offered as a new task");
+    state_holds(&a.project, s, "tasks.jsonl", r#""note":"session gone""#);
+    s.settle(Duration::from_millis(300));
+    assert_eq!(
+        s.text(ASKED_IN).unwrap(),
+        with_answer("keep it"),
+        "nothing took the answer: it is not taken out of the file"
+    );
+    a.s.stop();
+}
+
+#[test]
+fn a_paused_task_whose_files_are_saved_still_takes_the_answer_typed_under_its_question() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![
+            rename_ask(),
+            Step::Tool(
+                "write_file",
+                json!({ "path": "README.md", "text": "# Bookings\n\nNo late cancellations.\n" }),
+            ),
+            Step::Finish(0.2),
+        ],
+        vec![vec![Step::Finish(0.3)]],
+        1,
+    );
+    let s = &a.s;
+    s.open("README.md");
+    s.shown_message("lackey: paused with a question");
+    assert!(agent_replies(&a.agent)[1].starts_with("written: README.md"));
+    // every file the task wrote is saved while it is paused: it waits on
+    s.save("README.md");
+    s.settle(Duration::from_millis(200));
+    state_holds(&a.project, s, "tasks.jsonl", r#""files_settled":"kept""#);
+    question_up(s);
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: done");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].prompt.contains("keep it"));
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn the_sent_answer_leaves_the_code_file_even_when_the_agent_dropped_the_question_line() {
+    // the agent rewrites the file with the answer comment kept and the question gone
+    let kept_answer = COMMENTED.replace("two hours\n", "two hours\n    # keep it\n");
+    let rewrite = || {
+        Step::Tool(
+            "write_file",
+            json!({ "path": ASKED_IN, "text": kept_answer }),
+        )
+    };
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        // the hook after the ask moves the agent's look; the first write is refused with the
+        // buffer's text (unsaved, and the agent read the disk), the second lands
+        vec![
+            rename_ask(),
+            Step::Hook,
+            rewrite(),
+            rewrite(),
+            Step::Finish(0.2),
+        ],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: done");
+    let replies = agent_replies(&a.agent);
+    // the answer typed under the question is no edit of the person's for the agent to keep
+    assert!(!replies[1].contains("keep it"), "{replies:?}");
+    assert!(replies[3].starts_with("written: "), "{replies:?}");
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn what_lackey_adds_to_the_note_under_an_open_question_is_not_sent_as_the_answer() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.1),
+        vec![
+            Step::Tool("ask", json!({ "question": "How to migrate the table?" })),
+            Step::Tool(
+                "note",
+                json!({ "title": "Done so far", "text": "Eleven files are renamed." }),
+            ),
+            Step::Finish(0.2),
+        ],
+        vec![vec![Step::Finish(0.3)]],
+        1,
+    );
+    let s = &a.s;
+    let first = s.notification("sorcerer/note");
+    let note_path = path_of(&first["uri"]);
+    let note_file = note_path
+        .strip_prefix(&s.root)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    s.shown_message("lackey: paused with a question");
+    let written = std::fs::read_to_string(&note_path).unwrap();
+    let asked_at = written.find("## lackey asks").unwrap();
+    assert!(
+        written[asked_at..].contains("## Done so far\n\nEleven files are renamed."),
+        "the report is under the question: {written}"
+    );
+    s.open(&note_file);
+    s.settle(Duration::from_millis(100));
+    // with only lackey's report under the question, there is nothing to send
+    let last = written.lines().count() as u32;
+    assert!(
+        !s.titles(&note_file, last)
+            .contains(&"lackey: send this answer".to_string())
+    );
+    s.type_text(&note_file, &format!("{written}\nIn two steps.\n"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(&note_file, last + 2, "lackey: send this answer");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: done");
+    let requests = a.agent.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1].prompt.contains("In two steps."),
+        "{}",
+        requests[1].prompt
+    );
+    assert!(
+        !requests[1].prompt.contains("Eleven files are renamed"),
+        "only the person's lines are the answer: {}",
+        requests[1].prompt
+    );
+    a.s.stop();
+}
+
+#[test]
+fn a_questions_lines_and_the_answer_under_it_offer_no_new_task() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        Vec::new(),
+        1,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    s.type_text(
+        ASKED_IN,
+        &with_answer("keep it, and add a TODO to rename it"),
+    );
+    s.save(ASKED_IN);
+    // the save has the comment read again, the answer in it, and Jev calls it an instruction:
+    // its lines are a region now, and the do-this key on the answer must send the answer,
+    // never start a task with it
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !s
+        .titles(ASKED_IN, 4)
+        .iter()
+        .any(|title| title.starts_with("lackey: this was"))
+    {
+        assert!(Instant::now() < deadline, "{:?}", s.titles(ASKED_IN, 4));
+        s.settle(Duration::from_millis(50));
+    }
+    for line in [3, 4] {
+        let titles = s.titles(ASKED_IN, line);
+        assert!(
+            !titles
+                .iter()
+                .any(|title| title.starts_with("lackey: do this")),
+            "line {line}: {titles:?}"
+        );
+    }
+    assert!(
+        s.titles(ASKED_IN, 4)
+            .contains(&"lackey: send this answer".to_string())
+    );
+    let dismisses = s.titles(ASKED_IN, 3);
+    let dismisses = dismisses.iter().filter(|title| *title == "lackey: Dismiss");
+    assert_eq!(dismisses.count(), 1, "the question's own");
+    a.s.stop();
+}
+
+#[test]
+fn an_open_question_goes_to_the_tasks_note_and_the_text_after_it_is_the_answer() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.1),
+        vec![
+            Step::Tool(
+                "ask",
+                json!({ "question": "How should the migration handle the twelve foreign keys?" }),
+            ),
+            Step::Finish(0.2),
+        ],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    let note = s.notification("sorcerer/note");
+    let note_path = path_of(&note["uri"]);
+    let note_file = note_path
+        .strip_prefix(&s.root)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    assert!(
+        note_file.ends_with("-refuse-cancellations-under-two-hours.md"),
+        "{note_file}"
+    );
+    let written = std::fs::read_to_string(&note_path).unwrap();
+    assert!(
+        written.ends_with(
+            "## lackey asks\n\nHow should the migration handle the twelve foreign keys?\n"
+        ),
+        "{written}"
+    );
+    assert_eq!(
+        s.text(ASKED_IN).as_deref(),
+        Some(COMMENTED),
+        "the code is left alone"
+    );
+    s.open(&note_file);
+    s.type_text(
+        &note_file,
+        &format!("{written}\nIn two steps.\n\nFirst the table, then the keys.\n"),
+    );
+    s.settle(Duration::from_millis(100));
+    let line = written.lines().count() as u32;
+    s.run_action(&note_file, line, "lackey: send this answer");
+    s.shown_message("lackey: done");
+    assert_eq!(
+        agent_replies(&a.agent)[0],
+        "the person answered: In two steps.\n\nFirst the table, then the keys."
+    );
+    let kept = s.text(&note_file).unwrap();
+    assert!(
+        kept.contains("First the table"),
+        "a note keeps both (R10): {kept}"
+    );
+    a.s.stop();
+}
+
+#[test]
+fn a_second_question_of_the_task_is_added_to_the_same_note() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.1),
+        vec![
+            Step::Tool("ask", json!({ "question": "How to migrate the table?" })),
+            Step::Tool("ask", json!({ "question": "And the foreign keys?" })),
+            Step::Finish(0.2),
+        ],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    let first = s.notification("sorcerer/note");
+    let note_path = path_of(&first["uri"]);
+    let note_file = note_path
+        .strip_prefix(&s.root)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/");
+    let written = std::fs::read_to_string(&note_path).unwrap();
+    s.open(&note_file);
+    s.type_text(&note_file, &format!("{written}\nIn two steps.\n"));
+    s.settle(Duration::from_millis(100));
+    let line = written.lines().count() as u32;
+    s.run_action(&note_file, line, "lackey: send this answer");
+    // the later question joins the note, under the first one's answer
+    let second = s.notification("sorcerer/note");
+    assert_eq!(first["uri"], second["uri"]);
+    let note = text_becomes(s, &note_file, |text| {
+        text.matches("## lackey asks").count() == 2
+    });
+    assert!(
+        note.contains("How to migrate the table?\n\nIn two steps.")
+            && note.trim_end().ends_with("And the foreign keys?"),
+        "{note}"
+    );
+    s.type_text(
+        &note_file,
+        &format!("{}\n\nBoth at once.\n", note.trim_end()),
+    );
+    s.settle(Duration::from_millis(100));
+    let last = note.trim_end().lines().count() as u32 + 2;
+    s.run_action(&note_file, last, "lackey: send this answer");
+    s.shown_message("lackey: done");
+    // each answer went to its own question
+    assert_eq!(
+        agent_replies(&a.agent),
+        [
+            "the person answered: In two steps.",
+            "the person answered: Both at once."
+        ]
+    );
+    a.s.stop();
+}
+
+#[test]
+fn with_no_jev_the_question_waits_on_its_mark_with_both_actions() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    let marks = s.marks_until(ASKED_IN, |marks| {
+        marks.iter().any(|mark| {
+            mark.message
+                .starts_with("lackey asks: Rename the table too?")
+        })
+    });
+    let waits = marks
+        .iter()
+        .find(|mark| mark.message.starts_with("lackey asks:"))
+        .unwrap();
+    assert_eq!(waits.range.start.line, 1, "on the instruction's line");
+    assert_eq!(
+        s.text(ASKED_IN).as_deref(),
+        Some(COMMENTED),
+        "nothing placed (R6)"
+    );
+    let titles = s.titles(ASKED_IN, 2);
+    for title in [
+        "lackey: Put inline",
+        "lackey: Move to a note",
+        "lackey: answer \"keep it\"",
+    ] {
+        assert!(titles.contains(&title.to_string()), "{title} in {titles:?}");
+    }
+    s.run_action(ASKED_IN, 2, "lackey: Put inline");
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    s.run_action(ASKED_IN, 3, "lackey: answer \"keep it\"");
+    s.shown_message("lackey: done");
+    a.s.stop();
+}
+
+#[test]
+fn go_to_lackeys_question_shows_its_line_from_another_file() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    question_up(s);
+    s.open("README.md");
+    s.settle(Duration::from_millis(100));
+    s.run_action("README.md", 1, "lackey: Go to lackey's question");
+    let shown = s
+        .wait_for(
+            WAIT,
+            |m| matches!(m, lsp_server::Message::Request(r) if r.method == "window/showDocument"),
+        )
+        .expect("a document is shown");
+    let lsp_server::Message::Request(shown) = shown else {
+        unreachable!()
+    };
+    assert_eq!(shown.params["uri"], s.uri(ASKED_IN));
+    assert_eq!(shown.params["takeFocus"], true);
+    assert_eq!(shown.params["selection"]["start"]["line"], 3);
+    assert_eq!(shown.params["selection"]["start"]["character"], 6);
+    text_becomes(s, ASKED_IN, |text| text == with_answer(""));
+    a.s.stop();
+}
+
+#[test]
+fn the_task_state_carries_the_open_question() {
+    let a = asking_handling(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        Vec::new(),
+        60,
+        &["sorcerer/note", "sorcerer/task"],
+    );
+    let s = &a.s;
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    question_up(s);
+    let view = task_state(s);
+    assert_eq!(view["question"]["text"], "Rename the table too?", "{view}");
+    assert_eq!(view["question"]["uri"], s.uri(ASKED_IN));
+    assert_eq!(view["question"]["line"], 2);
+    assert_eq!(view["question"]["inNote"], false);
+    assert_eq!(view["standing"], "waitingForAnswer");
+    s.run_action(ASKED_IN, 3, "lackey: answer \"keep it\"");
+    s.shown_message("lackey: done");
+    a.s.stop();
+}
+
+#[test]
+fn dismissing_the_question_ends_the_task_done() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![rename_ask(), Step::Finish(0.2)],
+        Vec::new(),
+        1,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    text_becomes(s, ASKED_IN, |text| text == with_question());
+    s.run_action(ASKED_IN, 3, "lackey: Dismiss");
+    s.shown_message("lackey: question dismissed");
+    state_holds(&a.project, s, "tasks.jsonl", r#""state":"done""#);
+    text_becomes(s, ASKED_IN, |text| text == COMMENTED);
+    a.s.stop();
+}
+
+#[test]
+fn a_final_text_that_asks_is_placed_even_after_a_write() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9)
+            .placing(0.9)
+            .sorting("question"),
+        vec![
+            Step::Tool(
+                "write_file",
+                json!({ "path": "README.md", "text": "# Bookings\n\nLate cancellations are refused.\n" }),
+            ),
+            Step::Event(AgentEvent::Finished(
+                lackey::domain::agent_event::Finished {
+                    cost: Some(lackey::domain::session_spend::CostReported::WholeSession(
+                        0.3,
+                    )),
+                    session_id: Some("s1".into()),
+                    is_error: false,
+                    text: "Refused. Should one hour be the cut?".into(),
+                    turns: 2,
+                },
+            )),
+        ],
+        Vec::new(),
+        60,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    text_becomes(s, ASKED_IN, |text| {
+        text.contains("    # lackey asks: Refused. Should one hour be the cut?\n")
+    });
+    state_holds(&a.project, s, "tasks.jsonl", r#""state":"waiting""#);
+    a.s.stop();
+}
+
+/// A Jev whose every request is over what it can read.
+struct TooLargeJev;
+
+impl sorcerer_models::ports::decider::Decider for TooLargeJev {
+    fn ask(
+        &self,
+        _: &[sorcerer_models::domain::decide::Question],
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<Vec<sorcerer_models::domain::decide::Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "the request is larger than Jev can read, even with the long context".into(),
+        })
+    }
+}
+
+#[test]
+fn a_branch_larger_than_jev_can_read_is_told_once_per_session() {
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::default()),
+            decider: Some(Arc::new(TooLargeJev)),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.type_text(FILE, &with_claim());
+    assert_eq!(
+        s.shown_message("lackey: this branch"),
+        "lackey: this branch's changes are larger than Jev can read; no offers until they shrink"
+    );
+    s.type_text(FILE, &with_claim().replace("two hours", "three hours"));
+    s.settle(Duration::from_millis(300));
+    assert_eq!(s.shown_count("lackey: this branch"), 0, "told once");
+    s.stop();
+}
+
+/// 2026-12-04: saving every file of a task that waits on its question recorded it `kept`, so its
+/// answer could no longer resume it and its question was lost. Saving keeps the files; the task
+/// waits on, and only an answer, a dismiss or a stop ends the wait.
+#[test]
+fn a_waiting_task_whose_files_are_all_saved_is_still_answered_and_resumed() {
+    use lackey::adapters::jsonl_task_store::JsonlTaskStore;
+    use lackey::adapters::task_runner::TaskRunner;
+    use lackey::domain::task::{FilesSettled, OpenQuestion, TaskRecord, TaskState};
+    use lackey::ports::agent::{Session, SessionId};
+    use lackey::ports::task_store::TaskStore;
+    use lackey::usecases::run_task::ResumeOrder;
+    use support::RecordingEditor;
+
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let agent = Arc::new(
+        ScriptedAgent::playing(vec![
+            // the instruction is unsaved: the first write is refused with the buffer
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+            Step::Finish(0.1),
+        ])
+        .then(vec![Step::Finish(0.1)]),
+    );
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: agent.clone(),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.starts_with("lackey: I can do this"))
+    });
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    s.marks_until(FILE, |marks| {
+        marks.iter().any(|m| m.message.starts_with("\u{2726}"))
+    });
+
+    // the turn ended with a question nobody answered yet: the task waits on it
+    let store = JsonlTaskStore::at(project.root.join(".sorcerer/state/lackey/tasks.jsonl"));
+    let ended = store.read().unwrap().tasks.pop().unwrap();
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Refuse at two hours, or at one?".into(),
+            options: Vec::new(),
+            default: None,
+            placed: Default::default(),
+        }),
+        ..ended
+    };
+    store.append(&waiting).unwrap();
+
+    s.save(FILE);
+    s.marks_until(FILE, |marks| {
+        !marks.iter().any(|m| m.message.starts_with("\u{2726}"))
+    });
+    // its marks are gone, but the editor still shows it waiting for its answer
+    let view = task_state(&s);
+    assert_eq!(
+        (view["state"].as_str(), view["standing"].as_str()),
+        (Some("waiting"), Some("waitingForAnswer"))
+    );
+    assert_eq!(view["files"][0]["saved"], "saved");
+    // and with its question, though nobody waits on the line any more: the task buffer says it
+    assert_eq!(view["question"]["text"], "Refuse at two hours, or at one?");
+    let lines = || {
+        std::fs::read_to_string(project.root.join(".sorcerer/state/lackey/tasks.jsonl"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let before_second_save = lines();
+    s.save(FILE);
+    s.settle(Duration::from_millis(200));
+    s.stop();
+    assert_eq!(
+        lines(),
+        before_second_save,
+        "a second save records nothing more"
+    );
+    let saved = store.read().unwrap().tasks.pop().unwrap();
+    assert_eq!(saved.state, TaskState::Waiting);
+    assert_eq!(saved.question, waiting.question);
+    assert_eq!(saved.files_settled, Some(FilesSettled::Kept));
+
+    let runner =
+        TaskRunner::open(project.deps(Arc::new(RecordingEditor::at(&project.root)), agent.clone()))
+            .unwrap();
+    let resumed = runner
+        .answer(&ResumeOrder {
+            task: saved.id.clone(),
+            answer: "at two hours".into(),
+            edits_since: None,
+        })
+        .unwrap();
+    // the resumed run wrote nothing more, so its end keeps the files saved while it waited
+    assert_eq!(resumed.state, TaskState::Kept);
+    assert_eq!(
+        agent.requests.lock().unwrap()[1].session,
+        Session::Resumed(SessionId::parse("s1").unwrap())
+    );
 }

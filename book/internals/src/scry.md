@@ -360,7 +360,8 @@ when a claim check did not fit, `day_spent` when what was held back was held by 
 (`Pass::day_held_something_back`: a capped call and `Budget::day_is_spent(review_estimate)`, or
 a capped check and `day_is_spent(check_estimate)`), and `touched`, every finding the pass added or changed: those
 of `Pass::working_copy` not equal to the store as read (`touched_since`), mapped through the renames), or
-`ReviewOutcome::Skipped` when `[scry] enabled` is false or Jev did not answer; the report
+`ReviewOutcome::Skipped` when `[scry] enabled` is false, Jev did not answer, or what scry asked
+was larger than Jev can read (`Halt::JevCannotRead`, from `Error::TooLong`); the report
 carries the `scope` so the caller prints what was in it. The command line
 (`cli::go`) checks `enabled` itself before the wiring (`LiveWiring::open`, which needs a Jev key and
 a provider) and exits 0, so a pre-commit hook
@@ -433,7 +434,8 @@ by saving it and making the report (`Pass::report`). The steps, in
    dismissals; a withheld one is asked
    again when `asked_on` changed (`asked_again_if_changed`), a refuted or unsure one is unverified again when its evidence prints
    moved (`unverified_again_if_evidence_moved`); each returns the finding rather than changing it in place, and `Finding::seen_again` counts the sighting. Any `Unsure` (or error) from Jev ends the pass as `Skipped("Jev did not answer")`
-   with nothing written (`Halt::JevDidNotAnswer`).
+   with nothing written (`Halt::JevDidNotAnswer`); `Error::TooLong` ends it as
+   `Skipped("the change is larger than Jev can read")` (`Halt::JevCannotRead`).
 5. **Remember.** The reply's `open` answers count only for ids that call was shown in its
    `ask.open` (a mistyped or invented id is ignored). Those it said *no longer holds* (open or
    unverified) are `resolved` (`resolve_what_no_longer_holds`); those it said *still holds* go into `still_hold`,
@@ -853,13 +855,14 @@ user settings of that directory), and `download.test.ts`, which packs the real
 `target/debug/scry` (or `SCRY_E2E_BINARY`) as cargo-dist does, serves it on 127.0.0.1,
 accepts the offer through a stubbed `showInformationMessage`, and waits for the real server's
 `scry is not reviewing: …` (the runner has no model provider). CI's `vscode` job runs both on
-ubuntu under `xvfb-run` and the download suite on windows (a flat `.zip`, as the release's).
+ubuntu under `xvfb-run` and the download suite on windows (a flat `.zip`, as the release's). The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server.
 
 These three files, `src/binary.ts`, `src/download.ts` and `src/offer.ts`, are shared with the
 Conjure, Spellbook and Lackey extensions (`editors/vscode/{conjure,spellbook,lackey}/`) by
 product name: the product is the first parameter, and the other extensions hold byte-identical
 copies, which CI's `vscode` job `diff`s (change one, copy it to the others; conjure and
-lackey also copy `working.ts` and `inline.ts`). The conjure extension is described in the
+lackey also copy `working.ts` and `inline.ts`, whose `Working` takes a product's own
+status-bar sentence through `say`, as lackey's running task). The conjure extension is described in the
 conjure chapter, lackey's in the lackey chapter.
 
 ## Test support

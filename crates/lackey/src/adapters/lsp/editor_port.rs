@@ -18,13 +18,15 @@ use sorcerer_lsp::line_edits::{first_changed_line, in_base_line_endings, line_ed
 use sorcerer_lsp::uri_of;
 
 use crate::domain::edits_text::FileEdit;
-use crate::domain::mediums::{Ask, MarkSeverity};
+use crate::domain::mediums::MarkSeverity;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::status::{TaskProgress, home_text, status_text};
-use crate::domain::task::{TaskFile, TaskRecord};
-use crate::ports::editor::{Asked, Editor, TaskReply, Written};
+use crate::domain::task::{OpenQuestion, TaskRecord, TaskState};
+use crate::ports::editor::{Asked, Editor, JournalEntry, PermissionAsk, TaskReply, Written};
 
 use super::server_state::{SaidMark, Server, lock};
+use super::tasks::ShownFile;
+use crate::domain::task_view::FileSaved;
 
 /// How long the server waits for the editor to answer an edit, and then to report its text.
 pub(super) const APPLIED_WITHIN: Duration = Duration::from_secs(10);
@@ -82,10 +84,14 @@ impl Editor for LspEditor {
     }
 
     fn write_file(&self, task: &str, file: &Path, text: &str) -> Written {
-        match self.server() {
-            Some(server) => server.write_for_task(task, file, text),
-            None => Written::Refused("the editor's server has stopped".into()),
+        let Some(server) = self.server() else {
+            return Written::Refused("the editor's server has stopped".into());
+        };
+        let written = server.write_for_task(task, file, text);
+        if matches!(written, Written::Landed { .. }) {
+            server.task_changed(task);
         }
+        written
     }
 
     /// The reply placed by Jev (`Server::place_task_reply`), so it lands with no keypress.
@@ -94,11 +100,15 @@ impl Editor for LspEditor {
         server.place_task_reply(reply).ok_or_else(stopped_error)
     }
 
-    fn ask(&self, task: &str, ask: &Ask, wait: Duration) -> Asked {
+    fn ask(&self, task: &TaskRecord, question: &OpenQuestion, wait: Duration) -> Asked {
         match self.server() {
-            Some(server) => server.ask_person(task, ask, wait),
-            None => Asked::NoAnswer,
+            Some(server) => server.ask_question(task, question, wait),
+            None => Asked::NotYet,
         }
+    }
+
+    fn ask_permission(&self, task: &str, ask: &PermissionAsk, wait: Duration) -> Option<String> {
+        self.server()?.ask_permission(task, ask, wait)
     }
 
     fn edits_since_look(&self, task: &str) -> Vec<FileEdit> {
@@ -127,26 +137,33 @@ impl Editor for LspEditor {
                 progress.insert(task.to_string(), line);
             }
         }
+        drop(progress);
+        server.task_progressed(task, now);
+    }
+
+    /// The entry goes into the task's view: its journal holds the last 30.
+    fn journal_entry(&self, task: &str, entry: &JournalEntry) {
+        if let Some(server) = self.server() {
+            server.task_journaled(task, entry);
+        }
     }
 
     fn files_not_saved(&self, task: &TaskRecord) -> usize {
         self.server()
-            .map_or(0, |server| server.count_unsaved(&task.files))
+            .map_or(0, |server| server.count_unsaved(&task.id))
     }
 
     fn files_not_saved_named(&self, task: &TaskRecord) -> Vec<String> {
-        self.server().map_or_else(Vec::new, |server| {
-            server
-                .unsaved_of(&task.files)
-                .into_iter()
-                .map(|file| file.path.clone())
-                .collect()
-        })
+        self.server()
+            .map_or_else(Vec::new, |server| server.unsaved_named(&task.id))
     }
 
     fn finished(&self, task: &TaskRecord, done_text: &str) {
         if let Some(server) = self.server() {
             server.task_finished(task, done_text);
+            if task.state == TaskState::Waiting {
+                server.task_parked_on_its_question(task);
+            }
         }
     }
 }
@@ -199,7 +216,9 @@ impl Server {
             return Written::Refused("the editor cannot create files from a server".into());
         }
         let after = match &before {
-            Some(base) => in_base_line_endings(base, text),
+            Some(base) => {
+                in_base_line_endings(base, &self.with_questions_kept(task, file, base, text))
+            }
             None => text.to_string(),
         };
         let snapshot = Snapshot {
@@ -252,33 +271,53 @@ impl Server {
         }
         self.wait_until_reported(&path, &after);
         self.task_looked_at(task, file, &after);
-        lock(&self.written)
-            .entry(task.to_string())
-            .or_default()
-            .insert(file.to_path_buf(), after.clone());
+        self.task_wrote(task, file, &path, before.clone(), &after);
         self.looked_at_own_edit(&path, &after);
         let line = first_changed_line(before.as_deref().unwrap_or(""), &after).unwrap_or(1);
         self.work_writes_at(task, path, line, &after);
         Written::Landed { before }
     }
 
-    /// How many of a task's files the editor holds with text the disk does not have.
-    ///
-    /// Example: a task wrote 16 files into the editor's buffers and the person saved two: 14.
-    pub(super) fn count_unsaved(&self, files: &[TaskFile]) -> usize {
-        self.unsaved_of(files).len()
+    /// The task's list of files gains the file, or its new text: the text before stays the one
+    /// before its first write.
+    fn task_wrote(
+        &self,
+        task: &str,
+        file: &Path,
+        path: &Path,
+        before: Option<String>,
+        after: &str,
+    ) {
+        let relative = forward_slashes(file);
+        let mut writing = lock(&self.writing);
+        let files = writing.entry(task.to_string()).or_default();
+        match files.iter().position(|known| known.relative == relative) {
+            Some(at) => files[at] = files[at].clone().written_again(after.to_string()),
+            None => files.push(ShownFile::first_written(
+                relative,
+                path.to_path_buf(),
+                before,
+                after.to_string(),
+            )),
+        }
     }
 
-    /// The task's files the editor holds with text the disk does not have, by their paths.
-    pub(super) fn unsaved_of<'a>(&self, files: &'a [TaskFile]) -> Vec<&'a TaskFile> {
-        files
-            .iter()
-            .filter(|file| {
-                let path = self.editor_path(Path::new(&file.path));
-                self.client.text_of(&path).is_some_and(|(_, held)| {
-                    !same_text(&held, &std::fs::read_to_string(&path).unwrap_or_default())
-                })
-            })
+    /// How many of a task's files hold its write unsaved: written by the task and neither saved
+    /// nor closed since (a file the editor never reported counts as unsaved, as it is; one
+    /// closed unsaved has lost the write and is not counted).
+    ///
+    /// Example: a task wrote 16 files into the editor's buffers and the person saved two: 14.
+    pub(super) fn count_unsaved(&self, task: &str) -> usize {
+        self.unsaved_named(task).len()
+    }
+
+    /// The task's files that hold its write unsaved, relative with `/`, in the order it first
+    /// wrote them.
+    pub(super) fn unsaved_named(&self, task: &str) -> Vec<String> {
+        self.files_of_task(task)
+            .into_iter()
+            .filter(|file| file.saved == FileSaved::Unsaved)
+            .map(|file| file.relative)
             .collect()
     }
 
@@ -292,9 +331,10 @@ impl Server {
         let seen = |known: &HashMap<String, HashSet<PathBuf>>| {
             known.get(task).is_some_and(|files| files.contains(file))
         };
-        let written = lock(&self.written)
+        let relative = forward_slashes(file);
+        let written = lock(&self.writing)
             .get(task)
-            .is_some_and(|files| files.contains_key(file));
+            .is_some_and(|files| files.iter().any(|known| known.relative == relative));
         !same_text(&disk, editor_text) && !written && !seen(&lock(&self.told_unsaved))
     }
 
@@ -326,6 +366,15 @@ impl Server {
         (!same_text(looked, now)).then(|| now.to_string())
     }
 
+    /// Lackey wrote its own lines into a file a task has looked at: the task's look moves to
+    /// the text with them, so they are neither the person's edits to it nor a reason to refuse
+    /// its next write. A task with no looks (it has ended) is left so.
+    pub(super) fn task_look_moves(&self, task: &str, file: &Path, text: &str) {
+        if let Some(looks) = lock(&self.task_looks).get_mut(task) {
+            looks.insert(file.to_path_buf(), text.to_string());
+        }
+    }
+
     fn task_looked_at(&self, task: &str, file: &Path, text: &str) {
         lock(&self.task_looks)
             .entry(task.to_string())
@@ -334,8 +383,19 @@ impl Server {
     }
 
     /// The person's edits in open files since the task last looked; the look moves to now. A
-    /// file the task has no look at yet (opened since it started) starts its look now.
+    /// file the task has no look at yet (opened since it started) starts its look now. The
+    /// task's own conversation is no edit: its question and the answer typed under it are left
+    /// out (`edit_without_conversation`).
     pub(super) fn edits_since_task_looked(&self, task: &str) -> Vec<FileEdit> {
+        self.texts_changed_since_task_looked(task)
+            .into_iter()
+            .filter_map(|edit| self.edit_without_conversation(task, edit))
+            .collect()
+    }
+
+    /// Each open file whose text is not what the task last saw, with both texts; the look
+    /// moves to now.
+    fn texts_changed_since_task_looked(&self, task: &str) -> Vec<FileEdit> {
         let mut open: Vec<(PathBuf, String)> = self.open_texts().into_iter().collect();
         open.sort();
         let mut looks = lock(&self.task_looks);

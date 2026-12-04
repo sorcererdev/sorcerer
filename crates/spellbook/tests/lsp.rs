@@ -210,6 +210,26 @@ impl Served {
         self.inbox.borrow_mut().drain(..).collect()
     }
 
+    /// Every message the server sent before it answered a request sent now (the code actions
+    /// on the first line of a file). The server handles what the editor sends in order, so
+    /// everything an earlier save made it send has arrived by then, however busy the machine.
+    ///
+    /// Example: after `s.save(WORKOUT_PATH)`, `s.all_before_an_answer(WORKOUT_PATH)` holds every
+    /// edit and message the save made the server send, and nothing is left to arrive later.
+    fn all_before_an_answer(&self, relative: &str) -> Vec<Message> {
+        let id = self.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": { "uri": self.uri(relative) },
+                "range": { "start": { "line": 0, "character": 0 },
+                           "end": { "line": 0, "character": 0 } },
+                "context": { "diagnostics": [] },
+            }),
+        );
+        self.response(id);
+        self.inbox.borrow_mut().drain(..).collect()
+    }
+
     fn response(&self, id: i32) -> Response {
         let id = RequestId::from(id);
         match self.wait_for(WAIT, |m| matches!(m, Message::Response(r) if r.id == id)) {
@@ -1751,7 +1771,7 @@ fn sync_on_save_off_shows_the_finding_and_says_so_once() {
     let before = on_disk(dir.path(), COMMANDS_MOD);
     write_close_table(dir.path());
     s.save(CLOSE_TABLE_RS);
-    let messages = s.all_within(Duration::from_secs(2));
+    let messages = s.all_before_an_answer(CLOSE_TABLE_RS);
     let said: Vec<&str> = messages
         .iter()
         .filter_map(|m| match m {
@@ -3386,7 +3406,7 @@ fn an_owned_buffer_with_unsaved_changes_is_left_and_said() {
     );
     s.open(WORKOUT_PATH);
     s.save(WORKOUT_PATH);
-    let messages = s.all_within(Duration::from_secs(2));
+    let messages = s.all_before_an_answer(WORKOUT_PATH);
     assert!(
         !messages
             .iter()
