@@ -1,6 +1,7 @@
 //! What a task's agent is told: the rules of working in the person's editor (appended to its
 //! system prompt) and the task itself (its first message).
 
+use crate::domain::edits_text::{FileEdit, diff_text};
 use crate::domain::scry_notes::ScryNote;
 use sorcerer_core::domain::paths::forward_slashes;
 
@@ -83,6 +84,67 @@ pub fn task_prompt(place: &TaskPlace) -> String {
         .join("\n\n")
 }
 
+/// What a resumed task is told along with the person's answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResumePlace {
+    /// The question the agent asked, in its words.
+    pub question: String,
+    /// The person's answer, in theirs.
+    pub answer: String,
+    /// The files the task wrote that the editor still holds unsaved (relative, `/`).
+    pub unsaved: Vec<String>,
+    /// The person's edits to the task's files since it stopped, when they are known: `None`
+    /// when nothing holds the texts the task last saw.
+    pub edits_since: Option<Vec<FileEdit>>,
+}
+
+/// The first message of a resumed run: the question, the person's answer in their words, and
+/// what changed while the task waited.
+///
+/// Example: after the agent asked "Rename the orders table too?" and wrote `models/order.txt`
+/// unsaved, the answer "keep the table" comes with "These files hold your writes in the
+/// editor, not yet saved; ...: models/order.txt", then the person's edits as diffs, or, when
+/// they are not known, "Files may have changed since you stopped: read before you write."
+pub fn answer_message_text(place: &ResumePlace) -> String {
+    let sections = [
+        Some(format!(
+            "You asked the person:\n\n{}\n\nThey answered, in their words:\n\n{}",
+            place.question.trim(),
+            place.answer.trim()
+        )),
+        unsaved_writes_text(&place.unsaved),
+        Some(edits_since_text(place.edits_since.as_deref())),
+    ];
+    sections
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn unsaved_writes_text(unsaved: &[String]) -> Option<String> {
+    (!unsaved.is_empty()).then(|| {
+        format!(
+            "These files hold your writes in the editor, not yet saved; Read shows their old text on the disk, so do not re-do them: {}",
+            unsaved.join(", ")
+        )
+    })
+}
+
+fn edits_since_text(edits: Option<&[FileEdit]>) -> String {
+    let Some(edits) = edits else {
+        return "Files may have changed since you stopped: read before you write.".to_string();
+    };
+    let changed: Vec<&FileEdit> = edits.iter().filter(|e| e.before != e.after).collect();
+    if changed.is_empty() {
+        return "The person changed none of your files since you stopped.".to_string();
+    }
+    let diffs: String = changed.iter().map(|edit| diff_text(edit)).collect();
+    format!(
+        "The person changed these files since you stopped; their edits are authoritative: keep them, build on them, and never write back over them.\n\n{diffs}"
+    )
+}
+
 fn notes_text(notes: &[ScryNote]) -> Option<String> {
     if notes.is_empty() {
         return None;
@@ -141,6 +203,44 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("findings"), "{text}");
+    }
+
+    fn resume_place() -> ResumePlace {
+        ResumePlace {
+            question: "Rename the orders table too?".into(),
+            answer: "keep the table, but add a TODO".into(),
+            unsaved: vec!["models/order.txt".into(), "billing/invoice.txt".into()],
+            edits_since: None,
+        }
+    }
+
+    #[test]
+    fn the_answer_message_says_the_question_the_answer_and_the_unsaved_writes() {
+        let text = answer_message_text(&resume_place());
+        assert!(
+            text.starts_with("You asked the person:\n\nRename the orders table too?"),
+            "{text}"
+        );
+        assert!(text.contains("They answered, in their words:\n\nkeep the table, but add a TODO"));
+        assert!(text.contains("so do not re-do them: models/order.txt, billing/invoice.txt"));
+        assert!(text.ends_with("Files may have changed since you stopped: read before you write."));
+    }
+
+    #[test]
+    fn the_persons_edits_since_the_stop_are_sent_as_diffs_when_known() {
+        let place = ResumePlace {
+            unsaved: Vec::new(),
+            edits_since: Some(vec![FileEdit {
+                path: "models/order.txt".into(),
+                before: "x = 1\n".into(),
+                after: "x = 2\n".into(),
+            }]),
+            ..resume_place()
+        };
+        let text = answer_message_text(&place);
+        assert!(!text.contains("not yet saved"), "{text}");
+        assert!(text.contains("since you stopped; their edits are authoritative"));
+        assert!(text.contains("-x = 1\n+x = 2"), "{text}");
     }
 
     #[test]

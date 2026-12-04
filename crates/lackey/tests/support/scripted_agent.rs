@@ -1,6 +1,7 @@
 //! An agent that plays a script: events it reports, and calls it makes back to the server
 //! through the real loopback port (as its MCP server and hooks would), recording each reply.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,6 +10,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError};
 use lackey::adapters::loopback::ask_loopback;
 use lackey::domain::agent_event::{AgentEvent, Finished};
 use lackey::domain::loopback_message::{LoopbackReply, LoopbackRequest, RequestBody};
+use lackey::domain::session_spend::CostReported;
 use lackey::ports::agent::{Agent, NextEvent, Running, TaskRequest};
 use serde_json::{Value, json};
 
@@ -43,6 +45,8 @@ pub fn tool_use(name: &str, input: Value) -> Step {
 #[derive(Default)]
 pub struct ScriptedAgent {
     pub script: Mutex<Vec<Step>>,
+    /// The scripts of the runs after the first (a resumed task's), in order.
+    pub later_runs: Mutex<VecDeque<Vec<Step>>>,
     /// The replies to each call, in order.
     pub replies: Arc<Mutex<Vec<LoopbackReply>>>,
     pub requests: Mutex<Vec<TaskRequest>>,
@@ -61,6 +65,12 @@ impl ScriptedAgent {
         }
     }
 
+    /// The agent plays `script` on its next run after the ones already given.
+    pub fn then(self, script: Vec<Step>) -> ScriptedAgent {
+        self.later_runs.lock().unwrap().push_back(script);
+        self
+    }
+
     pub fn replies(&self) -> Vec<LoopbackReply> {
         self.replies.lock().unwrap().clone()
     }
@@ -75,7 +85,13 @@ impl Agent for ScriptedAgent {
             });
         }
         self.requests.lock().unwrap().push(request.clone());
-        let script = std::mem::take(&mut *self.script.lock().unwrap());
+        let next = self
+            .later_runs
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_default();
+        let script = std::mem::replace(&mut *self.script.lock().unwrap(), next);
         let (sender, events) = crossbeam_channel::unbounded();
         let stopped = Arc::new(AtomicBool::new(false));
         let (request, replies, stop) = (request.clone(), self.replies.clone(), stopped.clone());
@@ -109,7 +125,7 @@ impl Agent for ScriptedAgent {
                     Step::Do(run) => run(),
                     Step::Finish(cost) => {
                         let _ = sender.send(AgentEvent::Finished(Finished {
-                            cost_usd: Some(cost),
+                            cost: Some(CostReported::WholeSession(cost)),
                             session_id: Some("s1".into()),
                             is_error: false,
                             text: "done".into(),
