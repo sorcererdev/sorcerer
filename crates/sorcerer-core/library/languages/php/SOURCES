@@ -1,0 +1,15 @@
+# PHP: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-php 0.25.2, git c1e13490bd656b8869cd47e6f74997ed46750a08, dir `php` (with HTML; not `php_only`). MIT.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/php/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         tree-sitter/tree-sitter-php v0.25.2  c1e13490bd656b8869cd47e6f74997ed46750a08  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-php)
+calls.scm        sorcerer's own (not vendored): an enum is a class; `new X(…)` as `@reference.call`.
+lists.scm        sorcerer's own (not vendored): `@parameters` and `@arguments`, the lists anchors put items into.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `throw new LogicException(…)`.
+preamble.scm     sorcerer's own (not vendored): `@preamble`, `<?php`, `declare(…);` and a bodiless `namespace A;`.
+imports.scm      sorcerer's own (not vendored): `@import.path`, a `require`/`include`'s string and a `use`'s name.
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   tags.scm: removed the `namespace_definition` pattern (`@definition.module`): a namespace would
+#   name every class `Ns.Class`, or span the whole file. A `method_declaration` is a
+#   `@definition.method`, not `@definition.function`.
+#   textobjects.scm: none (byte-for-byte the pinned upstream file).

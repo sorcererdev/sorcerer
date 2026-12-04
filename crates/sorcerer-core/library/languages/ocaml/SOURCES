@@ -1,0 +1,23 @@
+# OCaml: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-ocaml 0.26.0, git e3c9cf368f68bffd2f81188229aefa7b434eda65, folder grammars/ocaml (implementation files, `.ml`). MIT (queries/LICENSE-tree-sitter-ocaml).
+# `.mli` (interfaces) is a second grammar in the same repository (grammars/interface); it is not shipped.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/ocaml/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         tree-sitter/tree-sitter-ocaml v0.26.0  e3c9cf368f68bffd2f81188229aefa7b434eda65  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-ocaml)
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `failwith "hole …"` / `failwith "not implemented…"` and `assert false`.
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   tags.scm: the eight `(comment)? @doc .` parts and their `#strip!` directives are removed and
+#   every definition kept, so a definition is still found (upstream's pattern with the directive
+#   would be dropped whole). Only top-level `let` bindings (of a file or of a `struct … end`) are
+#   functions, whether or not they take parameters; upstream tagged every `let` with parameters,
+#   `let … in` ones too. The `enum_variant`, `field` and `operator` definitions are dropped, as
+#   are the `@reference.*` patterns that capture only a name, and the operator patterns
+#   (`|>`, `@@`, infix, prefix and `#` operators) whose `@reference.call` is the operator token
+#   rather than the call. A call is the whole `application_expression`.
+#   textobjects.scm: the three `@function.inner` patterns (a binding with parameters, `function`,
+#   `fun`) are replaced by one: the body of any `let` binding. Added: `@statement.outer` for the
+#   statements of `a; b; c`, and `@class.inner`/`@class.outer` for types, module types and class
+#   types (a unit with no body capture reads as an empty stub).
+# No `imports.scm`, `[imports]` or `[test]`: `open M` names a library module, not a file, and
+# where tests live is the project's choice. No `lists.scm`: OCaml's functions are curried, so
+# there is no parameter or argument list for an anchor to put an item into.

@@ -1,0 +1,13 @@
+name        = "Thing"
+summary     = "A module with one helper, a hole of every kind the language has"
+description = "lib/booking/NAME.rb: a helper whose name, value and body are holes"
+language    = "ruby"
+examples    = ["spellbook new thing --set name=audit"]
+
+[inputs.name]
+type   = "ident"
+prompt = "The module (audit, report)"
+
+[[edits]]
+create   = "lib/booking/{= name|snake =}.rb"
+template = "thing.rb.dt"

@@ -1,0 +1,11 @@
+booking/booking.cpp:7-7 method Booking::Booking stub
+booking/booking.cpp:9-11 method Booking::close stub
+booking/booking.cpp:13-15 function seats_free
+booking/booking.hpp:6-19 class Booking
+booking/booking.hpp:12-12 method Booking::is_for
+booking/booking.hpp:21-23 class Seating
+booking/booking.hpp:25-25 type Mood
+booking/booking.hpp:27-27 type TableId
+booking/booking.hpp:29-32 function first_of
+booking/booking_test.cpp:3-6 function main
+main.cpp:3-6 function main

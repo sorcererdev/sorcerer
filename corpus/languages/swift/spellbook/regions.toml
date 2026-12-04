@@ -1,0 +1,6 @@
+# Sources/Booking/Registry.swift names each file of the service.
+[regions.files]
+file    = "Sources/Booking/Registry.swift"
+query   = { glob = "Sources/Booking/*.swift", exclude = ["Sources/Booking/Registry.swift"] }
+item    = "let {= stem =}File = \"{= stem =}\""
+init_at = "end of imports"

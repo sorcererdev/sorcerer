@@ -1,0 +1,12 @@
+--- a/lib/booking/close_table.rb
++++ b/lib/booking/close_table.rb
+@@ -6,7 +6,9 @@
+   # Closes a table.
+   class CloseTable
+     def close_table(bookings, table)
++      # which bookings stay open?
+       raise NotImplementedError, "not implemented"
++      kept = bookings.size
+     end
+ 
+     def self.open?(booking)

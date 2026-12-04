@@ -1,0 +1,9 @@
+--- a/lib/close_table.dart
++++ b/lib/close_table.dart
+@@ -2,5 +2,6 @@
+ 
+ /// Closes a table for the night.
+ List<Booking> closeTable(List<Booking> bookings, int table) {
++  print('closing $table');
+   throw UnimplementedError();
+ }

@@ -1,0 +1,9 @@
+module Booking.{= name|pascal =} where
+
+-- | {= name|sentence =}.
+data Held = Held {= ? value_type: type | what value holds =}
+
+-- | The helper.
+{= ? helper: ident | the helper's name =} (Held value) = {= ? body: block | what the helper does with value under limit =}
+  where
+    limit = {= ? limit: expr | the largest value allowed =}

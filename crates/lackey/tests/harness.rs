@@ -31,7 +31,37 @@ impl Fake {
     fn new(script: Value) -> Fake {
         let dir = TempDir::new().unwrap();
         std::fs::write(dir.path().join("script.json"), script.to_string()).unwrap();
+        std::fs::create_dir(dir.path().join("sessions")).unwrap();
         Fake { dir }
+    }
+
+    /// The next run plays this script instead.
+    fn rescript(&self, script: Value) {
+        std::fs::write(self.file("script.json"), script.to_string()).unwrap();
+    }
+
+    /// Runs the fake by itself with these arguments and one user message: its output lines.
+    fn play(&self, args: &[&str]) -> Vec<Value> {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_lackey-fake-claude"))
+            .args(args)
+            .envs(self.envs())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let line = lackey::adapters::claude_agent::user_message_line("go");
+        std::io::Write::write_all(
+            &mut child.stdin.take().unwrap(),
+            format!("{line}\n").as_bytes(),
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -45,6 +75,7 @@ impl Fake {
             "STDIN:stdin",
             "LOG:log",
             "TOKEN:token",
+            "SESSIONS:sessions",
         ]
         .iter()
         .map(|pair| {
@@ -161,6 +192,43 @@ fn a_task_runs_on_the_fake_claude_through_the_real_mcp_server_and_hooks() {
         .collect();
     assert_eq!(hooks.len(), 4);
     assert!(hooks.iter().all(|hook| hook["output"] == ""), "{hooks:?}");
+}
+
+/// What slice 0 measured of the real `claude`, played by the fake: one session id across
+/// resumes, the session's cost reported as its running total, the turns per run, and no tool
+/// allowed by what the session remembers.
+#[test]
+fn the_fake_claude_keeps_one_session_id_across_resumes() {
+    let write = json!({ "tool": "write_file", "arguments": { "path": "a.txt", "text": "a" } });
+    let fake = Fake::new(json!({ "session": "s-kept", "cost": 0.0032, "steps": [write] }));
+    let allowed = ["--allowedTools", "mcp__lackey__*,Read"];
+    let first = fake.play(&allowed);
+    fake.rescript(
+        json!({ "session": "s-other", "cost": 0.0008, "steps": [write, { "text": "ok" }] }),
+    );
+    let resumed = fake.play(&[&allowed[..], &["--resume", "s-kept"]].concat());
+    let unfenced = fake.play(&["--resume", "s-kept"]);
+
+    let ids = |lines: &[Value]| -> Vec<String> {
+        lines
+            .iter()
+            .filter_map(|line| line["session_id"].as_str().map(String::from))
+            .collect()
+    };
+    let result = |lines: &[Value]| lines.last().unwrap().clone();
+    assert_eq!(ids(&first), ["s-kept", "s-kept"]);
+    assert_eq!(ids(&resumed), ["s-kept", "s-kept"]);
+    assert_eq!(result(&first)["total_cost_usd"], 0.0032);
+    assert!((result(&resumed)["total_cost_usd"].as_f64().unwrap() - 0.0040).abs() < 1e-9);
+    assert_eq!(result(&first)["num_turns"], 1);
+    assert_eq!(result(&resumed)["num_turns"], 2);
+    assert_eq!(result(&resumed)["permission_denials"], json!([]));
+    let denied = &result(&unfenced)["permission_denials"];
+    assert_eq!(
+        denied[0]["tool_name"], "mcp__lackey__write_file",
+        "{denied}"
+    );
+    assert!(fake.play(&["--resume", "s-never"]).is_empty());
 }
 
 #[test]
@@ -423,7 +491,7 @@ fn a_runner_that_is_not_there_fails_the_start() {
 /// MCP server, two hooks), which took over six seconds on a loaded Windows runner.
 #[test]
 fn an_agent_whose_server_has_ended_stops_after_its_next_tool_call() {
-    use lackey::ports::agent::{Agent, NextEvent, TaskRequest, WayBack};
+    use lackey::ports::agent::{Agent, NextEvent, Session, TaskRequest, WayBack};
     use std::time::{Duration, Instant};
 
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
@@ -450,6 +518,7 @@ fn an_agent_whose_server_has_ended_stops_after_its_next_tool_call() {
             port,
             token: "k".repeat(32),
         },
+        session: Session::New,
     };
     let started = Instant::now();
     let mut running = agent(&project, &fake).start(&request).unwrap();
@@ -479,4 +548,164 @@ fn an_agent_whose_server_has_ended_stops_after_its_next_tool_call() {
     let hook: Value = serde_json::from_str(log[1]["output"].as_str().unwrap()).unwrap();
     assert_eq!(hook["continue"], false, "{log:?}");
     assert_eq!(log.len(), 2, "no step after the hook ran: {log:?}");
+}
+
+/// Parks a task that ran on its question, as an ask nobody answered leaves it.
+fn park(runner: &TaskRunner, record: lackey::domain::task::TaskRecord) {
+    use lackey::domain::task::{OpenQuestion, TaskRecord};
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Refuse at two hours, or at one?".into(),
+            options: Vec::new(),
+            default: None,
+        }),
+        ..record
+    };
+    runner.deps().tasks.append(&waiting).unwrap();
+}
+
+fn answer(task: &str, text: &str) -> lackey::usecases::run_task::ResumeOrder {
+    lackey::usecases::run_task::ResumeOrder {
+        task: task.into(),
+        answer: text.into(),
+        edits_since: None,
+    }
+}
+
+/// The session file keeps the conversation and none of the launch settings (measured: a resume
+/// without `--allowedTools` refused the write the first run was allowed). So a resumed run
+/// gets every flag of a new one again, the fences among them, with only the budget and turns
+/// left changed and `--resume` added; and its writes still land.
+#[test]
+fn a_resumed_task_passes_resume_and_every_fence_again() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let fake = Fake::new(json!({ "session": "s-harness", "cost": 0.40, "steps": [] }));
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let agent = Arc::new(agent_fencing(&project, &fake, &["secrets"]));
+    let runner = TaskRunner::open(project.deps(editor.clone(), agent)).unwrap();
+    let first = runner.run(&order()).unwrap();
+    let new_args = fake.args();
+    park(&runner, first.clone());
+    fake.rescript(json!({ "cost": 0.25, "steps": [
+        { "tool": "write_file", "arguments": { "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" } },
+    ] }));
+    let resumed = runner.answer(&answer(&first.id, "at two hours")).unwrap();
+    let resumed_args = fake.args();
+
+    let at = resumed_args.iter().position(|a| a == "--resume").unwrap();
+    assert_eq!(resumed_args[at + 1], "s-harness");
+    let left_changed = |args: &[String]| -> Vec<String> {
+        let mut args = args.to_vec();
+        for flag in ["--max-budget-usd", "--max-turns"] {
+            let value = args.iter().position(|a| a == flag).unwrap() + 1;
+            args[value] = "(what is left)".into();
+        }
+        args
+    };
+    let without_resume = [&resumed_args[..at], &resumed_args[at + 2..]].concat();
+    assert_eq!(left_changed(&without_resume), left_changed(&new_args));
+    let after =
+        |flag: &str| resumed_args[resumed_args.iter().position(|a| a == flag).unwrap() + 1].clone();
+    assert_eq!(after("--max-budget-usd"), "1.6");
+    let settings: Value = serde_json::from_str(&after("--settings")).unwrap();
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    for rule in [
+        "Edit",
+        "Write",
+        "AskUserQuestion",
+        "Read(./.env*)",
+        "Read(./secrets/**)",
+    ] {
+        assert!(deny.contains(&json!(rule)), "{rule}: {deny:?}");
+    }
+    assert_eq!(
+        settings["permissions"]["ask"],
+        json!(["Bash", "PowerShell", "Monitor"])
+    );
+    assert!(
+        settings["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .ends_with("hook post-tool-use")
+    );
+    assert_eq!(after("--permission-prompt-tool"), "mcp__lackey__permission");
+    assert!(after("--allowedTools").starts_with("mcp__lackey__*"));
+    let mcp: Value = serde_json::from_str(&after("--mcp-config")).unwrap();
+    assert_eq!(mcp["mcpServers"]["lackey"]["args"], json!(["mcp"]));
+
+    // the write the fake would refuse without `--allowedTools` landed
+    assert!(fake.log().iter().all(|entry| entry.get("denied").is_none()));
+    assert_eq!(
+        editor.buffer("src/cancel.txt").as_deref(),
+        Some("def handle(self):\n    refuse()\n")
+    );
+    assert_eq!(resumed.state, TaskState::Done);
+    assert!(
+        (resumed.cost_usd - 0.65).abs() < 1e-9,
+        "{}",
+        resumed.cost_usd
+    );
+    let stdin: Value =
+        serde_json::from_str(&std::fs::read_to_string(fake.file("stdin")).unwrap()).unwrap();
+    assert!(
+        stdin["message"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("They answered, in their words:\n\nat two hours")
+    );
+}
+
+/// Claude Code deletes old sessions: the resume fails with claude's message on its error
+/// output, and the task ends `done` with its answer offered as a new task.
+#[test]
+fn a_session_claude_no_longer_has_is_gone() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let fake = Fake::new(json!({ "session": "s-old", "cost": 0.40, "steps": [] }));
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let runner =
+        TaskRunner::open(project.deps(editor.clone(), Arc::new(agent(&project, &fake)))).unwrap();
+    let first = runner.run(&order()).unwrap();
+    park(&runner, first.clone());
+    std::fs::remove_file(fake.file("sessions").join("s-old.total")).unwrap();
+    let record = runner.answer(&answer(&first.id, "at two hours")).unwrap();
+    assert_eq!(record.state, TaskState::Done);
+    assert_eq!(record.note.as_deref(), Some("session gone"));
+    assert!((record.cost_usd - 0.40).abs() < 1e-9);
+}
+
+/// The words of a gone session are not measured. If the real `claude` says it another way, the
+/// resumed run ends having said nothing on its output: the task keeps waiting with its
+/// question, nothing is charged, and claude's own words are in the note and the message.
+#[test]
+fn a_gone_session_claude_words_another_way_leaves_the_task_waiting_in_claudes_words() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let fake = Fake::new(json!({ "session": "s-old", "cost": 0.40, "steps": [] }));
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let runner =
+        TaskRunner::open(project.deps(editor.clone(), Arc::new(agent(&project, &fake)))).unwrap();
+    let first = runner.run(&order()).unwrap();
+    park(&runner, first.clone());
+    std::fs::remove_file(fake.file("sessions").join("s-old.total")).unwrap();
+    std::fs::write(
+        fake.file("sessions").join("gone.text"),
+        "Error: session s-old was not found\n",
+    )
+    .unwrap();
+    let record = runner.answer(&answer(&first.id, "at two hours")).unwrap();
+    assert_eq!(record.state, TaskState::Waiting);
+    assert!(record.question.is_some());
+    assert_eq!(
+        record.note.as_deref(),
+        Some("answer not taken: Error: session s-old was not found")
+    );
+    assert!((record.cost_usd - 0.40).abs() < 1e-9, "{}", record.cost_usd);
+    let finished = editor.finished.lock().unwrap().clone();
+    assert!(
+        finished.last().unwrap().1.starts_with(
+            "lackey: claude ended before it took your answer (Error: session s-old was not found) · nothing was spent"
+        ),
+        "{finished:?}"
+    );
 }

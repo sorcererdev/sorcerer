@@ -1,0 +1,5 @@
+/// {= name|sentence =}.
+func {= ? helper: ident | the helper's name =}(_ value: {= ? value_type: type | what value holds =}) {
+    let limit = {= ? limit: expr | the largest value allowed =}
+    {= ? body: block | what the helper does with value under limit =}
+}

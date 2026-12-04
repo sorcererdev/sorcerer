@@ -1,0 +1,11 @@
+# The Scala language corpus: a tiny project every shipped-language harness runs on (core's
+# units and parses, spellbook's cases, lackey's cut regions, conjure's related files). No model,
+# no network. See corpus/languages/README.md.
+name     = "scala"
+language = "scala"
+base     = "base"
+
+# conjure, asked in this file: its test file is expected/related.txt (Scala's `import` is not
+# followed to a file, so there are no related files)
+[conjure]
+file = "src/main/scala/booking/service/CloseTable.scala"

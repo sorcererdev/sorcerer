@@ -1,0 +1,6 @@
+# lib/booking.rb requires each module of the service.
+[regions.modules]
+file    = "lib/booking.rb"
+query   = { glob = "lib/booking/*.rb" }
+item    = "require_relative \"booking/{= stem =}\""
+init_at = "end of imports"

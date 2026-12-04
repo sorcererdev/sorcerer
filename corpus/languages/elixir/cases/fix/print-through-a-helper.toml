@@ -1,0 +1,27 @@
+# The IO.puts becomes a hole saying what it did, and the helper module is written beside it.
+patch = "planted.patch"
+at    = "lib/booking/close_table.ex:7"
+
+[[holes]]
+name = "audit_call"
+kind = "stmt"
+file = "lib/booking/close_table.ex"
+line = 7
+
+[[holes]]
+name = "body"
+kind = "block"
+file = "lib/booking/audit.ex"
+line = 6
+
+[[holes]]
+name = "helper"
+kind = "ident"
+file = "lib/booking/audit.ex"
+line = 4
+
+[[holes]]
+name = "limit"
+kind = "expr"
+file = "lib/booking/audit.ex"
+line = 5

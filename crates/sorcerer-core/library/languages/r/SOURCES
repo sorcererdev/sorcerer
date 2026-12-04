@@ -1,0 +1,18 @@
+# R: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-r v1.3.0, git 346d3707b8c9301f1051e8f6e32666e67529f7d2. MIT.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/r/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         r-lib/tree-sitter-r v1.3.0  346d3707b8c9301f1051e8f6e32666e67529f7d2  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-r)
+lists.scm        sorcerer's own (not vendored): `@parameters` and `@arguments`, the lists anchors put items into.
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `stop("hole …")`, `stop("not implemented")` and `.NotYetImplemented()`.
+imports.scm      sorcerer's own (not vendored): `@import.path`, the file a `source("x.R")` names.
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   tags.scm: none (the vendored file is byte-for-byte the pinned upstream file; its `(call …)`
+#   patterns already tag the whole call as `@reference.call`).
+#   textobjects.scm: the function pattern. Upstream takes the `function_definition` on the right of
+#   `f <- function(…)` as `@function.outer` and the whole body, braces included, as
+#   `@function.inner`. Core reads a body only inside the definition's own outer, and the unit is
+#   the whole assignment (tags.scm), so the outer is now that assignment (`<-` or `=`, an
+#   identifier or string on its left) and the inner is what sits inside the braces, or the one
+#   expression when there are none (so an empty `{}` has no body, as in Go). A function that is
+#   not assigned (`sapply(x, function(i) i)`, `\(x) x`) is no longer a function textobject.

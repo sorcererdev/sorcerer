@@ -1,0 +1,6 @@
+# lib/booking/modules.exs names each file of the service.
+[regions.modules]
+file    = "lib/booking/modules.exs"
+query   = { glob = "lib/booking/*.ex" }
+item    = "{= stem =}_module = \"{= stem =}\""
+init_at = "end of imports"

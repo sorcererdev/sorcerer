@@ -21,6 +21,7 @@ pub mod region;
 pub mod region_record;
 pub mod rules;
 pub mod scry_notes;
+pub mod session_spend;
 pub mod status;
 pub mod task;
 pub mod task_view;

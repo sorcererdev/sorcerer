@@ -1,0 +1,3 @@
+src/booking.zig:5-7 function closeTable stub
+src/models.zig:4-11 class Booking
+src/models.zig:8-10 method Booking.isFor

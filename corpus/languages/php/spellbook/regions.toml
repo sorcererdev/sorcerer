@@ -1,0 +1,6 @@
+# src/Registry.php requires each class of the service.
+[regions.modules]
+file    = "src/Registry.php"
+query   = { glob = "src/*.php", exclude = ["src/Registry.php"] }
+item    = "require_once __DIR__ . '/{= stem =}.php';"
+init_at = "end of imports"

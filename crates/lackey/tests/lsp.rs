@@ -2407,3 +2407,45 @@ fn saving_a_tasks_file_sends_the_task_state_with_it_saved() {
     );
     s.stop();
 }
+
+/// A task parked with its question costs nothing and waits for the answer, however long: a
+/// server that starts again leaves it waiting, while a task it finds running is interrupted.
+#[test]
+fn a_waiting_task_is_still_waiting_after_the_server_restarts() {
+    use lackey::adapters::jsonl_task_store::JsonlTaskStore;
+    use lackey::domain::task::{OpenQuestion, TaskRecord, TaskState};
+    use lackey::ports::task_store::TaskStore;
+
+    let project = TempProject::with(&[(FILE, BEFORE)]);
+    let store = JsonlTaskStore::at(project.root.join(".sorcerer/state/lackey/tasks.jsonl"));
+    let started = "2026-11-26T19:00:00Z".parse().unwrap();
+    let running = TaskRecord::started("t-running", "do one", FILE, 1, started);
+    let waiting = TaskRecord {
+        state: TaskState::Waiting,
+        session_id: Some("s-kept".into()),
+        question: Some(OpenQuestion {
+            id: "q1".into(),
+            text: "Rename the orders table too?".into(),
+            options: Vec::new(),
+            default: None,
+        }),
+        ..TaskRecord::started("t-waiting", "do two", FILE, 2, started)
+    };
+    store.append(&running).unwrap();
+    store.append(&waiting).unwrap();
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::default()),
+            decider: None,
+            researcher: None,
+        },
+    );
+    state_holds(&project, &s, "tasks.jsonl", r#""state":"interrupted""#);
+    let tasks = store.read().unwrap().tasks;
+    let state_of = |id: &str| tasks.iter().find(|task| task.id == id).unwrap().state;
+    assert_eq!(state_of("t-running"), TaskState::Interrupted);
+    assert_eq!(state_of("t-waiting"), TaskState::Waiting);
+    assert_eq!(tasks[1].question, waiting.question);
+    s.stop();
+}
