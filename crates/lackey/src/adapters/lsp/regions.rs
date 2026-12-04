@@ -375,6 +375,10 @@ fn answer_as_comment(answer: &str, marks: &CommentMarks, indent: &str, ending: &
     }
 }
 
+/// What the person is told, once a session, when the branch is larger than Jev can read.
+const JEV_CANNOT_READ: &str =
+    "lackey: this branch's changes are larger than Jev can read; no offers until they shrink";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,7 +419,3 @@ mod tests {
         );
     }
 }
-
-/// What the person is told, once a session, when the branch is larger than Jev can read.
-const JEV_CANNOT_READ: &str =
-    "lackey: this branch's changes are larger than Jev can read; no offers until they shrink";
