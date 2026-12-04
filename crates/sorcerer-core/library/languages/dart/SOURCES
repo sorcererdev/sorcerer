@@ -1,0 +1,27 @@
+# Dart: the grammar pin and the queries, with their upstream sources and licences.
+# grammar (language.toml): tree-sitter-dart (UserNobody14) master 0038280b774b65c1b89ba7fec50624d8baed9fe1 (2026-10-18). MIT.
+#   The repository has no release and no tag, so the pin is a commit.
+textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/dart/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
+tags.scm         sorcerer's own (not vendored; upstream's queries/tags.scm, MIT, queries/LICENSE-tree-sitter-dart, was read and replaced, see below): classes, mixins, extensions and enums as `@definition.class`; functions and methods as `@definition.function`/`@definition.method`; calls.
+lists.scm        sorcerer's own (not vendored): `@arguments`, the `( … )` of a call. There is no `@parameters` (see below).
+placeholders.scm sorcerer's own (not vendored): `@placeholder`, `throw UnimplementedError('hole …')` and `throw UnimplementedError('not implemented')`, as a statement or an `=>` body.
+imports.scm      sorcerer's own (not vendored): `@import.path`, the string of an import, quotes included (`[imports] separator = "'"` takes them off).
+preamble.scm     sorcerer's own (not vendored): `@preamble`, the `library` line.
+# changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
+# nothing else):
+#   tags.scm: upstream's patterns tag a signature and `@reference.class`/`@reference.call` on loose
+#   fragments, which are not units. The grammar writes a function as two sibling nodes, a signature
+#   (`function_signature`, `method_signature`) and then its `function_body`, and nothing holds both.
+#   A unit is one node, so a function or method is its `function_body` (the lines from its `{` or `=>`
+#   to its end, found by the signature just before it that names it): a signature written over several
+#   lines starts the unit at its `{` line, and a doc comment or annotation is not in it. A method
+#   with no body (abstract, external) is not a unit. Typedefs are dropped (no body). A call is its
+#   `argument_part`, the `( … )`, named by the identifier before it (this grammar has no call node).
+#   textobjects.scm: the class patterns capture the items inside the braces (upstream: the whole
+#   body) and have no annotation widening; the function outer is the `function_body`, with an inner for
+#   a block body and for an `=>` body; the statement pattern is every child of a block (upstream's list
+#   of statement kinds left out declarations); upstream's `typedef` function pattern is dropped.
+# `parameters in F` is not available: the parameter list is in the signature, a sibling of the unit
+# (the function_body), and is not inside it.
+# `[imports]`: the grammar's string is one token with its quotes, so `separator = "'"` splits them
+# off; an import written with double quotes is not followed.

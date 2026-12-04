@@ -1,0 +1,5 @@
+# This project's own setting: where a file's tests live (no shipped language names one).
+[test]
+tests_for = "{= dir =}/{= stem =}_test.dart"
+# the tests are a folder tree beside the code's: lib/close_table.dart is tested in test/close_table_test.dart
+dir_replace = ["lib/", "test/"]

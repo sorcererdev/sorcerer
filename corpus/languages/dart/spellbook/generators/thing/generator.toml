@@ -1,0 +1,13 @@
+name        = "Thing"
+summary     = "A file with one helper, a hole of every kind the language has"
+description = "lib/NAME.dart: a helper whose name, type, value and body are holes"
+language    = "dart"
+examples    = ["spellbook new thing --set name=audit"]
+
+[inputs.name]
+type   = "ident"
+prompt = "The file (audit, report)"
+
+[[edits]]
+create   = "lib/{= name|snake =}.dart"
+template = "thing.dart.dt"

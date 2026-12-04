@@ -1,0 +1,10 @@
+--- a/lib/close_table.dart
++++ b/lib/close_table.dart
+@@ -2,5 +2,7 @@
+ 
+ /// Closes a table for the night.
+ List<Booking> closeTable(List<Booking> bookings, int table) {
++  // which bookings stay open?
+   throw UnimplementedError('not implemented');
++  final kept = bookings.take(0);
+ }

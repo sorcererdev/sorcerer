@@ -1,0 +1,5 @@
+/// {= name|sentence =}.
+void {= ? helper: ident | the helper's name =}({= ? value_type: type | what value holds =} value) {
+  var limit = {= ? limit: expr | the largest value allowed =};
+  {= ? body: block | what the helper does with value under limit =}
+}

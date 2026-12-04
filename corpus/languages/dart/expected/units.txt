@@ -1,0 +1,9 @@
+lib/close_table.dart:4-6 function closeTable stub
+lib/models.dart:2-11 class Booking
+lib/models.dart:8-10 method Booking.isFor
+lib/models.dart:14-14 class Status
+lib/models.dart:17-23 class Closing
+lib/models.dart:20-22 method Closing.close
+lib/models.dart:25-27 class Next
+lib/models.dart:26-26 method Next.next
+test/close_table_test.dart:5-10 function main
