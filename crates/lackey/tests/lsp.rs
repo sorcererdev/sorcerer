@@ -1098,6 +1098,85 @@ fn a_tasks_line_shows_working_from_the_start() {
     s.stop();
 }
 
+/// 2026-12-03: the mark left the instruction line after the task's first write, so a task that
+/// writes sixteen files looked dead from the line where it was asked. The line stays; a second
+/// mark shows where the write landed.
+#[test]
+fn the_instruction_line_keeps_its_mark_while_another_file_is_written() {
+    const TEST_FILE: &str = "src/cancel_booking__test.py";
+    const TEST_BEFORE: &str = "def test_nothing():\n    pass\n";
+    const TEST_AFTER: &str =
+        "def test_nothing():\n    pass\n\n\ndef test_too_late():\n    assert True\n";
+    let project = TempProject::with(&[(FILE, BEFORE), (TEST_FILE, TEST_BEFORE)]);
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool(
+            "write_file",
+            json!({ "path": TEST_FILE, "text": TEST_AFTER }),
+        ),
+        tool_use("Read", json!({ "file_path": FILE })),
+        Step::Sleep(300),
+        Step::Finish(0.1),
+    ]));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.open(TEST_FILE);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.starts_with("lackey: I can do this"))
+    });
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    let sent = s.notifications("sorcerer/working");
+    let units_of = |params: &serde_json::Value| -> Vec<(String, u64, String)> {
+        params["units"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|unit| {
+                (
+                    unit["uri"].as_str().unwrap().to_string(),
+                    unit["line"].as_u64().unwrap(),
+                    unit["text"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let writing = "\u{27f3} lackey: writing\u{2026}".to_string();
+    let while_written: Vec<_> = sent
+        .iter()
+        .map(units_of)
+        .filter(|units| units.iter().any(|(_, _, text)| *text == writing))
+        .collect();
+    assert!(!while_written.is_empty(), "{sent:?}");
+    for units in &while_written {
+        assert_eq!(units.len(), 2, "{units:?}");
+        let (home, at) = (&units[0], &units[1]);
+        assert_eq!((home.0.as_str(), home.1), (s.uri(FILE).as_str(), 4));
+        assert!(home.2.starts_with("\u{27f3} lackey: "), "{units:?}");
+        assert_ne!(home.2, writing, "{units:?}");
+        assert_eq!(at.0, s.uri(TEST_FILE), "{units:?}");
+    }
+    // the home line goes on saying what the agent does after the write
+    let last_with_two = sent
+        .iter()
+        .map(units_of)
+        .rfind(|units| units.len() == 2)
+        .unwrap();
+    assert!(last_with_two[0].2.contains("reading"), "{last_with_two:?}");
+    assert_eq!(units_of(sent.last().unwrap()), vec![]);
+    s.stop();
+}
+
 /// lackey-notes-workable: a note is a file like any other. The person wrote a plan's heading
 /// and an instruction in a note under the old fenced place and got nothing; in `.sorcerer/notes/`
 /// it is offered.

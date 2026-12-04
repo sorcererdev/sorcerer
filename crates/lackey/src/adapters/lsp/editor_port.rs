@@ -30,9 +30,6 @@ use super::server_state::{SaidMark, Server, lock};
 const APPLIED_WITHIN: Duration = Duration::from_secs(10);
 const REPORTED_WITHIN: Duration = Duration::from_secs(3);
 
-/// What the editor draws after the unit being written.
-const WRITING: &str = "\u{27f3} lackey: writing\u{2026}";
-
 /// The editor, as a task's mediums see it.
 pub(super) struct LspEditor {
     pub server: Weak<Server>,
@@ -117,7 +114,7 @@ impl Editor for LspEditor {
     /// $0.61 · 4m12s`) and in the status line, with the title.
     fn progress(&self, task: &str, now: &TaskProgress) {
         let Some(server) = self.server() else { return };
-        server.work_moves(task, None, &format!("\u{27f3} lackey: {}", home_text(now)));
+        server.work_says(task, &format!("\u{27f3} lackey: {}", home_text(now)));
         let status = status_text(now);
         let mut progress = lock(&server.progress);
         match progress.get(task) {
@@ -243,7 +240,7 @@ impl Server {
             .insert(file.to_path_buf(), after.clone());
         self.looked_at_own_edit(&path, &after);
         let line = first_changed_line(before.as_deref().unwrap_or(""), &after).unwrap_or(1);
-        self.work_moves(task, Some((path, line)), WRITING);
+        self.work_writes_at(task, path, line);
         Written::Landed { before }
     }
 
