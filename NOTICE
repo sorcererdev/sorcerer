@@ -4,3 +4,16 @@ Copyright 2026 The sorcerer authors
 Shipped language grammars and queries (crates/sorcerer-core/library/languages/*/SOURCES):
 - tree-sitter-javascript, tree-sitter-typescript: MIT, Copyright Max Brunsfeld
 - nvim-treesitter-textobjects: Apache-2.0
+- tree-sitter-c, tree-sitter-cpp, tree-sitter-haskell: MIT, Copyright Max Brunsfeld
+- tree-sitter-ocaml: MIT, Copyright Max Brunsfeld and Pieter Goetschalckx
+- tree-sitter-scala: MIT, Copyright Max Brunsfeld and GitHub
+- tree-sitter-ruby: MIT, Copyright Rob Rix
+- tree-sitter-php: MIT, Copyright Josh Vera, GitHub, and Max Brunsfeld, Amaan Qureshi, Christian Frøystad, Caleb White
+- tree-sitter-kotlin: MIT, Copyright fwcd
+- tree-sitter-swift: MIT, Copyright alex-pinkus
+- tree-sitter-dart: MIT, Copyright UserNobody14 and others
+- tree-sitter-lua: MIT, Copyright Munif Tanjim
+- tree-sitter-elm: MIT, Copyright Kolja Lampe
+- tree-sitter-r: MIT, Copyright the tree-sitter-r authors
+- tree-sitter-zig (tree-sitter-grammars): MIT, Copyright Amaan Qureshi
+- tree-sitter-elixir: Apache-2.0 (its src/ files, which grammar builds compile, are MIT, Copyright Max Brunsfeld; NOTICE kept in queries/NOTICE-tree-sitter-elixir)
