@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 — 2026-12-04
 
 Fifteen more languages (thirty-one in all), lackey tells you how a long task is going, and Jev reads
 a whole session.
@@ -100,6 +100,9 @@ a whole session.
   `scripts/book-check` no longer refuses one run in five.
 - **VS Code test runners take no shell environment.** The conjure, scry, spellbook and lackey
   end-to-end runs drop the model keys and your shell's variables.
+- **sorcerer.nvim v0.15.0** brings lackey's task into the editor: a corner line showing how the task is going
+  (`<leader>mlt`), a read-only task buffer, `<leader>mlr` to jump to lackey's question (the do key
+  also sends an answer), and Keep this task saving the buffers it lists.
 
 ## 0.14.1 — 2026-12-03
 
