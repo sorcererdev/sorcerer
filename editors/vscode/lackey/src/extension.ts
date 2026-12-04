@@ -15,8 +15,9 @@ import { BeforeTexts } from './showDiff';
 import { registerTaskMarks } from './taskMarks';
 import { LastChange, registerUndoLast } from './undoLast';
 import { parseWorking, spelledAs, type WorkingUnit } from './working';
-import { parseTask } from './taskStatus';
 import { TaskBar } from './taskBar';
+import { registerTaskView, TaskTreeView } from './taskTreeView';
+import { parseTaskView, type TaskNode } from './taskView';
 
 const INSTALL_LINE =
   process.platform === 'win32'
@@ -55,6 +56,7 @@ export interface LackeyApi {
   drawn(): WorkingUnit[];
   everDrawn(): WorkingUnit[];
   status(): string[];
+  taskRows(): TaskNode[];
   ghosts(): Ghost[];
   everGhosts(): Ghost[];
   diffs(): ShownDiff[];
@@ -66,10 +68,10 @@ export interface LackeyApi {
 //    250 ms, and a task's write must never land over what was typed a moment ago (the server
 //    checks the buffer's version), so each change is followed by a notification that sends it;
 // 3. `sorcerer/working`, `sorcerer/task`, `sorcerer/ghost`, `sorcerer/note` and
-//    `sorcerer/showDiff` are drawn (Working and its status bar, Ghosts, a note beside,
-//    BeforeTexts); everything else (marks, code actions, the picker, edits, progress) is VS
+//    `sorcerer/showDiff` are drawn (Working and its status bar, the task view, Ghosts, a note
+//    beside, BeforeTexts); everything else (marks, code actions, the picker, edits, progress) is VS
 //    Code's own.
-function startFor(binary: string, folder: vscode.WorkspaceFolder, before: BeforeTexts): void {
+function startFor(binary: string, folder: vscode.WorkspaceFolder, before: BeforeTexts, tree: TaskTreeView): void {
   const key = folder.uri.toString();
   if (clients.has(key) || folder.uri.scheme !== 'file') return;
   const server: ServerOptions = { command: binary, args: ['lsp'], options: { env: { ...process.env } } };
@@ -94,8 +96,10 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder, before: Before
   lc.onNotification('sorcerer/working', params =>
     drawing.working.show(spelledAs(parseWorking(params), spelledAsVsCode)));
   lc.onNotification('sorcerer/task', params => {
-    const task = parseTask(params);
-    if (task) drawing.task.show({ ...task, home: { ...task.home, uri: spelledAsVsCode(task.home.uri) } });
+    const task = parseTaskView(params);
+    if (!task) return;
+    drawing.task.show({ ...task, home: { ...task.home, uri: spelledAsVsCode(task.home.uri) } });
+    tree.show(task, key);
   });
   lc.onNotification('sorcerer/ghost', params => {
     const ghost = parseGhost(params);
@@ -112,6 +116,7 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder, before: Before
   lc.onDidChangeState(e => {
     if (e.newState !== State.Stopped) return;
     drawing.task.clear();
+    tree.clear(key);
     drawing.working.clear();
     drawing.ghosts.clear();
   });
@@ -160,19 +165,23 @@ export function activate(context: vscode.ExtensionContext): LackeyApi {
   registerKeys(context);
   registerUndoLast(context, UNDO_LAST, last);
   registerTaskMarks(context);
+  const tree = new TaskTreeView(spelledAsVsCode);
+  context.subscriptions.push(tree);
+  registerTaskView(context, tree);
   const before = new BeforeTexts();
   context.subscriptions.push(before);
   const version = String(context.extension.packageJSON.version);
   const storage = context.globalStorageUri.fsPath;
   const setting = vscode.workspace.getConfiguration('lackey').get<string>('path', '');
   const binary = find(candidates('lackey', setting, process.env, homedir(), process.platform, binDir(storage, version)), isExecutable);
-  if (binary) serve(context, binary, before);
-  else void offerDownload(context, version, storage).then(downloaded => downloaded && serve(context, downloaded, before));
+  if (binary) serve(context, binary, before, tree);
+  else void offerDownload(context, version, storage).then(downloaded => downloaded && serve(context, downloaded, before, tree));
   const all = () => [...drawings.values()];
   return {
     drawn: () => all().flatMap(drawing => drawing.working.drawn()),
     everDrawn: () => all().flatMap(drawing => drawing.working.everDrawn()),
     status: () => all().flatMap(drawing => drawing.working.statusShown() ?? []),
+    taskRows: () => tree.rows(),
     ghosts: () => all().flatMap(drawing => drawing.ghosts.drawn()),
     everGhosts: () => all().flatMap(drawing => drawing.ghosts.everDrawn()),
     diffs: () => before.everShown(),
@@ -180,10 +189,10 @@ export function activate(context: vscode.ExtensionContext): LackeyApi {
 }
 
 // serve starts a server for every open folder and for each folder added later.
-function serve(context: vscode.ExtensionContext, binary: string, before: BeforeTexts): void {
-  for (const folder of vscode.workspace.workspaceFolders ?? []) startFor(binary, folder, before);
+function serve(context: vscode.ExtensionContext, binary: string, before: BeforeTexts, tree: TaskTreeView): void {
+  for (const folder of vscode.workspace.workspaceFolders ?? []) startFor(binary, folder, before, tree);
   context.subscriptions.push(vscode.workspace.onDidChangeWorkspaceFolders(e => {
-    for (const folder of e.added) startFor(binary, folder, before);
+    for (const folder of e.added) startFor(binary, folder, before, tree);
     for (const folder of e.removed) void stopFor(folder);
   }));
 }
