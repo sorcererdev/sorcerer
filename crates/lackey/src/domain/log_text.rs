@@ -120,6 +120,16 @@ pub fn done_text(task: &TaskRecord, seconds: f64, not_saved: usize) -> String {
     parts.join(" · ")
 }
 
+/// The message when lackey stops a task at its cap:
+/// `lackey: this task has spent its $2.00 · stopped · 11 files, 11 not saved`.
+pub fn cap_spent_text(task: &TaskRecord, cap: f64, not_saved: usize) -> String {
+    format!(
+        "lackey: this task has spent its {} · stopped · {}",
+        usd(cap),
+        files_and_unsaved_text(task.files.len(), not_saved)
+    )
+}
+
 /// The mark on the first changed line of a file a task changed, saying plainly what it is:
 /// `✦ lackey changed this line in task "refuse late cancellations" · 3 files · $0.84`, or
 /// `… · asked in another file · …` on a file other than the one the task was asked in.

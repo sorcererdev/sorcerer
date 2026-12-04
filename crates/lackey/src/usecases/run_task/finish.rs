@@ -4,7 +4,7 @@ use sorcerer_core::domain::errand::Errand;
 
 use crate::domain::agent_event::Finished;
 use crate::domain::config::PRODUCT;
-use crate::domain::log_text::done_text;
+use crate::domain::log_text::{cap_spent_text, done_text};
 use crate::domain::session_spend::RunCost;
 use crate::domain::task::TaskRecord;
 
@@ -20,6 +20,8 @@ pub enum Ending {
     EndedEarly,
     /// The person stopped it.
     Stopped,
+    /// Lackey stopped it: its spend over all its runs reached the task's cap.
+    CapReached,
 }
 
 /// The ledger's verb for a task.
@@ -58,18 +60,18 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
             Ending::EndedEarly => {
                 record.note = Some("the agent ended without finishing its turn".into());
             }
-            Ending::Stopped => {}
+            Ending::Stopped | Ending::CapReached => {}
         }
     });
     let _ = deps.tasks.append(&record);
     let _ = deps
         .ledger
         .append(&errand_of(&record, run.cost, &deps.config.model));
-    let done = done_text(
-        &record,
-        record.seconds(now),
-        deps.editor.files_not_saved(&record),
-    );
+    let not_saved = deps.editor.files_not_saved(&record);
+    let done = match ending {
+        Ending::CapReached => cap_spent_text(&record, deps.config.budget_per_task, not_saved),
+        _ => done_text(&record, record.seconds(now), not_saved),
+    };
     let _ = deps.journal.write(&record.id, "end", &done);
     deps.editor.finished(&record, &done);
     record
@@ -87,7 +89,9 @@ fn run_cost(live: &LiveTask, ending: &Ending, deps: &TaskDeps) -> RunCost {
             ..
         }) => spend.reported(*reported),
         Ending::Finished(_) | Ending::EndedEarly => spend.estimated(cap_left),
-        Ending::Stopped => spend.estimated(live.cost_seen(deps.price_of).unwrap_or(cap_left)),
+        Ending::Stopped | Ending::CapReached => {
+            spend.estimated(live.cost_seen(deps.price_of).unwrap_or(cap_left))
+        }
     }
 }
 

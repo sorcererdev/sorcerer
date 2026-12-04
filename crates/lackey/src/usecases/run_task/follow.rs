@@ -23,8 +23,14 @@ const LOOK: Duration = Duration::from_millis(200);
 /// A final text this long or shorter, on one line, is a notification; longer is a note.
 const SHORT_TEXT: usize = 200;
 
-/// Follows the task until its turn ends, the agent ends, or the person stops it, then
-/// finishes it (the record, the ledger, the done message) and gives the record back.
+/// Follows the task until its turn ends, the agent ends, the person stops it, or its spend
+/// reaches the task's cap, then finishes it (the record, the ledger, the done message) and
+/// gives the record back.
+///
+/// The cap is lackey's to keep: `--max-budget-usd` knows nothing of a task's earlier runs and
+/// did not stop a resumed run whose session was over it (measured). So the spend the stream
+/// shows, added to what the task's earlier runs cost, stops the agent when it reaches
+/// `budget_per_task`.
 ///
 /// Example: an agent that reads `booking.py`, writes `cancel_booking.py` through `write_file`
 /// and ends its turn at $0.71 moves the status line through `reading booking.py` and `writing
@@ -44,7 +50,13 @@ pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
                 running.close_input();
                 break Ending::Finished(finished);
             }
-            NextEvent::Event(event) => saw(&live, &event, deps),
+            NextEvent::Event(event) => {
+                saw(&live, &event, deps);
+                if live.spent_so_far(deps.price_of) >= deps.config.budget_per_task {
+                    running.stop();
+                    break Ending::CapReached;
+                }
+            }
         }
     };
     if let Ending::Finished(finished) = &ending {
@@ -140,6 +152,6 @@ pub(super) fn state_after(ending: &Ending) -> TaskState {
     match ending {
         Ending::Finished(finished) if !finished.is_error => TaskState::Done,
         Ending::Finished(_) | Ending::EndedEarly => TaskState::Failed,
-        Ending::Stopped => TaskState::Stopped,
+        Ending::Stopped | Ending::CapReached => TaskState::Stopped,
     }
 }

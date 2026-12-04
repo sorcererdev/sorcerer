@@ -764,6 +764,41 @@ fn a_result_without_a_cost_is_charged_the_cap() {
     assert_eq!(run.record.cost_usd, 2.0);
 }
 
+/// One call of the agent's on sonnet ($2 in, $10 out per million tokens) that cost `dollars`.
+fn a_call_costing(message_id: &str, dollars: f64) -> Step {
+    Step::Event(AgentEvent::Used {
+        message_id: message_id.into(),
+        model: "claude-sonnet-5-5".into(),
+        usage: TokenUsage {
+            output: (dollars * 100_000.0).round() as u64,
+            ..TokenUsage::default()
+        },
+    })
+}
+
+#[test]
+fn a_task_is_stopped_when_its_spend_reaches_the_cap() {
+    let run = run(
+        vec![
+            a_call_costing("msg_1", 1.50),
+            a_call_costing("msg_2", 0.60),
+            Step::Hang,
+        ],
+        &[],
+    );
+    assert_eq!(run.record.state, TaskState::Stopped);
+    assert!(
+        (run.record.cost_usd - 2.10).abs() < 1e-9,
+        "{}",
+        run.record.cost_usd
+    );
+    let finished = run.editor.finished.lock().unwrap().clone();
+    assert_eq!(
+        finished[0].1,
+        "lackey: this task has spent its $2.00 · stopped · 0 files"
+    );
+}
+
 #[test]
 fn a_spent_day_refuses_a_task_and_a_failed_start_is_recorded() {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);

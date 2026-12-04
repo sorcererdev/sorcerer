@@ -113,6 +113,12 @@ impl LiveTask {
         lock(&self.used).cost(price_of)
     }
 
+    /// What the task has spent over all its runs: the earlier runs' cost on its record and the
+    /// calls this run's stream showed so far.
+    pub fn spent_so_far(&self, price_of: fn(&str) -> Option<[f64; 2]>) -> f64 {
+        lock(&self.record).cost_usd + self.cost_seen(price_of).unwrap_or(0.0)
+    }
+
     /// The person's verdict on a command, as the permission question stands.
     pub fn command_verdict(&self, command: &str, verdict: CommandVerdict) {
         lock(&self.verdicts).asked(command, verdict);
