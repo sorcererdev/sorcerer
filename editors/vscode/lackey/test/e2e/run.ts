@@ -61,7 +61,10 @@ async function run(base: string, lackey: string, fake: string): Promise<void> {
     ? { APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local') }
     : { XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache') };
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true });
-  // VS Code passes this process's environment on: no Jev key reaches the server
+  // VS Code passes this process's environment on: no Jev key reaches the server. On macOS and
+  // Linux it would also run the person's login shell and take that environment
+  // (--force-disable-user-env stops it), and a key exported in a shell profile would come back:
+  // the suite would then ask the real Jev, and a reply would be placed where no Jev leaves it.
   delete process.env.JEV_API_KEY;
   execFileSync(lackey, ['trust'], { cwd: ws, env: { ...process.env, ...dirs } });
   await runTests({
@@ -70,7 +73,7 @@ async function run(base: string, lackey: string, fake: string): Promise<void> {
     extensionTestsPath: join(__dirname, 'index.js'),
     // a name short enough for the socket VS Code puts in the user data directory
     launchArgs: [ws, '--disable-extensions', '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes',
-      `--user-data-dir=${join(base, 'ud')}`],
+      '--force-disable-user-env', `--user-data-dir=${join(base, 'ud')}`],
     extensionTestsEnv: {
       LACKEY_E2E_WS: ws,
       LACKEY_E2E_SCRIPT: join(base, 'script.json'),
