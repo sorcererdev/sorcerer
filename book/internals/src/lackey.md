@@ -386,6 +386,9 @@ behind a mutex, when the run started (`run_started`, `run_seconds`), whether the
 person's verdict on each command asked about, what the line is made of (`Shown` in
 `showing.rs`: the steps, the activity, the time of the last news, whether the person is waited
 for), the `Cancel`. `showing.rs` is the one place that turns these into a `TaskProgress`.
+`show_now` builds it and hands it to `Editor::progress` without letting go of `shown`: the
+follow loop and a loopback thread both show, and a line read before the other's change could
+otherwise reach the editor after it (`thinking` over `waiting for you: ls`).
 
 ## The harness: `claude -p` headless
 
@@ -585,7 +588,10 @@ each place in that file by the lines added or removed above it: the person's typ
 task's own `applyEdit`s alike. `work_begins`, `work_says`, `work_writes_at`,
 `work_follows_edit` and `work_ends` (which removes both) change the map and send every place at once with the host's
 `Client::show_working_each` (`sorcerer/working`, each place with its own text), so a question
-answered while a task runs keeps both lines. `LineWatch` draws `⟳ lackey: researching…` (a
+answered while a task runs keeps both lines. `send_working` reads the places and sends them
+without letting go of the lock (`send_newest`, `server_state.rs`): the main thread follows an
+edit while the task's thread writes, and a list read before the other thread's change could
+otherwise be sent after it, leaving the editor with a stale list. `LineWatch` draws `⟳ lackey: researching…` (a
 claim: `checking…`) on the region's line; `start_task` draws `⟳ lackey: working…` on the
 instruction's line from the moment the task is live (`TASK_WORKING`, ended again when its agent
 fails to start), `LspEditor::progress` sets the home text to `home_text` (`⟳ lackey: 5 of 16 · reading
