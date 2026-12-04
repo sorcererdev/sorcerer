@@ -12,7 +12,6 @@ use sorcerer_lsp::{Client, Product};
 use crate::adapters::jsonl_task_store::JsonlTaskStore;
 use crate::adapters::notes_dir::NotesDir;
 use crate::adapters::state_files::StateFiles;
-use crate::domain::task::TaskState;
 use crate::ports::task_store::TaskStore;
 use crate::usecases::end_task::record_task_end;
 
@@ -33,8 +32,9 @@ struct LackeyServer {
 
 impl LackeyServer {
     /// The server for the root the editor sent (the working directory when it sent none). A
-    /// task a server that died left running is recorded `interrupted`, and notes kept in their
-    /// old place are moved to `.sorcerer/notes/`.
+    /// task a server that died left running is recorded `interrupted` (one asking with its
+    /// question kept, `waiting`; a waiting one is left waiting), and notes kept in their old
+    /// place are moved to `.sorcerer/notes/`.
     fn start(cfg: ServerConfig, client: Client, root: Option<PathBuf>) -> LackeyServer {
         let root = root.unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
         let server = Arc::new(Server::new(cfg, client, root));
@@ -63,13 +63,10 @@ impl Server {
         };
         let store = JsonlTaskStore::at(state.tasks());
         let Ok(rows) = store.read() else { return };
-        for task in rows.tasks.iter().filter(|task| !task.state.is_over()) {
-            record_task_end(
-                task,
-                TaskState::Interrupted,
-                &store,
-                self.cfg.clock.as_ref(),
-            );
+        for task in &rows.tasks {
+            if let Some(state) = task.after_its_server_ended() {
+                record_task_end(task, state, &store, self.cfg.clock.as_ref());
+            }
         }
     }
 }

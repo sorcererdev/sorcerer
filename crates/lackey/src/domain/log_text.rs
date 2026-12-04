@@ -105,6 +105,7 @@ pub fn done_text(task: &TaskRecord, seconds: f64, not_saved: usize) -> String {
     let word = match task.state {
         TaskState::Failed => "failed",
         TaskState::Stopped => "stopped",
+        TaskState::Waiting => "paused with a question",
         _ => "done",
     };
     let mut parts = vec![
@@ -166,6 +167,7 @@ pub fn state_word(state: TaskState) -> &'static str {
     match state {
         TaskState::Running => "running",
         TaskState::Asking => "asking",
+        TaskState::Waiting => "waiting",
         TaskState::Done => "done",
         TaskState::Failed => "failed",
         TaskState::Stopped => "stopped",

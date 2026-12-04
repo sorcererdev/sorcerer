@@ -18,6 +18,9 @@ pub enum TaskState {
     Running,
     /// The agent is waiting for the person to answer a question.
     Asking,
+    /// The agent's run ended with a question open: nothing runs or spends, and the person's
+    /// answer, whenever it comes, resumes the same session.
+    Waiting,
     /// The agent finished its turn.
     Done,
     /// The agent failed (the program could not start, or it said it failed).
@@ -33,10 +36,29 @@ pub enum TaskState {
 }
 
 impl TaskState {
-    /// Whether the task can change nothing more: everything but running and asking.
-    pub fn is_over(self) -> bool {
-        !matches!(self, TaskState::Running | TaskState::Asking)
+    /// Whether an agent works on the task now: running or asking.
+    pub fn agent_runs(self) -> bool {
+        matches!(self, TaskState::Running | TaskState::Asking)
     }
+
+    /// Whether the task can change nothing more: no agent runs it and none will (a waiting
+    /// task is resumed by its answer).
+    pub fn is_over(self) -> bool {
+        !self.agent_runs() && self != TaskState::Waiting
+    }
+}
+
+/// A question the agent asked that the person has not answered yet, kept on the task's record
+/// so it outlives the run that asked it (and the server).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenQuestion {
+    pub id: String,
+    /// The question, in the agent's words, any length.
+    pub text: String,
+    /// The answers it offered, none or two to four.
+    pub options: Vec<String>,
+    /// The answer it would take, when it named one.
+    pub default: Option<String>,
 }
 
 /// One file a task changed: its path relative to the root, written with `/`, and whether the
@@ -70,6 +92,9 @@ pub struct TaskRecord {
     /// A line written before there was one reads as a session with nothing reported.
     #[serde(default)]
     pub session_spend: SessionSpend,
+    /// The question the task waits on, if any; a line written before there were any has none.
+    #[serde(default)]
+    pub question: Option<OpenQuestion>,
     pub started: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
     /// A short remark: why it failed, what the agent said last.
@@ -91,9 +116,26 @@ impl TaskRecord {
             cost_usd: 0.0,
             turns: 0,
             session_spend: SessionSpend::default(),
+            question: None,
             started: at,
             ended: None,
             note: None,
+        }
+    }
+
+    /// What a server that ended while the task ran leaves it as, found at the next start;
+    /// `None` when it is to be left as it is.
+    ///
+    /// A running task is `interrupted`. One asking with its question kept and a session to
+    /// resume is `waiting`, so the answer still resumes it; an asking task without both is
+    /// `interrupted`. A waiting task stays waiting: nothing ran.
+    pub fn after_its_server_ended(&self) -> Option<TaskState> {
+        let resumable = self.session_id.is_some() && self.question.is_some();
+        match self.state {
+            TaskState::Running => Some(TaskState::Interrupted),
+            TaskState::Asking if resumable => Some(TaskState::Waiting),
+            TaskState::Asking => Some(TaskState::Interrupted),
+            _ => None,
         }
     }
 
@@ -175,10 +217,69 @@ mod tests {
     }
 
     #[test]
-    fn only_running_and_asking_are_not_over() {
+    fn only_running_asking_and_waiting_are_not_over() {
         assert!(!TaskState::Running.is_over());
         assert!(!TaskState::Asking.is_over());
+        assert!(!TaskState::Waiting.is_over());
+        assert!(!TaskState::Waiting.agent_runs());
         assert!(TaskState::Done.is_over());
         assert!(TaskState::Interrupted.is_over());
+    }
+
+    fn question() -> OpenQuestion {
+        OpenQuestion {
+            id: "q1".into(),
+            text: "Rename the orders table too?".into(),
+            options: vec!["rename the table".into(), "keep the table".into()],
+            default: Some("keep the table".into()),
+        }
+    }
+
+    #[test]
+    fn a_server_that_ended_leaves_running_interrupted_and_a_kept_question_waiting() {
+        let task = |state, session: Option<&str>, question: Option<OpenQuestion>| TaskRecord {
+            state,
+            session_id: session.map(String::from),
+            question,
+            ..TaskRecord::started("t", "do it", "a.txt", 1, at(0))
+        };
+        let after = |task: TaskRecord| task.after_its_server_ended();
+        assert_eq!(
+            after(task(TaskState::Running, Some("s"), None)),
+            Some(TaskState::Interrupted)
+        );
+        assert_eq!(
+            after(task(TaskState::Asking, Some("s"), Some(question()))),
+            Some(TaskState::Waiting)
+        );
+        assert_eq!(
+            after(task(TaskState::Asking, None, Some(question()))),
+            Some(TaskState::Interrupted)
+        );
+        assert_eq!(
+            after(task(TaskState::Asking, Some("s"), None)),
+            Some(TaskState::Interrupted)
+        );
+        assert_eq!(
+            after(task(TaskState::Waiting, Some("s"), Some(question()))),
+            None
+        );
+        assert_eq!(after(task(TaskState::Done, Some("s"), None)), None);
+    }
+
+    #[test]
+    fn a_line_written_before_session_spend_and_questions_still_reads() {
+        let line = r#"{"version":1,"id":"t1","instruction":"do it","file":"a.txt","line":1,"session_id":"s1","state":"done","files":[],"cost_usd":0.5,"turns":3,"started":"2026-11-26T20:00:00Z","ended":null,"note":null}"#;
+        let record: TaskRecord = serde_json::from_str(line).unwrap();
+        assert_eq!(record.session_spend, SessionSpend::default());
+        assert_eq!(record.question, None);
+        let waiting = TaskRecord {
+            state: TaskState::Waiting,
+            question: Some(question()),
+            ..record
+        };
+        let again: TaskRecord =
+            serde_json::from_str(&serde_json::to_string(&waiting).unwrap()).unwrap();
+        assert_eq!(again, waiting);
     }
 }

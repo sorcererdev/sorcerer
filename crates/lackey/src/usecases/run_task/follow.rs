@@ -147,11 +147,52 @@ fn post_what_it_said_unheard(live: &LiveTask, finished: &Finished, deps: &TaskDe
     }
 }
 
-/// The task's state once its turn ended.
-pub(super) fn state_after(ending: &Ending) -> TaskState {
+/// The task's state once its turn ended: a turn that ended well with a question still open on
+/// the record is `waiting` for the answer, not `done`.
+pub(super) fn state_after(ending: &Ending, record: &TaskRecord) -> TaskState {
     match ending {
+        Ending::Finished(finished) if !finished.is_error && record.question.is_some() => {
+            TaskState::Waiting
+        }
         Ending::Finished(finished) if !finished.is_error => TaskState::Done,
         Ending::Finished(_) | Ending::EndedEarly => TaskState::Failed,
         Ending::Stopped | Ending::CapReached => TaskState::Stopped,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::DateTime;
+
+    use super::*;
+    use crate::domain::task::OpenQuestion;
+
+    fn finished(is_error: bool) -> Ending {
+        Ending::Finished(Finished {
+            cost: None,
+            session_id: Some("s1".into()),
+            is_error,
+            text: String::new(),
+            turns: 1,
+        })
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_its_question_open_parks_the_task_waiting() {
+        let started = DateTime::from_timestamp(0, 0).unwrap();
+        let plain = TaskRecord::started("t", "do it", "a.txt", 1, started);
+        let asked = TaskRecord {
+            question: Some(OpenQuestion {
+                id: "q1".into(),
+                text: "Rename the table too?".into(),
+                options: Vec::new(),
+                default: None,
+            }),
+            ..plain.clone()
+        };
+        assert_eq!(state_after(&finished(false), &asked), TaskState::Waiting);
+        assert_eq!(state_after(&finished(false), &plain), TaskState::Done);
+        assert_eq!(state_after(&finished(true), &asked), TaskState::Failed);
+        assert_eq!(state_after(&Ending::Stopped, &asked), TaskState::Stopped);
     }
 }

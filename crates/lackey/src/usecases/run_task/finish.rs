@@ -45,7 +45,7 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
     let now = deps.clock.now();
     let run = run_cost(live, &ending, deps);
     let record = live.update(|record| {
-        record.state = state_after(&ending);
+        record.state = state_after(&ending, record);
         record.ended = Some(now);
         record.cost_usd += run.cost;
         record.session_spend = run.spend;

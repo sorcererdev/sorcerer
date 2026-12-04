@@ -139,7 +139,7 @@ impl LiveTask {
 
     /// Whether it is still running or asking.
     pub fn is_live(&self) -> bool {
-        !lock(&self.record).state.is_over()
+        lock(&self.record).state.agent_runs()
     }
 
     pub fn set_state(&self, state: TaskState) -> TaskRecord {
