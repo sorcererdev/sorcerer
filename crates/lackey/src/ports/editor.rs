@@ -1,11 +1,12 @@
 //! The editor seam: what a medium needs of the person's editor. The language server implements
 //! it over the protocol; the command line over the disk and the terminal; tests record.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use crate::domain::edits_text::FileEdit;
 use crate::domain::mediums::{Ask, MarkSeverity};
+use crate::domain::placement::{ReplyKind, ReplyPlace};
 use crate::domain::prompt::WritesLand;
 use crate::domain::status::TaskProgress;
 use crate::domain::task::TaskRecord;
@@ -31,6 +32,17 @@ pub enum Asked {
     NoAnswer,
 }
 
+/// A reply of a task's for the person: a `note`, or its final text.
+#[derive(Debug, Clone, Copy)]
+pub struct TaskReply<'a> {
+    /// The task, for where it was asked (its file and line) and its note.
+    pub task: &'a TaskRecord,
+    /// The reply's title: a note's own, or the task's.
+    pub title: &'a str,
+    pub text: &'a str,
+    pub kind: ReplyKind,
+}
+
 /// What a medium needs of the editor. Every call is made from a task's threads; one that waits
 /// on the person (`ask`, `write_file`) blocks only the calling thread.
 pub trait Editor: Send + Sync {
@@ -49,8 +61,9 @@ pub trait Editor: Send + Sync {
     /// A file's whole new text, landed in the editor; the task's last look at it becomes this
     /// text.
     fn write_file(&self, task: &str, file: &Path, text: &str) -> Written;
-    /// A markdown note opened beside the code; where it was written.
-    fn note(&self, task: &str, title: &str, text: &str) -> sorcerer_core::Result<PathBuf>;
+    /// A reply for the person, placed where the editor can: under the instruction, or in the
+    /// task's note opened beside the code; where it went.
+    fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace>;
     /// Asks the person and waits at most `wait`.
     fn ask(&self, task: &str, ask: &Ask, wait: Duration) -> Asked;
     /// The person's edits in open files since the task last looked; the look moves to now.

@@ -18,6 +18,9 @@ use sorcerer_core::domain::fences::NOTES_DIR;
 use sorcerer_core::domain::project::Project;
 use sorcerer_core::{Error, Result};
 
+use crate::domain::log_text::title_of;
+use crate::domain::task::TaskRecord;
+
 /// A project's notes directory.
 #[derive(Debug, Clone)]
 pub struct NotesDir {
@@ -101,6 +104,21 @@ impl NotesDir {
             .and_then(|mut file| write!(file, "\n{text}\n"))
             .map_err(|e| Error::io(&path, e))?;
         Ok(path)
+    }
+
+    /// A task's reply added to the task's note, which is named and headed by the task's title;
+    /// a reply with a title of its own (a `note`) is under that title as a heading.
+    ///
+    /// Example: task `t3` (`Rename Order to Purchase.`) and the note `Tables` with `Kept.`
+    /// leave `t3-rename-order-to-purchase.md` holding `# rename Order to Purchase`, then
+    /// `## Tables` and `Kept.`.
+    pub fn add_task_reply(&self, task: &TaskRecord, title: &str, text: &str) -> Result<PathBuf> {
+        let task_title = title_of(&task.instruction);
+        let entry = match title.trim() {
+            same if same == task_title => text.to_string(),
+            own => format!("## {own}\n\n{text}"),
+        };
+        self.add_to_task_note(&task.id, &task_title, &entry)
     }
 
     /// The directory made, and refused when it leads out of the project.
@@ -246,7 +264,9 @@ mod tests {
         let mut typed = std::fs::read_to_string(&path).unwrap();
         typed.push_str("\nFollow-up: and then?\n");
         std::fs::write(&path, &typed).unwrap();
-        let again = notes.write_task_note("t1", "Why?", "A newer answer.").unwrap();
+        let again = notes
+            .write_task_note("t1", "Why?", "A newer answer.")
+            .unwrap();
         assert_eq!(again, path);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), typed);
     }

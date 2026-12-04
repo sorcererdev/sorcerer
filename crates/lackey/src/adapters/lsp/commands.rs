@@ -77,6 +77,7 @@ impl Server {
             .collect();
         let mut actions = self.regions_actions(&on_the_lines);
         actions.extend(self.ask_actions(&path, first, last));
+        actions.extend(self.waiting_reply_actions(&path, first, last));
         for line in first..=last {
             for task in self.tasks_marked_at(&path, line) {
                 actions.extend(task_actions(&task, &path));
@@ -159,6 +160,24 @@ impl Server {
                         json!([pending.id, option]),
                     )
                 })
+            })
+            .collect()
+    }
+
+    /// *Put inline* and *Move to a note* for each task's reply waiting on the lines.
+    fn waiting_reply_actions(
+        &self,
+        path: &Path,
+        first: u32,
+        last: u32,
+    ) -> Vec<CodeActionOrCommand> {
+        lock(&self.replies_waiting)
+            .waiting
+            .iter()
+            .filter(|reply| self.root.join(&reply.task.file) == path)
+            .filter(|reply| first <= reply.task.line && reply.task.line <= last)
+            .flat_map(|reply| {
+                placement_actions(Some(&ReplyPlace::WaitsOnItsMark), &json!([reply.id]))
             })
             .collect()
     }

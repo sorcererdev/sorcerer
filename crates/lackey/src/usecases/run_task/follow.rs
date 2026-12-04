@@ -1,13 +1,19 @@
 //! Following a running task: what the agent does becomes the status line and the journal, its
-//! final text is posted when it used no medium, and the end of its turn (or a stop) finishes it.
+//! final text is sorted by Jev and placed (R8), and the end of its turn (or a stop) finishes it.
 
 use std::time::Duration;
 
 use crate::domain::agent_event::{AgentEvent, Finished};
+use crate::domain::budget::{spent_today, triage_allows, triage_spent_today};
+use crate::domain::final_text::{
+    FinalTextKind, ends_in_a_question, final_text_kind_of, final_text_question,
+};
 use crate::domain::mediums::is_a_medium;
+use crate::domain::placement::ReplyKind;
 use crate::domain::status::{CommandVerdict, TaskProgress, activity_of, command_activity};
 use crate::domain::task::{TaskRecord, TaskState};
 use crate::ports::agent::NextEvent;
+use crate::ports::editor::TaskReply;
 
 use super::finish::{Ending, finish_task};
 use super::start::StartedTask;
@@ -16,7 +22,8 @@ use super::task_deps::{LiveTask, TaskDeps};
 /// How long one look at the agent waits before checking for a stop.
 const LOOK: Duration = Duration::from_millis(200);
 
-/// A final text this long or shorter, on one line, is a notification; longer is a note.
+/// Without Jev, a final text this long or shorter, on one line, is a notification; longer is a
+/// reply.
 const SHORT_TEXT: usize = 200;
 
 /// Follows the task until its turn ends, the agent ends, or the person stops it, then
@@ -45,7 +52,7 @@ pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
         }
     };
     if let Ending::Finished(finished) = &ending {
-        post_what_it_said_unheard(&live, finished, deps);
+        post_final_text(&live, finished, deps);
     }
     finish_task(&live, ending, deps)
 }
@@ -100,20 +107,78 @@ pub(super) fn show_activity(live: &LiveTask, activity: &str, deps: &TaskDeps) {
         .progress(&live.id, &TaskProgress::of(&live.title, activity, spent));
 }
 
-/// When the agent ended its turn without a medium, its final text is posted: a notification
-/// when short, a note when not, so nothing it decided to say is lost in a stream nobody reads.
-fn post_what_it_said_unheard(live: &LiveTask, finished: &Finished, deps: &TaskDeps) {
+/// The agent's final text, so nothing it decided to say is lost (R8):
+///
+/// 1. Jev sorts it (`final_text_kind`): a question or a report is placed like any reply, and
+///    nothing new is only journaled.
+/// 2. Without Jev's answer, the rule without a model: posted when the turn used no medium (a
+///    notification when short, else a reply), and kept as a question when it ends in `?`.
+///
+/// Example: after `notify: renamed 16 files`, the final text `Rename the table too?` is placed
+/// as a question, whether Jev says so or the `?` does.
+fn post_final_text(live: &LiveTask, finished: &Finished, deps: &TaskDeps) {
     let text = finished.text.trim();
-    if live.has_spoken() || text.is_empty() || finished.is_error {
+    if text.is_empty() || finished.is_error {
         return;
     }
-    if text.chars().count() <= SHORT_TEXT && !text.contains('\n') {
-        deps.editor.notify(&format!("lackey: {text}"));
-        let _ = deps.journal.write(&live.id, "notify (final text)", text);
-    } else {
-        let _ = deps.editor.note(&live.id, &live.title, text);
-        let _ = deps.journal.write(&live.id, "note (final text)", text);
+    match sorted_by_jev(live, text, deps).or_else(|| sorted_without_jev(live, text)) {
+        Some(FinalTextKind::Question) => post_reply(live, text, ReplyKind::Question, deps),
+        Some(FinalTextKind::Report) => post_reply(live, text, ReplyKind::Report, deps),
+        Some(FinalTextKind::Nothing) => {
+            let _ = deps
+                .journal
+                .write(&live.id, "nothing new (final text)", text);
+        }
+        None => {
+            deps.editor.notify(&format!("lackey: {text}"));
+            let _ = deps.journal.write(&live.id, "notify (final text)", text);
+        }
     }
+}
+
+/// Jev's word on the final text, when Jev is there and its cap and the day's allow a call.
+fn sorted_by_jev(live: &LiveTask, text: &str, deps: &TaskDeps) -> Option<FinalTextKind> {
+    let decider = deps.decider.as_ref()?;
+    let errands = deps.ledger.read().map(|rows| rows.errands).ok()?;
+    let (now, offset) = (deps.clock.now(), deps.clock.offset());
+    let affordable = triage_allows(
+        triage_spent_today(&errands, now, offset),
+        spent_today(&errands, now, offset),
+        &deps.config,
+    );
+    if !affordable {
+        return None;
+    }
+    let question = final_text_question(text, &live.told_so_far());
+    let answers = decider.ask(&[question], &live.cancel).ok()?;
+    answers.first().and_then(final_text_kind_of)
+}
+
+/// The rule without Jev: a text that ends in `?` is a question; one the turn did not cover
+/// with a medium is posted, a notification when short and on one line (`None`), else a report;
+/// anything else was said already.
+fn sorted_without_jev(live: &LiveTask, text: &str) -> Option<FinalTextKind> {
+    let short = text.chars().count() <= SHORT_TEXT && !text.contains('\n');
+    match (ends_in_a_question(text), live.has_spoken(), short) {
+        (true, _, _) => Some(FinalTextKind::Question),
+        (false, true, _) => Some(FinalTextKind::Nothing),
+        (false, false, true) => None,
+        (false, false, false) => Some(FinalTextKind::Report),
+    }
+}
+
+/// The final text sent to the editor to be placed, and journaled.
+fn post_reply(live: &LiveTask, text: &str, kind: ReplyKind, deps: &TaskDeps) {
+    let record = live.record();
+    let reply = TaskReply {
+        task: &record,
+        title: &live.title,
+        text,
+        kind,
+    };
+    let _ = deps.editor.reply(&reply);
+    let heading = format!("{} (final text)", kind.word());
+    let _ = deps.journal.write(&live.id, &heading, text);
 }
 
 /// The task's state once its turn ended.

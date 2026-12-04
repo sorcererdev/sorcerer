@@ -8,6 +8,7 @@ pub mod config;
 pub mod cutting;
 pub mod edits_text;
 pub mod estimate;
+pub mod final_text;
 pub mod log_text;
 pub mod loopback_message;
 pub mod mediums;

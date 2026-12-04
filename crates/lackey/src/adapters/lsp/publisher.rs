@@ -40,6 +40,7 @@ impl Server {
         diagnostics.extend(self.task_marks(path, &line_range));
         diagnostics.extend(self.said_marks(path, &line_range));
         diagnostics.extend(self.ask_marks(path, &line_range));
+        diagnostics.extend(self.waiting_reply_marks(path, &line_range));
         self.client.publish(path, diagnostics);
     }
 
@@ -208,6 +209,40 @@ impl Server {
             })
             .collect()
     }
+}
+
+impl Server {
+    /// The marks of a task's replies that wait on their instruction's line (no Jev).
+    fn waiting_reply_marks(
+        &self,
+        path: &Path,
+        line_range: &dyn Fn(u32, u32) -> Range,
+    ) -> Vec<Diagnostic> {
+        lock(&self.replies_waiting)
+            .waiting
+            .iter()
+            .filter(|reply| self.root.join(&reply.task.file) == path)
+            .map(|reply| Diagnostic {
+                range: line_range(reply.task.line, reply.task.line),
+                severity: Some(DiagnosticSeverity::INFORMATION),
+                code: Some(NumberOrString::String("reply".into())),
+                source: Some(SOURCE.into()),
+                message: said_more_text(&reply.text),
+                data: Some(json!({ "reply": reply.id })),
+                ..Diagnostic::default()
+            })
+            .collect()
+    }
+}
+
+/// What a task's reply that waits on its line says: its first sentence, and how to see it all.
+///
+/// Example: `lackey said more: Renamed 16 files. · “lackey: Move to a note” shows it`.
+fn said_more_text(text: &str) -> String {
+    format!(
+        "lackey said more: {} \u{b7} \u{201c}lackey: Move to a note\u{201d} shows it",
+        first_sentence(text)
+    )
 }
 
 /// What a replied region that waits on its mark says: `lackey: holds`, `lackey: does not

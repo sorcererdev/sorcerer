@@ -20,6 +20,8 @@ pub struct StubJev {
     pub kind_p: f64,
     pub addressed: f64,
     pub inline: Option<f64>,
+    /// What it calls a task's final text (`question`, `report`, `nothing`), when told one.
+    pub final_text: Option<&'static str>,
     pub asked: Mutex<Vec<Question>>,
 }
 
@@ -30,6 +32,7 @@ impl StubJev {
             kind_p,
             addressed,
             inline: None,
+            final_text: None,
             asked: Mutex::new(Vec::new()),
         }
     }
@@ -40,6 +43,25 @@ impl StubJev {
             inline: Some(inline),
             ..self
         }
+    }
+
+    /// The same stub, calling every task's final text this kind.
+    pub fn sorting(self, kind: &'static str) -> StubJev {
+        StubJev {
+            final_text: Some(kind),
+            ..self
+        }
+    }
+
+    /// The questions of a kind it was asked, in order.
+    pub fn asked_of_kind(&self, kind: &str) -> Vec<Question> {
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|question| question.kind == kind)
+            .cloned()
+            .collect()
     }
 
     /// The placement questions it was asked, in order.
@@ -63,6 +85,13 @@ impl Decider for StubJev {
                 ("placement", Some(inline)) => Weighed {
                     answer: Answer::Chosen("inline".into(), Confidence::Known(inline)),
                     distribution: vec![("inline".into(), inline), ("buffer".into(), 1.0 - inline)],
+                },
+                ("final_text", _) if self.final_text.is_some() => Weighed {
+                    answer: Answer::Chosen(
+                        self.final_text.unwrap_or_default().into(),
+                        Confidence::Known(0.9),
+                    ),
+                    distribution: Vec::new(),
                 },
                 (kind, _) => Weighed {
                     answer: match kind {

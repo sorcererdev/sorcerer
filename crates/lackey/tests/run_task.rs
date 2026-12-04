@@ -9,10 +9,11 @@ use lackey::adapters::task_runner::TaskRunner;
 use lackey::domain::agent_event::{AgentEvent, Finished};
 use lackey::domain::task::TaskState;
 use lackey::domain::token_cost::TokenUsage;
+use lackey::usecases::run_task::TaskDeps;
 use lackey::usecases::run_task::{TaskOrder, TaskRefused};
 use serde_json::{Value, json};
 use sorcerer_core::domain::errand::Errand;
-use support::{RecordingEditor, ScriptedAgent, Step, TempProject, tool_use};
+use support::{RecordingEditor, ScriptedAgent, Step, StubJev, TempProject, tool_use};
 
 const BOOKING: &str = "def handle(self):\n    delete(booking)\n";
 
@@ -696,6 +697,83 @@ fn a_final_text_with_no_medium_is_posted() {
         |_| {},
     );
     assert_eq!(spoke.editor.shown(), ["notify: lackey: hi"]);
+}
+
+/// The end of the turn, saying `text`.
+fn finish_saying(text: &str) -> Step {
+    Step::Event(AgentEvent::Finished(Finished {
+        cost_usd: Some(0.1),
+        session_id: Some("s1".into()),
+        is_error: false,
+        text: text.into(),
+        turns: 1,
+    }))
+}
+
+/// A task that notifies `renamed 16 files`, then ends saying `last`, its final text sorted by
+/// `jev` (none: no Jev).
+fn told_then_ending(last: &str, jev: Option<Arc<StubJev>>) -> Run {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool("notify", json!({ "text": "renamed 16 files" })),
+        finish_saying(last),
+    ]));
+    let deps = TaskDeps {
+        decider: jev.map(|jev| jev as Arc<dyn sorcerer_models::ports::decider::Decider>),
+        ..project.deps(editor.clone(), agent.clone())
+    };
+    let record = TaskRunner::open(deps).unwrap().run(&order()).unwrap();
+    Run {
+        project,
+        editor,
+        agent,
+        record,
+    }
+}
+
+#[test]
+fn a_final_text_jev_calls_a_report_is_placed_even_after_a_medium() {
+    let jev = Arc::new(StubJev::saying("instruction", 0.9, 0.9).sorting("report"));
+    let last = "The orders table keeps its name; its model is Purchase now.";
+    let run = told_then_ending(last, Some(jev.clone()));
+    assert_eq!(
+        run.editor.shown(),
+        [
+            "notify: lackey: renamed 16 files".to_string(),
+            format!("reply (report): refuse late cancellations: {last}"),
+        ]
+    );
+    let asked = jev.asked_of_kind("final_text");
+    assert_eq!(asked[0].context[1].1, "renamed 16 files");
+}
+
+#[test]
+fn a_final_text_jev_calls_nothing_new_is_only_journaled() {
+    let jev = Arc::new(StubJev::saying("instruction", 0.9, 0.9).sorting("nothing"));
+    let run = told_then_ending("All done.", Some(jev));
+    assert_eq!(run.editor.shown(), ["notify: lackey: renamed 16 files"]);
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert!(
+        journal.contains("## nothing new (final text)\n\nAll done."),
+        "{journal}"
+    );
+}
+
+#[test]
+fn with_no_jev_a_final_text_that_ends_in_a_question_is_kept_after_a_medium() {
+    let asks = told_then_ending("Renamed. Rename the table too?", None);
+    assert_eq!(
+        asks.editor.shown(),
+        [
+            "notify: lackey: renamed 16 files",
+            "reply (question): refuse late cancellations: Renamed. Rename the table too?"
+        ]
+    );
+    let says = told_then_ending("Renamed.", None);
+    assert_eq!(says.editor.shown(), ["notify: lackey: renamed 16 files"]);
 }
 
 #[test]

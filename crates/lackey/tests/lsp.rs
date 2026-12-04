@@ -697,7 +697,9 @@ fn the_agents_final_text_and_a_ghost_reach_the_editor() {
         &project.root,
         Doubles {
             agent,
-            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            decider: Some(Arc::new(
+                StubJev::saying("instruction", 0.9, 0.9).placing(0.1),
+            )),
             researcher: None,
         },
     );
@@ -712,14 +714,128 @@ fn the_agents_final_text_and_a_ghost_reach_the_editor() {
         (json!(1), json!("    # a hint"))
     );
     let note = s.notification("sorcerer/note");
+    let note = note["uri"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(note.contains("-cancelling-less-than"), "{note}");
+    let written =
+        std::fs::read_to_string(project.root.join(".sorcerer/notes").join(&note)).unwrap();
+    assert!(
+        written.contains(
+            "## Late cancellations\n\nResearch: see docs.\n\n\u{2014} lackey \u{b7} task t"
+        ),
+        "{written}"
+    );
+    s.shown_message("lackey: done");
+    s.stop();
+}
+
+const COMMENTED: &str =
+    "def handle(booking_id):\n    # refuse cancellations under two hours\n    delete(booking_id)\n";
+
+/// A task asked in a comment whose agent writes the note `Late cancellations`, then ends.
+fn noting_task(project: &TempProject, jev: StubJev) -> Served {
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool(
+            "note",
+            json!({ "title": "Late cancellations", "text": "Refused under two hours." }),
+        ),
+        Step::Finish(0.1),
+    ]));
+    let s = served(
+        &project.root,
+        Doubles {
+            agent,
+            decider: Some(Arc::new(jev)),
+            researcher: None,
+        },
+    );
+    s.open("src/cancel.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cancel.py", COMMENTED);
+    s.marks_until("src/cancel.py", |marks| !marks.is_empty());
+    s.run_action("src/cancel.py", 2, "lackey: do this");
+    s
+}
+
+#[test]
+fn a_short_tasks_note_jev_places_inline_is_written_under_the_instruction() {
+    let project = TempProject::with(&[(
+        "src/cancel.py",
+        "def handle(booking_id):\n    delete(booking_id)\n",
+    )]);
+    let s = noting_task(
+        &project,
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+    );
+    s.shown_message("lackey: done");
+    let (asked, rest) = COMMENTED.split_at(COMMENTED.find("    delete").unwrap());
+    let written_under = |text: &str| {
+        text.strip_prefix(asked)
+            .and_then(|under| under.strip_suffix(rest))
+            .is_some_and(|under| {
+                under.starts_with(
+                    "    # Refused under two hours.\n    # \u{2014} lackey \u{b7} task t",
+                ) && under.ends_with(" \u{b7} 2026-11-26\n")
+            })
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !s
+        .text("src/cancel.py")
+        .is_some_and(|text| written_under(&text))
+    {
+        assert!(Instant::now() < deadline, "{:?}", s.text("src/cancel.py"));
+        s.settle(Duration::from_millis(50));
+    }
+    assert!(s.notifications("sorcerer/note").is_empty());
+    s.stop();
+}
+
+#[test]
+fn with_no_jev_a_tasks_note_waits_on_the_instruction_line_with_both_actions() {
+    let project = TempProject::with(&[(
+        "src/cancel.py",
+        "def handle(booking_id):\n    delete(booking_id)\n",
+    )]);
+    let s = noting_task(&project, StubJev::saying("instruction", 0.9, 0.9));
+    let marks = s.marks_until("src/cancel.py", |marks| {
+        marks.iter().any(|mark| {
+            mark.message
+                .starts_with("lackey said more: Refused under two hours.")
+        })
+    });
+    let waiting = marks
+        .iter()
+        .find(|mark| mark.message.starts_with("lackey said more"))
+        .unwrap();
+    assert_eq!(waiting.range.start.line, 1);
+    assert!(
+        s.notifications("sorcerer/note").is_empty(),
+        "nothing placed (R6)"
+    );
+    let titles = s.titles("src/cancel.py", 2);
+    assert!(
+        titles.iter().any(|t| t == "lackey: Put inline"),
+        "{titles:?}"
+    );
+    s.run_action("src/cancel.py", 2, "lackey: Move to a note");
+    let note = s.notification("sorcerer/note");
     assert!(
         note["uri"]
             .as_str()
             .unwrap()
-            .ends_with("-late-cancellations.md"),
+            .ends_with("-refuse-cancellations-under-two-hours.md"),
         "{note}"
     );
-    s.shown_message("lackey: done");
+    s.marks_until("src/cancel.py", |marks| {
+        marks
+            .iter()
+            .all(|mark| !mark.message.starts_with("lackey said more"))
+    });
     s.stop();
 }
 
