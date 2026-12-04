@@ -11,6 +11,7 @@ use chrono::{DateTime, Utc};
 use sorcerer_core::Cancel;
 use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::ports::ledger::Ledger;
+use sorcerer_models::ports::decider::Decider;
 
 use crate::domain::config::LackeyConfig;
 use crate::domain::log_text::title_of;
@@ -46,6 +47,9 @@ pub struct TaskDeps {
     /// A model's price, `[input, output]` dollars per million tokens, for what a stopped task
     /// is charged; `None` for a model with no known price.
     pub price_of: fn(&str) -> Option<[f64; 2]>,
+    /// Jev, which sorts a task's final text (R8), recording its calls under `place`; none
+    /// without its key, and then the final text follows the rule without Jev.
+    pub decider: Option<Arc<dyn Decider>>,
 }
 
 /// A task while it runs.
@@ -60,6 +64,9 @@ pub struct LiveTask {
     /// Whether the agent spoke through a medium in this turn: if it did not, its final text is
     /// posted so nothing it said is lost.
     spoke: AtomicBool,
+    /// What the agent told the person in this turn (its notifies and notes), in order: what
+    /// its final text is weighed against.
+    told: Mutex<Vec<String>>,
     /// The tokens the stream showed so far, call by call.
     used: Mutex<UsageSeen>,
     /// The person's verdict on each command asked about, until the stream shows the command:
@@ -86,6 +93,7 @@ impl LiveTask {
             run_started,
             record: Mutex::new(record),
             spoke: AtomicBool::new(false),
+            told: Mutex::new(Vec::new()),
             used: Mutex::new(UsageSeen::default()),
             verdicts: Mutex::new(Verdicts::default()),
             cancel: Cancel::default(),
@@ -153,6 +161,16 @@ impl LiveTask {
     /// How long this run has gone on, in seconds, at `now`.
     pub fn run_seconds(&self, now: DateTime<Utc>) -> f64 {
         (now - self.run_started).num_milliseconds().max(0) as f64 / 1000.0
+    }
+
+    /// Keeps what the agent told the person.
+    pub fn told(&self, text: &str) {
+        lock(&self.told).push(text.to_string());
+    }
+
+    /// What the agent told the person so far, in order.
+    pub fn told_so_far(&self) -> Vec<String> {
+        lock(&self.told).clone()
     }
 
     /// Whether it is still running or asking.

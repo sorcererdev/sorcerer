@@ -39,6 +39,19 @@ pub fn title_of(instruction: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
+/// The person's words without the comment marks around them and with their spaces squashed:
+/// the heading of a reply's note.
+///
+/// Example: `    # why is the tax\n    # not in here?` is `why is the tax not in here?`.
+pub fn asked_text(text: &str) -> String {
+    let squashed = text
+        .lines()
+        .map(|line| without_comment_marks(line.trim()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    squashed.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The text after the punctuation a comment starts with (`#`, `//`, `--`, `/*`), and with the
 /// marks that close one (`*/`, `-->`) taken off its end. Quotes, backticks and brackets stay:
 /// they can start the instruction itself.
@@ -207,6 +220,15 @@ mod tests {
         task.cost_usd = 0.71;
         task.state = TaskState::Done;
         task
+    }
+
+    #[test]
+    fn the_asked_text_drops_the_comment_marks_of_each_line() {
+        assert_eq!(
+            asked_text("    # why is the tax\n    # not in here?\n"),
+            "why is the tax not in here?"
+        );
+        assert_eq!(asked_text("// Why? */"), "Why?");
     }
 
     #[test]

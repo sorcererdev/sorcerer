@@ -14,10 +14,11 @@ use sorcerer_core::domain::paths::forward_slashes;
 use crate::adapters::notes_dir::NotesDir;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::mediums::{Ask, MarkSeverity};
+use crate::domain::placement::ReplyPlace;
 use crate::domain::prompt::WritesLand;
 use crate::domain::status::TaskProgress;
 use crate::domain::task::TaskRecord;
-use crate::ports::editor::{Asked, Editor, Written};
+use crate::ports::editor::{Asked, Editor, TaskReply, Written};
 
 pub struct DiskEditor {
     root: PathBuf,
@@ -94,10 +95,15 @@ impl Editor for DiskEditor {
         Written::Landed { before }
     }
 
-    fn note(&self, task: &str, title: &str, text: &str) -> Result<PathBuf> {
-        let path = self.notes.write_task_note(task, title, text)?;
+    /// A reply is added to the task's note: the command line has no Jev to place it.
+    fn reply(&self, reply: &TaskReply) -> Result<ReplyPlace> {
+        let path = self
+            .notes
+            .add_task_reply(reply.task, reply.title, reply.text)?;
         self.say(format!("note: {}", path.display()));
-        Ok(path)
+        Ok(ReplyPlace::Note {
+            path: forward_slashes(path.strip_prefix(&self.root).unwrap_or(&path)),
+        })
     }
 
     fn ask(&self, _task: &str, ask: &Ask, _wait: Duration) -> Asked {
