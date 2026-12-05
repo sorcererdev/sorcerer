@@ -167,10 +167,19 @@ fn a_range_and_an_absolute_path_are_read() {
 }
 
 #[test]
-fn a_cursor_outside_a_unit_exits_2_with_the_sentence() {
+fn a_cursor_outside_a_unit_finds_the_line_as_its_site() {
     let d = cart_project();
     write(d.path(), "src/shop/notes.py", "# comment\n");
-    let (code, out, err) = run(d.path(), &["src/shop/notes.py:1"], CART_REPLY);
+    let (code, out, err) = run(d.path(), &["src/shop/notes.py:1"], "<goal>nothing</goal>");
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("no change · nothing"), "{out}");
+}
+
+#[test]
+fn a_file_of_no_language_exits_2_with_the_sentence() {
+    let d = cart_project();
+    write(d.path(), "NOTES.txt", "plain\n");
+    let (code, out, err) = run(d.path(), &["NOTES.txt:1"], CART_REPLY);
     assert_eq!(code, 2);
     assert!(out.is_empty(), "{out}");
     assert!(
@@ -635,4 +644,23 @@ fn trust_puts_the_root_on_the_list() {
     assert!(!list.is_trusted(&root));
     let (_, out, _) = run_with_env(d.path(), &env, &["trust", "--revoke"], "");
     assert_eq!(out, format!("was not trusted: {}\n", root.display()));
+}
+
+#[test]
+fn an_excluded_file_exits_2_without_calling_the_model() {
+    let d = cart_project();
+    write(d.path(), "src/shop/notes.py", "x = 1\n");
+    write(
+        d.path(),
+        ".sorcerer/config.toml",
+        "[conjure]\nexclude = [\"src/shop/notes.*\"]\n",
+    );
+    let (code, out, err) = run(d.path(), &["src/shop/notes.py:1"], CART_REPLY);
+    assert_eq!(code, 2);
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.contains("src/shop/notes.py is excluded by [conjure] exclude"),
+        "{err}"
+    );
+    assert!(!d.path().join(".sorcerer/state/ledger.jsonl").exists());
 }

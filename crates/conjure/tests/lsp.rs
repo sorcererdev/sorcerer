@@ -888,8 +888,49 @@ fn conjure_here_is_offered_on_a_line_in_a_unit() {
         selected[0]["command"]["arguments"],
         json!([s.uri("src/a.py"), 4, 5])
     );
-    // line 8 is in no unit
-    assert!(s.titles("src/a.py", 7, &[]).is_empty());
+    s.stop();
+}
+
+#[test]
+fn conjure_here_is_offered_on_a_line_in_no_unit() {
+    let dir = project();
+    let s = served(dir.path(), Script::replying(&[]));
+    s.open("src/a.py");
+    // line 8 (from 1) is `X = 1`, in no function; line 2 is blank, between the import and `total`
+    assert_eq!(s.titles("src/a.py", 7, &[]), ["Conjure here"]);
+    assert_eq!(s.titles("src/a.py", 1, &[]), ["Conjure here"]);
+    s.stop();
+}
+
+#[test]
+fn conjure_here_is_offered_on_a_hole_in_a_page_with_no_units() {
+    let dir = project();
+    write(
+        dir.path(),
+        "src/home.html",
+        "<h1>Home</h1>\n<!-- hole tagline: one line under the title -->\n<p>Welcome</p>\n",
+    );
+    let s = served(dir.path(), Script::replying(&[]));
+    s.open("src/home.html");
+    assert_eq!(s.titles("src/home.html", 1, &[]), ["Conjure here"]);
+    // and on the page's other lines
+    assert_eq!(s.titles("src/home.html", 0, &[]), ["Conjure here"]);
+    s.stop();
+}
+
+#[test]
+fn conjure_here_is_not_offered_on_an_excluded_file() {
+    let dir = project();
+    write(
+        dir.path(),
+        ".sorcerer/config.toml",
+        "[conjure]\nexclude = [\"src/b.*\"]\n",
+    );
+    let s = served(dir.path(), Script::replying(&[]));
+    s.open("src/a.py");
+    s.open("src/b.py");
+    assert_eq!(s.titles("src/a.py", 4, &[]), ["Conjure here"]);
+    assert!(s.titles("src/b.py", 1, &[]).is_empty());
     s.stop();
 }
 
@@ -913,9 +954,10 @@ fn conjure_here_is_offered_on_a_line_the_parser_lost() {
 #[test]
 fn nothing_is_offered_outside_the_projects_languages() {
     let dir = project();
+    write(dir.path(), "LICENSE", "MIT\n");
     let s = served(dir.path(), Script::replying(&[]));
-    s.open("README.md");
-    assert!(s.titles("README.md", 0, &[]).is_empty());
+    s.open("LICENSE");
+    assert!(s.titles("LICENSE", 0, &[]).is_empty());
     s.stop();
 }
 
@@ -1474,7 +1516,7 @@ fn a_spent_day_says_its_sentence() {
 }
 
 #[test]
-fn outside_a_unit_says_its_sentence() {
+fn a_line_in_no_unit_is_conjured_with_that_line_as_the_place() {
     let dir = project();
     let s = served(dir.path(), Script::replying(&[&three_files()]));
     s.open("src/a.py");
@@ -1483,7 +1525,13 @@ fn outside_a_unit_says_its_sentence() {
         json!({ "command": "conjure.conjure", "arguments": [s.uri("src/a.py"), 8] }),
     );
     s.response(id);
-    assert_eq!(s.shown_message(), "put the cursor in a function to conjure");
+    s.script.wait_until_asked();
+    let seen = s.script.seen();
+    assert!(
+        seen[0].1.contains("The cursor is on line 8 of src/a.py"),
+        "{}",
+        seen[0].1
+    );
     s.stop();
 }
 
@@ -2094,9 +2142,9 @@ fn an_untrusted_projects_own_grammar_is_never_loaded_for_actions() {
     });
     assert!(!logged_grammar, "{messages:?}");
     assert!(!support::test_cache().dir().unwrap().join("toy").exists());
-    // trusted, the file is parsed: the grammar (missing here) is tried, and no unit is found
+    // trusted, it is offered all the same: no grammar is loaded to decide
     s.trust.trust(&s.root).unwrap();
-    assert!(s.titles("src/a.toy", 0, &[]).is_empty());
+    assert_eq!(s.titles("src/a.toy", 0, &[]), ["Conjure here"]);
     s.stop();
 }
 
@@ -2351,5 +2399,28 @@ fn a_retry_that_drops_a_call_says_so_leaves_it_for_scry_and_undo_takes_it_back()
         json!([]),
         "an undone change takes its drops back"
     );
+    s.stop();
+}
+
+#[test]
+fn the_command_on_an_excluded_file_is_refused_before_the_writer_is_asked() {
+    let dir = project();
+    write(
+        dir.path(),
+        ".sorcerer/config.toml",
+        "[conjure]\nexclude = [\"src/b.*\"]\n",
+    );
+    let s = served(dir.path(), Script::replying(&[&three_files()]));
+    s.open("src/b.py");
+    let id = s.request(
+        "workspace/executeCommand",
+        json!({ "command": "conjure.conjure", "arguments": [s.uri("src/b.py"), 2] }),
+    );
+    s.response(id);
+    assert_eq!(
+        s.shown_message(),
+        "conjure: src/b.py is excluded by [conjure] exclude"
+    );
+    assert!(s.script.seen().is_empty());
     s.stop();
 }

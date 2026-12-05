@@ -31,6 +31,8 @@ pub enum CursorIn {
     BrokenRegion,
     /// A spellbook hole outside any definition, such as one in a template.
     Hole,
+    /// A line, or selected lines, in no definition, region or placeholder.
+    Line,
 }
 
 /// Everything the writer is shown about one place in the code.
@@ -186,6 +188,11 @@ fn where_the_cursor_is(s: &Situation) -> String {
             s.line,
             s.span.start,
             s.span.end
+        ),
+        CursorIn::Line => format!(
+            "The cursor is on {} of {}, which is in no definition and holds no placeholder. Make the change the person asks for there: change those lines and the lines right next to them, and leave the rest of the file as it is, unless the change needs more. The whole file is shown for context.",
+            s.unit,
+            forward_slashes(&s.file),
         ),
         CursorIn::Definition => format!(
             "The cursor is in `{}` in {}, line {} (the unit is lines {}-{}).",

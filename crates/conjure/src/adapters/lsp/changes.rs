@@ -335,9 +335,9 @@ impl Server {
         }
     }
 
-    /// The editor writes `⟳ conjure: writing…` after the first line of the unit being changed
-    /// (an editor that draws it; others are told nothing). It stays until the change has landed
-    /// or has not ([`Server::ended`]).
+    /// The editor writes `⟳ conjure: writing…` after the first line of the unit being changed,
+    /// or on the cursor's own line when it is in no unit (an editor that draws it; others are
+    /// told nothing). It stays until the change has landed or has not ([`Server::ended`]).
     fn show_writing(&self, ask: &Ask, file: &Path, view: &dyn CodebaseView) {
         let Ok(found) = view.unit_or_broken_region_at(file, ask.line) else {
             return;
@@ -346,10 +346,9 @@ impl Server {
             let text = view.text(file).ok()?;
             hole_unit_at(&text, ask.line)
         });
-        if let Some(unit) = found {
-            self.client
-                .show_working(WRITING_INLINE, &[(ask.path.clone(), unit.span.start)]);
-        }
+        let first_line = found.map_or(ask.line, |unit| unit.span.start);
+        self.client
+            .show_working(WRITING_INLINE, &[(ask.path.clone(), first_line)]);
     }
 
     /// The change for the ask, over the editor's text as it is now.
