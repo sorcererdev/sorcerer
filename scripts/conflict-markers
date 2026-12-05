@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Refuses git conflict markers left in a tracked file by a merge or a rebase that was committed
+# unresolved: a line that starts with `<<<<<<< ` or `>>>>>>> ` (seven characters, then a space
+# and the branch or commit name, which git always writes).
+#
+# The `=======` line in the middle of a block is not looked for: alone on a line it is also the
+# underline of a Markdown or reStructuredText heading, so it would refuse good files. A block
+# always has its opening and closing lines, so nothing is missed.
+#
+# A file that holds markers on purpose (a test corpus, a fixture) is left out by adding
+# `':(exclude)<path>'` after the `--` below. No file does today.
+#
+# Usage: scripts/conflict-markers [ROOT]   (ROOT defaults to the repository)
+set -euo pipefail
+root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
+cd "$root"
+# -I skips binary files
+if found=$(git grep -nIE '^(<<<<<<<|>>>>>>>) ' -- .); then
+  printf '%s\n' "$found"
+  echo "conflict markers are left in the files above: resolve the merge and remove them"
+  exit 1
+fi
