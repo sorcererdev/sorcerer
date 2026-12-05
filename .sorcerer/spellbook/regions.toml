@@ -18,6 +18,18 @@ query   = { glob = "{= dir =}/*.rs", exclude = ["{= dir =}/mod.rs"] }
 item    = "pub mod {= stem =};"
 init_at = ["after last line matching ^pub mod ", "end of imports"]
 
+[regions.domain-folders]
+file    = "crates/sorcerer-core/src/domain/mod.rs"
+query   = { glob = "{= dir =}/*/mod.rs" }
+item    = "pub mod {= parent =};"
+init_at = ["after last line matching ^pub mod ", "end of imports"]
+
+[regions.domain-parts]
+file    = "crates/*/src/domain/*/mod.rs"
+query   = { glob = "{= dir =}/*.rs", exclude = ["{= dir =}/mod.rs"] }
+item    = "pub mod {= stem =};"
+init_at = ["after last line matching ^pub mod ", "end of imports"]
+
 [regions.ports-modules]
 file    = "crates/*/src/ports/mod.rs"
 query   = { glob = "{= dir =}/*.rs", exclude = ["{= dir =}/mod.rs"] }

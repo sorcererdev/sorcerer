@@ -19,7 +19,6 @@ use conjure::adapters::provider_writer::ProviderWriter;
 use conjure::adapters::system_clock::SystemClock;
 use conjure::domain::config::conjure_config;
 use conjure::domain::edits::NameCase;
-use conjure::domain::language_tables::tests_path;
 use conjure::domain::record::Attempt;
 use conjure::ports::writer::{Writer, Written};
 use conjure::usecases::conjure_change::{
@@ -33,6 +32,7 @@ use sorcerer_core::adapters::jsonl_ledger::JsonlLedger;
 use sorcerer_core::domain::errand::Errand;
 use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::domain::paths::forward_slashes;
+use sorcerer_core::domain::project_tests::paired_file::tests_path;
 use sorcerer_core::domain::unit::Span;
 use sorcerer_models::adapters::providers::default_provider_for;
 use support::{FixedClock, NotChecking, git, project_with_vendored_grammars, test_cache};

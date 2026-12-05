@@ -10,7 +10,9 @@ pub mod files_view;
 pub mod grammar;
 pub mod json_store;
 pub mod jsonl_ledger;
+pub mod process_test_runner;
 pub mod project;
+pub mod project_tests;
 pub mod trust_list;
 // spellbook:end adapters-modules
 // spellbook:region adapters-folders (from crates/sorcerer-core/src/adapters/*/mod.rs; edit .sorcerer/spellbook/regions.toml, not this block)

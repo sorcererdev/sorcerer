@@ -386,6 +386,7 @@ fn doctor_says_when_a_used_language_has_no_test_convention() {
         notice.contains("[test] tests_for = \"{= dir =}/{= stem =}_test.py\""),
         "{notice}"
     );
+    assert!(notice.contains("queries/tests.scm") || notice.contains("queries\\tests.scm"), "{notice}");
     // languages with no units never get the row's notice
     assert!(
         !notice.contains("markdown") && !notice.contains("json"),

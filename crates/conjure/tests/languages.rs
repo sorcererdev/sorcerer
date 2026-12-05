@@ -8,9 +8,9 @@ mod support;
 use std::path::Path;
 
 use conjure::adapters::imports::related_files;
-use conjure::domain::language_tables::tests_path;
 use serde::Deserialize;
 use sorcerer_core::domain::language::Languages;
+use sorcerer_core::domain::project_tests::paired_file::tests_path;
 use sorcerer_core::ports::view::CodebaseView;
 use support::*;
 

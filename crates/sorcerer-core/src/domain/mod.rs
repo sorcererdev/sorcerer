@@ -13,6 +13,7 @@ pub mod fences;
 pub mod fingerprint;
 pub mod fnv;
 pub mod generated_regions;
+pub mod imports_table;
 pub mod language;
 pub mod name_forms;
 pub mod node_run;
@@ -28,3 +29,6 @@ pub mod trust;
 pub mod unit;
 pub mod versioned;
 // spellbook:end domain-modules
+// spellbook:region domain-folders (from crates/sorcerer-core/src/domain/*/mod.rs; edit .sorcerer/spellbook/regions.toml, not this block)
+pub mod project_tests;
+// spellbook:end domain-folders

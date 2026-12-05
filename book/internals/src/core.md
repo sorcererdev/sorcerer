@@ -91,9 +91,14 @@ the product reads it with the same strictness as its config table.
 Most shipped code languages carry conjure's `[imports]` table there and an
 `imports.scm` beside `tags.scm` (the table in the user book's Languages chapter says which); core
 compiles the query like any other, and it adds no unit because it captures only `@import.path`.
-None carries `[test]`, since where tests live is the project's choice
-(`tests/language.rs` `no_shipped_language_names_a_test_file` keeps it so): a project sets it in
-its own layer, a `.sorcerer/languages/<name>/language.toml` holding only `[test]`.
+None carries `[test]` or a `queries/tests.scm`, since where tests live and what marks one are the
+project's choice (`tests/language.rs` `no_shipped_language_names_a_test_file` and
+`tests/project_tests.rs` `no_shipped_language_has_a_tests_query` keep it so): a project or a
+pack sets them in its own layer, a `.sorcerer/languages/<name>/language.toml` holding only
+`[test]` and a `queries/tests.scm` beside it. `Language::table::<T>(name)` reads one of the
+tables in `rest` strictly (an unknown key names the language and the table); core's own
+`[test]` (`domain/project_tests/test_table.rs`) and `[imports]` (`domain/imports_table.rs`) are
+read with it, and conjure reads both from core.
 
 `Languages::for_path(rel)` gives the first language, in name order, whose `files` globs
 match a project-relative path. `Language::has_unit_captures()` reads the query texts (comment
@@ -322,9 +327,78 @@ node):
 | `arguments_of(call)` | the `@arguments` list the call owns, anywhere inside it | the lists inside the call that no smaller `@reference.call` inside it holds; of several, the one no other holds, then the first (`f(g(x))`: `(g(x))` is `f`'s; Kotlin's `k(1) { g(3) }`: `(1)` is `k`'s) |
 | `list_items(list)` | a bracketed list's items | `@parameter.inner` whose parent is the list |
 
+`named_by(capture, name_capture, text)` is `named` with another name capture: the tests'
+`@test`/`@test.name` and `@test.group`/`@test.group.name` (`TEST`, `TEST_NAME`, `TEST_GROUP`,
+`TEST_GROUP_NAME`) are read with it.
+
 The table of capture names, and which query file writes each, is the module's doc comment;
 `book/user` lists them for a person adding a language. A language without a capture gets
 nothing from the feature that reads it (no comments, no anchors), never a guess.
+
+## A project's tests
+
+`domain/project_tests/` decides everything about a project's tests, one file a step;
+`ports/test_runner.rs` is where a run happens, `adapters/process_test_runner.rs` the process
+behind it, and `adapters/project_tests.rs` (`ProjectTests`) reads the files and drives a run.
+Spellbook's command line and server use them; lackey, conjure and scry can later without
+spellbook installed.
+
+- `test_table.rs`: `TestTable` (`tests_for`, `dir_replace`, `test_id`, `file_id`, `run_tests`,
+  `run_file`, `run_all`, `format` as `OutputFormat::{Lines, JunitXml}`, `report`, `root`,
+  `timeout`, `lines` as `LinePatterns`), every key strict, none filled in from another.
+- `paired_file.rs`: `tests_path` (forwards: `{= dir =}` with `dir_replace`'s first `from` made
+  `to`, and `{= stem =}`) and `code_path_of` (backwards: the template made a regular expression,
+  `template_as_pattern`, its text exact, `{= dir =}` any folder, `{= stem =}` one name; a filter
+  or another value cannot be read back; the code file takes the test file's extension and must
+  give the test file back forwards). `imports_table.rs`'s `ImportsTable::import_name_of` reads
+  `[imports] resolve` backwards the same way, for the `{= module =}` and `{= code_module =}`
+  slots: of the templates made of text and one plain `{= path =}`, the one that leaves the
+  shortest path wins (`src/a/mod.rs` is `a`, not `a::mod`).
+- `test_cases.rs`: `test_cases_of(loaded, text)` gives each `@test` as a `TestCase { name,
+  groups, span, calls }`: its `@test.name`, the `@test.group.name`s of the groups around it
+  (outermost first), its lines, and the names its `@reference.call`s call (R8's calls), each
+  once. `has_tests_query(language)` is whether `queries/tests.scm` exists.
+- `tests_for_place.rs`: a `PairRead` (the asked file, its `Role`: `Code { tests }`,
+  `Tests { code }` or `Both` when `tests_for` names the file itself; whether each file exists;
+  the test file's cases, `None` without `tests.scm`; the code file's units) and
+  `tests_for_place(pair, Asked::Line | Asked::File)`: the six rules of its doc comment, giving
+  `TestsChosen { tests_file, code_file, chosen: Chosen::Cases | WholeFile, why: WhyChosen }`
+  or `NoTests::NotYet`. A unit is matched by its own name (the last part after
+  `unit_separator`) among each test's calls. `jump_places` follows the same rules for "go to
+  the tests"/"go to the code" (`Jump::Places` or `Jump::Missing`). `why_chosen_text` is the
+  results' header.
+- `test_command.rs`: `test_command(CommandTables, RunScope::Chosen | All, cases_of_file)` fills
+  `test_id` per test (`ExpectedTest { id, file, case }`) and `file_id`, and the scope's command
+  (`run_tests` with an argument that is exactly `{= ids =}` made one per id; `run_file`;
+  `run_all`). A missing key is `CommandStop::MissingKey`, named by `command_stop_text`.
+- `output_lines.rs`: `OutputLines` (fed one line at a time, colour codes stripped by
+  `without_colours`) says what a line means (`Heard::Passed | Failed | Skipped | Broken |
+  FailureLine | Other`); a failure's lines run from `opens` to the next `opens` or `closes`.
+  `junit_report.rs`: `reported_cases(xml)` (roxmltree), each `<testcase name>` with its
+  outcome and its failure and output lines.
+- `test_run.rs`: `RunTally` keeps the output and each result as lines arrive, and `ended(…)`
+  gives the results (each placed by its failure's `location`, else by the expected test whose id
+  is the reported name; labelled by the test's own name; its `message` the first paragraph
+  after the location line) and `RunEnded` (`Passed`, `Failed`, `Broken { why }`, `NoTestsRan`,
+  `Stopped`, `TimedOut { seconds }`): failed when a test failed, else broken on a `broken` line
+  or a non-zero exit (the first line of error output says why). `TestRun` is a whole run;
+  `LastRun` (`Versioned`) is `.sorcerer/state/tests/last.json`.
+- `results_view.rs`: `results_view(run, KeysLine, project_file)` and `running_view`/
+  `output_line` draw `ViewLine { text, spans: [RoleSpan { start, end, role }], target, fold }`,
+  spans in UTF-16 code units, roles a fixed set (`passed failed broken skipped name message
+  location output dim key`). Failures come first with their message and their own lines folded,
+  then the others, then the whole output folded; a broken run shows the whole output unfolded.
+  Any `path:line` naming a project file is a target. Nothing is cut.
+
+`StopFlag` (the port) is raised by whoever stops a run; `ProcessTestRunner::run` starts the
+command in its own process group with no terminal, reads both pipes on threads and hands each
+line over as it arrives, polls the flag and the optional timeout, then `stop_group`s and hands
+over what is left. `ProjectTests::pair_of(file)` reads the pair (`role_of`), `plan(language,
+scope, unsaved)` makes a `PlannedRun` (command, folder: the nearest above the test file holding
+a `[test] root` marker, else the root; `Reading`: the line reader or the report, and the
+`location` pattern), `run(planned, runner, stop, each)` runs it, telling `each` a
+`RunEvent::Line` or `RunEvent::Result` as they come, and keeps it (`last_run()` reads it back).
+`tests/project_tests.rs` covers it with a fake runner and one script standing in for a runner.
 
 ## Fingerprints
 
