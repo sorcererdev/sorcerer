@@ -6,7 +6,7 @@
 //! |---|---|---|
 //! | `@definition.<kind>`, `@name` | `tags.scm` (and `impls.scm`) | a definition and its name |
 //! | `@reference.call`, `@name` | `tags.scm` (and `calls.scm`) | a call (or a struct literal) and the name it calls |
-//! | `@function.outer`, `@class.outer` | `textobjects.scm` | a whole definition, decorators or attributes included |
+//! | `@function.outer`, `@class.outer` | `textobjects.scm` | a whole definition, decorators or attributes included; written on several sibling nodes of one match (a doc, a signature, the definition), the run from the first to the last |
 //! | `@function.inner`, `@class.inner` | `textobjects.scm` | a definition's body: the block, or the items inside it |
 //! | `@statement.outer` | `textobjects.scm` | one statement of a block |
 //! | `@parameter.inner` | `textobjects.scm` | one item of a bracketed list |
@@ -25,12 +25,17 @@
 //! | `@shape.nested` | `shapes.scm` | a part of the file that is not its top level (a module's body, a function's body) |
 //! | `@annotation`, `@annotated` | `annotations.scm` | an attribute, decorator or annotation, and the item it marks |
 //!
+//! A definition or an outer capture written on several nodes of one match is one
+//! [`NodeRun`]: from the first of those nodes to the last (see `node_run`). Every other capture
+//! written twice is two captures.
+//!
 //! A language without one of these files simply has no such capture: the feature that reads it
 //! finds nothing (no comments, no placeholders), it does not guess.
 
 use tree_sitter::{Node, QueryCursor, StreamingIterator, Tree};
 
 use crate::domain::language::Loaded;
+use crate::domain::node_run::{ByteRange, NodeRun};
 
 /// A comment, as `textobjects.scm` captures it.
 pub const COMMENT: &str = "comment.outer";
@@ -109,8 +114,9 @@ pub const ANNOTATED: &str = "annotated";
 /// The path a file imports (`use crate::features::exercises::domain::exercise::ExerciseId`).
 pub const IMPORT_PATH: &str = "import.path";
 
-/// The captures that hold a whole definition.
-const OUTER: [&str; 2] = ["function.outer", "class.outer"];
+/// The captures that hold a whole definition, decorators, attributes, signature or doc comment
+/// included.
+pub const OUTER: [&str; 2] = ["function.outer", "class.outer"];
 /// The captures that hold a definition's body.
 const INNER: [&str; 2] = ["function.inner", "class.inner"];
 /// One statement of a block.
@@ -265,13 +271,30 @@ impl<'t> Captures<'t> {
         found
     }
 
+    /// The nodes each match captures under each of the names, one run per match and name, in
+    /// file order. A run two matches mark alike is kept once. See [`NodeRun`]: a name written on
+    /// several nodes of one match marks the text from the first to the last.
+    ///
+    /// Example: over Haskell's `textobjects.scm`, `runs(&["function.outer"])` gives a signature
+    /// with its equation as one run, and the equation alone as another.
+    pub fn runs(&self, names: &[&str]) -> Vec<NodeRun<'t>> {
+        let mut found: Vec<NodeRun<'t>> = self
+            .matches
+            .iter()
+            .flat_map(|captures| names.iter().filter_map(|name| run_in(captures, name)))
+            .collect();
+        found.sort_by_key(|run| (run.bytes().start, std::cmp::Reverse(run.bytes().end)));
+        found.dedup_by_key(|run| run.bytes());
+        found
+    }
+
     /// The items of a definition's body, in order, comments left out: what `textobjects.scm`
     /// captures as its `@function.inner` or `@class.inner`, and, when that capture is a block
     /// whose children are `@statement.outer`s, those statements.
     ///
     /// Example: for `def f():\n    x = 1\n    # done\n` the items are `x = 1`; for Rust's
     /// `fn f() { todo!() }`, the `todo!()`. A body with nothing in it (`fn f() {}`) has none.
-    pub fn body_items(&self, definition: Node<'t>) -> Vec<Node<'t>> {
+    pub fn body_items(&self, definition: &NodeRun<'t>) -> Vec<Node<'t>> {
         self.body_of(definition)
             .into_iter()
             .flat_map(|inner| self.statements_of(inner).unwrap_or_else(|| vec![inner]))
@@ -281,7 +304,7 @@ impl<'t> Captures<'t> {
 
     /// What `textobjects.scm` captures as the definition's own body, comments included: the
     /// `@function.inner`/`@class.inner` captures inside it that no smaller definition holds.
-    pub fn body_of(&self, definition: Node<'t>) -> Vec<Node<'t>> {
+    pub fn body_of(&self, definition: &NodeRun<'t>) -> Vec<Node<'t>> {
         let outers = self.nodes(&OUTER);
         self.nodes(&INNER)
             .into_iter()
@@ -292,7 +315,7 @@ impl<'t> Captures<'t> {
 
     /// The capture under `name` that belongs to the definition itself (a nested definition's
     /// does not): its parameter list, say.
-    pub fn own(&self, name: &str, definition: Node<'t>) -> Option<Node<'t>> {
+    pub fn own(&self, name: &str, definition: &NodeRun<'t>) -> Option<Node<'t>> {
         let outers = self.nodes(&OUTER);
         self.nodes(&[name])
             .into_iter()
@@ -322,20 +345,37 @@ impl<'t> Captures<'t> {
 }
 
 /// Whether the node is inside the definition and no smaller whole definition (an
-/// `@function.outer`/`@class.outer` strictly inside it) holds it.
-fn is_own(definition: Node, node: Node, outers: &[Node]) -> bool {
-    let strictly_holds =
-        |outer: &Node| holds(*outer, node) && outer.byte_range() != node.byte_range();
-    strictly_holds(&definition)
+/// `@function.outer`/`@class.outer` strictly inside it) holds it. An outer that is one of the
+/// definition's own nodes is not a smaller definition: when a unit is a signature and a body
+/// side by side, the body may be captured as an outer too, and what is in it is still the
+/// unit's own.
+fn is_own(definition: &NodeRun, node: Node, outers: &[Node]) -> bool {
+    let whole = definition.bytes();
+    let bytes = ByteRange::of(&node);
+    let strictly_holds = |outer: ByteRange| outer.contains(bytes) && outer != bytes;
+    strictly_holds(whole)
         && !outers.iter().any(|outer| {
-            strictly_holds(outer)
-                && holds(definition, *outer)
-                && outer.byte_range() != definition.byte_range()
+            let outer_bytes = ByteRange::of(outer);
+            strictly_holds(outer_bytes)
+                && whole.contains(outer_bytes)
+                && outer_bytes != whole
+                && !definition.has_node(*outer)
         })
 }
 
 fn holds(outer: Node, inner: Node) -> bool {
-    outer.start_byte() <= inner.start_byte() && inner.end_byte() <= outer.end_byte()
+    ByteRange::of(&outer).contains(ByteRange::of(&inner))
+}
+
+/// The run of the nodes one match captures under the name; `None` when it captures none.
+fn run_in<'t>(captures: &CapturedMatch<'t>, name: &str) -> Option<NodeRun<'t>> {
+    NodeRun::of(
+        captures
+            .iter()
+            .filter(|(captured, _)| captured == name)
+            .map(|(_, node)| *node)
+            .collect(),
+    )
 }
 
 fn in_file_order(nodes: &mut Vec<Node>) {

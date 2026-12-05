@@ -131,15 +131,18 @@ fn own_name<'u>(units: &[Unit], u: &'u Unit) -> &'u str {
         .unwrap_or(&u.name)
 }
 
-/// The unit's definition line: the first line of its span, before its body,
-/// that holds its own name (so a decorator above it is passed over); else
-/// the span's first line.
+/// The unit's definition line: the first line of its definition, before its
+/// body, that holds its own name (so an annotation on the definition's first
+/// line is passed over); else the definition's first line. The search starts
+/// at the definition, not the span: a doc comment or signature above it that
+/// mentions the name is not the definition line.
 fn def_line<'t>(lines: &[&'t str], units: &[Unit], u: &Unit) -> Option<&'t str> {
     let own = own_name(units, u);
-    let last = u.body.map_or(u.span.end, |b| b.start.max(u.span.start));
+    let first = u.definition.start;
+    let last = u.body.map_or(u.definition.end, |b| b.start.max(first));
     let at = |n: u32| lines.get(n.checked_sub(1)? as usize).copied();
-    (u.span.start..=last)
+    (first..=last)
         .filter_map(at)
         .find(|l| !own.is_empty() && l.contains(own))
-        .or_else(|| at(u.span.start))
+        .or_else(|| at(first))
 }

@@ -30,6 +30,7 @@ fn unit(name: &str, kind: UnitKind, start: u32, end: u32) -> Unit {
         name: name.into(),
         kind,
         span: span(start, end),
+        definition: span(start, end),
         body: None,
         fingerprint: Fingerprint::parse("abcdef0").unwrap(),
     }

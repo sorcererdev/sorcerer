@@ -77,6 +77,44 @@ fn a_body_with_a_statement_is_not() {
 }
 
 #[test]
+fn a_unit_widened_over_its_signature_is_still_read_as_a_stub_or_not() {
+    let stub = "module A where\n\n-- | Closes. TODO: say what\ncloseTable :: Int -> Int\ncloseTable n = undefined\n";
+    let facts_of_stub = facts("haskell", stub, "closeTable");
+    assert!(facts_of_stub.body_empty);
+    // a TODO in the haddock is the unit's now
+    assert_eq!(facts_of_stub.todo_lines, vec![3]);
+    let written =
+        "module A where\n\n-- | Closes.\ncloseTable :: Int -> Int\ncloseTable n = n + 1\n";
+    assert!(!facts("haskell", written, "closeTable").body_empty);
+}
+
+#[test]
+fn a_dart_unit_of_a_signature_and_a_body_is_read_as_a_stub_or_not() {
+    let stubs = "/// Closes.\nint closeTable(int n) {\n  throw UnimplementedError();\n}\n\nint openTable(int n) => throw UnimplementedError();\n";
+    assert!(facts("dart", stubs, "closeTable").body_empty);
+    assert!(facts("dart", stubs, "openTable").body_empty);
+    // a local function's body is not the unit's: its `throw` does not make the unit a stub
+    let written = "int closeTable(int n) {\n  void local() {\n    throw UnimplementedError();\n  }\n  return n;\n}\n";
+    assert!(!facts("dart", written, "closeTable").body_empty);
+}
+
+#[test]
+fn the_facts_of_every_unit_at_once_are_each_units_facts() {
+    let l = support::languages_with_vendored_grammars()
+        .load("python", &support::test_cache())
+        .unwrap();
+    let text =
+        "def f():\n    # TODO: x\n    pass\n\ndef g(:\n    return 1\n\ndef h():\n    return 2\n";
+    let us = units_of(&l, text).unwrap();
+    let one_by_one: Vec<Facts> = us.iter().map(|u| facts_of(&l, text, u).unwrap()).collect();
+    assert_eq!(
+        sorcerer_core::domain::facts::facts_of_units(&l, text, &us).unwrap(),
+        one_by_one
+    );
+    assert!(one_by_one[0].body_empty);
+}
+
+#[test]
 fn parse_errors_of_lists_every_error_line_in_the_file() {
     let l = support::languages_with_vendored_grammars()
         .load("python", &support::test_cache())

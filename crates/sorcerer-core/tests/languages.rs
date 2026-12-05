@@ -1,6 +1,7 @@
 //! Every shipped language against its corpus, `corpus/languages/<name>/`: its grammar is on
 //! disk for the tests, every query compiles against it, every corpus file of the language
-//! parses, and its units match `expected/units.txt`. A language whose queries capture no unit
+//! parses, its units match `expected/units.txt`, and their spans nest and hold their
+//! definitions. A language whose queries capture no unit
 //! (a config or markup format) has no `units.txt`. Each test checks every language and lists
 //! every problem. No network: run `scripts/test-grammars` first.
 
@@ -10,7 +11,7 @@ use std::path::Path;
 
 use sorcerer_core::domain::facts::{facts_of, parse_errors_of};
 use sorcerer_core::domain::language::{Languages, Loaded};
-use sorcerer_core::domain::unit::{UnitKind, units_of};
+use sorcerer_core::domain::unit::{Unit, UnitKind, units_of};
 use std::sync::Arc;
 use support::*;
 
@@ -155,4 +156,60 @@ fn the_units_of_every_corpus_match_its_golden() {
         }
     }
     assert_no_problems("units", &problems);
+}
+
+/// What every reader of a unit relies on, for every unit of every corpus file of every
+/// language: two units' spans are nested or apart (never crossing), a unit's span holds its
+/// definition and ends on the definition's last line, and its body is inside its definition.
+#[test]
+fn every_units_spans_nest_and_hold_their_definition_and_body() {
+    let languages = shipped();
+    let mut problems = Vec::new();
+    for name in shipped_language_names() {
+        let Ok(language) = loaded(&languages, &name) else {
+            continue;
+        };
+        for (path, source) in files_of(&languages, &name) {
+            let units = units_of(&language, &source).unwrap_or_default();
+            problems.extend(units.iter().filter_map(|unit| {
+                unit_problem(unit).map(|why| format!("{name}: {path}: {} {why}", unit.name))
+            }));
+            problems.extend(crossing_units(&units).map(|(a, b)| {
+                format!(
+                    "{name}: {path}: {} ({}-{}) and {} ({}-{}) cross",
+                    a.name, a.span.start, a.span.end, b.name, b.span.start, b.span.end
+                )
+            }));
+        }
+    }
+    assert_no_problems("unit spans", &problems);
+}
+
+/// Why the unit's own lines are wrong, or `None` when they are right.
+fn unit_problem(unit: &Unit) -> Option<String> {
+    let (span, definition) = (unit.span, unit.definition);
+    if !span.contains(&definition) || span.end != definition.end {
+        return Some(format!(
+            "spans {}-{}, which does not hold its definition {}-{} and end with it",
+            span.start, span.end, definition.start, definition.end
+        ));
+    }
+    let body = unit.body?;
+    (!definition.contains(&body)).then(|| {
+        format!(
+            "has its body {}-{} outside its definition {}-{}",
+            body.start, body.end, definition.start, definition.end
+        )
+    })
+}
+
+/// Every pair of units whose spans share lines while neither holds the other.
+fn crossing_units(units: &[Unit]) -> impl Iterator<Item = (&Unit, &Unit)> {
+    units.iter().enumerate().flat_map(move |(i, a)| {
+        units[i + 1..].iter().filter_map(move |b| {
+            let apart = a.span.end < b.span.start || b.span.end < a.span.start;
+            let nested = a.span.contains(&b.span) || b.span.contains(&a.span);
+            (!apart && !nested).then_some((a, b))
+        })
+    })
 }

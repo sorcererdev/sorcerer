@@ -521,6 +521,10 @@ mod tests {
                 start,
                 end: start + 5,
             },
+            definition: Span {
+                start,
+                end: start + 5,
+            },
             body: None,
             fingerprint: Fingerprint::parse("0000000").unwrap(),
         }

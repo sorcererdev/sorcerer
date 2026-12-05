@@ -295,7 +295,31 @@ files = ["**/*.py", "**/*.pyi"]
 
 Queries are tree-sitter's: units come from `@definition.*` captures with their `@name`,
 widened by the `@function.outer` and `@class.outer` captures of a `textobjects.scm` when
-the language has one. Predicates `#eq?`, `#not-eq?`, `#match?`, `#not-match?`, `#any-of?`
+the language has one: to the earliest-starting outer that holds the definition and ends where it
+ends, and never over another unit it does not hold. A unit's span is what scry sends and
+fingerprints; the line it is declared on is its definition's first line.
+
+**A capture written on several nodes of one match is one run**, from the first of those nodes to
+the last, everything between included. That is how a unit takes in a signature or a doc comment
+that is a sibling of it rather than its parent (as nvim-treesitter's textobjects already mean a
+repeated capture). Haskell's:
+
+```scheme
+; the signature, comments or pragmas between, then the equation of the same name
+((signature name: (_) @_signature) @function.outer
+  . [(comment) (pragma)]* .
+  [(function name: (_) @_function) (bind name: (_) @_function)] @function.outer
+  (#eq? @_signature @_function))
+```
+
+makes `closeTable :: Int -> Int` part of the unit `closeTable` defined on the next line. A `.`
+anchor does not skip a comment, so a comment that may sit between the nodes is written in, as
+above; without it the pattern does not match and the unit is not widened. The same holds for a
+`@definition.<kind>` written twice: the unit itself is then the run (a signature and a body side
+by side). Take in doc comments only, not every comment above a unit. Every other capture written
+twice is two captures.
+
+Predicates `#eq?`, `#not-eq?`, `#match?`, `#not-match?`, `#any-of?`
 and `#not-any-of?` are supported; a pattern using any other predicate or directive is an
 error naming it, so remove such patterns from a copied file. `imports.scm` is compiled the same
 way and read by conjure (related files) and spellbook (`end of imports`); the other captures

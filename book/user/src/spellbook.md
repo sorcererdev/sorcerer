@@ -207,7 +207,7 @@ or after its last item), `before`, `after` (outside it).
 | target | `end of` means |
 |---|---|
 | `imports` | after the file's last top-level import (in a file with none, after its leading comments and docstring). When the last block of imports (those with no other line between them) is already in order by its text, the inserted text goes where it keeps that order: `from bistro.booking.ports.table_repository import TableRepository` lands above `from bistro.shared.result import Ok`. A block out of order is left alone and the text goes at its end |
-| `function NAME`, `class NAME` | after the last statement of the body, indented like it. `NAME` may be a method, `Class.method` (`Class::method` in Rust) |
+| `function NAME`, `class NAME` | after the last statement of the body, indented like it. `NAME` may be a method, `Class.method` (`Class::method` in Rust). `before` is above the whole definition: its decorators, attributes, type signature and doc comment when the language joins them to it (a Python `@property`, a Haskell signature), so nothing lands between a decorator and its `def`; `after` is below its last line |
 | `parameters in FUNCTION` | after the last parameter, with the list's own separator: on the line when the list is written on one line, on a line of its own when it is one per line |
 | `call NAME`, `call NAME in FUNCTION` | after the call's last argument, by the same rule; an empty `()` takes the text alone. In Rust a path call is `call Type::new`, and a struct literal `Type { … }` is `call Type` (its fields are its arguments) |
 | `marker TEXT`, `first line matching R`, `last line matching R` | `before` or `after` that line (any file, no grammar) |

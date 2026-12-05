@@ -288,7 +288,9 @@ generated code. `scope_text` lists the set-apart units per file, grouped by gene
 
 `header_of` is the innermost unit strictly enclosing this one (any
 kind, another name), and its definition line trimmed. `def_line` finds that line as the first
-line before the body holding the unit's own name, so a decorator above it is passed over.
+line of the unit's definition (`Unit.definition`, not its span), before the body, holding the
+unit's own name; else the definition's first line. A decorator, signature or doc comment the
+span takes in sits above the definition, so it is passed over even when it names the unit.
 
 ## Judging a finding
 

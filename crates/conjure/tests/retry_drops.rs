@@ -243,6 +243,23 @@ fn a_call_is_named_by_its_callee_with_argument_lists_cut_to_their_brackets() {
     );
 }
 
+#[test]
+fn a_definition_is_named_on_its_definition_line_not_its_decorator() {
+    use conjure::ports::project_context::ProjectContext;
+    let d = cart_project();
+    let rig = Rig::new(d.path(), CART_REPLY);
+    let text = "@cached\ndef seat():\n    return 1\n";
+    let names = rig
+        .context
+        .names_in(std::path::Path::new("src/seat.py"), text)
+        .expect("a grammar covers the file");
+    let seat = names
+        .iter()
+        .find(|named| named.kind == NameKind::Definition && named.name == "seat")
+        .expect("the definition is named");
+    assert_eq!(seat.line, 2);
+}
+
 /// A Jev whose request is over what it can read.
 struct TooLargeJev;
 

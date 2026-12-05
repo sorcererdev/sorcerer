@@ -19,6 +19,11 @@ imports.scm      sorcerer's own (not vendored): `@import.path`, an import's modu
 #   constructors used as values) are dropped: nothing reads them.
 #   textobjects.scm: upstream's, plus `@class.inner`/`@class.outer` for `type` and `type alias`
 #   (a unit with no body capture reads as an empty stub). Elm has no statements, so no
-#   `@statement.outer`.
+#   `@statement.outer`. Upstream's two function patterns capture the doc comment, the annotation
+#   and the declaration as `@function.outer` in one match, which the engine reads as one span:
+#   sorcerer keeps them, takes only a doc comment (`{-| … -}`, by `#match?`) that follows an import, a
+#   declaration or a comment (one right after the module line is the module's doc) and lets line
+#   comments sit between the annotation and the declaration. Added: a type's doc comment as part
+#   of its `@class.outer`.
 # No `lists.scm`: Elm's functions are curried, so there is no parameter or argument list for an
 # anchor to put an item into. No `[test]`: where tests live is the project's choice.

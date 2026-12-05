@@ -10,6 +10,8 @@ use std::path::Path;
 use sorcerer_core::Result;
 use sorcerer_core::domain::captures::{COMMENT, Captures, DOCSTRING, PARAMETERS, PREAMBLE};
 use sorcerer_core::domain::language::Loaded;
+use sorcerer_core::domain::node_run::{ByteRange, NodeRun};
+use sorcerer_core::domain::unit::{WholeDefinition, definitions_of};
 use tree_sitter::{Node, Tree};
 
 use crate::domain::anchor::{
@@ -116,11 +118,23 @@ impl Definition {
     }
 }
 
-/// One definition the queries tag: what it is (if a phrase can name it), its node, its name.
+/// One definition the queries tag, as core's `definitions_of` reads it: what it is (if a phrase
+/// can name it), its own nodes, its whole (with the decorators, signature or doc comment the
+/// language joins to it), its bare name.
+#[derive(Clone)]
 struct Tagged<'a> {
     kind: Option<Definition>,
-    node: Node<'a>,
+    definition: NodeRun<'a>,
+    whole: WholeDefinition,
     name: String,
+}
+
+impl Tagged<'_> {
+    /// Whether the other definition lies inside this one's own nodes (and is not this one).
+    fn holds(&self, other: &Tagged) -> bool {
+        let (own, inner) = (self.definition.bytes(), other.definition.bytes());
+        own != inner && own.contains(inner)
+    }
 }
 
 /// A file parsed in its language, with what its queries capture.
@@ -207,25 +221,26 @@ impl<'a> Parsed<'a> {
     }
 
     /// Inside a function's or class's body (`start of`/`end of`, indented like its statements),
-    /// or around the definition (`before`/`after`, indented like it).
+    /// or around the whole definition (`before`/`after`, indented like it): `before` is above
+    /// the decorators, attributes, signature or doc comment the language joins to it, so nothing
+    /// lands between a decorator and its function.
     fn in_definition(&self, kind: Definition, name: &str, position: Position) -> Resolution {
-        let definition = match self.the_one(kind, name) {
-            Ok(definition) => definition,
+        let tagged = match self.the_one(kind, name) {
+            Ok(tagged) => tagged,
             Err(miss) => return miss,
         };
         let indent_at = |row: usize| indent_of(self.line(row));
+        let first_row = tagged.whole.lines().start as usize - 1;
         match position {
-            Position::Before => {
-                let row = definition.start_position().row;
-                lines_at(row, indent_at(row), String::new())
-            }
+            Position::Before => lines_at(first_row, indent_at(first_row), String::new()),
+            // the whole ends where the definition ends; its last line, from 1, is the row after
             Position::After => lines_at(
-                row_after(definition),
-                indent_at(definition.start_position().row),
+                tagged.whole.lines().end as usize,
+                indent_at(first_row),
                 String::new(),
             ),
             Position::Start | Position::End => {
-                let items = self.captures.body_items(definition);
+                let items = self.captures.body_items(&tagged.definition);
                 let item = if position == Position::Start {
                     items.first()
                 } else {
@@ -253,7 +268,7 @@ impl<'a> Parsed<'a> {
             Ok(function) => function,
             Err(miss) => return miss,
         };
-        match self.captures.own(PARAMETERS, function) {
+        match self.captures.own(PARAMETERS, &function.definition) {
             Some(list) => self.in_list(list, position),
             None => refused(&format!("function `{name}` has no parameter list")),
         }
@@ -264,7 +279,7 @@ impl<'a> Parsed<'a> {
         let around = match within {
             None => None,
             Some(function) => match self.the_one(Definition::Function, function) {
-                Ok(found) => Some(found),
+                Ok(found) => Some(found.definition.bytes()),
                 Err(miss) => return miss,
             },
         };
@@ -274,7 +289,7 @@ impl<'a> Parsed<'a> {
             .into_iter()
             .filter(|(call, called)| *called == name || self.callee_text(*call) == name)
             .map(|(call, _)| call)
-            .filter(|call| around.is_none_or(|function| contains(function, *call)))
+            .filter(|call| around.is_none_or(|function| function.contains(ByteRange::of(call))))
             .collect();
         let what = format!("call `{name}`");
         match calls.as_slice() {
@@ -359,7 +374,7 @@ impl<'a> Parsed<'a> {
 
     /// The one definition of this kind by this name; a `Class.method` name (with the language's
     /// `unit_separator`) is a method inside that class. None, or several, is the miss to say.
-    fn the_one(&self, kind: Definition, name: &str) -> std::result::Result<Node<'a>, Resolution> {
+    fn the_one(&self, kind: Definition, name: &str) -> std::result::Result<Tagged<'a>, Resolution> {
         let separator = self.loaded.language.unit_separator.as_str();
         let words: Vec<&str> = if separator.is_empty() {
             vec![name]
@@ -371,24 +386,20 @@ impl<'a> Parsed<'a> {
             return Err(Resolution::Missing { what });
         };
         let all = self.definitions();
-        let found: Vec<Node<'a>> = all
+        let found: Vec<&Tagged<'a>> = all
             .iter()
             .filter(|tagged| {
                 tagged.kind == Some(kind)
                     && tagged.name == *own
                     && outer.iter().all(|word| {
-                        all.iter().any(|around| {
-                            around.name == *word
-                                && around.node.id() != tagged.node.id()
-                                && contains(around.node, tagged.node)
-                        })
+                        all.iter()
+                            .any(|around| around.name == *word && around.holds(tagged))
                     })
             })
-            .map(|tagged| tagged.node)
             .collect();
         match found.as_slice() {
             [] => Err(Resolution::Missing { what }),
-            [one] => Ok(*one),
+            [one] => Ok((*one).clone()),
             _ => Err(Resolution::Several {
                 what,
                 count: found.len(),
@@ -396,28 +407,18 @@ impl<'a> Parsed<'a> {
         }
     }
 
-    /// Every definition the queries tag (`@definition.<kind>` with its `@name`), each node once
-    /// for each kind.
+    /// Every definition the queries tag, as core reads units (`definitions_of`: a definition
+    /// written on several nodes is one, widened over what the language joins to it).
     fn definitions(&self) -> Vec<Tagged<'a>> {
-        let mut found: Vec<Tagged<'a>> = self
-            .captures
-            .matches()
-            .iter()
-            .filter_map(|captures| {
-                let (capture, node) = captures
-                    .iter()
-                    .find(|(capture, _)| capture.starts_with("definition."))?;
-                let name = captures.iter().find(|(capture, _)| capture == "name")?.1;
-                Some(Tagged {
-                    kind: Definition::of_capture(capture),
-                    node: *node,
-                    name: self.text[name.byte_range()].to_string(),
-                })
+        definitions_of(&self.captures, self.text)
+            .into_iter()
+            .map(|found| Tagged {
+                kind: Definition::of_capture(&found.capture),
+                definition: found.definition,
+                whole: found.whole,
+                name: found.name,
             })
-            .collect();
-        found.sort_by_key(|tagged| (tagged.node.start_byte(), tagged.node.id()));
-        found.dedup_by(|a, b| a.node.id() == b.node.id() && a.kind == b.kind);
-        found
+            .collect()
     }
 
     /// The ancestor of the node (or the node) that sits directly in the file.
@@ -490,8 +491,4 @@ fn in_line_at(item: Node, before_item: bool, prefix: String, suffix: String) -> 
         prefix,
         suffix,
     })
-}
-
-fn contains(outer: Node, inner: Node) -> bool {
-    outer.start_byte() <= inner.start_byte() && inner.end_byte() <= outer.end_byte()
 }

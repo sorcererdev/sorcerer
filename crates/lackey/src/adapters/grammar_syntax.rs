@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use sorcerer_core::adapters::grammar::GrammarCache;
 use sorcerer_core::domain::captures::{COMMENT, Captures, HEADING, PROSE};
-use sorcerer_core::domain::facts::facts_of;
+use sorcerer_core::domain::facts::facts_of_units;
 use sorcerer_core::domain::language::{CommentMarks, Languages, Loaded};
 use sorcerer_core::domain::unit::{Span, lines_of, units_of};
 use tree_sitter::Node;
@@ -110,12 +110,14 @@ fn lines_captured_as(captures: &Captures, name: &str) -> Vec<Span> {
 
 fn units_with_stubs(loaded: &Loaded, text: &str) -> Vec<ShapeUnit> {
     let units = units_of(loaded, text).unwrap_or_default();
+    let facts = facts_of_units(loaded, text, &units).unwrap_or_default();
     units
         .iter()
-        .map(|unit| ShapeUnit {
+        .enumerate()
+        .map(|(i, unit)| ShapeUnit {
             name: unit.name.clone(),
             lines: unit.span,
-            is_stub: facts_of(loaded, text, unit).is_ok_and(|facts| facts.body_empty),
+            is_stub: facts.get(i).is_some_and(|facts| facts.body_empty),
         })
         .collect()
 }

@@ -5,19 +5,22 @@
 //! 1. A definition is a capture named `definition.<kind>` (a kind in [`UNIT_KINDS`]) or
 //!    `unit.<anything>` (except `unit.name`), in a match that also captures `@name` (or
 //!    `@unit.name`). Its name is the text of those name captures in file order, joined by a
-//!    space. A node captured twice is one definition.
-//! 2. Its lines are widened to take in its decorators or attributes: to the earliest-starting
-//!    `@function.outer` or `@class.outer` that holds it, ends where it ends, and holds no other
-//!    definition except ones inside it.
+//!    space. The capture written on several nodes of one match is one definition, the run from
+//!    the first node to the last (a [`NodeRun`]: Dart's signature and body side by side). A run
+//!    captured twice is one definition.
+//! 2. Its whole is widened to take in its decorators, attributes, signature or doc comment: to
+//!    the earliest-starting `@function.outer` or `@class.outer` run that holds it, ends where it
+//!    ends, and is nested in or apart from every other definition (see [`WholeDefinition`]).
 //! 3. Its name is qualified one level: the name of the innermost other unit around it, then the
 //!    language's `unit_separator`, then its own name (`Order.cancel`, `Order::new`).
 
 use tree_sitter::Node;
 
 use crate::Result;
-use crate::domain::captures::{CapturedMatch, Captures};
+use crate::domain::captures::{CapturedMatch, Captures, OUTER};
 use crate::domain::fingerprint::{Fingerprint, fingerprint};
 use crate::domain::language::Loaded;
+use crate::domain::node_run::{ByteRange, NodeRun};
 
 /// The `definition.<kind>` captures that are units.
 pub const UNIT_KINDS: &[&str] = &[
@@ -73,12 +76,17 @@ pub struct Unit {
     /// The name, qualified one level by the unit around it: `Order.cancel`, `Order::new`.
     pub name: String,
     pub kind: UnitKind,
-    /// All the definition's lines, its decorators or attributes included.
+    /// All the unit's lines: its decorators, attributes, signature or doc comment, when the
+    /// language's queries take them in, and the definition.
     pub span: Span,
+    /// The definition's own lines, without what widened it: the `def` line down for a decorated
+    /// Python function, the equation for a Haskell function under its signature. `span` holds
+    /// it and ends on the same line. The line a unit is declared on is `definition.start`.
+    pub definition: Span,
     /// The lines of its body, when `textobjects.scm` captures one (`@function.inner` or
     /// `@class.inner` inside the definition): `None` for a definition with nothing in its body.
     pub body: Option<Span>,
-    /// Names the unit's text; see [`fingerprint`].
+    /// Names the unit's text (all of `span`); see [`fingerprint`].
     pub fingerprint: Fingerprint,
 }
 
@@ -87,135 +95,129 @@ pub struct Unit {
 ///
 /// Example: a file holding class `Order` (lines 1-9) with a decorated method `cancel` (lines
 /// 4-9, the decorator on line 4) gives `Order` (lines 1-9, a class), then `Order.cancel`
-/// (lines 4-9, a method), with `.` as the language's separator. When the parser gives up on the
-/// file, there are no units.
+/// (lines 4-9, a method, its definition lines 5-9), with `.` as the language's separator. When
+/// the parser gives up on the file, there are no units.
 pub fn units_of(lang: &Loaded, text: &str) -> Result<Vec<Unit>> {
     let Some(tree) = lang.parse(text)? else {
         return Ok(Vec::new());
     };
     let captures = Captures::of(lang, &tree, text);
-    let captured = Captured::from(&captures, text);
-    let definitions = one_per_node(captured.definitions);
-    let spans: Vec<Span> = definitions
-        .iter()
-        .map(|definition| widened_span(definition, &definitions, &captured.outer_ranges))
-        .collect();
-    let units = named_units(&definitions, &spans, &lang.language.unit_separator, text);
+    let definitions = definitions_of(&captures, text);
+    let units = named_units(&definitions, &lang.language.unit_separator, text);
     Ok(in_file_order(units))
 }
 
-/// Where a node starts and ends in the file, in bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct ByteRange {
-    start: usize,
-    end: usize,
-}
-
-impl ByteRange {
-    fn of(node: &Node) -> ByteRange {
-        ByteRange {
-            start: node.start_byte(),
-            end: node.end_byte(),
-        }
-    }
-
-    fn contains(self, inner: ByteRange) -> bool {
-        self.start <= inner.start && inner.end <= self.end
-    }
-}
-
-/// A definition as a query captured it, before it becomes a unit.
-struct Definition {
+/// A definition as the queries captured it, before it becomes a unit: the one reader of the
+/// unit rules (see the top of this file) for every crate that needs a definition's nodes.
+pub struct CapturedDefinition<'t> {
     /// The capture's name, such as `definition.function`.
-    capture: String,
-    bytes: ByteRange,
-    lines: Span,
+    pub capture: String,
     /// The bare name, not yet qualified.
-    name: String,
-    body: Option<Span>,
+    pub name: String,
+    /// The definition's own nodes.
+    pub definition: NodeRun<'t>,
+    /// The definition widened over its decorators, attributes, signature or doc comment.
+    pub whole: WholeDefinition,
+    /// What `textobjects.scm` captures as its own body (see [`Captures::body_of`]).
+    pub body: Vec<Node<'t>>,
 }
 
-impl Definition {
-    /// A definition from its node, its name captures (each with where it starts, in bytes) and
-    /// what the queries captured as its body.
-    fn new(
-        capture: &str,
-        node: &Node,
-        mut name_parts: Vec<(usize, &str)>,
-        body: &[Node],
-    ) -> Definition {
-        name_parts.sort();
-        let name: Vec<&str> = name_parts.iter().map(|(_, part)| *part).collect();
-        Definition {
-            capture: capture.to_string(),
-            bytes: ByteRange::of(node),
-            lines: lines_of(node),
-            name: name.join(" "),
-            body: lines_of_all(body),
-        }
+impl CapturedDefinition<'_> {
+    /// The lines of the body: from its first node's first line to its last node's last;
+    /// `None` for no body.
+    pub fn body_lines(&self) -> Option<Span> {
+        let first = self.body.iter().map(|node| lines_of(node).start).min()?;
+        let last = self.body.iter().map(|node| lines_of(node).end).max()?;
+        Some(Span {
+            start: first,
+            end: last,
+        })
     }
 }
 
-/// The lines from the first node's first to the last node's last; `None` for no nodes.
-fn lines_of_all(nodes: &[Node]) -> Option<Span> {
-    let first = nodes.iter().map(|node| lines_of(node).start).min()?;
-    let last = nodes.iter().map(|node| lines_of(node).end).max()?;
-    Some(Span {
-        start: first,
-        end: last,
+/// Every definition the language's queries capture in one file, sorted by where it starts,
+/// each run once, each with its whole and its body.
+///
+/// Example: for Haskell's
+///
+/// ```text
+/// -- | Closes a table.
+/// closeTable :: Int -> Int
+/// closeTable n = n + 1
+/// ```
+///
+/// there is one definition, `closeTable`: the equation on line 3, its whole lines 1 to 3.
+pub fn definitions_of<'t>(captures: &Captures<'t>, text: &str) -> Vec<CapturedDefinition<'t>> {
+    let found = one_per_run(reduced_where_they_partly_overlap(found_definitions(
+        captures, text,
+    )));
+    let outers = captures.runs(&OUTER);
+    found
+        .iter()
+        .map(|definition| CapturedDefinition {
+            capture: definition.capture.clone(),
+            name: definition.name.clone(),
+            definition: definition.run.clone(),
+            whole: WholeDefinition::of(&definition.run, &found, &outers),
+            body: captures.body_of(&definition.run),
+        })
+        .collect()
+}
+
+/// A definition one match captured: its capture's name, its name and its nodes.
+struct FoundDefinition<'t> {
+    capture: String,
+    name: String,
+    run: NodeRun<'t>,
+}
+
+/// The definition of every match that captures one and a name, in match order.
+fn found_definitions<'t>(captures: &Captures<'t>, text: &str) -> Vec<FoundDefinition<'t>> {
+    captures
+        .matches()
+        .iter()
+        .filter_map(|found| definition_in(found, text))
+        .collect()
+}
+
+/// The match's definition: the nodes under its unit capture and the text of its name
+/// captures, in file order joined by a space. When a match writes two different unit captures,
+/// the last one counts. `None` when it has no unit capture or no name.
+fn definition_in<'t>(found: &CapturedMatch<'t>, text: &str) -> Option<FoundDefinition<'t>> {
+    let capture = found
+        .iter()
+        .rev()
+        .map(|(capture, _)| capture.as_str())
+        .find(|capture| is_unit_capture(capture))?;
+    let nodes = found
+        .iter()
+        .filter(|(name, _)| name == capture)
+        .map(|(_, node)| *node)
+        .collect();
+    let name = name_in(found, text)?;
+    Some(FoundDefinition {
+        capture: capture.to_string(),
+        name,
+        run: NodeRun::of(nodes)?,
     })
 }
 
-/// A `@function.outer` or `@class.outer` capture: a range that may widen a definition.
-struct OuterRange {
-    bytes: ByteRange,
-    lines: Span,
-}
-
-/// Everything the language's queries captured in one file.
-#[derive(Default)]
-struct Captured {
-    definitions: Vec<Definition>,
-    outer_ranges: Vec<OuterRange>,
-}
-
-impl Captured {
-    /// Gathers the definitions and outer ranges from every match the language's queries made.
-    fn from(captures: &Captures, text: &str) -> Captured {
-        let mut captured = Captured::default();
-        for found in captures.matches() {
-            captured.add_match(captures, found, text);
-        }
-        captured
-    }
-
-    /// Records one query match: any outer ranges in it, and its definition when the match
-    /// also captured a name. When a match captures several definitions, the last one counts.
-    fn add_match(&mut self, captures: &Captures, found: &CapturedMatch<'_>, text: &str) {
-        let mut name_parts: Vec<(usize, &str)> = Vec::new();
-        let mut definition: Option<(&str, Node)> = None;
-        for (capture, node) in found {
-            match capture.as_str() {
-                "name" | "unit.name" => name_parts.push((
-                    node.start_byte(),
-                    node.utf8_text(text.as_bytes()).unwrap_or_default(),
-                )),
-                "function.outer" | "class.outer" => self.outer_ranges.push(OuterRange {
-                    bytes: ByteRange::of(node),
-                    lines: lines_of(node),
-                }),
-                name if is_unit_capture(name) => definition = Some((name, *node)),
-                _ => {}
-            }
-        }
-        if let Some((capture, node)) = definition
-            && !name_parts.is_empty()
-        {
-            let body = captures.body_of(node);
-            self.definitions
-                .push(Definition::new(capture, &node, name_parts, &body));
-        }
-    }
+/// The text of the match's `@name` and `@unit.name` captures, in file order joined by a
+/// space; `None` when there are none.
+fn name_in(found: &CapturedMatch, text: &str) -> Option<String> {
+    let mut parts: Vec<(usize, &str)> = found
+        .iter()
+        .filter(|(capture, _)| capture == "name" || capture == "unit.name")
+        .map(|(_, node)| {
+            (
+                node.start_byte(),
+                node.utf8_text(text.as_bytes()).unwrap_or_default(),
+            )
+        })
+        .collect();
+    parts.sort();
+    let words: Vec<&str> = parts.iter().map(|(_, part)| *part).collect();
+    (!words.is_empty()).then(|| words.join(" "))
 }
 
 /// Whether a capture names a unit: `definition.<kind>` with a kind in [`UNIT_KINDS`], or
@@ -227,48 +229,122 @@ pub(crate) fn is_unit_capture(capture: &str) -> bool {
     }
 }
 
-/// The definitions sorted by where they start, keeping only the first found for a node that
+/// The definitions with each run that partly overlaps another definition cut down to its last
+/// node. Two nodes of one tree never partly overlap, so only a mistaken query (a unit capture on
+/// nodes far apart, reaching into a neighbour) is cut; the last node is what one-node units
+/// always were.
+fn reduced_where_they_partly_overlap(found: Vec<FoundDefinition>) -> Vec<FoundDefinition> {
+    let all: Vec<ByteRange> = found
+        .iter()
+        .map(|definition| definition.run.bytes())
+        .collect();
+    found
+        .into_iter()
+        .map(|definition| {
+            let bytes = definition.run.bytes();
+            match all.iter().any(|other| bytes.partly_overlaps(*other)) {
+                true => FoundDefinition {
+                    run: NodeRun::from(definition.run.last()),
+                    ..definition
+                },
+                false => definition,
+            }
+        })
+        .collect()
+}
+
+/// The definitions sorted by where they start, keeping only the first found for a run that
 /// two queries (or two patterns) both captured.
-fn one_per_node(mut definitions: Vec<Definition>) -> Vec<Definition> {
-    definitions.sort_by_key(|definition| definition.bytes);
-    definitions.dedup_by_key(|definition| definition.bytes);
+fn one_per_run(mut definitions: Vec<FoundDefinition>) -> Vec<FoundDefinition> {
+    definitions.sort_by_key(|definition| definition.run.bytes());
+    definitions.dedup_by_key(|definition| definition.run.bytes());
     definitions
 }
 
-/// The definition's lines, widened to take in its decorators or attributes.
+/// A definition widened over what belongs to it: its decorators, attributes, signature or doc
+/// comment, as far as the language's `@function.outer` / `@class.outer` captures reach.
 ///
-/// The widest candidate wins: the earliest-starting outer range that holds the definition, ends
-/// where it ends, and holds no other definition unless that one is inside this definition too.
-/// With no such range, the definition's own lines.
-fn widened_span(definition: &Definition, all: &[Definition], outers: &[OuterRange]) -> Span {
-    outers
-        .iter()
-        .filter(|outer| {
-            outer.bytes.contains(definition.bytes) && outer.bytes.end == definition.bytes.end
-        })
-        .filter(|outer| {
-            all.iter().all(|other| {
-                definition.bytes.contains(other.bytes) || !outer.bytes.contains(other.bytes)
-            })
-        })
-        .min_by_key(|outer| outer.bytes.start)
-        .map_or(definition.lines, |outer| outer.lines)
+/// What every reader of a unit's span relies on, and what [`WholeDefinition::of`] guarantees:
+///
+/// - it holds the definition and ends where the definition ends;
+/// - it is nested in or apart from every other definition: it holds another one entirely only
+///   when the definition itself does, sits inside one that is wider still, or shares no byte
+///   and no line with it. So a widening never reaches over the previous unit or out of the class
+///   around it, never takes the class's own extent, and never starts on a line another unit ends
+///   on: a widening never makes two units' spans cross. (Two definitions a person wrote on one
+///   line still share it, as they always did.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WholeDefinition {
+    bytes: ByteRange,
+    lines: Span,
 }
 
-/// Turns each definition, with its widened span, into a unit: its name qualified by the
-/// innermost unit around it, its kind, and its fingerprint.
-fn named_units(
-    definitions: &[Definition],
-    spans: &[Span],
-    separator: &str,
-    text: &str,
-) -> Vec<Unit> {
+impl WholeDefinition {
+    /// The definition widened by the earliest-starting outer run that holds it, ends where it
+    /// ends, and keeps the guarantees above; the definition itself when no outer run does.
+    ///
+    /// Example: for a Python method `@property` (line 10) `def ok(self):` (lines 11-12), the
+    /// decorated definition is an outer that holds the `def` and ends where it ends: the whole is
+    /// lines 10-12. An outer run that also took in the method before it would hold a definition
+    /// the `def` does not, and is not chosen.
+    fn of(definition: &NodeRun, all: &[FoundDefinition], outers: &[NodeRun]) -> WholeDefinition {
+        let own = definition.bytes();
+        // An outer as wide as another definition is that definition's extent (a class that
+        // ends where its last method ends), never this one's. Apart means apart in lines too:
+        // every reader of a span reads lines, and a doc comment written at the end of the
+        // previous unit's last line would otherwise put the two units on one line, crossing.
+        let fits = |outer: &NodeRun| {
+            let (bytes, lines) = (outer.bytes(), outer.lines());
+            bytes.contains(own)
+                && bytes.end == own.end
+                && all.iter().all(|other| {
+                    let (other_bytes, other_lines) = (other.run.bytes(), other.run.lines());
+                    own.contains(other_bytes)
+                        || (other_bytes.contains(bytes) && other_bytes != bytes)
+                        || (other_bytes.is_apart_from(bytes)
+                            && (other_lines.end < lines.start || lines.end < other_lines.start))
+                })
+        };
+        outers
+            .iter()
+            .filter(|outer| fits(outer))
+            .min_by_key(|outer| outer.bytes().start)
+            .map_or(
+                WholeDefinition {
+                    bytes: own,
+                    lines: definition.lines(),
+                },
+                |outer| WholeDefinition {
+                    bytes: outer.bytes(),
+                    lines: outer.lines(),
+                },
+            )
+    }
+
+    /// Where the whole starts and ends, in bytes.
+    pub fn bytes(&self) -> ByteRange {
+        self.bytes
+    }
+
+    /// The whole's lines: the unit's `span`.
+    pub fn lines(&self) -> Span {
+        self.lines
+    }
+}
+
+/// Turns each definition into a unit: its name qualified by the innermost unit around it, its
+/// kind, its lines and its fingerprint.
+fn named_units(definitions: &[CapturedDefinition], separator: &str, text: &str) -> Vec<Unit> {
+    let spans: Vec<Span> = definitions
+        .iter()
+        .map(|definition| definition.whole.lines())
+        .collect();
     definitions
         .iter()
-        .zip(spans)
+        .zip(&spans)
         .enumerate()
         .map(|(i, (definition, span))| {
-            let parent = innermost_parent(spans, i).map(|p| &definitions[p]);
+            let parent = innermost_parent(&spans, i).map(|p| &definitions[p]);
             let parent_kind = parent.map(|parent| kind_of(&parent.capture, None));
             let name = match parent {
                 Some(parent) => format!("{}{separator}{}", parent.name, definition.name),
@@ -278,7 +354,8 @@ fn named_units(
                 name,
                 kind: kind_of(&definition.capture, parent_kind),
                 span: *span,
-                body: definition.body,
+                definition: definition.definition.lines(),
+                body: definition.body_lines(),
                 fingerprint: fingerprint(text, *span),
             }
         })

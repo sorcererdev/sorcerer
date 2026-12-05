@@ -365,6 +365,63 @@ fn rust_calls_include_a_path_call_and_a_struct_literal() {
 }
 
 #[test]
+fn before_a_decorated_function_is_above_its_decorators_and_after_it_is_below_it() {
+    let text = "class Order:\n    @property\n    @cached\n    def ok(self):\n        return True\n\ndef top():\n    pass\n";
+    // never between a decorator and its `def`
+    assert_eq!(
+        resolve(text, "before function Order.ok"),
+        lines(1, "    ", "")
+    );
+    assert_eq!(
+        resolve(text, "after function Order.ok"),
+        lines(5, "    ", "")
+    );
+    assert_eq!(resolve(text, "before function top"), lines(6, "", ""));
+    assert_eq!(
+        resolve(text, "end of function Order.ok"),
+        lines(5, "        ", "")
+    );
+}
+
+#[test]
+fn before_a_function_with_a_signature_is_above_its_doc_and_signature() {
+    let text = "module A where\n\n-- | Closes a table.\ncloseTable :: Int -> Int\ncloseTable n = n + 1\n\nopenTable :: Int -> Int\nopenTable n = n\n";
+    let resolve_haskell = |phrase: &str| resolve_in("src/A.hs", text, phrase);
+    assert_eq!(
+        resolve_haskell("before function closeTable"),
+        lines(2, "", "")
+    );
+    assert_eq!(
+        resolve_haskell("after function closeTable"),
+        lines(5, "", "")
+    );
+    assert_eq!(
+        resolve_haskell("before function openTable"),
+        lines(6, "", "")
+    );
+}
+
+#[test]
+fn a_unit_of_a_signature_and_a_body_has_its_parameters_and_lands_before_its_doc() {
+    let text = "/// Closes a table.\n@deprecated\nint closeTable(\n  int table,\n  int night,\n) {\n  return table;\n}\n\nint one(int a) => a;\n";
+    let resolve_dart = |phrase: &str| resolve_in("lib/close_table.dart", text, phrase);
+    assert_eq!(resolve_dart("before function closeTable"), lines(0, "", ""));
+    assert_eq!(resolve_dart("after function closeTable"), lines(8, "", ""));
+    assert_eq!(
+        resolve_dart("end of parameters in closeTable"),
+        lines(5, "  ", ",")
+    );
+    assert_eq!(
+        resolve_dart("end of parameters in one"),
+        in_line(9, 13, ", ")
+    );
+    assert_eq!(
+        resolve_dart("end of function closeTable"),
+        lines(7, "  ", "")
+    );
+}
+
+#[test]
 fn a_preamble_line_comes_before_the_first_import_too() {
     // `@preamble` marks a file's heading line (a package or namespace line); here a Rust inner
     // attribute stands in for one, through a project query file

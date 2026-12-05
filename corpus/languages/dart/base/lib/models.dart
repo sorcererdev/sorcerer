@@ -25,3 +25,18 @@ mixin Closing {
 extension Next on Booking {
   Booking get next => Booking(table + 1);
 }
+
+/// How a table is seated.
+abstract class Seating {
+  /// How many sit at the table.
+  int seatsAt(int table);
+
+  /// Says how many more fit.
+  @Deprecated('use seatsAt')
+  int roomAt(
+    int table,
+    int seated,
+  ) {
+    return seatsAt(table) - seated;
+  }
+}

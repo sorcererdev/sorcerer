@@ -238,17 +238,41 @@ its grammar, and its query files compiled by `query::compile`, which refuses any
 or directive the `tree-sitter` crate would silently ignore (only `#eq?`, `#match?`,
 `#any-of?` and their `#not-` forms are evaluated).
 
-`units_of(loaded, text)` parses the text (`Loaded::parse`, which `facts_of` uses too) and runs
-every query file over it once (`Captures::of`, below; `Captured::from` reads the matches); then `one_per_node`, `widened_span` and
-`named_units` apply the rules below, in that order. The rules:
+`units_of(loaded, text)` parses the text (`Loaded::parse`, which `facts_of` uses too), runs
+every query file over it once (`Captures::of`, below), reads the definitions with
+`definitions_of(captures, text)`, and turns them into units with `named_units`. `definitions_of`
+is the one reader of rules 1, 2 and 5: anything else that needs a definition's nodes (facts'
+`body_is_empty`, spellbook's anchors) calls it rather than reading matches by hand. Each
+`CapturedDefinition` holds the capture, the bare name, the definition's own nodes (a
+`NodeRun`), its `WholeDefinition` and its body nodes. In it, `found_definitions` (each match's
+`definition_in`), `reduced_where_they_partly_overlap` and `one_per_run` read rule 1, and
+`WholeDefinition::of` rule 2. The rules:
 
 1. **A definition** is a capture named `definition.<kind>`, for a kind in `UNIT_KINDS`
    (function, method, class, interface, module, type, impl, instance), or `unit.<anything>`
    other than `unit.name`, in a match that also captures `@name`. Its bare name is the
-   `@name` texts in source order. A node captured by two patterns is one definition.
-2. **Its span** is widened to the earliest-starting `@function.outer` or `@class.outer`
-   capture that contains it, ends where it ends, and holds no other definition except ones
-   inside it. That is how a Python decorator joins its function.
+   `@name` texts in source order. **A capture written on several nodes of one match is one
+   run** (`domain/node_run.rs`, `NodeRun`): from where the first starts to where the last
+   ends, everything between included, the nodes in file order and never none; nothing asks
+   them to share a parent. That is how a unit that is two sibling nodes (a signature and its
+   body) is one definition. A run captured by two patterns is one definition. A run that
+   partly overlaps another definition (only a mistaken query does that: two nodes of one tree
+   never partly overlap) is cut down to its last node.
+2. **Its whole** (`WholeDefinition`, the unit's `span`) is the definition widened to the
+   earliest-starting `@function.outer` or `@class.outer` run (`Captures::runs`) that holds it,
+   ends where it ends, and is nested in or apart from every other definition: it may hold
+   another definition only when the definition itself holds it, may sit inside one only when
+   that one is wider still, else must share no byte and no line with it (a doc comment written at
+   the end of the previous unit's last line would otherwise make the two spans cross, since every
+   reader of a span reads lines). That is how a Python decorator joins its
+   function, and how Haskell's signature and haddock, or Elm's doc comment and annotation, join
+   theirs (several `@function.outer` in one match: one run). The guard keeps a sibling run from
+   reaching over the previous unit, and an outer as wide as the class around a method (a class
+   that ends where its last method ends) from becoming the method's whole; the property test in
+   `tests/languages.rs` (`every_units_spans_nest_and_hold_their_definition_and_body`) holds every
+   corpus to it. The unit also keeps **its definition's own lines** (`Unit.definition`): the line
+   a unit is declared on is `definition.start`, never a doc comment's line. The fingerprint is
+   over the whole `span`, so a changed signature or doc changes the unit.
 3. **Its name** is qualified one level by containment: the bare name of the innermost
    other unit around it, then the language's `unit_separator` (`Order.cancel`,
    `Order::new`).
@@ -261,7 +285,10 @@ every query file over it once (`Captures::of`, below; `Captured::from` reads the
    capture the whole assignment `f <- function(…) …`, so its `textobjects.scm` makes that
    assignment the `@function.outer` (the upstream query took the `function_definition` inside
    it), and an outer strictly inside the definition would count as a smaller definition and hide
-   the body (`library/languages/r/queries/textobjects.scm`; Elixir's `def` call is both).
+   the body (`library/languages/r/queries/textobjects.scm`; Elixir's `def` call is both). An
+   outer that is one of the definition's own nodes is not a smaller definition (`is_own` in
+   `captures.rs`): when a unit is a signature and a body side by side, the body may be an outer
+   too, and what is in it stays the unit's own.
 
 A Rust impl is a unit named by its type (`queries/impls.scm`), so methods of a trait impl
 are still `Type::method`. `unit_at(units, line)` gives the innermost unit holding a line. When the parser has lost a unit, `unit_or_broken_region_at`
@@ -282,11 +309,14 @@ That is an accepted risk: an engine branch on `"c"` or `"r"` is not caught, and 
 only guard. Everything it needs from a tree is a capture the
 language's queries write. `Captures::of(loaded, tree, text)` runs every query file once and keeps
 each match; `nodes(names)`, `is(name, node)`, `named(capture, text)` (with the match's `@name`)
-read them, `calls(text)` (each `@reference.call` with its name) and four helpers answer the questions products ask:
+read them, `runs(names)` (one `NodeRun` per match and name: the nodes a name marks in one match,
+first to last), `calls(text)` (each `@reference.call` with its name) and four helpers answer the
+questions products ask. A definition is a `&NodeRun` (`NodeRun::from(node)` makes one of a single
+node):
 
 | helper | answers | from |
 |---|---|---|
-| `body_of(definition)` | the definition's own body | `@function.inner`/`@class.inner` inside it that no smaller `@function.outer`/`@class.outer` holds |
+| `body_of(definition)` | the definition's own body | `@function.inner`/`@class.inner` inside it that no smaller `@function.outer`/`@class.outer` holds (one of the definition's own nodes is not smaller) |
 | `body_items(definition)` | the body's items, comments out | the same, a block whose children are `@statement.outer` opened into them, `@comment.outer` dropped |
 | `own(name, definition)` | a capture that belongs to the definition (its `@parameters`) | the same ownership rule |
 | `arguments_of(call)` | the `@arguments` list the call owns, anywhere inside it | the lists inside the call that no smaller `@reference.call` inside it holds; of several, the one no other holds, then the first (`f(g(x))`: `(g(x))` is `f`'s; Kotlin's `k(1) { g(3) }`: `(1)` is `k`'s) |
@@ -336,13 +366,17 @@ they are (the second `Order` impl with the second), and says `Same`, `Changed`, 
 
 ## Facts
 
-`domain/facts.rs`. `facts_of(loaded, text, unit)` tells what the code says about a unit without a
+`domain/facts.rs`. `facts_of(loaded, text, unit)` (and `facts_of_units(loaded, text, units)`, which
+parses and reads the definitions once for every unit of a file: lackey's stub scan asks it)
+tells what the code says about a unit without a
 model: the lines of parse errors inside it, the lines of comments saying `TODO` or `FIXME`,
 and whether its body is empty (absent, or only comments and placeholders). All of it is
 read from captures: comments are `@comment.outer`, a placeholder is what the language's
 `placeholders.scm` captures as `@placeholder` (Python's `pass` and `...`, Rust's `todo!()` and
-`unimplemented!()`), and the body is the unit's definition's `Captures::body_items`. No language
-or node kind is named. Scry v1 does not use facts; conjure does.
+`unimplemented!()`), and the body is the unit's definition's `Captures::body_items`: the
+definition (from `definitions_of`) inside the unit's span whose body has the unit's body lines.
+The TODO lines are read over the whole span, so a TODO in a doc comment that joined the unit is
+the unit's. No language or node kind is named. Scry v1 does not use facts; conjure does.
 
 `parse_errors_of(loaded, text)` is the same parse-error reading over the whole file: the lines
 (from 1) of every error or missing node, each once, in order, and an empty list when the parser

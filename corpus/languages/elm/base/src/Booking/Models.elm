@@ -30,3 +30,16 @@ type alias Booking =
 isFor : Booking -> Table -> Bool
 isFor booking table =
     booking.table == table
+
+
+{-| The seats a table has.
+-}
+seats : Table -> Int
+-- a terrace table seats two more
+seats table =
+    case table of
+        Indoor n ->
+            n
+
+        Terrace n ->
+            n + 2

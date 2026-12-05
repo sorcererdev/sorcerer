@@ -1,0 +1,8 @@
+--- a/src/Booking/CloseTable.hs
++++ b/src/Booking/CloseTable.hs
+@@ -5,4 +5,4 @@ import Booking.Models (Booking, Table)
+ -- | Closes a table for the night.
+-closeTable :: [Booking] -> Table -> [Booking]
++closeTable :: [Booking] -> Table -> Maybe [Booking]
+ closeTable bookings table =
+   undefined

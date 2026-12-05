@@ -29,13 +29,97 @@
 ; also treat function signature as @function.outer
 (signature) @function.outer
 
-; treat signature with function as @function.outer
-(((decl/signature
-  name: (_) @_sig_name) @function.outer
+; sorcerer: a function's whole is its signature, the comments or pragmas between, and the first
+; equation of the same name (upstream's signature-then-function pattern, which a comment between
+; stopped: a `.` anchor does not skip one). Several `@function.outer` in one match are one run, so
+; the unit's span starts at the signature.
+((signature
+  name: (_) @_signature) @function.outer
   .
-  (decl/function
-    name: (_) @_func_name) @function.outer)
-  (#eq? @_sig_name @_func_name))
+  [
+    (comment)
+    (pragma)
+  ]*
+  .
+  [
+    (function
+      name: (_) @_function)
+    (bind
+      name: (_) @_function)
+  ] @function.outer
+  (#eq? @_signature @_function))
+
+; sorcerer: the same with the signature's haddock, which then starts the whole
+((haddock) @function.outer
+  .
+  (signature
+    name: (_) @_signature) @function.outer
+  .
+  [
+    (comment)
+    (pragma)
+  ]*
+  .
+  [
+    (function
+      name: (_) @_function)
+    (bind
+      name: (_) @_function)
+  ] @function.outer
+  (#eq? @_signature @_function))
+
+; sorcerer: the haddock of a file's first declaration sits outside `declarations`: beside it, or
+; as the last child of the imports
+(haskell
+  [
+    (haddock) @function.outer
+    (imports
+      (haddock) @function.outer .)
+  ]
+  .
+  (declarations
+    .
+    (signature
+      name: (_) @_signature) @function.outer
+    .
+    [
+      (comment)
+      (pragma)
+    ]*
+    .
+    [
+      (function
+        name: (_) @_function)
+      (bind
+        name: (_) @_function)
+    ] @function.outer)
+  (#eq? @_signature @_function))
+
+; sorcerer: a type's or a class's haddock is part of it, wherever the haddock sits (see above)
+((haddock) @class.outer
+  .
+  [
+    (data_type)
+    (newtype)
+    (type_synonym)
+    (class)
+  ] @class.outer)
+
+(haskell
+  [
+    (haddock) @class.outer
+    (imports
+      (haddock) @class.outer .)
+  ]
+  .
+  (declarations
+    .
+    [
+      (data_type)
+      (newtype)
+      (type_synonym)
+      (class)
+    ] @class.outer))
 
 (class) @class.outer
 

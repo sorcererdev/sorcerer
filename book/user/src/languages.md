@@ -24,7 +24,7 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | Kotlin | `.kt`, `.kts` | reviewed | imports under `src/main/kotlin` | rules, holes, regions `//`, anchors, fixes | comments, stubs (`TODO(…)`) |
 | Scala | `.scala`, `.sc` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`???`) |
 | Swift | `.swift` | reviewed | imports not followed | rules, holes, regions `//`, anchors (no `parameters in`), fixes | comments, stubs (`fatalError("not implemented")`) |
-| Dart | `.dart` | reviewed (a function is its body) | relative `import 'x.dart'` followed | rules, holes, regions `//`, anchors (no `parameters in`), fixes | comments, stubs (`throw UnimplementedError()`) |
+| Dart | `.dart` | reviewed | relative `import 'x.dart'` followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`throw UnimplementedError()`) |
 | Zig | `.zig` | reviewed | relative `@import("x.zig")` followed | rules, holes, regions `//`, anchors (no `call`), fixes | comments, stubs (`@panic("not implemented")`, `unreachable`) |
 | Ruby | `.rb`, `.rake`, `.gemspec`, `Rakefile`, `Gemfile` | reviewed (classes, modules, methods) | `require_relative` and `require` followed (beside the file, under `lib/`) | rules, holes (no `type`), regions `#`, anchors, fixes | comments, stubs (`raise NotImplementedError`) |
 | PHP | `.php` | reviewed (classes, interfaces, traits, enums, functions, methods) | `require` and `include` of a path followed; `use` (a namespace) not | rules, holes, regions `//`, anchors, fixes | comments, stubs (`throw new LogicException`) |
@@ -133,9 +133,10 @@ each grammar got there.
   function's parameters have no list of their own in this grammar, so there is no
   `parameters in` anchor.
 - **Dart** pins a commit of the grammar's master branch: the grammar has no release. It writes a
-  function's signature and its body as two pieces with nothing around both, so a function or
-  method unit is its body, from the line its `{` or `=>` is on: a signature written over several
-  lines, a doc comment or an annotation is outside it, and there is no `parameters in` anchor. A
+  function's signature and its body as two pieces with nothing around both; a function or method
+  unit is both, with the `///` doc comments and annotations directly above it (a plain `//`
+  comment above is not taken in, nor anything above it), and `parameters in F` puts a parameter
+  into the signature's list. A class, mixin, extension or enum takes in its `///` doc comments. A
   method with no body (abstract, external) is not a unit. A relative `import 'x.dart'` is
   followed when it is written in single quotes; one in double quotes, and `package:` and `dart:`
   imports, are not.
@@ -169,14 +170,18 @@ each grammar got there.
 - **R** units are named functions: `f <- function(…)` and `f = function(…)`, not a function
   passed as an argument. `source("x.R")` is followed (as written, then beside the file); `library(x)`
   names a package and is not. Holes have no `type` kind.
-- **Elm**: a type signature is not part of its function's lines, and a union type's variants
-  are not units. Functions are curried, so there are no parameter or argument anchors.
-  `import A.B` is followed to `src/A/B.elm`.
-- **Haskell**: a function written as three equations is three units of one name, and a type
-  signature is not part of its equation's lines. A `where` or `let` binding is no unit; the
-  methods of a class or instance are (`Bookable Booking.holds`). Functions are curried, so there
-  are no parameter or argument anchors. `import A.B` is followed to `src/A/B.hs`; where the tests
-  live is up to your project.
+- **Elm**: a function's unit takes in its doc comment (`{-| … -}`) and its type annotation, and a
+  type's its doc comment; an ordinary `{- … -}` comment above stays outside, and so does the
+  module's doc comment right after the `module` line. A union type's variants are not units.
+  Functions are curried, so there are no parameter or argument anchors. `import A.B` is followed to
+  `src/A/B.elm`.
+- **Haskell**: a function written as three equations is three units of one name; the first takes in
+  the type signature, any comments or pragmas between, and, at the top level, the haddock above the
+  signature (a class method's haddock stays outside); the others are their own lines. A type or
+  class takes in its haddock. A signature with no equation next to it is no unit. A `where` or `let`
+  binding is no unit; the methods of a class or instance are (`Bookable Booking.holds`). Functions
+  are curried, so there are no parameter or argument anchors. `import A.B` is followed to
+  `src/A/B.hs`; where the tests live is up to your project.
 - **OCaml** ships implementation files only: `.ml`. An interface (`.mli`) has no language yet.
   Units are the `let` bindings at the top of a file or of a `struct … end`, modules, module types,
   types and classes; a `let … in` inside a body is not a unit. `open M` names a library module,

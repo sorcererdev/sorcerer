@@ -133,6 +133,7 @@ mod tests {
             name: name.into(),
             kind: UnitKind::Function,
             span: Span { start, end },
+            definition: Span { start, end },
             body: None,
             fingerprint: Fingerprint::parse(print).unwrap(),
         }
