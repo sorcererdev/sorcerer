@@ -192,7 +192,7 @@ impl Server {
         let line = record
             .region
             .asked_line(&text)
-            .unwrap_or(record.region.lines.start);
+            .unwrap_or(record.region.lines.start + record.region.asked_at);
         let order = TaskOrder {
             instruction: record.region.text.trim().to_string(),
             file: record.region.file.clone(),

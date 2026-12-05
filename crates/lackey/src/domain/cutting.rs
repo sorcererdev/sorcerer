@@ -283,17 +283,17 @@ pub fn regions_of(file: &str, text: &str, changed: &[Span], shape: &Shape) -> Ve
     regions
 }
 
-/// The last line inside the span that a changed run touches, from 1: where the person wrote
-/// what the region asks. The span's first line when no run touches it.
+/// Where the person wrote what the region asks, from 1: the first line, inside the span, of the
+/// last changed run that touches it. The span's first line when no run touches it.
 ///
 /// Example: a comment block at lines 1-4 and one changed run, line 4 (a question added under
-/// three lines of doc comment), give line 4.
+/// three lines of doc comment), give line 4. A stub typed whole at lines 5-6, from a run 3-6
+/// that takes in the blank lines above it, gives line 5, its first.
 fn last_changed_line(runs: &[Span], span: Span) -> u32 {
     runs.iter()
         .filter(|run| overlaps(run, &span))
-        .map(|run| run.end.min(span.end))
-        .max()
-        .unwrap_or(span.start)
+        .max_by_key(|run| run.end)
+        .map_or(span.start, |run| run.start.max(span.start))
 }
 
 /// The comments joined into blocks, in file order. A comment that has its lines to itself joins
@@ -615,6 +615,61 @@ mod tests {
         let regions = regions_of("a.txt", text, &[span(1, 2)], &shape);
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].place, RegionPlace::Stub);
+    }
+
+    /// Where each region was asked (its first line plus `asked_at`), in file order.
+    fn asked_lines(regions: &[Region]) -> Vec<u32> {
+        regions
+            .iter()
+            .map(|region| region.lines.start + region.asked_at)
+            .collect()
+    }
+
+    fn comment_block_of(lines: u32) -> Shape {
+        Shape {
+            comments: (1..=lines).map(|line| own_lines(line, line)).collect(),
+            has_language: true,
+            ..Shape::default()
+        }
+    }
+
+    #[test]
+    fn a_line_added_at_the_end_of_a_comment_block_is_where_it_was_asked() {
+        let text = "// one\n// two\n// three\n// why?\n";
+        let regions = regions_of("a.txt", text, &[span(4, 4)], &comment_block_of(4));
+        assert_eq!(asked_lines(&regions), [4]);
+    }
+
+    #[test]
+    fn a_two_line_question_typed_at_once_is_asked_on_its_first_line() {
+        let text = "// one\n// why is the tax\n// not counted here?\n";
+        let regions = regions_of("a.txt", text, &[span(2, 3)], &comment_block_of(3));
+        assert_eq!(asked_lines(&regions), [2]);
+    }
+
+    #[test]
+    fn of_two_changes_in_one_block_the_later_is_where_it_was_asked() {
+        let text = "// one\n// two\n// three\n// why?\n";
+        let regions = regions_of(
+            "a.txt",
+            text,
+            &[span(1, 1), span(4, 4)],
+            &comment_block_of(4),
+        );
+        assert_eq!(asked_lines(&regions), [4]);
+    }
+
+    #[test]
+    fn a_stub_typed_whole_is_asked_on_its_first_line() {
+        let text = "x\n\n\ng():\n  nothing\n";
+        let shape = Shape {
+            units: vec![unit("g", span(4, 5), true)],
+            has_language: true,
+            ..Shape::default()
+        };
+        let regions = regions_of("a.txt", text, &[span(2, 5)], &shape);
+        assert_eq!(regions[0].place, RegionPlace::Stub);
+        assert_eq!(asked_lines(&regions), [4]);
     }
 
     #[test]

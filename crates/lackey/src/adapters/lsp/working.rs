@@ -188,7 +188,7 @@ impl ReplyWatch for LineWatch {
         let line = record
             .region
             .asked_line(&self.text)
-            .unwrap_or(record.region.lines.start);
+            .unwrap_or(record.region.lines.start + record.region.asked_at);
         let (inline, doing) = match record.acting_kind() {
             Some(Kind::Claim) => (CHECKING, "checking"),
             _ => (RESEARCHING, "researching"),

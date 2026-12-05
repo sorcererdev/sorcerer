@@ -169,8 +169,7 @@ connections answered at once; past that a connection is closed unanswered.
   lines less a line a tool landed, a line already in the file, a change that is the same text
   once `layout_free` takes out whitespace, brackets, commas, semicolons and quote marks, a line
   of layout only; a deletion is the line after it unless every deleted line is still in the
-  file), `regions_of` (each region `asked_on` its `last_changed_line`, the last changed line inside
-  it; comment blocks touching a change (`comment_blocks`: a comment whose `CommentPlace` is `OwnLines` joins
+  file), `regions_of` (comment blocks touching a change (`comment_blocks`: a comment whose `CommentPlace` is `OwnLines` joins
   the one on the line before; one that is `BesideCode`, as in `use a; // why?`, joins nothing
   above it, so a question typed after code is that line alone and never takes in a doc comment
   above it; only a comment on the next line that starts at its `column` carries it on); then `prose_and_code` splits each run into its prose lines
@@ -180,7 +179,9 @@ connections answered at once; past that a connection is closed unanswered.
   (`without_lone_headings`, with `Shape::is_heading`: a `@heading` line, or
   `triage_context::is_heading` in a file no language read), so a new note's `# Questions` over a
   question is not a second region answered twice; over the code lines, stubs, and the rest as hunks
-  of at most 40 lines with a letter in them). `Shape` holds `comments` (each a `CommentLines`: its
+  of at most 40 lines with a letter in them; each region is `asked_on` its `last_changed_line`:
+  the first line, inside it, of the last changed run touching it, so a question added under a doc
+  comment is asked on its own line and a stub typed whole on its first). `Shape` holds `comments` (each a `CommentLines`: its
   lines, its `CommentPlace` and its `column`), `units`, `prose`, `headings` and `has_language` (a language
   covers the file and its grammar parsed it).
 - `triage.rs`: `Kind`, `Triaged`, `KIND_CUT` (0.25: the kinds other than aside together) and
