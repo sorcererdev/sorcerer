@@ -168,8 +168,11 @@ connections answered at once; past that a connection is closed unanswered.
 - `cutting.rs`: `Shape`, `ShapeUnit`, `persons_changed_lines` (over `similar`: the changed
   lines less a line a tool landed, a line already in the file, a change that is the same text
   once `layout_free` takes out whitespace, brackets, commas, semicolons and quote marks, a line
-  of layout only; a deletion is the line after it unless every deleted line is still in the
-  file), `regions_of` (comment blocks touching a change (`comment_blocks`: a comment whose `CommentPlace` is `OwnLines` joins
+  of layout only; a deletion gives no line at all (`Change::persons_lines` reads only the new
+  range), so deleting a question and lackey's answer never makes the code after them a region,
+  and deleting a line from a comment never re-cuts the rest of it, whose text is all old;
+  `tests/deletions.rs` pins this through the real grammars), `regions_of` (comment
+  blocks touching a change (`comment_blocks`: a comment whose `CommentPlace` is `OwnLines` joins
   the one on the line before; one that is `BesideCode`, as in `use a; // why?`, joins nothing
   above it, so a question typed after code is that line alone and never takes in a doc comment
   above it; only a comment on the next line that starts at its `column` carries it on); then `prose_and_code` splits each run into its prose lines

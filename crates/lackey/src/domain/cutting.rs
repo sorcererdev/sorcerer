@@ -84,9 +84,8 @@ pub struct ShapeUnit {
     pub is_stub: bool,
 }
 
-/// The lines of `after` (from 1) the person changed since `before`, as runs. A deletion counts
-/// as the line after it, unless every deleted line is still in the file (it moved). A change is
-/// left out when it is not the person's typing:
+/// The lines of `after` (from 1) the person changed since `before`, as runs. A change is left
+/// out when it is not the person's typing:
 ///
 /// - a line a tool landed in the file a moment ago (it is in `landed_by_tools`: spellbook's
 ///   sync, a conjure step, a lackey task), or a change that is neighbouring tool lines
@@ -96,12 +95,17 @@ pub struct ShapeUnit {
 /// - a change that is the old lines laid out again: the same text once the layout is taken
 ///   out (a formatter rewrapping a call, adding or dropping brackets, a trailing comma or blank
 ///   lines, or changing quote marks);
-/// - a line of layout only (blank, or a closing bracket).
+/// - a line of layout only (blank, or a closing bracket);
+/// - a deletion: it leaves no words of the person's behind, only lines that were there before.
+///   It is not the line after it, or the comment it was in: deleting a question and the answer
+///   under it would make the untouched code below a region, and deleting a line from a comment
+///   would send the rest of that comment (an old `TODO`, a doc comment, lackey's own answer) to
+///   Jev as if it were new.
 ///
 /// Lines are compared by their [`layout_free`] text, so `x = ('a',)` and `x = "a"` are the same.
 ///
 /// Example: from `a\nb\nc\n` to `a\nB\nc\nd\n`, lines 2 and 4 changed; with `d` landed by a
-/// tool, only line 2.
+/// tool, only line 2. From `a\nb\nc\n` to `a\nc\n`, none.
 pub fn persons_changed_lines(before: &str, after: &str, landed_by_tools: &[String]) -> Vec<Span> {
     let change = Change::new(before, after, landed_by_tools);
     let lines: Vec<u32> = TextDiff::from_lines(before, after)
@@ -114,12 +118,11 @@ pub fn persons_changed_lines(before: &str, after: &str, landed_by_tools: &[Strin
 }
 
 /// The two texts of a change, their lines, and what is known about them, by layout-free text:
-/// which lines were in the file before, which are in it after, which tools landed.
+/// which lines were in the file before and which tools landed.
 struct Change<'a> {
     before_lines: Vec<&'a str>,
     after_lines: Vec<&'a str>,
     already_there: HashSet<String>,
-    still_there: HashSet<String>,
     tool_lines: Vec<String>,
 }
 
@@ -129,7 +132,6 @@ impl<'a> Change<'a> {
         let after_lines: Vec<&str> = after.lines().collect();
         Change {
             already_there: before_lines.iter().map(|l| layout_free(l)).collect(),
-            still_there: after_lines.iter().map(|l| layout_free(l)).collect(),
             tool_lines: landed_by_tools.iter().map(|l| layout_free(l)).collect(),
             before_lines,
             after_lines,
@@ -157,19 +159,10 @@ impl<'a> Change<'a> {
             })
     }
 
-    /// The person's lines (from 1) of one change of the diff: a deletion is the line after it,
-    /// unless every deleted line is still in the file; otherwise each new line that is not
-    /// layout only, not already in the file and not a tool's.
+    /// The person's lines (from 1) of one change of the diff: each new line that is not layout
+    /// only, not already in the file and not a tool's. A deletion has no new line, so none.
     fn persons_lines(&self, op: &DiffOp) -> Vec<u32> {
-        let range = op.new_range();
-        if range.is_empty() {
-            let moved = self.before_lines[op.old_range()]
-                .iter()
-                .all(|line| self.still_there.contains(&layout_free(line)));
-            let line_after = (range.start as u32 + 1).min(self.after_lines.len().max(1) as u32);
-            return if moved { Vec::new() } else { vec![line_after] };
-        }
-        range
+        op.new_range()
             .filter(|&index| self.persons_line(self.after_lines[index]))
             .map(|index| index as u32 + 1)
             .collect()
@@ -490,11 +483,59 @@ mod tests {
             persons_changed_lines("a\nb\nc\n", "a\nB\nc\nd\n", &none),
             [span(2, 2), span(4, 4)]
         );
-        assert_eq!(
-            persons_changed_lines("a\nb\nc\n", "a\nc\n", &none),
-            [span(2, 2)]
-        );
+        assert!(persons_changed_lines("a\nb\nc\n", "a\nc\n", &none).is_empty());
         assert!(persons_changed_lines("a\n", "a\n", &none).is_empty());
+    }
+
+    /// 2026-12-04: deleting a question and lackey's answer under it, at the end of a doc
+    /// comment, made a hunk of the untouched function line after them, and Jev's weak verdict
+    /// on it was offered as a task. No deletion is the person's change, wherever it is.
+    #[test]
+    fn a_deletion_is_no_change_of_the_persons() {
+        let none: Vec<String> = Vec::new();
+        let deleted = |before: &str, after: &str| persons_changed_lines(before, after, &none);
+        let doc = "/// Answers a saved file.\n";
+        let question = "/// Why is it called that?\n";
+        let answer = "// It runs on save.\n// \u{2014} lackey\n";
+        let example = "/// Example: a claim the code does not do offers a task.\n";
+        let code = "fn answer_saved() {}\n";
+        // the question and its answer, at the end of the doc comment, before code
+        assert!(
+            deleted(
+                &[doc, question, answer, code].concat(),
+                &[doc, code].concat()
+            )
+            .is_empty()
+        );
+        // the question alone, the answer kept
+        assert!(
+            deleted(
+                &[doc, question, answer, code].concat(),
+                &[doc, answer, code].concat()
+            )
+            .is_empty()
+        );
+        // the question and its answer, from the middle of the doc comment
+        assert!(
+            deleted(
+                &[doc, question, answer, example, code].concat(),
+                &[doc, example, code].concat()
+            )
+            .is_empty()
+        );
+        // a line of code between two comments, which join
+        assert!(
+            deleted(
+                "// Set up the cart.\nlet cart = new_cart();\n// TODO: add tax here\n",
+                "// Set up the cart.\n// TODO: add tax here\n"
+            )
+            .is_empty()
+        );
+        // the last line of a file with no newline at its end, which the diff pairs with the
+        // line above as a replacement
+        assert!(deleted("a\nb\nc", "a\nb").is_empty());
+        // a comment's middle lines replaced by a blank line
+        assert!(deleted("// one\n// two\n// three\n", "// one\n\n// three\n").is_empty());
     }
 
     #[test]
