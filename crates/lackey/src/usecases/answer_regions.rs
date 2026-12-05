@@ -1,15 +1,18 @@
 //! On save: each question in the file answered by one read-only research call, each claim
 //! checked by models' claim checker (haiku first, Jev's guards, sonnet on doubt). Both are kept
 //! on the region, so a region is answered once; a call that failed is asked again at the next
-//! save. The watch is told when each call begins and ends, so the editor can show it.
+//! save, and a claim is checked again when the code its verdict rested on has changed (a failed
+//! re-check keeps the earlier verdict). The watch is told when each call begins and ends, so
+//! the editor can show it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use sorcerer_core::Cancel;
 use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::domain::language::Languages;
+use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::unit::Span;
 use sorcerer_core::ports::ledger::Ledger;
 use sorcerer_core::ports::view::CodebaseView;
@@ -23,6 +26,7 @@ use crate::domain::answer_prompt::{question_prompt, read_answer};
 use crate::domain::budget::{day_allows, spent_today};
 use crate::domain::config::{LackeyConfig, PRODUCT};
 use crate::domain::region_record::{RegionRecord, Reply, ReplyVerdict};
+use crate::domain::rests_on::RestsOn;
 use crate::domain::triage::Kind;
 use crate::ports::clock::Clock;
 use crate::ports::region_store::RegionStore;
@@ -73,7 +77,7 @@ pub fn answer_saved(
         .regions
         .of_file(file)
         .into_iter()
-        .filter(|record| record.waits_for_a_reply() && record.region.found_in(text).is_some())
+        .filter(|record| needs_a_reply(record, deps) && record.region.found_in(text).is_some())
         .collect();
     let mut replied = Vec::new();
     for record in waiting {
@@ -83,12 +87,14 @@ pub fn answer_saved(
         if !deps.watch.begins(&record) {
             continue;
         }
-        let reply = still_waiting(&record, deps).and_then(|record| match record.acting_kind() {
-            Some(Kind::Question) => Some(answered(&record, researcher.as_ref(), cancel)),
-            Some(Kind::Claim) => Some(checked(&record, researcher.as_ref(), deps, cancel)),
-            _ => None,
-        });
-        let Some(reply) = reply else {
+        let reply =
+            still_needing_a_reply(&record, deps).and_then(|record| match record.acting_kind() {
+                Some(Kind::Question) => Some(answered(&record, researcher.as_ref(), cancel)),
+                Some(Kind::Claim) => Some(checked(&record, researcher.as_ref(), deps, cancel)),
+                _ => None,
+            });
+        let Some(reply) = reply.filter(|reply| !replaces_a_verdict_with_a_failure(&record, reply))
+        else {
             deps.watch.ends(&record);
             continue;
         };
@@ -103,12 +109,28 @@ pub fn answer_saved(
     replied
 }
 
-/// The region as stored now, if it still waits: a save that started while another was
-/// answering found it waiting, and the other may have answered it since.
-fn still_waiting(record: &RegionRecord, deps: &AnswerDeps) -> Option<RegionRecord> {
+/// Whether a failed call would overwrite a verdict already kept: it does not, so a model error
+/// or a refused budget on a re-check leaves the earlier verdict (and its task offer) standing.
+fn replaces_a_verdict_with_a_failure(record: &RegionRecord, reply: &Reply) -> bool {
+    reply.verdict == ReplyVerdict::Failed
+        && record
+            .reply
+            .as_ref()
+            .is_some_and(|kept| kept.verdict != ReplyVerdict::Failed)
+}
+
+/// Whether the region waits for a reply, or holds a claim's verdict that the code it rests on
+/// has outdated (it is checked again and the new verdict replaces the old).
+fn needs_a_reply(record: &RegionRecord, deps: &AnswerDeps) -> bool {
+    record.waits_for_a_reply() || record.verdict_is_out_of_date(deps.view.as_ref())
+}
+
+/// The region as stored now, if it still needs a reply: a save that started while another was
+/// answering found it so, and the other may have replied since.
+fn still_needing_a_reply(record: &RegionRecord, deps: &AnswerDeps) -> Option<RegionRecord> {
     deps.regions
         .get(&record.region.id)
-        .filter(RegionRecord::waits_for_a_reply)
+        .filter(|stored| needs_a_reply(stored, deps))
 }
 
 fn day_affordable(deps: &AnswerDeps) -> bool {
@@ -146,6 +168,7 @@ fn answered(record: &RegionRecord, researcher: &dyn Researcher, cancel: &Cancel)
                 seconds: started.elapsed().as_secs_f64(),
                 long,
                 placed: None,
+                rests_on: None,
             }
         }
         Err(why) => failed(why.to_string(), started),
@@ -188,12 +211,7 @@ fn checked(
             citations: checked
                 .citations
                 .iter()
-                .map(|citation| {
-                    (
-                        sorcerer_core::domain::paths::forward_slashes(&citation.file),
-                        first_line(citation.lines),
-                    )
-                })
+                .map(|citation| (forward_slashes(&citation.file), first_line(citation.lines)))
                 .collect(),
             cost_usd: checked
                 .errands
@@ -203,9 +221,41 @@ fn checked(
             seconds: started.elapsed().as_secs_f64(),
             long: false,
             placed: None,
+            rests_on: Some(code_the_verdict_rests_on(&checked, deps)),
         },
         Err(why) => failed(why.to_string(), started),
     }
+}
+
+/// The code the verdict rests on as it reads now: each cited place, or when none could be
+/// pinned down, each file the checker cited that can be read.
+///
+/// Example: a verdict citing `src/orders.py` lines 12 to 30 rests on those lines; one whose
+/// citation named no place that exists rests on the whole of the files it named.
+fn code_the_verdict_rests_on(checked: &Checked, deps: &AnswerDeps) -> Vec<RestsOn> {
+    if checked.citations.is_empty() {
+        return checked
+            .cited
+            .iter()
+            .filter_map(|cited| deps.fences.relative(Path::new(&cited.raw.path)))
+            .filter_map(|file| {
+                let text = deps.view.text(&file).ok()?;
+                Some(RestsOn::whole_file(&forward_slashes(&file), &text))
+            })
+            .collect();
+    }
+    checked
+        .citations
+        .iter()
+        .filter_map(|citation| {
+            let text = deps.view.text(&citation.file).ok()?;
+            Some(RestsOn::lines_of(
+                &forward_slashes(&citation.file),
+                citation.lines,
+                &text,
+            ))
+        })
+        .collect()
 }
 
 /// The checker's reason, and when Jev could not read its guards' questions (so the strong
@@ -236,6 +286,7 @@ fn failed(why: String, started: Instant) -> Reply {
         seconds: started.elapsed().as_secs_f64(),
         long: false,
         placed: None,
+        rests_on: None,
     }
 }
 
