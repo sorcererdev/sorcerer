@@ -98,9 +98,13 @@ connections answered at once; past that a connection is closed unanswered.
   tests move the clock. `told` is set only when an event is passed on, so news the 500 ms held
   back goes out with the next fragment.
 - `token_cost.rs`: `TokenUsage`, `usage_of` (a message's `usage`, cache writes split 5m / 1h),
-  `UsageSeen` (the calls by message id, the last usage of each; `cost` at a model's
-  `[input, output]` price, cache reads at 0.1, writes at 1.25 or 2 times the input price;
-  `None` when nothing was seen or a model has no price).
+  `Prices` (the known prices, `known: fn(&str) -> Option<[f64; 2]>`, and `dearest`, which a
+  model with no known price is counted at; a message that used no tokens, such as claude's
+  `<synthetic>` error text, is counted at nothing and leaves the pricing `Known`), `Pricing`
+  (`Known` or `UnknownCountedHigh`; `and` adds two), `Spend` (`usd` and its `pricing`) and
+  `UsageSeen` (the calls by message id, the last usage of each; `cost` at `Prices`, `[input,
+  output]` per million tokens, cache reads at 0.1, writes at 1.25 or 2 times the input price;
+  `None` when nothing was seen).
 - `status.rs`: `activity_of` (`reading booking.py`, `subagent: …`; a `Bash` call the stream
   shows is `waiting until allowed: make`, since every command passes the permission tool, which
   says `running make` once allowed; Claude Code's `ToolSearch` is `getting ready`),
@@ -321,8 +325,10 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    claude's stream may show the call after the answer. When it shows the call first, the answer
    that follows is not kept (`Verdicts` in `task_deps.rs` counts the calls shown before their
    answer), so a later run of the same command is never shown by an old verdict. A message's `Used` is kept on the
-   `LiveTask`; the status line's amount is `LiveTask::spent_so_far` (the record's cost from the
-   task's earlier runs plus `cost_seen`). **The cap stop:** after each event, when
+   `LiveTask`; the status line's amount is `LiveTask::spent_so_far`, a `Spend` (the record's
+   cost from the task's earlier runs plus `cost_seen`, with `cost_seen`'s `Pricing`, which
+   `progress_of` puts on `TaskProgress::pricing`; `status.rs`'s `spend_part` adds `(price
+   unknown, counted high)` for `UnknownCountedHigh`). **The cap stop:** after each event, when
    `spent_so_far` reaches `budget_per_task` the loop stops the agent and ends
    `Ending::CapReached` (`stopped`, `cap_spent_text`). The cap is lackey's own:
    `--max-budget-usd` knows nothing of earlier runs and did not stop a resumed run whose session
@@ -379,9 +385,14 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    `stopped`; a gone session is `done` with the note `session gone`; an answer never taken is
    `waiting` again with its question put back and the note `answer not taken: <claude's first
    line>`, and an early end's note carries that line too, `noted_with`), the run's cost
-   (`run_cost`: claude's report through `SessionSpend::reported`; a stop is charged
-   `LiveTask::cost_seen` at `TaskDeps::price_of`, which the wiring sets to
-   `sorcerer_models::adapters::anthropic::shipped_price`, and a stop that saw no call, an early
+   (`run_cost`: claude's report through `SessionSpend::reported`, or, when the stream's
+   `cost_seen` was `UnknownCountedHigh`, through `SessionSpend::reported_at_least`, which
+   charges the larger of the report and the high count and keeps the excess in
+   `counted_since`; a stop is charged `LiveTask::cost_seen` at `TaskDeps::prices`, which the
+   wiring sets to `sorcerer_models::adapters::anthropic::shipped_price` and
+   `dearest_shipped_price()` (each of input and output the highest in `PRICES`, computed, not a
+   second number); the run's `Pricing` is added to `TaskRecord::pricing`, which `spent_so_far`,
+   `done_text` (`spent_text`) and the ended view read; a stop that saw no call, an early
    end or a result with no `total_cost_usd` is charged what was left of `budget_per_task`, each
    through `SessionSpend::estimated`; a gone session and an answer never taken cost nothing:
    `claude` prints `system/init` before it calls a model, so a run with no output spent
@@ -884,6 +895,7 @@ lands after the one that says the task ended. `lackey.taskState` answers `task_v
   "text": "5 of 16 · writing invoice.py (212 lines) · $0.61",   // ended: the done message
   "startedAt": "2026-12-03T22:14:05Z", "earlierSeconds": 0,     // this run; the earlier runs
   "spentUsd": 0.61, "capUsd": 2.0,
+  "pricing": "known",          // known | unknownCountedHigh (the line's while the agent runs; the record's once ended)
   "home": { "uri": "file:///p/models/order.py", "line": 11 },  // lines from 0
   "steps": [ { "text": "models/order.py", "state": "done" } ], // waiting | doing | done; [] with no list
   "question": null,            // or { "text", "uri", "line", "inNote" }
@@ -892,7 +904,10 @@ lands after the one that says the task ended. `lackey.taskState` answers `task_v
   "journal": [ { "seconds": 242, "kind": "said", "text": "Now the billing package." } ] }
 ```
 
-The server writes every sentence; a client adds only the clock and the colours. The clock is
+The server writes every sentence but two; a client adds the clock, the colours, and in its
+header the spend against the cap (`$0.61 of $2.00`), followed by `(price unknown, counted high)`
+when `pricing` is `unknownCountedHigh` (`spendText` in `taskView.ts`, `spend_text` in
+sorcerer.nvim's `task_buffer.lua`). The clock is
 `earlierSeconds` plus the time since `startedAt` while the agent runs (`state` is `running` or
 `asking`); otherwise `earlierSeconds` alone, which then holds every run's seconds, standing still. `journal` is every entry (`said`, `step done`,
 `tool`, the final text), oldest first, with no cap: a client folds what does not fit; the journal file holds the same and more. A client that does not list

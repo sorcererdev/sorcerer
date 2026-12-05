@@ -51,6 +51,13 @@ test('the_tree_has_the_header_then_steps_question_files_and_journal', () => {
   assert.equal(tree[0].tooltip, '5 of 16 · writing billing/invoice.py (212 lines) · $0.61');
 });
 
+test('the_header_says_a_spend_counted_high', () => {
+  const countedHigh = view({ pricing: 'unknownCountedHigh' });
+  assert.equal(taskTree(countedHigh, at(countedHigh, 252))[0].description,
+    'running · 4m12s · $0.61 of $2.00 (price unknown, counted high)');
+  assert.equal(view().pricing, 'known');
+});
+
 test('the_header_says_what_a_waiting_task_waits_for_and_stands_still', () => {
   const waiting = view({ state: 'waiting', standing: 'waitingForAnswer', earlierSeconds: 720 });
   assert.equal(taskTree(waiting, at(waiting, 3600))[0].description, 'waiting for your answer · 12m00s · $0.61 of $2.00');

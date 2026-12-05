@@ -17,7 +17,7 @@ use crate::domain::config::LackeyConfig;
 use crate::domain::log_text::title_of;
 use crate::domain::status::CommandVerdict;
 use crate::domain::task::{OpenQuestion, TaskFile, TaskRecord, TaskState};
-use crate::domain::token_cost::{TokenUsage, UsageSeen};
+use crate::domain::token_cost::{Prices, Spend, TokenUsage, UsageSeen};
 use crate::ports::agent::Agent;
 use crate::ports::clock::Clock;
 use crate::ports::editor::Editor;
@@ -44,9 +44,9 @@ pub struct TaskDeps {
     pub fences: Fences,
     pub root: PathBuf,
     pub config: LackeyConfig,
-    /// A model's price, `[input, output]` dollars per million tokens, for what a stopped task
-    /// is charged; `None` for a model with no known price.
-    pub price_of: fn(&str) -> Option<[f64; 2]>,
+    /// The models' prices, for the cap and for what a stopped task is charged. A model with no
+    /// known price is counted at the dearest known one.
+    pub prices: Prices,
     /// Whether the process with this id is known to have ended: a task whose record says
     /// `running` while the process that followed it has ended is not running. A process that
     /// cannot be looked up has not ended, as far as this says.
@@ -157,15 +157,25 @@ impl LiveTask {
         lock(&self.used).saw(message_id, model, usage);
     }
 
-    /// What the calls seen so far cost; `None` when none was seen or one cannot be priced.
-    pub fn cost_seen(&self, price_of: fn(&str) -> Option<[f64; 2]>) -> Option<f64> {
-        lock(&self.used).cost(price_of)
+    /// What the calls seen so far cost; `None` when none was seen. A call on a model with no
+    /// known price is counted at the dearest known one.
+    pub fn cost_seen(&self, prices: &Prices) -> Option<Spend> {
+        lock(&self.used).cost(prices)
     }
 
     /// What the task has spent over all its runs: the earlier runs' cost on its record and the
-    /// calls this run's stream showed so far.
-    pub fn spent_so_far(&self, price_of: fn(&str) -> Option<[f64; 2]>) -> f64 {
-        lock(&self.record).cost_usd + self.cost_seen(price_of).unwrap_or(0.0)
+    /// calls this run's stream showed so far, counted high when an earlier run was or when one
+    /// call's model has no known price.
+    ///
+    /// Example: earlier runs that cost $0.50 and one call this run on a model with no price,
+    /// worth $0.30 at the dearest known price, have spent $0.80, counted high.
+    pub fn spent_so_far(&self, prices: &Prices) -> Spend {
+        let earlier = self.record();
+        let seen = self.cost_seen(prices).unwrap_or_default();
+        Spend {
+            usd: earlier.cost_usd + seen.usd,
+            pricing: earlier.pricing.and(seen.pricing),
+        }
     }
 
     /// The person's verdict on a command, as the permission question stands.

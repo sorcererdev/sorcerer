@@ -41,7 +41,8 @@ const SHORT_TEXT: usize = 200;
 /// The cap is lackey's to keep: `--max-budget-usd` knows nothing of a task's earlier runs and
 /// did not stop a resumed run whose session was over it (measured). So the spend the stream
 /// shows, added to what the task's earlier runs cost, stops the agent when it reaches
-/// `budget_per_task`.
+/// `budget_per_task`. A call on a model with no known price counts at the dearest known price,
+/// so the cap may stop a task early but never late.
 ///
 /// Example: an agent that reads `booking.py`, writes `cancel_booking.py` through `write_file`
 /// and ends its turn at $0.71 moves the status line through `reading booking.py` and `writing
@@ -68,7 +69,7 @@ pub fn follow_task(started: StartedTask, deps: &TaskDeps) -> TaskRecord {
             NextEvent::Event(event) => {
                 anything_came = true;
                 saw(&live, &event, deps);
-                if live.spent_so_far(deps.price_of) >= deps.config.budget_per_task {
+                if live.spent_so_far(&deps.prices).usd >= deps.config.budget_per_task {
                     running.stop();
                     break Ending::CapReached;
                 }

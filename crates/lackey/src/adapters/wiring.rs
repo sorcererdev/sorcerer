@@ -13,6 +13,7 @@ use sorcerer_core::adapters::jsonl_ledger::JsonlLedger;
 use sorcerer_core::domain::config::ProviderConfig;
 use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::domain::project::Project;
+use sorcerer_models::adapters::anthropic;
 
 use crate::adapters::claude_agent::ClaudeAgent;
 use crate::adapters::json_permissions::JsonPermissions;
@@ -23,6 +24,7 @@ use crate::adapters::project_context::FilesContext;
 use crate::adapters::state_files::StateFiles;
 use crate::adapters::system_clock::SystemClock;
 use crate::domain::config::lackey_config;
+use crate::domain::token_cost::Prices;
 use crate::ports::agent::Agent;
 use crate::ports::clock::Clock;
 use crate::ports::editor::Editor;
@@ -98,7 +100,10 @@ pub fn task_deps(
         fences,
         root: project.root.clone(),
         config: lackey_config(project)?,
-        price_of: sorcerer_models::adapters::anthropic::shipped_price,
+        prices: Prices {
+            known: anthropic::shipped_price,
+            dearest: anthropic::dearest_shipped_price(),
+        },
         process_ended: sorcerer_core::adapters::platform::process::has_ended,
         decider: None,
     })

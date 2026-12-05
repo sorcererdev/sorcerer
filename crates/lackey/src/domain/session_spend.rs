@@ -65,6 +65,26 @@ impl SessionSpend {
         }
     }
 
+    /// A run that ended with `claude`'s report, whose stream showed a model with no known price
+    /// and so was counted high at `counted_high`: it costs the larger of the two, since claude
+    /// may not know that model's price either. What it is charged above the report is kept as
+    /// counted, so the next report does not count it again.
+    ///
+    /// Example: a first run counted high at $1.50 that reports $0.10 costs $1.50, and $1.40 is
+    /// kept as counted; a next run that reports $0.30 then costs $0.30 - $0.10 - $1.40, which is
+    /// nothing.
+    pub fn reported_at_least(self, reported: CostReported, counted_high: f64) -> RunCost {
+        let run = self.reported(reported);
+        let above_the_report = (counted_high - run.cost).max(0.0);
+        RunCost {
+            cost: run.cost + above_the_report,
+            spend: SessionSpend {
+                counted_since: above_the_report,
+                ..run.spend
+            },
+        }
+    }
+
     /// A run that ended with no report, charged `estimate`; the next report includes it, so it
     /// is remembered and not counted twice.
     pub fn estimated(self, estimate: f64) -> RunCost {
@@ -117,6 +137,20 @@ mod tests {
         let again = first.spend.reported(CostReported::WholeSession(0.30));
         assert!(close(again.cost, 0.30), "{again:?}");
         assert!(close(again.spend.reported_total, 0.30));
+    }
+
+    #[test]
+    fn a_run_counted_high_above_its_report_costs_the_count_and_keeps_the_excess() {
+        let first =
+            SessionSpend::default().reported_at_least(CostReported::WholeSession(0.10), 1.50);
+        assert!(close(first.cost, 1.50), "{first:?}");
+        assert!(close(first.spend.counted_since, 1.40), "{first:?}");
+        let next = first.spend.reported(CostReported::WholeSession(2.00));
+        assert!(close(next.cost, 0.50), "{next:?}");
+        let below =
+            SessionSpend::default().reported_at_least(CostReported::WholeSession(0.80), 0.30);
+        assert!(close(below.cost, 0.80), "{below:?}");
+        assert_eq!(below.spend.counted_since, 0.0);
     }
 
     #[test]

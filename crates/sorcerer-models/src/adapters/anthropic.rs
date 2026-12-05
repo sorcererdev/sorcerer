@@ -79,8 +79,15 @@ impl Anthropic {
 /// tokens; `None` for a model the table does not know. For a cost seen outside this provider
 /// (Claude Code's stream names the model of every call).
 ///
-/// Example: `shipped_price("sonnet")` and `shipped_price("claude-sonnet-5-5")` are `[2.0, 10.0]`.
+/// A model id with a release date (`-20261001`) after it is priced as the model itself. One
+/// with a context window after it (`[1m]`) has no shipped price: a long context can cost more
+/// than the table says, so its calls are not counted at the table's price.
+///
+/// Example: `shipped_price("sonnet")`, `shipped_price("claude-sonnet-5-5")` and
+/// `shipped_price("claude-sonnet-5-5-20261101")` are `[2.0, 10.0]`;
+/// `shipped_price("claude-sonnet-5-5[1m]")` is `None`.
 pub fn shipped_price(model: &str) -> Option<[f64; 2]> {
+    let model = model_without_release_date(model);
     let id = ALIASES
         .iter()
         .find(|(alias, _)| *alias == model)
@@ -89,6 +96,33 @@ pub fn shipped_price(model: &str) -> Option<[f64; 2]> {
         .iter()
         .find(|(known, _)| *known == id)
         .map(|(_, price)| *price)
+}
+
+/// A model id without the release date some streams add to it.
+///
+/// Example: `claude-haiku-5-5-20261001` is `claude-haiku-5-5`; `claude-opus-5-5` and
+/// `claude-sonnet-5-5[1m]` are themselves.
+fn model_without_release_date(model: &str) -> &str {
+    match model.rsplit_once('-') {
+        Some((id, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => id,
+        _ => model,
+    }
+}
+
+/// The dearest shipped price, `[input, output]` dollars per million tokens: the highest input
+/// price and the highest output price in the table, each taken on its own, so no shipped model
+/// costs more on either side. What a cost seen for a model the table does not know is counted
+/// at, so a cap counted with it may stop early but never late.
+///
+/// Example: with sonnet at `[2.0, 10.0]`, haiku at `[0.10, 0.50]` and opus at `[4.0, 20.0]`, it
+/// is `[4.0, 20.0]`.
+pub fn dearest_shipped_price() -> [f64; 2] {
+    PRICES.iter().fold(
+        [0.0, 0.0],
+        |[input, output], (_, [model_input, model_output])| {
+            [input.max(*model_input), output.max(*model_output)]
+        },
+    )
 }
 
 fn api_key(env: &dyn Env) -> Result<String> {
