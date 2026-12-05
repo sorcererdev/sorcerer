@@ -6,6 +6,7 @@
 #![allow(clippy::too_many_lines)]
 mod support;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -1224,7 +1225,7 @@ fn the_journal_can_be_opened_while_the_task_runs() {
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| !marks.is_empty());
     s.run_action(FILE, 5, "lackey: do this");
-    s.settle(Duration::from_millis(500));
+    task_runs(&s);
     let titles = s.titles(FILE, 5);
     assert!(
         titles.contains(&"lackey: Show journal".to_string()),
@@ -1232,12 +1233,10 @@ fn the_journal_can_be_opened_while_the_task_runs() {
     );
     s.run_action(FILE, 5, "lackey: Show journal");
     let shown = s.shown_document();
-    let journal =
-        std::fs::read_to_string(sorcerer_lsp::path_of(&shown.parse().unwrap()).unwrap()).unwrap();
-    assert!(
-        journal.contains("## said\n\nReading the booking first."),
-        "{journal}"
-    );
+    let journal = sorcerer_lsp::path_of(&shown.parse().unwrap()).unwrap();
+    file_becomes(&s, &journal, |text| {
+        text.contains("## said\n\nReading the booking first.")
+    });
     s.run_action(FILE, 5, "lackey: Stop this task");
     s.shown_message("lackey: stopped");
     s.stop();
@@ -2287,6 +2286,30 @@ fn task_state(s: &Served) -> serde_json::Value {
     s.response(id).response_result.unwrap()
 }
 
+/// Waits until `lackey.taskState` says a task runs. *Do this* answers before its task starts
+/// (it starts on a thread), so a test that looks at the task right after it can be too early
+/// on a slow machine.
+fn task_runs(s: &Served) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while task_state(s)["state"] != "running" {
+        assert!(Instant::now() < deadline, "{}", task_state(s));
+        s.settle(Duration::from_millis(50));
+    }
+}
+
+/// Waits until a file on disk holds what `wanted` accepts; its text then.
+fn file_becomes(s: &Served, path: &Path, wanted: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        if wanted(&text) {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "{}: {text}", path.display());
+        s.settle(Duration::from_millis(50));
+    }
+}
+
 /// A served lackey whose editor handles `sorcerer/task`, running an instruction on `FILE`'s
 /// claim with the agent playing `script`.
 fn task_handled(project: &TempProject, script: Vec<Step>) -> Served {
@@ -2443,9 +2466,10 @@ fn a_client_that_does_not_handle_task_gets_no_task_message() {
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| !marks.is_empty());
     s.run_action(FILE, 5, "lackey: do this");
+    // it can still ask
+    task_runs(&s);
     s.settle(Duration::from_millis(500));
     assert!(s.notifications("sorcerer/task").is_empty());
-    assert_eq!(task_state(&s)["state"], "running", "it can still ask");
     s.run_action(FILE, 5, "lackey: Stop this task");
     s.shown_message("lackey: stopped");
     assert!(s.notifications("sorcerer/task").is_empty());
@@ -3027,6 +3051,14 @@ fn with_answer(answer: &str) -> String {
     )
 }
 
+/// Waits until the question is put to the person: the `lackey asks (…)` message, said once
+/// the server keeps the question. Its text lands a moment before (under the instruction, or in
+/// the task's note), and until the server keeps it no line offers *send this answer*: a test
+/// that waits only for the text can ask for the actions too early on a slow machine.
+fn question_asked(s: &Served) {
+    s.shown_message("lackey asks (");
+}
+
 /// Waits until the question is up: its wait mark is drawn.
 fn question_up(s: &Served) {
     s.marks_until(ASKED_IN, |marks| {
@@ -3092,6 +3124,7 @@ fn a_finished_tasks_question_and_answer_leave_the_code_file() {
     );
     let s = &a.s;
     text_becomes(s, ASKED_IN, |text| text == with_question());
+    question_asked(s);
     s.type_text(ASKED_IN, &with_answer("keep it"));
     s.settle(Duration::from_millis(100));
     s.run_action(ASKED_IN, 4, "lackey: send this answer");
@@ -3332,6 +3365,7 @@ fn only_the_lines_sent_as_the_answer_leave_the_code_file() {
     );
     let s = &a.s;
     text_becomes(s, ASKED_IN, |text| text == with_question());
+    question_asked(s);
     s.type_text(ASKED_IN, &with_answer("keep it"));
     s.settle(Duration::from_millis(100));
     s.run_action(ASKED_IN, 4, "lackey: send this answer");
@@ -3461,6 +3495,7 @@ fn the_sent_answer_leaves_the_code_file_even_when_the_agent_dropped_the_question
     );
     let s = &a.s;
     text_becomes(s, ASKED_IN, |text| text == with_question());
+    question_asked(s);
     s.type_text(ASKED_IN, &with_answer("keep it"));
     s.settle(Duration::from_millis(100));
     s.run_action(ASKED_IN, 4, "lackey: send this answer");
@@ -3611,6 +3646,7 @@ fn an_open_question_goes_to_the_tasks_note_and_the_text_after_it_is_the_answer()
         Some(COMMENTED),
         "the code is left alone"
     );
+    question_asked(s);
     s.open(&note_file);
     s.type_text(
         &note_file,
@@ -3653,6 +3689,7 @@ fn a_second_question_of_the_task_is_added_to_the_same_note() {
         .to_string_lossy()
         .replace('\\', "/");
     let written = std::fs::read_to_string(&note_path).unwrap();
+    question_asked(s);
     s.open(&note_file);
     s.type_text(&note_file, &format!("{written}\nIn two steps.\n"));
     s.settle(Duration::from_millis(100));
@@ -3664,6 +3701,7 @@ fn a_second_question_of_the_task_is_added_to_the_same_note() {
     let note = text_becomes(s, &note_file, |text| {
         text.matches("## lackey asks").count() == 2
     });
+    question_asked(s);
     assert!(
         note.contains("How to migrate the table?\n\nIn two steps.")
             && note.trim_end().ends_with("And the foreign keys?"),
