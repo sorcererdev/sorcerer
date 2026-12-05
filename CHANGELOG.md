@@ -2,12 +2,17 @@
 
 ## Unreleased
 
-- **Run `spellbook trust` once more in a project whose sequences have checks.** What the editor
-  may run is now recorded in a form where no argument can be read as the next command (before,
-  a check's arguments could be rearranged into another check without the project asking for
-  trust again). Until you run `spellbook trust` in such a project, the editor runs no check and
-  no test there: the status says the check is not trusted, and `spellbook doctor`'s `trust` row
-  says the commands changed since `spellbook trust`. Nothing else changes.
+## 0.16.2 — 2026-12-05
+
+Tests run from the editor and the command line, and lackey's offer says what it will do.
+
+> **After upgrading, run `spellbook trust` once in every project whose sequences have checks or
+> that sets `[test]`.** Until you do, the editor runs no check and no test there: the status says
+> the check is not trusted, and `spellbook doctor`'s `trust` row says the commands changed since
+> `spellbook trust`.
+
+### Tests
+
 - **Tests in the editor and on the command line.** `spellbook test FILE:LINE` runs the tests for
   the code there (the tests in its test file that call it), `spellbook test FILE` a file's,
   `--last` and `--failed` again, and `spellbook tests-for` says where they are; the results are
@@ -16,7 +21,25 @@
   live, what a test is and how the runner is called come from the language's `[test]` table and a
   `queries/tests.scm`, which a pack or your project writes (none ships). The editor runs them only
   after `spellbook trust`, which now lists every `[test]` setting.
-- **lackey's offer says what it will do.** The hint and the *do this* action quote your own words (`I can do this: “refuse cancellations less than two hours before…” · ~$0.50 · sonnet`, and `fill in total_in_cents` for an empty body), from the lines you just wrote rather than the whole comment block; the hover says what you wrote and where, that one Claude Code task would run with those words (model, price, per-task cap, edits unsaved), how Jev read it and the keys. Titles keep starting `lackey: do this`.
+- **sorcerer.nvim v0.16.2** draws test runs: the `spellbook://tests` buffer, the keys above and
+  `:Spellbook test [here|file|all|last|failed|stop|results|quickfix]`.
+
+### Trust
+
+- **What the editor may run is recorded in a form where no argument can be read as the next
+  command.** Before, a check's arguments could be rearranged into another check without the
+  project asking for trust again. This is why `spellbook trust` must be run once more (above).
+  Nothing else changes.
+
+### lackey
+
+- **lackey's offer says what it will do.** The hint and the *do this* action quote your own words
+  (`I can do this: “refuse cancellations less than two hours before…” · ~$0.50 · sonnet`, and
+  `fill in total_in_cents` for an empty body), from the lines you just wrote rather than the whole
+  comment block; the hover says what you wrote and where, that one Claude Code task would run with
+  those words (model, price, per-task cap, edits unsaved), how Jev read it and the keys. Titles
+  keep starting `lackey: do this`.
+
 ## 0.16.1 — 2026-12-05
 
 Lackey's marks read once and sit on the line you wrote, deleting lines no longer triggers lackey,
