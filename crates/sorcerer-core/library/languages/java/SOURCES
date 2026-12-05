@@ -11,4 +11,5 @@ imports.scm      sorcerer's own (not vendored): `@import.path`, an import's scop
 # nothing else):
 #   tags.scm: removed the `method_invocation … arguments: (argument_list) @reference.call` pattern,
 #   which marks only the argument list as the call; calls.scm marks the whole call instead.
-#   textobjects.scm: none (byte-for-byte the pinned upstream file).
+#   textobjects.scm: added one pattern: a record's body is its class body, as a class's is, so a
+#   record is never a stub (a data declaration).

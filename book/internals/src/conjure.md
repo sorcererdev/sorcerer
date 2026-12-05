@@ -130,8 +130,8 @@ then returns `Checked { timed_out }`, `written_and_checked` ends the goal with `
 sets `RulesOutcome::NotChecked`, and the answer is used unchecked (fail open; `tests/spellbook_timeout.rs`,
 the `Hanging` double in `tests/rules_check.rs`); `rules_for` runs `spellbook rules --json FILE` and reads `RuleNote`s,
 none on any failure), `project_context.rs` (`FilesContext`,
-the live `ProjectContext`), `names_in_text.rs` (`names_in`: each `@reference.call` named by
-`callee_of`, its text before its own `@arguments` (to its `@name` without one) with inner argument
+the live `ProjectContext`), `names_in_text.rs` (`names_in`: each `@reference.call` (`Captures::calls`) named by
+`callee_of`, its text before its own `@arguments` (`Captures::arguments_of`; to its `@name` without one, or when that text is empty) with inner argument
 lists cut to their brackets, and each unit from `units_of`; no language named),
 `drop_notes_file.rs` (`note_drops`, `forget_drops` on `.sorcerer/state/conjure/drops.json`
 through core's `Store`), `jsonl_change_store.rs`, `system_clock.rs`, `wiring.rs` (`Wired`,

@@ -38,7 +38,12 @@ Each adapter builds the ledger row (`Errand`) for its own calls. `price(prices, 
 from `ANTHROPIC_API_KEY` only, tools native. `ALIASES` maps
 `sonnet`, `haiku`, `opus`, `strong` and `cheap` to model ids, and `PRICES` holds dollars
 per million tokens from Anthropic's pricing page (dated in the source). Both can be
-overridden in `[model.providers.anthropic]`.
+overridden in `[model.providers.anthropic]`. `shipped_price` reads the shipped table alone,
+for a cost seen outside this provider (lackey's stream). It prices an id with a release date
+after it (`claude-sonnet-5-5-20261101`) as the model itself (`model_without_release_date`), and
+gives an id with a context window after it (`claude-sonnet-5-5[1m]`) no price, since a long
+context can cost more, so lackey counts it high. `dearest_shipped_price` is the
+highest input and the highest output price in it, which lackey counts a model with no price at.
 
 Every HTTP provider sends through `post_json` in `adapters/http.rs`, which returns a
 `JsonReply` (the JSON and the seconds taken). `send_until_not_busy` retries a 429 or 529

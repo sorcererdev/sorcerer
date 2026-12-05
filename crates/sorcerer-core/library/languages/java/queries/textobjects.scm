@@ -98,3 +98,7 @@
 (statement) @statement.outer
 
 (return_statement) @statement.outer
+
+; a record's body is its class body, as a class's is: a record, empty or not, is never a stub
+(record_declaration
+  body: (class_body) @class.inner)
