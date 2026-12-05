@@ -48,6 +48,11 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "After **Spellbook: New**, the opened file's holes become snippet placeholders: the first is selected, typing replaces it, `Tab` and `Shift+Tab` move between them. Off: the holes are only marked (Problems)."
+        },
+        "spellbook.saveBeforeTest": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Before **Test here** or **Test this file**, save the file if it has unsaved changes (the tests run on what is on disk)."
         }
       }
     },
@@ -85,6 +90,46 @@
       {
         "command": "spellbook.undoLast",
         "title": "Undo the last change",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.testHere",
+        "title": "Test here",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.testFile",
+        "title": "Test this file",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.testAll",
+        "title": "Test the project",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.testAgain",
+        "title": "Test again",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.testFailed",
+        "title": "Test the failed tests again",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.stopTests",
+        "title": "Stop the tests",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.goToTests",
+        "title": "Go to the tests or the code",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.showTestResults",
+        "title": "Show the test results",
         "category": "spellbook"
       }
     ],
@@ -133,6 +178,46 @@
         "command": "spellbook.undoLast",
         "key": "ctrl+m u",
         "when": "editorTextFocus && !sorcerer.lastChange"
+      },
+      {
+        "command": "spellbook.testHere",
+        "key": "ctrl+m t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.testHere",
+        "key": "ctrl+m b t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.testFile",
+        "key": "ctrl+m shift+t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.testFile",
+        "key": "ctrl+m b shift+t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.goToTests",
+        "key": "ctrl+m j",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.goToTests",
+        "key": "ctrl+m b j",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.showTestResults",
+        "key": "ctrl+m r",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.showTestResults",
+        "key": "ctrl+m b r",
+        "when": "editorTextFocus"
       }
     ]
   },

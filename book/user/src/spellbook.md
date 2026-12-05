@@ -3327,6 +3327,20 @@ fix that writes none (in the Python demo, both port fixes) leaves you in your
 file in normal mode, even when a file it changed still has holes from an earlier generator (they
 stay marked; `]d` walks them). Typing in the file since the plan applies nothing and says so.
 
+### Tests in Neovim
+
+`<leader>mt` runs the tests for the code under the cursor, `<leader>mT` the file's tests,
+`<leader>mj` goes to the tests and back (a list when there are several; a test file not there yet
+opens as a new buffer), and `<leader>mr` shows or hides the results (the same four are under
+`<leader>mb` too: `bt`, `bT`, `bj`, `br`). The results are the `spellbook://tests` buffer in a
+split along the bottom, drawn as the run goes: the runner's lines as they come, then the results.
+`<CR>` goes to the line's place, `r` runs the last run again, `f` the failures only, `x` stops
+the run and `q` closes the window; long output is folded, never cut. `:Spellbook test
+[here|file|all|last|failed|stop|results|quickfix]` does the same from the command line
+(`quickfix` fills the quickfix list from the failures). The buffer is saved before a run
+(`save_before_test = true`, a spellbook setting of the plugin). Colours link to your colour
+scheme's diagnostic groups (`SorcererTestPassed`, `SorcererTestFailed`, … to override).
+
 ## In VS Code
 
 The **Spellbook** extension (`sorcererdev.spellbook`) does what the Neovim plugin does. Install it
@@ -3439,6 +3453,17 @@ the status bar says `spellbook: fixed commands-use-ports in close_table.py · ch
 starts as after New, and its own line says the holes). A changed file no tab shows is named, since
 the edit left it unsaved out of sight: `· close_table__test.py not shown, unsaved` (at most three
 names).
+
+### Tests in VS Code
+
+`ctrl+m t` (Spellbook: Test here) runs the tests for the code under the cursor, `ctrl+m shift+t`
+the file's tests, `ctrl+m j` goes to the tests and back (a quick pick when there are several; a
+test file not there yet opens as a new, unsaved document), and `ctrl+m r` shows or hides the
+results (also `ctrl+m b t`, `ctrl+m b shift+t`, `ctrl+m b j`, `ctrl+m b r`). The palette adds
+Test the project, Test again, Test the failed tests again and Stop the tests. The results are
+a read-only document beside the code, drawn as the run goes, coloured with your theme's testing
+colours, each place a link and long output folded. Failures are in the Problems panel. The file is
+saved first (`spellbook.saveBeforeTest`, on by default).
 
 ## The files it writes
 

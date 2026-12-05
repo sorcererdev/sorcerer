@@ -45,7 +45,35 @@ test('each_command_has_its_chords_under_ctrl_m_in_an_editor_only', () => {
   for (const [command, keys] of Object.entries(expected)) {
     assert.deepEqual(bindings(command), keys.map(key => ({ command, key, when: 'editorTextFocus' })), command);
   }
-  assert.deepEqual(manifest.contributes.commands.map((c: { command: string }) => c.command), [...Object.keys(expected), 'spellbook.undoLast']);
+  assert.deepEqual(manifest.contributes.commands.map((c: { command: string }) => c.command), [
+    ...Object.keys(expected), 'spellbook.undoLast', 'spellbook.testHere', 'spellbook.testFile', 'spellbook.testAll', 'spellbook.testAgain',
+    'spellbook.testFailed', 'spellbook.stopTests', 'spellbook.goToTests', 'spellbook.showTestResults',
+  ]);
+});
+
+test('the_test_commands_have_their_chords_and_the_others_are_palette_only', () => {
+  const expected: Record<string, string[]> = {
+    'spellbook.testHere': ['ctrl+m t', 'ctrl+m b t'],
+    'spellbook.testFile': ['ctrl+m shift+t', 'ctrl+m b shift+t'],
+    'spellbook.goToTests': ['ctrl+m j', 'ctrl+m b j'],
+    'spellbook.showTestResults': ['ctrl+m r', 'ctrl+m b r'],
+  };
+  for (const [command, keys] of Object.entries(expected)) {
+    assert.deepEqual(bindings(command), keys.map(key => ({ command, key, when: 'editorTextFocus' })), command);
+  }
+  for (const command of ['spellbook.testAll', 'spellbook.testAgain', 'spellbook.testFailed', 'spellbook.stopTests']) {
+    assert.deepEqual(bindings(command), [], command);
+  }
+});
+
+test('the_test_commands_do_not_reuse_the_servers_command_ids', () => {
+  const servers = ['spellbook.test', 'spellbook.testStop', 'spellbook.testResults', 'spellbook.testsFor'];
+  for (const c of manifest.contributes.commands) assert.ok(!servers.includes(c.command), c.command);
+});
+
+test('saving_before_a_test_is_on_unless_turned_off', () => {
+  assert.equal(settings['spellbook.saveBeforeTest'].type, 'boolean');
+  assert.equal(settings['spellbook.saveBeforeTest'].default, true);
 });
 
 test('ctrl_m_u_undoes_spellbooks_change_when_it_is_the_last_or_none_is', () => {
