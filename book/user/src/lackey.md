@@ -482,10 +482,10 @@ A task is one instruction you accepted. It runs as one Claude Code session (`cla
 your own login, in the project root) with everything Claude Code has: subagents, web research,
 reading and searching your files, running commands. What it may not do:
 
-- **Write a file any other way than `write_file`.** Claude Code's `Edit`, `Write`, `MultiEdit`
-  and `NotebookEdit` are denied. A `write_file` lands in your editor as one undoable change to
-  the buffer, never to the disk: saving is yours. Some paths it never writes at all, even
-  through `write_file`: `.sorcerer/` (but its notes, `.sorcerer/notes/`), `.git/`, and the config a tool obeys the next time it
+- **Write a file any other way than `write_file` and `edit_file`.** Claude Code's `Edit`,
+  `Write`, `MultiEdit` and `NotebookEdit` are denied. Each write lands in your editor as one
+  undoable change to the buffer, never to the disk: saving is yours. Some paths it never writes
+  at all, even through these two: `.sorcerer/` (but its notes, `.sorcerer/notes/`), `.git/`, and the config a tool obeys the next time it
   starts in the project (`.claude/`, `.mcp.json`, `.envrc`, anywhere in the tree), since a
   change there could run code later without anyone asking. The list is
   `crates/lackey/library/never-written.toml`.
@@ -534,14 +534,15 @@ reading and searching your files, running commands. What it may not do:
   A `permissions.json` from before (which remembered first words, such as `grep`) is rewritten
   the first time it is read: a remembered program name on its own (`grep`, `ls`) and a tree
   reader (`git show`) are dropped; longer entries (`uv run pytest`) stay, as that exact line.
-- **Chat.** Nobody reads its output. It speaks only through six tools, the *mediums*:
+- **Chat.** Nobody reads its output. It speaks only through seven tools, the *mediums*:
 
 | medium | what you see |
 |---|---|
 | `notify` | a short message, once |
 | `mark` | a line in the margin of a file, with hover text |
 | `ghost` | grey lines under a line, not in the buffer: a line you may want to type |
-| `write_file` | the change in your buffer, undoable |
+| `write_file` | a file's whole new text (or a new file) in your buffer, undoable |
+| `edit_file` | one exact piece of a file's text replaced, in your buffer, undoable |
 | `note` | a reply for you, placed by Jev like an answer: written under your instruction (a short one) or added to the task's note beside your code (see [Notes](#notes)); without Jev it waits on the instruction's line, `lackey said more: …`, with *Put inline* and *Move to a note*. Placed, the instruction's line says where (`said below`, `said in t3-….md · <key> opens it`) and offers the other place, and *Dismiss what lackey said* (text written under the instruction is taken out with it) |
 | `ask` | a question for you, any length, with no options or two to four and a default: placed by Jev like a `note` and answered in your own words under it (see [Questions](#questions)) |
 
@@ -567,6 +568,17 @@ you changed since it read it is refused with the file's text now, so it rebases 
 writing over you. The same holds for edits you had not saved when the task started: the agent
 reads files from the disk, so its first `write_file` to a buffer with unsaved edits is refused
 with the buffer's text (one extra step for it, only then).
+
+**It writes over only what it has read.** `write_file` replaces a file's whole text, so it is
+refused for an existing file the agent has not seen whole in this run: it read all of it with
+`Read` (a read of some lines, with an offset or a limit, does not count), it wrote the file
+itself, or lackey handed it the text in an earlier refusal. The refusal hands over the file's
+text, so the next write can build on it. A resumed task (after you answered its question) starts
+having seen nothing, since the files may have changed while it waited. Without this, a task that
+had read 16 lines of a 161-line file once replaced the file with the word `PLACEHOLDER`. For a
+small change the agent uses `edit_file` instead: it names the exact text to replace, which must
+be in the file exactly once (else the edit is refused, saying whether the text was missing or
+found more than once), and needs no read of the whole file. A new file needs no read.
 
 **Spellbook regions.** When the file you asked in holds a spellbook region, the task's first
 message says that lines inside a `spellbook:region` are generated from files (to add one, create

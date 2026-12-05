@@ -156,6 +156,7 @@ mod tests {
             task: "t1".into(),
             body: RequestBody::Edits {
                 event: "post-tool-use".into(),
+                read: None,
             },
         };
         assert_eq!(

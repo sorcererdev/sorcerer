@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **lackey writes over only a file it has read whole.** A task's `write_file` over an existing
+  file is refused, with the file's text, until the agent has seen all of that text in this run
+  (a whole `Read`, its own last write, or an earlier refusal); a task had replaced a 161-line
+  file with `PLACEHOLDER` after reading 16 of its lines. A new `edit_file` tool changes one
+  exact piece of a file without the whole text.
+
 ## 0.16.2 — 2026-12-05
 
 Tests run from the editor and the command line, and lackey's offer says what it will do.

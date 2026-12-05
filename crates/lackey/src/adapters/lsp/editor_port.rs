@@ -94,6 +94,17 @@ impl Editor for LspEditor {
         written
     }
 
+    fn task_handed_text(&self, task: &str, file: &Path, text: &str) {
+        if let Some(server) = self.server() {
+            server.task_handed_text(task, file, text);
+        }
+    }
+
+    fn text_now(&self, file: &Path) -> Option<String> {
+        let server = self.server()?;
+        server.text_held(&server.editor_path(file))
+    }
+
     /// The reply placed by Jev (`Server::place_task_reply`), so it lands with no keypress.
     fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace> {
         let server = self.server().ok_or_else(stopped_error)?;
@@ -373,6 +384,16 @@ impl Server {
         if let Some(looks) = lock(&self.task_looks).get_mut(task) {
             looks.insert(file.to_path_buf(), text.to_string());
         }
+    }
+
+    /// A refusal handed the task the file's text now (the editor's, unsaved edits and all): it
+    /// is the task's look, and the task counts as sent the buffer.
+    pub(super) fn task_handed_text(&self, task: &str, file: &Path, text: &str) {
+        lock(&self.told_unsaved)
+            .entry(task.to_string())
+            .or_default()
+            .insert(file.to_path_buf());
+        self.task_looked_at(task, file, text);
     }
 
     fn task_looked_at(&self, task: &str, file: &Path, text: &str) {

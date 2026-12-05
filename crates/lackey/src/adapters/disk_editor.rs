@@ -95,6 +95,17 @@ impl Editor for DiskEditor {
         Written::Landed { before }
     }
 
+    fn task_handed_text(&self, task: &str, file: &Path, text: &str) {
+        lock(&self.looks)
+            .entry(task.to_string())
+            .or_default()
+            .insert(file.to_path_buf(), text.to_string());
+    }
+
+    fn text_now(&self, file: &Path) -> Option<String> {
+        std::fs::read_to_string(self.root.join(file)).ok()
+    }
+
     /// A reply is added to the task's note: the command line has no Jev to place it.
     fn reply(&self, reply: &TaskReply) -> Result<ReplyPlace> {
         let path = self

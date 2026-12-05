@@ -442,11 +442,53 @@ fn a_search_allowed_always_does_not_let_a_recursive_search_run() {
     assert_eq!(asked[1].options, ["Allow once", "Deny"]);
 }
 
+/// Bug #16 through the real hook: claude's `PostToolUse` input says which lines a `Read`
+/// showed. A read of a part of the file does not let `write_file` replace it; a whole read does.
+#[test]
+fn a_write_after_a_partial_read_is_refused_and_after_a_whole_read_lands() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let fake = Fake::new(json!({
+        "steps": [
+            { "builtin": "Read", "input": { "file_path": "src/cancel.txt", "offset": 2, "limit": 1 } },
+            { "tool": "write_file", "arguments": { "path": "src/cancel.txt", "text": "PLACEHOLDER" } },
+            { "builtin": "Read", "input": { "file_path": "src/cancel.txt" } },
+            { "tool": "write_file", "arguments": { "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" } },
+        ],
+    }));
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let runner =
+        TaskRunner::open(project.deps(editor.clone(), Arc::new(agent(&project, &fake)))).unwrap();
+    runner.run(&order()).unwrap();
+    let writes: Vec<Value> = fake
+        .log()
+        .into_iter()
+        .filter(|entry| entry["tool"] == "write_file")
+        .map(|entry| entry["result"].clone())
+        .collect();
+    assert_eq!(writes[0]["is_error"], true, "{writes:?}");
+    assert!(
+        writes[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("refused: src/cancel.txt: write_file replaces the whole file"),
+        "{writes:?}"
+    );
+    assert_eq!(
+        writes[1]["text"],
+        "written: src/cancel.txt (in the editor, unsaved)"
+    );
+    assert_eq!(
+        editor.buffer("src/cancel.txt").as_deref(),
+        Some("def handle(self):\n    refuse()\n")
+    );
+}
+
 #[test]
 fn the_persons_edits_reach_the_fake_through_the_hook() {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
     let fake = Fake::new(json!({
         "steps": [
+            { "builtin": "Read", "input": { "file_path": "src/cancel.txt" } },
             { "tool": "write_file", "arguments": { "path": "src/cancel.txt", "text": "class TooLate: pass\n" } },
             { "sleep_ms": 600 },
             { "builtin": "Read", "input": { "file_path": "src/cancel.txt" } },
@@ -622,6 +664,7 @@ fn a_resumed_task_passes_resume_and_every_fence_again() {
     let new_args = fake.args();
     park(&runner, first.clone());
     fake.rescript(json!({ "cost": 0.25, "steps": [
+        { "builtin": "Read", "input": { "file_path": "src/cancel.txt" } },
         { "tool": "write_file", "arguments": { "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" } },
     ] }));
     let resumed = runner.answer(&answer(&first.id, "at two hours")).unwrap();

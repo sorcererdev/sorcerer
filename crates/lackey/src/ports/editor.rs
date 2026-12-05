@@ -11,7 +11,7 @@ use crate::domain::prompt::WritesLand;
 use crate::domain::status::TaskProgress;
 use crate::domain::task::{OpenQuestion, TaskRecord};
 
-/// What became of a `write_file`.
+/// What became of a `write_file` (or an `edit_file`, which lands as one).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Written {
     /// It landed in the editor as one undoable change. `before` is the file's text before
@@ -87,6 +87,12 @@ pub trait Editor: Send + Sync {
     /// A file's whole new text, landed in the editor; the task's last look at it becomes this
     /// text.
     fn write_file(&self, task: &str, file: &Path, text: &str) -> Written;
+    /// A refusal handed the task the file's text now: that is its last look at the file, so a
+    /// write built on it is not refused again as moved on.
+    fn task_handed_text(&self, task: &str, file: &Path, text: &str);
+    /// A file's text now, as the person sees it: the editor's buffer when it holds the file,
+    /// else the disk's; `None` when there is no such file.
+    fn text_now(&self, file: &Path) -> Option<String>;
     /// A reply for the person, placed where the editor can: under the instruction, or in the
     /// task's note opened beside the code; where it went.
     fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace>;

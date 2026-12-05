@@ -182,11 +182,16 @@ impl Server {
 
     /// A file's text as the editor has it, else as the disk has it, else empty.
     pub fn text_now(&self, path: &Path) -> String {
+        self.text_held(path).unwrap_or_default()
+    }
+
+    /// A file's text as the editor has it, else as the disk has it; `None` when neither has
+    /// the file.
+    pub fn text_held(&self, path: &Path) -> Option<String> {
         self.client
             .text_of(path)
             .map(|(_, text)| text)
             .or_else(|| std::fs::read_to_string(path).ok())
-            .unwrap_or_default()
     }
 }
 

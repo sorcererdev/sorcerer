@@ -10,7 +10,8 @@ use super::task_deps::{LiveTask, TaskDeps};
 pub const STOP_EVENT: &str = "stop";
 
 /// The person's edits since the task last looked, as the hook's context for the agent; empty
-/// when they changed nothing. At the end of the turn (`stop`) the edits are journaled only:
+/// when they changed nothing. A file the agent had seen whole stays seen whole once it is told
+/// the edit. At the end of the turn (`stop`) the edits are journaled only:
 /// handing them over there would mean refusing the stop, and a task that should go on is a new
 /// instruction, not a refused stop.
 ///
@@ -31,5 +32,6 @@ pub fn edits_for_agent(live: &LiveTask, event: &str, deps: &TaskDeps) -> Loopbac
     if event == STOP_EVENT {
         return LoopbackReply::text("");
     }
+    live.told_edits(&edits);
     LoopbackReply::text(edits_context_text(&edits).unwrap_or_default())
 }

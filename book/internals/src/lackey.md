@@ -129,10 +129,21 @@ connections answered at once; past that a connection is closed unanswered.
   first, so an `asking` task waits for its answer whatever its line said last), `Place`,
   `FileView`, `QuestionView`, `JournalLine`, `JournalLines` (every entry; `push` gives
   the journal with one more) and `lines_added_and_taken` (over `similar`).
-- `mediums.rs`: the six tools and the permission tool (`tool_definitions`: names, descriptions,
+- `mediums.rs`: the seven tools and the permission tool (`tool_definitions`: names, descriptions,
   JSON schemas), `ToolCall` and `tool_call_of`, `Ask`, `AskWay`, `MarkSeverity`, `is_a_medium`.
+- `seen_files.rs`: what the agent has seen of each file in a run (bug #16). `FileRead` is one
+  `Read` as its `PostToolUse` hook reports it (`of_hook_input`: claude's `tool_response.file`,
+  `filePath`, `startLine`, `numLines`, `totalLines` and `content`, the same object a session file
+  keeps as `toolUseResult`), and `seen()` says whether it showed every line. `SeenFiles` keeps, per
+  path relative to the root, the text the agent saw whole; `seen(path, now)` (line endings and a final newline aside, as the editor reports them) is `Seen::Whole`,
+  `WholeBeforeItChanged` (the file holds another text the agent was not told of) or `NotWhole`;
+  `told(&FileEdit)` moves a seen text along a diff the hook handed over.
+- `exact_edit.rs`: `with_one_replaced(text, old, new)`, `edit_file`'s change: `old` must be in
+  the text exactly once (overlapping places count), else an `EditMissed` (`NoSuchFile`,
+  `NothingToFind`, `NotFound`, `FoundMoreThanOnce(n)`) whose `text()` the agent reads.
 - `loopback_message.rs`: `LoopbackRequest { token, task, body }` with `RequestBody::Edits |
-  Tool | Permission`, `LoopbackReply`, and the three environment variables of the way back.
+  Tool | Permission` (`Edits` carries the `FileRead` of the `Read` the hook follows, when there
+  was one), `LoopbackReply`, and the three environment variables of the way back.
 - `edits_text.rs`: `FileEdit`, `diff_text` (unified, two lines of context),
   `edits_context_text` (the hook's text) and `unsaved_edits_text` (the first message's).
 - `permissions.rs`: `AllowedCommands` (`permissions.json` version 2: exact command lines,
@@ -239,7 +250,10 @@ connections answered at once; past that a connection is closed unanswered.
 `_` after a letter or digit, so an id read back from `tasks.jsonl` can never be read as a flag
 after `--resume`; `Running::error_output`, what the agent wrote on its error output, once it
 ended),
-`editor.rs` (`Editor`: `notify`, `mark`, `ghost`, `write_file -> Written`, `reply(&TaskReply)
+`editor.rs` (`Editor`: `notify`, `mark`, `ghost`, `write_file -> Written`, `text_now(file)`
+(the buffer's text, else the disk's, `None` for no file), `task_handed_text(task, file, text)`
+(a refusal handed the task the text: its look moves there, so the editor's own "moved on" guard
+does not refuse the next write again), `reply(&TaskReply)
 -> ReplyPlace` (a task's note, its final text or its question, placed by the editor; a
 question's `TaskReply::options` reach Jev), `ask(task, &OpenQuestion, wait) -> Asked`
 (`Answered`, `NotYet`, `Dismissed`; a wait of zero puts the question up and returns at once),
@@ -359,12 +373,28 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    one the turn covered with a medium is nothing new, else a `notify` when it is one line of at
    most 200 characters, a report when longer.
 3. **Helpers' requests**, meanwhile, each on a loopback thread (`answer_request.rs`):
+   - `Edits` → `saw_read` first (`answer_request.rs`): a whole `Read` (`FileRead::seen`) makes
+     the text it showed seen whole on the `LiveTask` (`saw_whole`), keyed by the path relative to
+     the root; the read's own text is kept, not the editor's, since `Read` shows the disk and a
+     buffer may hold unsaved edits. Then `edits_for_agent` (`feed.rs`), which also tells the
+     `LiveTask` the diffs it hands over (`told_edits`), so a file seen whole stays seen whole.
    - `Tool` → `answer_tool_call` (`tool_calls.rs`): the arguments read (`tool_call_of`; a
-     missing one is an error result naming it), paths checked (`project_relative`, the fences,
-     never a path `is_never_written` names), then the editor. `write_file` journals the file's text before
-     once (`Journal::keep_before`), counts the file as the task's, and answers `written: …` (`written_text`, with
-     `generated_regions_line` added when the text holds a spellbook region);
-     `Written::MovedOn` answers an error with the file's text now. `ask` → `ask_the_person`
+     missing one is an error result naming it), paths checked (`Target::writable`:
+     `project_relative`, the fences, never a path `is_never_written` names), then the editor.
+     `write_file` first asks `LiveTask::has_seen_whole(path, Editor::text_now)`: over an existing
+     file the agent has not seen whole in this run it is refused (`not_seen_whole_text`, or
+     `moved_on_text` when it saw an older text), the reply ends with the file's text now, that
+     text counts as seen and `Editor::task_handed_text` moves the editor's look to it. Because
+     the rule lives here and not in an editor, the disk editor and the language server's editor
+     both obey it. A resumed run's `LiveTask` is new, so it has seen nothing.
+     `edit_file` reads `Editor::text_now`, makes `with_one_replaced` (a miss is refused with
+     `EditMissed::text`), and lands the result the same way. Both land through `land` and
+     `Editor::write_file` with a `Landing` (`whole` for `write_file`, `part` for `edit_file`):
+     the file's text before is journaled once (`Journal::keep_before`), the file counts as the
+     task's, the answer is `written: …` (`written_text`, with `generated_regions_line` added when
+     the text holds a spellbook region), and the landed text counts as seen whole after a
+     `write_file`, or after an `edit_file` of a file seen whole before it;
+     `Written::MovedOn` answers an error with the file's text now, which counts as seen. `ask` → `ask_the_person`
      (R1, R3): one question waits at a time, so an `ask` while the record still holds an
      unanswered one is not put (`a_question_already_waits_text`, journaled `not put`), and
      `post_final_text` places last words that ask as a report then; else `placed_question` has the question placed like a reply (`Editor::reply`,
@@ -542,7 +572,8 @@ the full call replaces it. `system/status: requesting` is `Thinking`, shown as `
 `lackey mcp` (`mcp_server.rs`) is JSON-RPC 2.0 a line: `initialize` is answered at once
 (the agent waits at most 30 s), `tools/list` from `tool_definitions`, `tools/call` as one
 loopback `Tool` request answered as one text block with `isError`. `lackey hook <event>`
-(`hooks.rs`) asks for `Edits` and prints
+(`cli/hook.rs` reads claude's hook JSON from its input; `hooks.rs`, `hook_output`) asks for
+`Edits`, with the `FileRead` when the tool was a `Read`, and prints
 `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":…}}`, or nothing; it
 always exits 0. The `Stop` hook prints nothing: a stop's only way to say more is to refuse the
 stop, and a task that should go on is a new instruction.
@@ -1040,7 +1071,10 @@ a `RecordingEditor` (buffers in memory, `person_edits` to type meanwhile, answer
 queue). `tests/harness.rs`: `ClaudeAgent` against `lackey-fake-claude`
 (`tests/support/fake_claude.rs`), which writes its arguments and first input line to files,
 plays a script, really starts `lackey mcp` from `--mcp-config` and really runs `lackey
-hook` from `--settings`, logging each result. It keeps its sessions as files
+hook` from `--settings`, logging each result; after a `Read` step its hook input carries
+`tool_input` and a `tool_response` shaped as claude's (`read_response`), so
+`a_write_after_a_partial_read_is_refused_and_after_a_whole_read_lands` runs bug #16 through
+the real hook. The `ScriptedAgent`'s `Step::Read` (`read_whole`) reads the disk the same way. It keeps its sessions as files
 (`FAKE_LACKEY_SESSIONS`) the way slice 0 measured the real one: one id across `--resume`,
 `total_cost_usd` the session's running total, `num_turns` per run, a session it never saw
 refused with claude's message, and a medium `--allowedTools` does not name refused into

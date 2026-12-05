@@ -67,15 +67,6 @@ impl RecordingEditor {
     fn show(&self, line: String) {
         self.shown.lock().unwrap().push(line);
     }
-
-    fn text_now(&self, file: &Path) -> Option<String> {
-        self.buffers
-            .lock()
-            .unwrap()
-            .get(file)
-            .cloned()
-            .or_else(|| std::fs::read_to_string(self.root.join(file)).ok())
-    }
 }
 
 impl Editor for RecordingEditor {
@@ -110,6 +101,22 @@ impl Editor for RecordingEditor {
             .unwrap()
             .insert(file.to_path_buf(), text.to_string());
         Written::Landed { before: now }
+    }
+
+    fn task_handed_text(&self, task: &str, file: &Path, text: &str) {
+        self.looks
+            .lock()
+            .unwrap()
+            .insert((task.to_string(), file.to_path_buf()), text.to_string());
+    }
+
+    fn text_now(&self, file: &Path) -> Option<String> {
+        self.buffers
+            .lock()
+            .unwrap()
+            .get(file)
+            .cloned()
+            .or_else(|| std::fs::read_to_string(self.root.join(file)).ok())
     }
 
     fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace> {

@@ -1,5 +1,6 @@
-//! The agent's only way to the person: six tools, each a medium (a message once, a line in the
-//! margin, grey text, a change in the buffer, a note beside the code, a question), plus the
+//! The agent's only way to the person: seven tools, each a medium (a message once, a line in the
+//! margin, grey text, a file's new text or one part of it changed in the buffer, a note beside
+//! the code, a question), plus the
 //! permission tool `claude` asks before a command. Their names, descriptions and argument
 //! shapes are what the MCP server lists; [`tool_call_of`] reads a call's arguments.
 
@@ -19,7 +20,7 @@ pub struct ToolDefinition {
     pub schema: fn() -> Value,
 }
 
-/// The six mediums and the permission tool, in the order the server lists them.
+/// The seven mediums and the permission tool, in the order the server lists them.
 pub fn tool_definitions() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
@@ -39,8 +40,13 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "write_file",
-            description: "The only way to change a file: give its whole new text. It lands in the person's editor as one undoable change. When the file changed since you read it, the write is refused and you get its text now: rebase on it and write again.",
+            description: "Change a file by giving its whole new text, or make a new file. It lands in the person's editor as one undoable change. Read the whole file first: a write over a file you have not read in full in this run is refused, and you get its text. When the file changed since you read it, the write is refused and you get its text now: rebase on it and write again. To change a part of a file, use edit_file.",
             schema: write_file_schema,
+        },
+        ToolDefinition {
+            name: "edit_file",
+            description: "Change one part of an existing file: old is its exact current text, which must be in the file exactly once (give enough lines around it to make it so), and new replaces it. It needs no read of the whole file, and lands in the person's editor as one undoable change, as write_file does.",
+            schema: edit_file_schema,
         },
         ToolDefinition {
             name: "note",
@@ -103,6 +109,20 @@ fn write_file_schema() -> Value {
             ("text", text_field("the whole new text of the file")),
         ],
         &["path", "text"],
+    )
+}
+
+fn edit_file_schema() -> Value {
+    object(
+        &[
+            ("path", text_field("the file, relative to the project root")),
+            (
+                "old",
+                text_field("the exact text to replace, found in the file exactly once"),
+            ),
+            ("new", text_field("the text that replaces it")),
+        ],
+        &["path", "old", "new"],
     )
 }
 
@@ -199,6 +219,12 @@ pub enum ToolCall {
         path: String,
         text: String,
     },
+    /// `old`, found once in the file, replaced by `new`.
+    EditFile {
+        path: String,
+        old: String,
+        new: String,
+    },
     Note {
         title: String,
         text: String,
@@ -243,6 +269,11 @@ pub fn tool_call_of(name: &str, arguments: &Value) -> Result<ToolCall, String> {
         "write_file" => Ok(ToolCall::WriteFile {
             path: text("path")?,
             text: text("text")?,
+        }),
+        "edit_file" => Ok(ToolCall::EditFile {
+            path: text("path")?,
+            old: text("old")?,
+            new: text("new")?,
         }),
         "note" => Ok(ToolCall::Note {
             title: text("title")?,
@@ -298,7 +329,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_schema_that_is_an_object() {
         let tools = tool_definitions();
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 8);
         for tool in tools {
             assert_eq!((tool.schema)()["type"], "object", "{}", tool.name);
         }
