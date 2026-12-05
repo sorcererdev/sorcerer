@@ -11,3 +11,15 @@ interface Seated {
 }
 
 fun seatsOf(table: Table): Int = table.seats
+
+/** A data class with no parameters. */
+data class Nothing()
+
+/** A data class with a supertype. */
+data class Named(val label: String) : Comparable<Named>
+
+/** A data class with an empty body. */
+data class Empty(val n: Int) {}
+
+/** A class declared by its constructor parameters. */
+class Plain(val n: Int)

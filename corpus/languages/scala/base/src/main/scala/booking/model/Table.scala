@@ -19,3 +19,15 @@ object Tables {
     val n = table.number
     s"table $n"
 }
+
+/** A case class with no parameters. */
+case class Nothing()
+
+/** A case class with a supertype. */
+case class Named(label: String) extends Seated
+
+/** A case class with an empty body. */
+case class Empty(n: Int) {}
+
+/** A class declared by its parameters. */
+class Plain(n: Int)

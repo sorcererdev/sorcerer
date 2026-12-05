@@ -66,8 +66,14 @@
   (block_comment)
 ] @comment.outer
 
-; a class with parameters and no body (`case class Table(n: Int)`) declares data: the parameters
-; are its body, so it is not a stub
+; a case class declares data whatever follows its name (no parameters, `extends`, an empty `{}`):
+; its name stands for its body, so it is never a stub
+(class_definition
+  "case"
+  name: (identifier) @class.inner)
+
+; a class with parameters and no body (`class Table(n: Int)`) declares data too: the parameters
+; are its body
 (class_definition
   class_parameters: (class_parameters
     (class_parameter)) @class.inner

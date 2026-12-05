@@ -7,6 +7,10 @@ src/main/kotlin/booking/model/Table.kt:7-7 class Area
 src/main/kotlin/booking/model/Table.kt:9-11 class Seated
 src/main/kotlin/booking/model/Table.kt:10-10 method Seated.seatsLeft stub
 src/main/kotlin/booking/model/Table.kt:13-13 function seatsOf
+src/main/kotlin/booking/model/Table.kt:16-16 class Nothing
+src/main/kotlin/booking/model/Table.kt:19-19 class Named
+src/main/kotlin/booking/model/Table.kt:22-22 class Empty
+src/main/kotlin/booking/model/Table.kt:25-25 class Plain
 src/main/kotlin/booking/service/CloseTable.kt:5-9 class CloseTable
 src/main/kotlin/booking/service/CloseTable.kt:6-8 method CloseTable.closeTable stub
 src/test/kotlin/booking/service/CloseTableTest.kt:5-10 class CloseTableTest

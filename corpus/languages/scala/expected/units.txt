@@ -8,6 +8,10 @@ src/main/scala/booking/model/Table.scala:12-12 method Seated.seatsLeft stub
 src/main/scala/booking/model/Table.scala:15-21 class Tables
 src/main/scala/booking/model/Table.scala:16-16 method Tables.seatsOf
 src/main/scala/booking/model/Table.scala:18-20 method Tables.label
+src/main/scala/booking/model/Table.scala:24-24 class Nothing
+src/main/scala/booking/model/Table.scala:27-27 class Named
+src/main/scala/booking/model/Table.scala:30-30 class Empty
+src/main/scala/booking/model/Table.scala:33-33 class Plain
 src/main/scala/booking/service/CloseTable.scala:5-9 class CloseTable
 src/main/scala/booking/service/CloseTable.scala:6-8 method CloseTable.closeTable stub
 src/test/scala/booking/service/CloseTableSpec.scala:5-10 class CloseTableSpec

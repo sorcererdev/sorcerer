@@ -77,10 +77,16 @@
   (real_literal)
 ] @number.inner
 
-; a class with constructor parameters and no body (`data class Table(val n: Int)`) declares data:
-; the parameters are its body, so it is not a stub
+; a data class declares data whatever follows its name (no parameters, supertypes, an empty
+; `{}`): its name stands for its body, so it is never a stub
+(class_declaration
+  (modifiers
+    (class_modifier
+      "data"))
+  (type_identifier) @class.inner)
+
+; a class with constructor parameters and no body (`class Table(val n: Int)`) declares data too:
+; the parameters are its body
 (class_declaration
   (primary_constructor
-    (class_parameter))
-  @class.inner
-  .)
+    (class_parameter)) @class.inner)

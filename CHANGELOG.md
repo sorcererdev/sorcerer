@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Languages: a Kotlin data class, a Scala case class and a Java record with no body are no longer stubs, and Lua units are named by the whole name (`Booking.new`, `Booking:close`), not the last word.
+- Languages: a Kotlin data class, a Scala case class and a Java record are never stubs (a class declared by its parameters alone is not one either), and Lua units are named by the whole name (`Booking.new`, `Booking:close`), not the last word.
 
 ## 0.15.0 — 2026-12-04
 
