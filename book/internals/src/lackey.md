@@ -413,8 +413,9 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    not start leaves the task waiting. Then it is followed and finished as any task.
 6. **Continue** (`start.rs`, `continue_task`, through `TaskRunner::continue_with`), when the
    person takes *do this · continues "…"* (R12): `carried_on` finds the earlier task, which
-   must still be the one `task_to_continue` picks in its file (so an offer left from before a
-   later task there is refused) with a session that is a `SessionId` (else
+   must be the one `task_to_continue` picks now in the file the instruction is written in (so
+   an offer left from before a later task there, or a command naming a task of another file,
+   is refused) with a session that is a `SessionId` (else
    `TaskRefused::CannotContinue`); then the steps of a start (`begin_task`, shared with
    `start_task`) with `Beginning::Continues`: a new record whose `session_id` and
    `session_spend` are the earlier task's and whose `continues` names it, `cost_usd` 0, the
@@ -428,9 +429,9 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    ran on it last. Only `Free` is carried on; the last task's spend and not the finished
    task's, because a task that carried it on and was then stopped, failed or undone spent on
    the session too, and counted from the older figure that spend would be charged twice and
-   taken out of the next task's cap. (Since only the latest task in a file is carried on,
-   such a task is refused before this; the last spend still guards a session a command
-   carries on from another file.) A first run that gets nothing from the agent
+   taken out of the next task's cap. (Since only the latest task in the instruction's own
+   file is carried on, `carried_on` refuses that case first and the finished task is always
+   the last on its session; the last task's spend is then its own.) A first run that gets nothing from the agent
    (`begins_on_an_earlier_session` in `follow.rs`: claude says the session is gone, or the
    process ends before its first line) is `Ending::NotContinued`: the task is `failed`, $0 is
    charged (not the rest of the cap an early end is charged), the note is `session gone` or

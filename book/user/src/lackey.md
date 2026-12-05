@@ -662,8 +662,9 @@ task: an older task that finished is not reached back for, since its session rem
 work you since threw away.
 
 Continuing is refused, with `lackey: task … cannot be continued · do this as a new task`, when
-the earlier task is no longer `done` or `kept`, when a later task was asked in its file, when a task that already carried it on still
-waits on its question (answer that one first), and when its session was found gone before.
+the earlier task is no longer `done` or `kept`, when it is not the latest task asked in the
+file you wrote the instruction in, when a task that already carried it on still waits on its
+question (answer that one first), and when its session was found gone before.
 When the session turns out to be gone at the start (Claude Code deletes old sessions), nothing
 runs and nothing is spent: the new task ends `failed` with `lackey: the earlier task could not
 be continued (its session is gone) · nothing was spent · do this as a new task`, and *do this

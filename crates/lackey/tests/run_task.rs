@@ -2268,6 +2268,23 @@ fn a_finished_task_with_a_later_undone_task_in_its_file_is_not_continued() {
     assert_eq!(after.agent.requests.lock().unwrap().len(), 2);
 }
 
+/// A continue whose instruction is written in another file than the earlier task's is refused:
+/// only the latest task asked in the instruction's own file can be carried on, so a session is
+/// never carried into a file whose own latest task it is not.
+#[test]
+fn a_continue_from_another_file_is_refused() {
+    let after = after_a_finished_task(vec![Step::Finish(0.3)], vec![Step::Finish(0.4)]);
+    let elsewhere = TaskOrder {
+        file: "src/refund.txt".into(),
+        ..follow_up()
+    };
+    let refused = after
+        .runner
+        .continue_with(&elsewhere, &after.earlier.id, |_| {});
+    assert!(matches!(refused, Err(TaskRefused::CannotContinue { .. })));
+    assert_eq!(after.agent.requests.lock().unwrap().len(), 1);
+}
+
 /// A finished task is not continued once a newer task in its file finished too: an offer left
 /// from before is refused, and the newer task is the one to carry on.
 #[test]
