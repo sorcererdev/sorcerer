@@ -803,12 +803,11 @@ fn a_project_trusted_before_this_reading_stays_trusted() {
     let dir = stash_with_two_checks();
     let home = tempfile::TempDir::new().unwrap();
     let list = TrustList::at(home.path());
-    list.trust_commands(dir.path(), DIGEST_OF_STASH_WITH_TWO_CHECKS)
+    // Trusted under the project's own root, the one every trust command records.
+    let project = vendored_project(dir.path());
+    list.trust_commands(&project.root, DIGEST_OF_STASH_WITH_TWO_CHECKS)
         .unwrap();
-    assert_eq!(
-        checks_trusted(Some(&list), &vendored_project(dir.path())),
-        Trusted::Yes
-    );
+    assert_eq!(checks_trusted(Some(&list), &project), Trusted::Yes);
 }
 
 /// The digest 0.11 wrote for `stash_with_two_checks`; it must not change.
