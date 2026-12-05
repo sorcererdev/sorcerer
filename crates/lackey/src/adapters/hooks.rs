@@ -1,23 +1,27 @@
-//! `lackey hook post-tool-use|stop`: the hooks the agent runs. Each asks the server for the
+//! `lackey hook post-tool-use|stop`: the hooks the agent runs. Each tells the server of a `Read`
+//! the agent just made (so it knows which files the agent has seen whole), asks it for the
 //! person's edits since the task last looked and prints what the agent should be told; a hook
 //! never fails the agent (a server that cannot be reached prints nothing), except when the
 //! server has ended: then it stops the agent, so a task does not outlive its editor.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::domain::loopback_message::RequestBody;
+use crate::domain::seen_files::FileRead;
 
 use super::helper_way::{HelperWay, SERVER_GONE, ServerAnswer};
 
-/// The hook's output for an event (`post-tool-use`, `stop`): after a tool call, the edits as
+/// The hook's output for an event (`post-tool-use`, `stop`), given the hook's input (claude's
+/// JSON: the tool's name, input and result): after a tool call, the edits as
 /// `additionalContext`; nothing when there are none, or at the end of the turn. When the
 /// server has ended, `{"continue":false,…}`, which makes the agent stop after this tool call.
 ///
 /// Example: after a `Read`, with `a.txt` edited by the person, the output is
 /// `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"The person changed…"}}`.
-pub fn hook_output(event: &str, way: &HelperWay) -> String {
+pub fn hook_output(event: &str, input: &Value, way: &HelperWay) -> String {
     let answer = way.ask(RequestBody::Edits {
         event: event.to_string(),
+        read: FileRead::of_hook_input(input),
     });
     let reply = match answer {
         ServerAnswer::Reply(reply) => reply,
@@ -72,7 +76,7 @@ mod tests {
             task: "t".into(),
         };
         let output: serde_json::Value =
-            serde_json::from_str(&hook_output("post-tool-use", &way)).unwrap();
+            serde_json::from_str(&hook_output("post-tool-use", &json!({}), &way)).unwrap();
         assert_eq!(output["continue"], false);
         assert_eq!(output["stopReason"], SERVER_GONE);
     }

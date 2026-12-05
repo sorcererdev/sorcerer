@@ -87,15 +87,15 @@ describe('lackey (fake claude)', () => {
 
   it('a stub is offered, done in the buffer through every medium, diffed, journaled and undone', async () => {
     writeFileSync(process.env.LACKEY_E2E_SCRIPT!, JSON.stringify({
-      // the first write is refused with the buffer's text (the stub is unsaved and the agent
-      // read the disk); the agent writes again on it, and that one lands
+      // the write is refused (the stub is unsaved, so the agent cannot have read it whole); the
+      // agent changes the unsaved buffer with edit_file, and that lands
       steps: [
         // the step list, and long enough after it for the status bar to be sent it (at most four
         // times a second, and a task that ends inside the quarter second sends only its end)
         { builtin: 'TodoWrite', input: { todos: [{ content: 'write tax', status: 'in_progress' }, { content: 'say why', status: 'pending' }] } },
         { sleep_ms: 600 },
         { tool: 'write_file', arguments: { path: 'cart.py', text: DONE } },
-        { tool: 'write_file', arguments: { path: 'cart.py', text: DONE } },
+        { tool: 'edit_file', arguments: { path: 'cart.py', old: 'def tax(cart):\n    pass\n', new: 'def tax(cart):\n    return total(cart) * 0.2\n' } },
         { tool: 'ghost', arguments: { file: 'cart.py', line: 6, lines: ['    # rounded to cents?'] } },
         { tool: 'note', arguments: { title: 'Why tax', text: 'Tax is 20% (cart.py:6).' } },
         { tool: 'mark', arguments: { file: 'cart.py', line: 1, text: 'total is a stub too' } },
@@ -224,7 +224,7 @@ describe('lackey (fake claude)', () => {
         { builtin: 'TodoWrite', input: { todos: [{ content: 'write fee', status: 'in_progress' }, { content: 'check fee', status: 'pending' }] } },
         { sleep_ms: 600 },
         { tool: 'write_file', arguments: { path: 'cart.py', text } },
-        { tool: 'write_file', arguments: { path: 'cart.py', text } },
+        { tool: 'edit_file', arguments: { path: 'cart.py', old: 'def fee(cart):\n    pass', new: 'def fee(cart):\n    return 3' } },
       ],
       cost: 0.05,
       result: 'done',

@@ -1,4 +1,4 @@
-//! A medium tool's call, answered: the six tools turned into what the editor shows, and the
+//! A medium tool's call, answered: the seven tools turned into what the editor shows, and the
 //! sentence the agent gets back.
 
 use std::path::PathBuf;
@@ -8,10 +8,14 @@ use serde_json::Value;
 use sorcerer_core::domain::generated_regions::generated_regions_line;
 use sorcerer_core::domain::paths::forward_slashes;
 
+use crate::domain::exact_edit::{EditMissed, with_one_replaced};
+use crate::domain::file_now::FileNow;
 use crate::domain::loopback_message::LoopbackReply;
 use crate::domain::mediums::{Ask, ToolCall, tool_call_of};
 use crate::domain::paths::{is_never_written, project_relative};
 use crate::domain::placement::{QuestionOptions, ReplyKind, ReplyPlace, question_reply_text};
+use crate::domain::prompt::WritesLand;
+use crate::domain::seen_files::Seen;
 use crate::domain::task::{OpenQuestion, TaskState};
 use crate::ports::editor::{Asked, TaskReply, Written};
 
@@ -24,7 +28,8 @@ use super::task_deps::{LiveTask, TaskDeps};
 ///
 /// Example: `write_file` of `src/cancel_booking.py` that lands answers `written:
 /// src/cancel_booking.py (in the editor, unsaved)`; one whose file the person edited since the
-/// agent read it answers an error with the file's text now.
+/// agent read it answers an error with the file's text now, and so does one over a file the agent
+/// has not read whole in this run.
 pub fn answer_tool_call(
     live: &LiveTask,
     name: &str,
@@ -64,6 +69,7 @@ pub fn answer_tool_call(
             Err(why) => LoopbackReply::error(why),
         },
         ToolCall::WriteFile { path, text } => write_file(live, &path, &text, deps),
+        ToolCall::EditFile { path, old, new } => edit_file(live, &path, &old, &new, deps),
         ToolCall::Note { title, text } => {
             live.told(&format!("{title}\n\n{text}"));
             let record = live.record();
@@ -86,55 +92,249 @@ pub fn answer_tool_call(
     }
 }
 
-/// A `write_file`: the path checked, then landed in the editor. The first landing of a file
-/// keeps its text before, for undo and the diff view.
+/// A `write_file`, which replaces a file's whole text:
+///
+/// 1. the path checked (`Target::writable`);
+/// 2. refused when the file exists and the agent has not seen all of its text now in this run
+///    (`why_a_write_may_not_land`): bug #16, a task that had read 16 of 161 lines wrote
+///    `PLACEHOLDER` over them;
+/// 3. landed through the editor (`land`), which refuses it if the file changed since step 2;
+///    the agent wrote the whole text, so it has seen it.
 fn write_file(live: &LiveTask, path: &str, text: &str, deps: &TaskDeps) -> LoopbackReply {
-    let relative = match writable(path, deps) {
-        Ok(relative) => relative,
+    let target = match Target::writable(path, deps) {
+        Ok(target) => target,
         Err(why) => return LoopbackReply::error(why),
     };
-    let shown = forward_slashes(&relative);
-    match deps.editor.write_file(&live.id, &relative, text) {
-        Written::Landed { before } => {
-            let _ = deps
-                .journal
-                .keep_before(&live.id, &shown, before.as_deref());
+    let now = deps.editor.file_now(&target.relative);
+    if let Some(why) = why_a_write_may_not_land(live, &target, &now) {
+        return refused(live, deps, "write_file refused", why);
+    }
+    land(live, deps, &target, Landing::whole(text, &now))
+}
+
+/// Why a `write_file` over the file as it is `now` may not land, as the agent is told it; `None`
+/// when it may. A new file may always be written. An existing one may be only when the agent
+/// has seen all of its text now in this run: by a whole `Read` of its own, or by writing that
+/// text itself. Nothing else counts, not even the text a refusal hands over: claude can cut a
+/// long tool result, so the agent may not have had all of it. A file that is not UTF-8 text is
+/// never written.
+///
+/// Example: a 161-line file the agent read 16 lines of answers `not_seen_whole_text` with its
+/// text now.
+fn why_a_write_may_not_land(live: &LiveTask, target: &Target, now: &FileNow) -> Option<String> {
+    let shown = &target.shown;
+    let current = match now {
+        FileNow::Absent => return None,
+        FileNow::Unreadable(why) => return Some(unreadable_text(shown, why)),
+        FileNow::Text(current) => current,
+    };
+    match live.has_seen_whole(shown, current) {
+        Seen::Whole => None,
+        Seen::WholeBeforeItChanged => {
+            Some(with_the_text_now(&changed_since_seen_text(shown), current))
+        }
+        Seen::NotWhole => Some(with_the_text_now(&not_seen_whole_text(shown), current)),
+    }
+}
+
+/// An `edit_file`: `old`, found exactly once in the file's text now, replaced by `new`, and the
+/// result landed as a `write_file` lands (undo, the text before, "moved on" and the journal
+/// alike). It needs no read of the whole file, so it is the way to change a file too long to
+/// `Read` whole; a file the agent had seen whole stays seen whole.
+///
+/// Example: `old` that is in the file 3 times answers `refused: src/a.txt: the text to replace is
+/// in the file 3 times; give enough of it to be found once`.
+fn edit_file(live: &LiveTask, path: &str, old: &str, new: &str, deps: &TaskDeps) -> LoopbackReply {
+    let target = match Target::writable(path, deps) {
+        Ok(target) => target,
+        Err(why) => return LoopbackReply::error(why),
+    };
+    let now = deps.editor.file_now(&target.relative);
+    match edited_text(&target, &now, old, new) {
+        Ok(text) => {
+            let seen = seen_once_edited(live, &target, &now);
+            land(live, deps, &target, Landing::part(&text, &now, seen))
+        }
+        Err(why) => refused(live, deps, "edit_file refused", why),
+    }
+}
+
+/// The file's text with the edit made, or why it cannot be, as the agent is told it: there is
+/// no such file, it is not UTF-8 text (never pointed at `write_file`), or `old` is not in it
+/// exactly once.
+fn edited_text(target: &Target, now: &FileNow, old: &str, new: &str) -> Result<String, String> {
+    let shown = &target.shown;
+    let current = match now {
+        FileNow::Text(current) => current,
+        FileNow::Absent => {
+            return Err(format!(
+                "refused: {shown}: {}",
+                EditMissed::NoSuchFile.text()
+            ));
+        }
+        FileNow::Unreadable(why) => return Err(unreadable_text(shown, why)),
+    };
+    with_one_replaced(current, old, new)
+        .map_err(|missed| format!("refused: {shown}: {}", missed.text()))
+}
+
+/// Whether the agent will have seen all of a file once its edit lands: only when it had seen
+/// all of the text the edit changes.
+fn seen_once_edited(live: &LiveTask, target: &Target, now: &FileNow) -> SeenOnceLanded {
+    let seen = now
+        .text()
+        .map(|current| live.has_seen_whole(&target.shown, current));
+    match seen {
+        Some(Seen::Whole) => SeenOnceLanded::All,
+        _ => SeenOnceLanded::NotAll,
+    }
+}
+
+/// A file a medium writes: relative to the root, and as the agent is told it (with `/`).
+struct Target {
+    relative: PathBuf,
+    shown: String,
+}
+
+impl Target {
+    /// The file at `path`, when the task may write it (`writable`); else why not.
+    fn writable(path: &str, deps: &TaskDeps) -> Result<Target, String> {
+        let relative = writable(path, deps)?;
+        let shown = forward_slashes(&relative);
+        Ok(Target { relative, shown })
+    }
+}
+
+/// Whether the agent has seen all of a file's text once a new text lands in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SeenOnceLanded {
+    All,
+    NotAll,
+}
+
+/// A file's new text on its way to the editor: the medium that made it, the file as the medium
+/// found it (the editor refuses the landing when it is no longer so), and whether the agent will
+/// have seen all of the file once it lands.
+struct Landing<'a> {
+    medium: &'static str,
+    text: &'a str,
+    expected: &'a FileNow,
+    seen_once_landed: SeenOnceLanded,
+}
+
+impl<'a> Landing<'a> {
+    /// A `write_file`'s text: the agent wrote all of it.
+    fn whole(text: &'a str, expected: &'a FileNow) -> Landing<'a> {
+        Landing {
+            medium: "write_file",
+            text,
+            expected,
+            seen_once_landed: SeenOnceLanded::All,
+        }
+    }
+
+    /// An `edit_file`'s text.
+    fn part(text: &'a str, expected: &'a FileNow, seen_once_landed: SeenOnceLanded) -> Landing<'a> {
+        Landing {
+            medium: "edit_file",
+            text,
+            expected,
+            seen_once_landed,
+        }
+    }
+}
+
+/// A new text landed in the editor. The first landing of a file keeps its text before, for undo
+/// and the diff view. What landed (the editor may keep its own line endings, or a question of
+/// the task's) counts as seen when the agent had all of it.
+fn land(live: &LiveTask, deps: &TaskDeps, target: &Target, landing: Landing) -> LoopbackReply {
+    let shown = &target.shown;
+    let refused_heading = format!("{} refused", landing.medium);
+    let written =
+        deps.editor
+            .write_file(&live.id, &target.relative, landing.text, landing.expected);
+    match written {
+        Written::Landed { before, after } => {
+            let _ = deps.journal.keep_before(&live.id, shown, before.as_deref());
             // the first landing decides: a file the task created stays new
-            live.changed_file(&shown, before.is_none());
-            let reply = LoopbackReply::text(written_text(&shown, text));
-            journaled(live, deps, "write_file", &shown, reply)
+            live.changed_file(shown, before.is_none());
+            if landing.seen_once_landed == SeenOnceLanded::All {
+                live.wrote(shown, &after);
+            }
+            let reply =
+                LoopbackReply::text(written_text(shown, landing.text, deps.editor.writes_land()));
+            journaled(live, deps, landing.medium, shown, reply)
         }
         Written::MovedOn { now } => {
-            let why = format!(
-                "refused: {shown} changed since you read it (the person's edits win). Its text now:\n{now}"
-            );
+            let why = with_the_text_now(&changed_since_seen_text(shown), &now);
             journaled(
                 live,
                 deps,
-                "write_file refused",
-                &shown,
+                &refused_heading,
+                shown,
                 LoopbackReply::error(why),
             )
         }
-        Written::Refused(why) => {
-            let why = format!("refused: {shown}: {why}");
-            journaled(
-                live,
-                deps,
-                "write_file refused",
-                &why,
-                LoopbackReply::error(why.clone()),
-            )
-        }
+        Written::Refused(why) => refused(
+            live,
+            deps,
+            &refused_heading,
+            format!("refused: {shown}: {why}"),
+        ),
     }
+}
+
+/// A medium's call refused: journaled under `heading` with why, and answered as an error.
+fn refused(live: &LiveTask, deps: &TaskDeps, heading: &str, why: String) -> LoopbackReply {
+    journaled(live, deps, heading, &why, LoopbackReply::error(why.clone()))
+}
+
+/// A refusal with the file's text now after it, so the agent sees what is there (it does not
+/// count as reading the file: claude can cut a long tool result).
+fn with_the_text_now(why: &str, now: &str) -> String {
+    format!("{why} Its text now:\n{now}")
+}
+
+/// Why a write over a file that changed since the agent last read or wrote it is refused.
+///
+/// Example: `refused: src/cancel.py changed since you last read or wrote it (the person's edits
+/// win). …`.
+fn changed_since_seen_text(shown: &str) -> String {
+    format!(
+        "refused: {shown} changed since you last read or wrote it (the person's edits win). Read it whole again with Read and write again, or change it with edit_file."
+    )
+}
+
+/// Why a `write_file` over a file the agent has not read whole is refused.
+///
+/// Example: `refused: src/workout.rs: write_file replaces the whole file, and in this run you
+/// have not read all of it with Read. …`.
+fn not_seen_whole_text(shown: &str) -> String {
+    format!(
+        "refused: {shown}: write_file replaces the whole file, and in this run you have not read all of it with Read. Read it whole with Read and write again, or change it with edit_file. A file too long to Read whole, or one the person's editor holds with unsaved edits (Read shows the disk), is changed with edit_file."
+    )
+}
+
+/// Why a medium does not touch a file that is not UTF-8 text.
+///
+/// Example: `refused: assets/logo.bin: lackey changes only UTF-8 text files, and this one cannot
+/// be read as one (stream did not contain valid UTF-8); leave it as it is.`
+fn unreadable_text(shown: &str, why: &str) -> String {
+    format!(
+        "refused: {shown}: lackey changes only UTF-8 text files, and this one cannot be read as one ({why}); leave it as it is."
+    )
 }
 
 /// The answer to a landed write: where it landed, and spellbook's line when the file holds a
 /// generated region.
 ///
-/// Example: `written: src/cancel.py (in the editor, unsaved)`.
-fn written_text(shown: &str, text: &str) -> String {
-    let landed = format!("written: {shown} (in the editor, unsaved)");
+/// Example: `written: src/cancel.py (in the editor, unsaved)`; from the terminal, `written:
+/// src/cancel.py (saved to the disk)`.
+fn written_text(shown: &str, text: &str, lands: WritesLand) -> String {
+    let landed = match lands {
+        WritesLand::InTheEditor => format!("written: {shown} (in the editor, unsaved)"),
+        WritesLand::OnTheDisk => format!("written: {shown} (saved to the disk)"),
+    };
     match generated_regions_line([text]) {
         Some(line) => format!("{landed}\n{line}"),
         None => landed,

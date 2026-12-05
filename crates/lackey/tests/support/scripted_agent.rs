@@ -10,6 +10,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError};
 use lackey::adapters::loopback::ask_loopback;
 use lackey::domain::agent_event::{AgentEvent, Finished};
 use lackey::domain::loopback_message::{LoopbackReply, LoopbackRequest, RequestBody};
+use lackey::domain::seen_files::FileRead;
 use lackey::domain::session_spend::CostReported;
 use lackey::ports::agent::{Agent, NextEvent, Running, TaskRequest};
 use serde_json::{Value, json};
@@ -22,8 +23,18 @@ pub enum Step {
     Tool(&'static str, Value),
     /// The hook after a tool call.
     Hook,
+    /// A `Read` of a file (relative to the root) on the disk, and the hook after it, which says
+    /// which lines it showed, as claude's does: from `start_line`, `limit` lines (to the end
+    /// when `None`).
+    Read {
+        path: String,
+        start_line: u64,
+        limit: Option<u64>,
+    },
     /// A permission question about a command.
     Bash(&'static str),
+    /// A request with this body, as a helper process would send it.
+    Request(RequestBody),
     /// Waits for the step's milliseconds.
     Sleep(u64),
     /// Runs this, as a test moves a clock.
@@ -40,6 +51,37 @@ pub fn tool_use(name: &str, input: Value) -> Step {
         input,
         parent: None,
     })
+}
+
+/// A `Read` of the whole of a file.
+pub fn read_whole(path: &str) -> Step {
+    Step::Read {
+        path: path.to_string(),
+        start_line: 1,
+        limit: None,
+    }
+}
+
+/// What claude's hook reports of a `Read` of the file on the disk: `limit` lines from `start`
+/// (from 1), with their line endings, and how many the file has. The path is made absolute, as
+/// claude reports it.
+fn read_on_disk(root: &std::path::Path, path: &str, start: u64, limit: Option<u64>) -> FileRead {
+    let full = root.join(path);
+    let text = std::fs::read_to_string(&full).unwrap_or_default();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let shown: Vec<&str> = lines
+        .iter()
+        .skip(start.saturating_sub(1) as usize)
+        .take(limit.map_or(usize::MAX, |limit| limit as usize))
+        .copied()
+        .collect();
+    FileRead {
+        path: full.to_string_lossy().into_owned(),
+        start_line: start,
+        lines_shown: shown.len() as u64,
+        total_lines: lines.len() as u64,
+        text: shown.concat(),
+    }
 }
 
 #[derive(Default)]
@@ -116,11 +158,21 @@ impl Agent for ScriptedAgent {
                     }),
                     Step::Hook => call(RequestBody::Edits {
                         event: "post-tool-use".into(),
+                        read: None,
+                    }),
+                    Step::Read {
+                        path,
+                        start_line,
+                        limit,
+                    } => call(RequestBody::Edits {
+                        event: "post-tool-use".into(),
+                        read: Some(read_on_disk(&request.root, &path, start_line, limit)),
                     }),
                     Step::Bash(command) => call(RequestBody::Permission {
                         tool: "Bash".into(),
                         input: json!({ "command": command }),
                     }),
+                    Step::Request(body) => call(body),
                     Step::Sleep(ms) => std::thread::sleep(Duration::from_millis(ms)),
                     Step::Do(run) => run(),
                     Step::Finish(cost) => {

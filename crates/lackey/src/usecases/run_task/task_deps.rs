@@ -15,6 +15,7 @@ use sorcerer_models::ports::decider::Decider;
 
 use crate::domain::config::LackeyConfig;
 use crate::domain::log_text::title_of;
+use crate::domain::seen_files::{Seen, SeenFiles};
 use crate::domain::status::CommandVerdict;
 use crate::domain::task::{OpenQuestion, TaskFile, TaskRecord, TaskState};
 use crate::domain::token_cost::{Prices, Spend, TokenUsage, UsageSeen};
@@ -84,6 +85,9 @@ pub struct LiveTask {
     verdicts: Mutex<Verdicts>,
     /// What the task's line says besides the record and the spend.
     pub(super) shown: Mutex<Shown>,
+    /// The files the agent has seen whole in this run, and at which text. A resumed run starts
+    /// with none: the files may have changed while the task waited.
+    seen: Mutex<SeenFiles>,
     pub cancel: Cancel,
 }
 
@@ -122,6 +126,7 @@ impl LiveTask {
             told: Mutex::new(Vec::new()),
             used: Mutex::new(UsageSeen::default()),
             verdicts: Mutex::new(Verdicts::default()),
+            seen: Mutex::new(SeenFiles::default()),
             cancel: Cancel::default(),
         }
     }
@@ -150,6 +155,21 @@ impl LiveTask {
                 });
             }
         });
+    }
+
+    /// A whole `Read` of the main agent's showed `text` (`path` relative to the root, with `/`).
+    pub fn read_whole(&self, path: &str, text: &str) {
+        lock(&self.seen).read_whole(path, text);
+    }
+
+    /// The agent's own write landed as `text`.
+    pub fn wrote(&self, path: &str, text: &str) {
+        lock(&self.seen).wrote(path, text);
+    }
+
+    /// Whether the agent has seen all of the file as it holds `now`, in this run.
+    pub fn has_seen_whole(&self, path: &str, now: &str) -> Seen {
+        lock(&self.seen).seen(path, now)
     }
 
     /// One call's tokens, as the stream showed them.

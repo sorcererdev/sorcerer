@@ -7,13 +7,17 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use lackey::adapters::disk_editor::DiskEditor;
+use lackey::adapters::notes_dir::NotesDir;
 use lackey::adapters::task_runner::TaskRunner;
 use lackey::domain::agent_event::{AgentEvent, Finished};
 use lackey::domain::edits_text::FileEdit;
-use lackey::domain::loopback_message::RequestBody;
+use lackey::domain::file_now::FileNow;
+use lackey::domain::loopback_message::{LoopbackReply, RequestBody};
 use lackey::domain::mediums::MarkSeverity;
 use lackey::domain::placement::ReplyPlace;
 use lackey::domain::plan::{Step as PlanStep, StepState};
+use lackey::domain::seen_files::{FileRead, ReadCovers};
 use lackey::domain::status::TaskProgress;
 use lackey::domain::task::{FilesSettled, OpenQuestion, TaskRecord, TaskState};
 use lackey::domain::token_cost::{Pricing, TokenUsage};
@@ -26,7 +30,9 @@ use sorcerer_core::domain::errand::Errand;
 use sorcerer_models::adapters::anthropic::dearest_shipped_price;
 use sorcerer_models::domain::decide::{Answer, Confidence, Question, Weighed};
 use sorcerer_models::ports::decider::Decider;
-use support::{MovableClock, RecordingEditor, ScriptedAgent, Step, StubJev, TempProject, tool_use};
+use support::{
+    MovableClock, RecordingEditor, ScriptedAgent, Step, StubJev, TempProject, read_whole, tool_use,
+};
 
 const BOOKING: &str = "def handle(self):\n    delete(booking)\n";
 
@@ -92,6 +98,7 @@ fn an_agent_that_calls_back_before_its_start_returns_finds_its_task() {
     let agent = Arc::new(ScriptedAgent {
         plays_before_start_returns: true,
         ..ScriptedAgent::playing(vec![
+            read_whole("src/cancel.txt"),
             Step::Tool(
                 "write_file",
                 json!({ "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" }),
@@ -103,7 +110,7 @@ fn an_agent_that_calls_back_before_its_start_returns_finds_its_task() {
     let record = runner.run(&order()).unwrap();
     assert_eq!(
         replies_text(&agent),
-        ["written: src/cancel.txt (in the editor, unsaved)"]
+        ["", "written: src/cancel.txt (in the editor, unsaved)"]
     );
     assert_eq!(record.state, TaskState::Done);
 }
@@ -126,6 +133,7 @@ fn a_task_that_writes_a_file_lands_it_in_the_editor_and_finishes_done() {
     let run = run(
         vec![
             tool_use("Read", json!({ "file_path": "src/cancel.txt" })),
+            read_whole("src/cancel.txt"),
             Step::Tool(
                 "write_file",
                 json!({ "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" }),
@@ -150,6 +158,7 @@ fn a_task_that_writes_a_file_lands_it_in_the_editor_and_finishes_done() {
     assert_eq!(
         replies_text(&run.agent),
         [
+            "",
             "written: src/cancel.txt (in the editor, unsaved)",
             "",
             "shown"
@@ -208,6 +217,7 @@ fn the_persons_edits_reach_the_agent_and_a_write_over_them_is_refused() {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
     let editor = Arc::new(RecordingEditor::at(&project.root));
     let agent = Arc::new(ScriptedAgent::playing(vec![
+        read_whole("src/cancel.txt"),
         Step::Tool(
             "write_file",
             json!({ "path": "src/cancel.txt", "text": "class TooLate: pass\n" }),
@@ -215,8 +225,8 @@ fn the_persons_edits_reach_the_agent_and_a_write_over_them_is_refused() {
         Step::Sleep(300),
         Step::Hook,
         Step::Tool(
-            "write_file",
-            json!({ "path": "src/cancel.txt", "text": "class TooLate: pass\nx = 1\n" }),
+            "edit_file",
+            json!({ "path": "src/cancel.txt", "old": "pass\n", "new": "pass\nx = 1\n" }),
         ),
         Step::Finish(0.1),
     ]));
@@ -231,20 +241,20 @@ fn the_persons_edits_reach_the_agent_and_a_write_over_them_is_refused() {
     typing.join().unwrap();
     let replies = agent.replies();
     assert!(
-        replies[1]
+        replies[2]
             .text
             .starts_with("The person changed these files"),
         "{:?}",
-        replies[1]
+        replies[2]
     );
     assert!(
-        replies[1].text.contains("+class TooLateToCancel: pass"),
+        replies[2].text.contains("+class TooLateToCancel: pass"),
         "{:?}",
-        replies[1]
+        replies[2]
     );
-    // the look moved with the hook: the second write builds on the person's text, so it lands
+    // the look moved with the hook: the edit builds on the person's text, so it lands
     assert_eq!(
-        replies[2].text,
+        replies[3].text,
         "written: src/cancel.txt (in the editor, unsaved)"
     );
     assert_eq!(record.state, TaskState::Done);
@@ -257,6 +267,7 @@ fn a_write_the_person_moved_on_is_refused_with_the_text_now() {
     let run = run_with(
         TempProject::with(&[("src/cancel.txt", BOOKING)]),
         vec![
+            read_whole("src/cancel.txt"),
             Step::Tool(
                 "write_file",
                 json!({ "path": "src/cancel.txt", "text": "one\n" }),
@@ -272,10 +283,11 @@ fn a_write_the_person_moved_on_is_refused_with_the_text_now() {
         |_| {},
     );
     // nothing moved: both land
-    assert_eq!(replies_text(&run.agent).len(), 2);
+    assert_eq!(replies_text(&run.agent).len(), 3);
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
     let editor = Arc::new(RecordingEditor::at(&project.root));
     let agent = Arc::new(ScriptedAgent::playing(vec![
+        read_whole("src/cancel.txt"),
         Step::Tool(
             "write_file",
             json!({ "path": "src/cancel.txt", "text": "one\n" }),
@@ -296,12 +308,12 @@ fn a_write_the_person_moved_on_is_refused_with_the_text_now() {
     });
     runner.follow(started);
     typing.join().unwrap();
-    let refused = &agent.replies()[1];
+    let refused = &agent.replies()[2];
     assert!(refused.is_error);
     assert!(
         refused
             .text
-            .starts_with("refused: src/cancel.txt changed since you read it"),
+            .starts_with("refused: src/cancel.txt changed since you last read or wrote it"),
         "{}",
         refused.text
     );
@@ -311,6 +323,668 @@ fn a_write_the_person_moved_on_is_refused_with_the_text_now() {
         refused.text
     );
     assert_eq!(editor.buffer("src/cancel.txt").as_deref(), Some("mine\n"));
+}
+
+// Seen before written (lackey bug #16): `write_file` replaces a file only when the agent has
+// seen all of its text in this run, by a whole `Read` of its own or by writing it. In the dry run
+// a resumed task that had read 16 of a file's 161 lines wrote `PLACEHOLDER` over it.
+
+/// A file of 161 numbered lines, as the dry run's `workout.rs` had.
+fn workout() -> String {
+    (1..=161).map(|n| format!("line {n}\n")).collect()
+}
+
+fn write_workout(text: &str) -> Step {
+    Step::Tool(
+        "write_file",
+        json!({ "path": "src/workout.rs", "text": text }),
+    )
+}
+
+fn with_workout() -> TempProject {
+    TempProject::with(&[("src/cancel.txt", BOOKING), ("src/workout.rs", &workout())])
+}
+
+/// A task over a project holding `src/workout.rs`, on the recording editor.
+fn run_over_workout(script: Vec<Step>) -> Run {
+    run_with(with_workout(), script, &[], |_| {})
+}
+
+/// A task over `project` on the terminal's editor, which writes to the disk; the agent's replies.
+fn run_on_the_disk(project: &TempProject, script: Vec<Step>) -> Vec<LoopbackReply> {
+    let editor = Arc::new(DiskEditor::new(
+        project.root.clone(),
+        NotesDir::under(&project.root),
+    ));
+    let agent = Arc::new(ScriptedAgent::playing(script));
+    let runner = TaskRunner::open(project.deps(editor, agent.clone())).unwrap();
+    runner.run(&order()).unwrap();
+    agent.replies()
+}
+
+fn assert_refused_as_not_read(reply: &LoopbackReply) {
+    assert!(reply.is_error, "{reply:?}");
+    assert!(
+        reply
+            .text
+            .starts_with("refused: src/workout.rs: write_file replaces the whole file"),
+        "{}",
+        reply.text
+    );
+    assert!(
+        reply.text.contains("Read it whole with Read") && reply.text.contains("edit_file"),
+        "{}",
+        reply.text
+    );
+    assert!(
+        reply
+            .text
+            .ends_with(&format!("Its text now:\n{}", workout())),
+        "{}",
+        reply.text
+    );
+}
+
+#[test]
+fn a_write_over_a_file_the_agent_has_not_read_is_refused_with_its_text() {
+    let run = run_over_workout(vec![write_workout("PLACEHOLDER"), Step::Finish(0.1)]);
+    assert_refused_as_not_read(&run.agent.replies()[0]);
+    assert_eq!(run.editor.buffer("src/workout.rs"), None);
+    assert_eq!(run.project.read("src/workout.rs"), workout());
+    assert!(run.record.files.is_empty());
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert!(
+        journal.contains("## write_file refused\n\nrefused: src/workout.rs"),
+        "{journal}"
+    );
+}
+
+/// The text a refusal hands over does not count as reading the file: claude can cut a long tool
+/// result, and the agent would write over what it never got. Only a whole `Read` lets it write.
+#[test]
+fn from_the_terminal_a_refusals_text_does_not_count_and_a_whole_read_does() {
+    let project = with_workout();
+    let replies = run_on_the_disk(
+        &project,
+        vec![
+            write_workout("PLACEHOLDER"),
+            write_workout("PLACEHOLDER"),
+            read_whole("src/workout.rs"),
+            write_workout("fn main() {}\n"),
+            Step::Finish(0.1),
+        ],
+    );
+    assert_refused_as_not_read(&replies[0]);
+    assert_refused_as_not_read(&replies[1]);
+    // from the terminal the write is on the disk, and the answer says so
+    assert_eq!(
+        replies[3].text,
+        "written: src/workout.rs (saved to the disk)"
+    );
+    assert_eq!(project.read("src/workout.rs"), "fn main() {}\n");
+}
+
+/// The dry run's own shape: 16 lines read of 161, then a whole-file write.
+#[test]
+fn a_write_after_a_partial_read_is_refused() {
+    let run = run_over_workout(vec![
+        Step::Read {
+            path: "src/workout.rs".into(),
+            start_line: 112,
+            limit: Some(16),
+        },
+        write_workout("PLACEHOLDER"),
+        Step::Finish(0.1),
+    ]);
+    assert_refused_as_not_read(&run.agent.replies()[1]);
+    assert_eq!(run.editor.buffer("src/workout.rs"), None);
+}
+
+#[test]
+fn a_write_after_a_whole_read_lands() {
+    let run = run_over_workout(vec![
+        read_whole("src/workout.rs"),
+        write_workout("fn main() {}\n"),
+        Step::Finish(0.1),
+    ]);
+    assert_eq!(
+        replies_text(&run.agent),
+        ["", "written: src/workout.rs (in the editor, unsaved)"]
+    );
+    assert_eq!(
+        run.editor.buffer("src/workout.rs").as_deref(),
+        Some("fn main() {}\n")
+    );
+}
+
+/// Claude's `Read` names the file by its full path; one named relative to the root counts the
+/// same.
+#[test]
+fn a_whole_read_named_relative_to_the_root_counts_too() {
+    let read = FileRead {
+        path: "src/workout.rs".into(),
+        start_line: 1,
+        lines_shown: 161,
+        total_lines: 161,
+        text: workout(),
+    };
+    let run = run_over_workout(vec![
+        Step::Request(RequestBody::Edits {
+            event: "post-tool-use".into(),
+            read: Some(read),
+        }),
+        write_workout("fn main() {}\n"),
+        Step::Finish(0.1),
+    ]);
+    assert_eq!(
+        replies_text(&run.agent),
+        ["", "written: src/workout.rs (in the editor, unsaved)"]
+    );
+}
+
+#[test]
+fn a_new_file_needs_no_read_and_a_file_the_task_wrote_needs_no_second_read() {
+    let run = run_over_workout(vec![
+        Step::Tool(
+            "write_file",
+            json!({ "path": "src/new.rs", "text": "one\n" }),
+        ),
+        Step::Tool(
+            "write_file",
+            json!({ "path": "src/new.rs", "text": "two\n" }),
+        ),
+        Step::Finish(0.1),
+    ]);
+    assert_eq!(
+        replies_text(&run.agent),
+        [
+            "written: src/new.rs (in the editor, unsaved)",
+            "written: src/new.rs (in the editor, unsaved)"
+        ]
+    );
+    assert_eq!(run.editor.buffer("src/new.rs").as_deref(), Some("two\n"));
+}
+
+/// A whole read is of the text then: once the file changes, a write over it is refused with the
+/// text now, and that text does not count either.
+#[test]
+fn a_whole_read_of_text_that_changed_since_is_refused_with_the_text_now() {
+    let project = with_workout();
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let person = editor.clone();
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        read_whole("src/workout.rs"),
+        Step::Do(Arc::new(move || {
+            person.person_edits("src/workout.rs", "mine\n");
+        })),
+        write_workout("fn main() {}\n"),
+        write_workout("fn main() {}\n"),
+        Step::Finish(0.1),
+    ]));
+    let runner = TaskRunner::open(project.deps(editor.clone(), agent.clone())).unwrap();
+    runner.run(&order()).unwrap();
+    let replies = agent.replies();
+    for refused in &replies[1..3] {
+        assert!(refused.is_error);
+        assert!(
+            refused
+                .text
+                .starts_with("refused: src/workout.rs changed since you last read or wrote it"),
+            "{}",
+            refused.text
+        );
+        assert!(
+            refused.text.ends_with("Its text now:\nmine\n"),
+            "{}",
+            refused.text
+        );
+    }
+    assert_eq!(editor.buffer("src/workout.rs").as_deref(), Some("mine\n"));
+}
+
+/// The person's edit handed to the agent as a diff in the hook does not count as seeing the new
+/// text (a long diff can be cut too): the next whole-file write is refused, and an `edit_file`
+/// lands.
+#[test]
+fn a_diff_the_hook_hands_over_does_not_count_as_seeing_the_file() {
+    let project = with_workout();
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let person = editor.clone();
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        read_whole("src/workout.rs"),
+        write_workout("one\ntwo\n"),
+        Step::Do(Arc::new(move || {
+            person.person_edits("src/workout.rs", "one\nmine\n");
+        })),
+        Step::Hook,
+        write_workout("one\ntwo\nthree\n"),
+        edit_workout("mine\n", "mine\nthree\n"),
+        Step::Finish(0.1),
+    ]));
+    let runner = TaskRunner::open(project.deps(editor.clone(), agent.clone())).unwrap();
+    runner.run(&order()).unwrap();
+    let replies = agent.replies();
+    assert!(replies[2].text.contains("+mine"), "{:?}", replies[2]);
+    assert!(replies[3].is_error, "{:?}", replies[3]);
+    assert_eq!(
+        replies[4].text,
+        "written: src/workout.rs (in the editor, unsaved)"
+    );
+    assert_eq!(
+        editor.buffer("src/workout.rs").as_deref(),
+        Some("one\nmine\nthree\n")
+    );
+}
+
+/// The dry run's task: it read the file whole, asked, and was resumed with the answer. The
+/// resumed run has seen nothing yet (the file may have changed while it waited), so its first
+/// write is refused; it reads the file and writes again, and that lands.
+#[test]
+fn a_resumed_task_reads_again_before_it_writes() {
+    let parked = parked_in(
+        with_workout(),
+        vec![read_whole("src/workout.rs"), Step::Finish(0.3)],
+        vec![vec![
+            write_workout("PLACEHOLDER"),
+            read_whole("src/workout.rs"),
+            write_workout("fn main() {}\n"),
+            Step::Finish(0.4),
+        ]],
+    );
+    let record = parked.answer("keep the table").unwrap();
+    let replies = parked.agent.replies();
+    // the first run's read, then the resumed run's three calls
+    assert_eq!(replies.len(), 4, "{replies:?}");
+    assert_refused_as_not_read(&replies[1]);
+    assert_eq!(
+        replies[3].text,
+        "written: src/workout.rs (in the editor, unsaved)"
+    );
+    assert_eq!(
+        parked.editor.buffer("src/workout.rs").as_deref(),
+        Some("fn main() {}\n")
+    );
+    assert_eq!(record.state, TaskState::Done);
+}
+
+/// claude's `PostToolUse` input, as claude 2.1.332's hook schema has it (`session_id`,
+/// `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`, `tool_name`, `tool_input`,
+/// `tool_response`, `tool_use_id`, `duration_ms`, and `agent_id` with `agent_type` only from
+/// within a subagent), with the `Read` result a session file keeps as `toolUseResult`.
+fn read_hook_input(offset: Option<u64>, from_a_subagent: bool) -> Value {
+    let (start, shown) = offset.map_or((1, 161), |offset| (offset, 16));
+    let mut input = json!({
+        "session_id": "a37516c5-7d21-43a8-be29-76ead6f94256",
+        "transcript_path": "/home/p/.claude/projects/-p/a37516c5-7d21-43a8-be29-76ead6f94256.jsonl",
+        "cwd": "/p",
+        "permission_mode": "default",
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Read",
+        "tool_input": { "file_path": "/p/src/workout.rs" },
+        "tool_response": {
+            "type": "text",
+            "file": {
+                "filePath": "/p/src/workout.rs",
+                "content": "…",
+                "numLines": shown,
+                "startLine": start,
+                "totalLines": 161
+            }
+        },
+        "tool_use_id": "toolu_01AbCdEf",
+        "duration_ms": 12
+    });
+    if let Some(offset) = offset {
+        input["tool_input"]["offset"] = json!(offset);
+        input["tool_input"]["limit"] = json!(16);
+    }
+    if from_a_subagent {
+        input["agent_id"] = json!("a5e2c9f1");
+        input["agent_type"] = json!("general-purpose");
+    }
+    input
+}
+
+#[test]
+fn a_reads_hook_input_says_which_lines_it_showed() {
+    let read = FileRead::of_hook_input(&read_hook_input(Some(112), false)).unwrap();
+    assert_eq!(
+        read,
+        FileRead {
+            path: "/p/src/workout.rs".into(),
+            start_line: 112,
+            lines_shown: 16,
+            total_lines: 161,
+            text: "…".into(),
+        }
+    );
+    assert_eq!(read.covers(), ReadCovers::Part);
+    let whole = FileRead::of_hook_input(&read_hook_input(None, false)).unwrap();
+    assert_eq!(whole.covers(), ReadCovers::WholeFile);
+    let other_tool = json!({ "tool_name": "Grep", "tool_response": {} });
+    assert_eq!(FileRead::of_hook_input(&other_tool), None);
+}
+
+/// A subagent's `Read` puts the text in the subagent's conversation, not the main agent's: it
+/// gives no credit.
+#[test]
+fn a_subagents_read_is_not_the_agents() {
+    assert_eq!(FileRead::of_hook_input(&read_hook_input(None, true)), None);
+    let mut typed_only = read_hook_input(None, false);
+    typed_only["agent_type"] = json!("general-purpose");
+    assert_eq!(FileRead::of_hook_input(&typed_only), None);
+}
+
+// A file that is not UTF-8 text is not "no such file": a write over it would be journaled as
+// creating it, and undo would delete it.
+
+fn with_latin1() -> TempProject {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    std::fs::write(project.root.join("src/menu.txt"), LATIN1).unwrap();
+    project
+}
+
+/// `café = 1` in Latin-1: the `é` is one byte, which is not UTF-8.
+const LATIN1: &[u8] = b"caf\xe9 = 1\n";
+
+fn assert_refused_as_not_text(reply: &LoopbackReply) {
+    assert!(reply.is_error, "{reply:?}");
+    assert!(
+        reply
+            .text
+            .starts_with("refused: src/menu.txt: lackey changes only UTF-8 text files"),
+        "{}",
+        reply.text
+    );
+    assert!(!reply.text.contains("write_file"), "{}", reply.text);
+}
+
+fn latin1_script() -> Vec<Step> {
+    vec![
+        read_whole("src/menu.txt"),
+        Step::Tool(
+            "write_file",
+            json!({ "path": "src/menu.txt", "text": "PLACEHOLDER" }),
+        ),
+        Step::Tool(
+            "edit_file",
+            json!({ "path": "src/menu.txt", "old": "caf", "new": "bar" }),
+        ),
+        Step::Finish(0.1),
+    ]
+}
+
+#[test]
+fn a_file_that_is_not_text_is_never_written_in_the_editor() {
+    let run = run_with(with_latin1(), latin1_script(), &[], |_| {});
+    let replies = run.agent.replies();
+    assert_refused_as_not_text(&replies[1]);
+    assert_refused_as_not_text(&replies[2]);
+    assert_eq!(run.editor.buffer("src/menu.txt"), None);
+    assert!(run.record.files.is_empty(), "{:?}", run.record.files);
+    assert_eq!(
+        std::fs::read(run.project.root.join("src/menu.txt")).unwrap(),
+        LATIN1
+    );
+    let before = run.project.root.join(format!(
+        ".sorcerer/state/lackey/tasks/{}/before",
+        run.record.id
+    ));
+    assert!(!before.exists(), "nothing journaled as created");
+}
+
+#[test]
+fn a_file_that_is_not_text_is_never_written_on_the_disk() {
+    let project = with_latin1();
+    let replies = run_on_the_disk(&project, latin1_script());
+    assert_refused_as_not_text(&replies[1]);
+    assert_refused_as_not_text(&replies[2]);
+    assert_eq!(
+        std::fs::read(project.root.join("src/menu.txt")).unwrap(),
+        LATIN1
+    );
+}
+
+/// A path that cannot be read (here a folder) is refused, not written as a new file.
+#[test]
+fn a_path_that_cannot_be_read_is_not_taken_for_a_new_file() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING), ("src/menu/a.txt", "a\n")]);
+    let replies = run_on_the_disk(
+        &project,
+        vec![
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/menu", "text": "PLACEHOLDER" }),
+            ),
+            Step::Finish(0.1),
+        ],
+    );
+    assert!(replies[0].is_error, "{:?}", replies[0]);
+    assert!(
+        replies[0]
+            .text
+            .starts_with("refused: src/menu: lackey changes only UTF-8 text files"),
+        "{}",
+        replies[0].text
+    );
+    assert_eq!(project.read("src/menu/a.txt"), "a\n");
+}
+
+/// The file lackey checked is the file it writes: one that changes between the check and the
+/// landing is refused as moved on, so neither a write nor an edit built on the old text lands.
+#[test]
+fn a_file_that_changes_between_the_check_and_the_landing_is_not_written_over() {
+    let project = with_workout();
+    let editor = Arc::new(ChangesAfterTheLook {
+        inner: DiskEditor::new(project.root.clone(), NotesDir::under(&project.root)),
+        root: project.root.clone(),
+    });
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        edit_workout("line 112\n", "line one-twelve\n"),
+        Step::Finish(0.1),
+    ]));
+    let runner = TaskRunner::open(project.deps(editor, agent.clone())).unwrap();
+    runner.run(&order()).unwrap();
+    let refused = &agent.replies()[0];
+    assert!(refused.is_error, "{refused:?}");
+    assert!(
+        refused.text.ends_with("Its text now:\nthe person's\n"),
+        "{}",
+        refused.text
+    );
+    assert_eq!(project.read("src/workout.rs"), "the person's\n");
+}
+
+/// The terminal's editor, except that the person saves the file right after lackey looks at it.
+struct ChangesAfterTheLook {
+    inner: DiskEditor,
+    root: std::path::PathBuf,
+}
+
+impl Editor for ChangesAfterTheLook {
+    fn file_now(&self, file: &Path) -> FileNow {
+        let now = self.inner.file_now(file);
+        std::fs::write(self.root.join(file), "the person's\n").unwrap();
+        now
+    }
+
+    fn write_file(&self, task: &str, file: &Path, text: &str, expected: &FileNow) -> Written {
+        self.inner.write_file(task, file, text, expected)
+    }
+
+    fn notify(&self, text: &str) {
+        self.inner.notify(text);
+    }
+
+    fn mark(&self, task: &str, file: &Path, line: u32, text: &str, severity: MarkSeverity) {
+        self.inner.mark(task, file, line, text, severity);
+    }
+
+    fn ghost(&self, file: &Path, line: u32, lines: &[String]) {
+        self.inner.ghost(file, line, lines);
+    }
+
+    fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace> {
+        self.inner.reply(reply)
+    }
+
+    fn ask(&self, task: &TaskRecord, question: &OpenQuestion, wait: Duration) -> Asked {
+        self.inner.ask(task, question, wait)
+    }
+
+    fn ask_permission(&self, task: &str, ask: &PermissionAsk, wait: Duration) -> Option<String> {
+        self.inner.ask_permission(task, ask, wait)
+    }
+
+    fn edits_since_look(&self, task: &str) -> Vec<FileEdit> {
+        self.inner.edits_since_look(task)
+    }
+
+    fn progress(&self, task: &str, progress: &TaskProgress) {
+        self.inner.progress(task, progress);
+    }
+
+    fn finished(&self, task: &TaskRecord, done_text: &str) {
+        self.inner.finished(task, done_text);
+    }
+}
+
+// edit_file: one exact, unique piece of a file replaced, so a small change needs no whole text.
+
+fn edit_workout(old: &str, new: &str) -> Step {
+    Step::Tool(
+        "edit_file",
+        json!({ "path": "src/workout.rs", "old": old, "new": new }),
+    )
+}
+
+#[test]
+fn an_edit_replaces_its_one_occurrence_without_a_read() {
+    let run = run_over_workout(vec![
+        edit_workout("line 112\n", "line one-twelve\n"),
+        Step::Finish(0.1),
+    ]);
+    assert_eq!(
+        replies_text(&run.agent),
+        ["written: src/workout.rs (in the editor, unsaved)"]
+    );
+    let expected = workout().replace("line 112\n", "line one-twelve\n");
+    assert_eq!(
+        run.editor.buffer("src/workout.rs").as_deref(),
+        Some(expected.as_str())
+    );
+    assert_eq!(run.record.files[0].path, "src/workout.rs");
+    assert!(!run.record.files[0].new);
+    let journal = run
+        .project
+        .state(&format!("tasks/{}/journal.md", run.record.id));
+    assert!(
+        journal.contains("## edit_file\n\nsrc/workout.rs"),
+        "{journal}"
+    );
+    assert_eq!(
+        run.project
+            .state(&format!("tasks/{}/before/src/workout.rs", run.record.id)),
+        workout()
+    );
+}
+
+#[test]
+fn an_edit_whose_text_is_not_there_or_there_twice_is_refused_saying_which() {
+    let run = run_over_workout(vec![
+        edit_workout("line 999\n", "x\n"),
+        edit_workout("line 1", "x"),
+        edit_workout("", "x"),
+        Step::Tool(
+            "edit_file",
+            json!({ "path": "src/none.rs", "old": "a", "new": "b" }),
+        ),
+        Step::Finish(0.1),
+    ]);
+    let replies = run.agent.replies();
+    assert!(replies.iter().all(|reply| reply.is_error), "{replies:?}");
+    assert_eq!(
+        replies[0].text,
+        "refused: src/workout.rs: the text to replace is not in the file"
+    );
+    // `line 1` is in `line 1`, `line 10` to `line 19` and `line 100` to `line 161`
+    assert_eq!(
+        replies[1].text,
+        "refused: src/workout.rs: the text to replace is in the file 73 times; give enough of it to be found once"
+    );
+    assert_eq!(
+        replies[2].text,
+        "refused: src/workout.rs: the text to replace is empty; give the lines to change"
+    );
+    assert_eq!(
+        replies[3].text,
+        "refused: src/none.rs: there is no such file; use write_file for a new file"
+    );
+    assert_eq!(run.editor.buffer("src/workout.rs"), None);
+}
+
+/// An edit lands through the editor as a write does: one whose file the person changed since
+/// the task last wrote it is refused as moved on.
+#[test]
+fn an_edit_the_person_moved_on_from_is_refused_as_a_write_is() {
+    let project = with_workout();
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let person = editor.clone();
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        edit_workout("line 1\n", "first\n"),
+        Step::Do(Arc::new(move || {
+            person.person_edits("src/workout.rs", "first\nmine\n");
+        })),
+        edit_workout("mine\n", "theirs\n"),
+        Step::Finish(0.1),
+    ]));
+    let runner = TaskRunner::open(project.deps(editor.clone(), agent.clone())).unwrap();
+    runner.run(&order()).unwrap();
+    let refused = &agent.replies()[1];
+    assert!(refused.is_error);
+    assert!(
+        refused
+            .text
+            .starts_with("refused: src/workout.rs changed since you last read or wrote it"),
+        "{}",
+        refused.text
+    );
+    assert_eq!(
+        editor.buffer("src/workout.rs").as_deref(),
+        Some("first\nmine\n")
+    );
+}
+
+/// An edit does not show the agent the whole file: after one, a whole-file write over a file
+/// it never read is still refused. After a whole read it is seen whole, edit and all.
+#[test]
+fn an_edit_counts_as_seeing_the_file_only_when_the_file_was_seen_whole() {
+    let run = run_over_workout(vec![
+        edit_workout("line 112\n", "line one-twelve\n"),
+        write_workout("PLACEHOLDER"),
+        Step::Finish(0.1),
+    ]);
+    let refused = &run.agent.replies()[1];
+    assert!(refused.is_error, "{refused:?}");
+    assert!(
+        refused
+            .text
+            .starts_with("refused: src/workout.rs: write_file replaces the whole file"),
+        "{}",
+        refused.text
+    );
+    let run = run_over_workout(vec![
+        read_whole("src/workout.rs"),
+        edit_workout("line 112\n", "line one-twelve\n"),
+        write_workout("fn main() {}\n"),
+        Step::Finish(0.1),
+    ]);
+    assert_eq!(
+        replies_text(&run.agent)[2],
+        "written: src/workout.rs (in the editor, unsaved)"
+    );
 }
 
 #[test]
@@ -1229,6 +1903,8 @@ fn a_task_writes_a_note_and_is_told_about_generated_regions() {
         TempProject::with(&[("src/mod.rs", MOD), (".sorcerer/notes/plan.md", "# Plan\n")]);
     let editor = Arc::new(RecordingEditor::at(&project.root));
     let agent = Arc::new(ScriptedAgent::playing(vec![
+        read_whole(".sorcerer/notes/plan.md"),
+        read_whole("src/mod.rs"),
         Step::Tool(
             "write_file",
             json!({ "path": ".sorcerer/notes/plan.md", "text": "# Plan\n\n1. src/b.rs\n" }),
@@ -1250,6 +1926,8 @@ fn a_task_writes_a_note_and_is_told_about_generated_regions() {
     assert_eq!(
         replies_text(&agent),
         [
+            String::new(),
+            String::new(),
             "written: .sorcerer/notes/plan.md (in the editor, unsaved)".to_string(),
             format!("written: src/mod.rs (in the editor, unsaved)\n{line}"),
         ]
@@ -1375,6 +2053,7 @@ fn each_ticked_step_moves_the_count() {
 fn with_no_step_list_the_files_written_are_counted() {
     let run = run(
         vec![
+            read_whole("src/cancel.txt"),
             Step::Tool(
                 "write_file",
                 json!({ "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" }),
@@ -1478,7 +2157,15 @@ struct Parked {
 
 /// A task run once with `first` and parked on a question; each later script is a resumed run.
 fn parked(first: Vec<Step>, later: Vec<Vec<Step>>) -> Parked {
-    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    parked_in(
+        TempProject::with(&[("src/cancel.txt", BOOKING)]),
+        first,
+        later,
+    )
+}
+
+/// The same, over the project given.
+fn parked_in(project: TempProject, first: Vec<Step>, later: Vec<Vec<Step>>) -> Parked {
     let editor = Arc::new(RecordingEditor::at(&project.root));
     let agent = later
         .into_iter()
@@ -1603,6 +2290,7 @@ fn a_resumed_run_that_writes_again_ends_done_with_nothing_settled() {
     let parked = parked(
         vec![Step::Finish(0.3)],
         vec![vec![
+            read_whole("src/cancel.txt"),
             Step::Tool(
                 "write_file",
                 json!({ "path": "src/cancel.txt", "text": "cancel\n" }),
@@ -1983,6 +2671,7 @@ fn a_running_task_names_the_process_that_follows_it() {
 fn the_resume_message_names_the_files_still_unsaved() {
     let parked = parked(
         vec![
+            read_whole("src/cancel.txt"),
             Step::Tool(
                 "write_file",
                 json!({ "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" }),
@@ -2134,8 +2823,12 @@ impl Editor for FirstLineHeldAtAGate {
         self.inner.ghost(file, line, lines);
     }
 
-    fn write_file(&self, task: &str, file: &Path, text: &str) -> Written {
-        self.inner.write_file(task, file, text)
+    fn file_now(&self, file: &Path) -> FileNow {
+        self.inner.file_now(file)
+    }
+
+    fn write_file(&self, task: &str, file: &Path, text: &str, expected: &FileNow) -> Written {
+        self.inner.write_file(task, file, text, expected)
     }
 
     fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace> {

@@ -13,12 +13,13 @@ use sorcerer_core::domain::paths::forward_slashes;
 
 use crate::adapters::notes_dir::NotesDir;
 use crate::domain::edits_text::FileEdit;
+use crate::domain::file_now::FileNow;
 use crate::domain::mediums::MarkSeverity;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::prompt::WritesLand;
 use crate::domain::status::TaskProgress;
 use crate::domain::task::{OpenQuestion, TaskRecord};
-use crate::ports::editor::{Asked, Editor, PermissionAsk, TaskReply, Written};
+use crate::ports::editor::{Asked, Editor, PermissionAsk, TaskReply, Written, not_as_expected};
 
 pub struct DiskEditor {
     root: PathBuf,
@@ -71,9 +72,13 @@ impl Editor for DiskEditor {
         ));
     }
 
-    fn write_file(&self, task: &str, file: &Path, text: &str) -> Written {
+    fn write_file(&self, task: &str, file: &Path, text: &str, expected: &FileNow) -> Written {
         let path = self.root.join(file);
-        let before = std::fs::read_to_string(&path).ok();
+        let now = file_on_disk(&path);
+        if let Some(refused) = not_as_expected(&now, expected) {
+            return refused;
+        }
+        let before = now.text().map(String::from);
         let mut looks = lock(&self.looks);
         let looked = looks.entry(task.to_string()).or_default();
         if let (Some(looked), Some(now)) = (looked.get(file), &before)
@@ -92,7 +97,14 @@ impl Editor for DiskEditor {
         looked.insert(file.to_path_buf(), text.to_string());
         drop(looks);
         self.say(format!("wrote {}", forward_slashes(file)));
-        Written::Landed { before }
+        Written::Landed {
+            before,
+            after: text.to_string(),
+        }
+    }
+
+    fn file_now(&self, file: &Path) -> FileNow {
+        file_on_disk(&self.root.join(file))
     }
 
     /// A reply is added to the task's note: the command line has no Jev to place it.
@@ -150,6 +162,19 @@ impl Editor for DiskEditor {
 
     fn finished(&self, _task: &TaskRecord, done_text: &str) {
         self.say(done_text.to_string());
+    }
+}
+
+/// A file on the disk as a medium finds it: only "not found" is absent; a file that cannot be
+/// read, or is not UTF-8, is unreadable, so it is never taken for a new one.
+pub fn file_on_disk(path: &Path) -> FileNow {
+    match std::fs::read(path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => FileNow::Text(text),
+            Err(e) => FileNow::Unreadable(e.utf8_error().to_string()),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileNow::Absent,
+        Err(e) => FileNow::Unreadable(e.to_string()),
     }
 }
 
