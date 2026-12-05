@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **lackey's marks no longer read `lackey: lackey: …`.** An editor prints a mark's source (`lackey`) before its message, and the message began with `lackey: ` too; the message now leaves it out (`I can do this · ~$0.50 · sonnet`).
+
 ## 0.16.0 — 2026-12-04
 
 Nothing given to a model is cut to a size any more, units take in their signatures and doc
