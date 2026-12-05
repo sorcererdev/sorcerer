@@ -8,9 +8,9 @@
 use std::path::Path;
 
 use sorcerer_core::Result;
-use sorcerer_core::domain::captures::{COMMENT, Captures, DOCSTRING, PARAMETERS, PREAMBLE};
+use sorcerer_core::domain::captures::{COMMENT, Call, Captures, DOCSTRING, PARAMETERS, PREAMBLE};
 use sorcerer_core::domain::language::Loaded;
-use sorcerer_core::domain::node_run::{ByteRange, NodeRun};
+use sorcerer_core::domain::node_run::NodeRun;
 use sorcerer_core::domain::unit::{WholeDefinition, definitions_of};
 use tree_sitter::{Node, Tree};
 
@@ -283,18 +283,17 @@ impl<'a> Parsed<'a> {
                 Err(miss) => return miss,
             },
         };
-        let calls: Vec<Node<'a>> = self
+        let calls: Vec<Call<'a>> = self
             .captures
             .calls(self.text)
             .into_iter()
-            .filter(|(call, called)| *called == name || self.callee_text(*call) == name)
-            .map(|(call, _)| call)
-            .filter(|call| around.is_none_or(|function| function.contains(ByteRange::of(call))))
+            .filter(|call| call.name == name || self.callee_text(call) == squeezed(name))
+            .filter(|call| around.is_none_or(|function| function.contains(call.run.bytes())))
             .collect();
         let what = format!("call `{name}`");
         match calls.as_slice() {
             [] => Resolution::Missing { what },
-            [call] => match self.captures.arguments_of(*call) {
+            [call] => match self.captures.arguments_of(call) {
                 Some(list) => self.in_list(list, position),
                 None => refused(&format!("{what} has no argument list")),
             },
@@ -431,18 +430,45 @@ impl<'a> Parsed<'a> {
         })
     }
 
-    /// A call's text up to its arguments: `repo.save` in `repo.save(x)`.
-    fn callee_text(&self, call: Node<'a>) -> &'a str {
+    /// A call's text up to its arguments, its comments and its spaces and line breaks left out,
+    /// so a chain written over several lines is found as it reads on one: `repo.save` in
+    /// `repo.save(x)` and in `repo\n    // keep\n    .save(x)`.
+    fn callee_text(&self, call: &Call<'a>) -> String {
+        let bytes = call.run.bytes();
         let end = self
             .captures
             .arguments_of(call)
-            .map_or(call.end_byte(), |arguments| arguments.start_byte());
-        self.text[call.start_byte()..end].trim()
+            .map_or(bytes.end, |arguments| arguments.start_byte());
+        let comments: Vec<Node<'a>> = self
+            .captures
+            .nodes(&[COMMENT])
+            .into_iter()
+            .filter(|comment| comment.start_byte() >= bytes.start && comment.end_byte() <= end)
+            .collect();
+        let (mut callee, at) =
+            comments
+                .iter()
+                .fold((String::new(), bytes.start), |(callee, at), comment| {
+                    if comment.start_byte() < at {
+                        return (callee, at);
+                    }
+                    (
+                        callee + &self.text[at..comment.start_byte()],
+                        comment.end_byte(),
+                    )
+                });
+        callee.push_str(&self.text[at..end]);
+        squeezed(&callee)
     }
 
     fn line(&self, row: usize) -> &'a str {
         self.text.lines().nth(row).unwrap_or("")
     }
+}
+
+/// The text with every space and line break taken out.
+fn squeezed(text: &str) -> String {
+    text.split_whitespace().collect()
 }
 
 /// The row after a node's last line. A node that ends at the start of a line (a comment that

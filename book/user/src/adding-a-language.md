@@ -165,7 +165,7 @@ what is missing instead of guessing.
 |---|---|---|---|
 | `@import.path` | `imports.scm` | what an import names | `imports` |
 | `@definition.function`, `@definition.method`, `@definition.class` (and any `@definition.<kind>` around them), with `@name` | `tags.scm` | definitions by name | `function NAME`, `class NAME`, `Class.method` |
-| `@reference.call` with `@name` | `tags.scm` (Rust adds `calls.scm`) | calls; a struct literal counts as a call of its type. The call's argument list is the `@arguments` inside it that no smaller call inside it holds, wherever it sits (a grammar that nests the list one level down, or follows it with a trailing lambda, still works: Kotlin captures the whole `call_expression`) | `call NAME` |
+| `@reference.call` with `@name` | `tags.scm` (Rust adds `calls.scm`) | calls; a struct literal counts as a call of its type. The call's argument list is the `@arguments` inside it that no smaller call inside it holds, wherever it sits (a grammar that nests the list one level down, or follows it with a trailing lambda, still works: Kotlin captures the whole `call_expression`; a grammar with no call node captures a run, as Dart does, see [Queries](#queries)) | `call NAME` |
 | `@function.inner`, `@class.inner`, `@statement.outer` | `textobjects.scm` | a body, and a block's statements | `start of`/`end of` a function or class |
 | `@parameter.inner` | `textobjects.scm` | one item of a list | `parameters in`, `call` |
 | `@comment.outer` | `textobjects.scm` | a comment (left out of bodies and lists; allow comments are read from it) | all |
@@ -333,8 +333,27 @@ makes `closeTable :: Int -> Int` part of the unit `closeTable` defined on the ne
 anchor does not skip a comment, so a comment that may sit between the nodes is written in, as
 above; without it the pattern does not match and the unit is not widened. The same holds for a
 `@definition.<kind>` written twice: the unit itself is then the run (a signature and a body side
-by side). Take in doc comments only, not every comment above a unit. Every other capture written
-twice is two captures.
+by side). Take in doc comments only, not every comment above a unit. A `@reference.call` written
+twice is a call that is a run: in a grammar with no node for a call, the call is what is called
+and the argument part after it. Dart's (shortened: the shipped pattern also takes `super.n()`,
+whose `.n` is a bare `unconditional_assignable_selector`, and `x?.y()`, a
+`conditional_assignable_selector`)
+
+```scheme
+; `repo.save(a, b)`: the chain's head, any selectors and comments, `.save`, then `(a, b)`
+((_) @reference.call
+  . [(selector) (unconditional_assignable_selector) (comment)]*
+  . (selector (unconditional_assignable_selector (identifier) @name))
+  . (comment)*
+  . (selector (argument_part)) @reference.call)
+```
+
+makes `repo.save(a, b)` one call named `save`, so `call repo.save` and `call save` both find it.
+Such a pattern also matches from a selector inside the chain (`.save(a, b)`); calls whose runs end
+at the same node are one call, the run that starts first. The comments a chain may have between its
+lines are written in: a `.` anchor does not skip them, and a comment left out would be taken as
+the call's head. Every other capture written twice is
+two captures.
 
 Predicates `#eq?`, `#not-eq?`, `#match?`, `#not-match?`, `#any-of?`
 and `#not-any-of?` are supported; a pattern using any other predicate or directive is an

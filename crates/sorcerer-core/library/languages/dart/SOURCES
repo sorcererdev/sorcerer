@@ -2,7 +2,7 @@
 # grammar (language.toml): tree-sitter-dart (UserNobody14) master 0038280b774b65c1b89ba7fec50624d8baed9fe1 (2026-10-18). MIT.
 #   The repository has no release and no tag, so the pin is a commit.
 textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/dart/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
-tags.scm         sorcerer's own (not vendored; upstream's queries/tags.scm, MIT, queries/LICENSE-tree-sitter-dart, was read and replaced, see below): classes, mixins, extensions and enums as `@definition.class`; functions and methods as `@definition.function`/`@definition.method`; calls.
+tags.scm         sorcerer's own (not vendored; upstream's queries/tags.scm, MIT, queries/LICENSE-tree-sitter-dart, was read and replaced, see below): classes, mixins, extensions and enums as `@definition.class`; functions and methods as `@definition.function`/`@definition.method`; calls, from the head of the chain to the argument part.
 lists.scm        sorcerer's own (not vendored): `@arguments`, the `( … )` of a call; `@parameters`, the `formal_parameter_list` of a function, setter, constructor or factory signature.
 placeholders.scm sorcerer's own (not vendored): `@placeholder`, `throw UnimplementedError(…)` with any message or none, as a statement or an `=>` body.
 imports.scm      sorcerer's own (not vendored): `@import.path`, the string of an import, quotes included (`[imports] separator = "'"` takes them off).
@@ -14,8 +14,10 @@ preamble.scm     sorcerer's own (not vendored): `@preamble`, the `library` line.
 #   (`function_signature`, `method_signature`) and then its `function_body`, and nothing holds both.
 #   The definition capture is written on both, which the engine reads as one run: a function or
 #   method is its signature and its body, found by the name in the signature. A method with no body
-#   (abstract, external) is not a unit. Typedefs are dropped (no body). A call is its
-#   `argument_part`, the `( … )`, named by the identifier before it (this grammar has no call node).
+#   (abstract, external) is not a unit. Typedefs are dropped (no body). This grammar has no
+#   call node either: a call's capture is written on the chain's head and on its `argument_part`,
+#   one run (`repo.save(a, b)`, named `save`); patterns that also match from a selector inside the
+#   chain end at the same argument part, and the engine keeps the run that starts first.
 #   textobjects.scm: the class patterns capture the items inside the braces (upstream: the whole
 #   body); a class, mixin, extension or enum takes in the `///` doc comments directly above it (its
 #   annotations are inside its node). Upstream's function outer (annotations, signature and body,

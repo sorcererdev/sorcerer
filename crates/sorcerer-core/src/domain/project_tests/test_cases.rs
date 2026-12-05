@@ -6,7 +6,7 @@
 //! `@test.group` with `@test.group.name` (a `describe`, a test class, a module of tests).
 
 use crate::Result;
-use crate::domain::captures::{Captures, TEST, TEST_GROUP, TEST_GROUP_NAME, TEST_NAME};
+use crate::domain::captures::{Call, Captures, TEST, TEST_GROUP, TEST_GROUP_NAME, TEST_NAME};
 use crate::domain::language::{Language, Loaded};
 use crate::domain::node_run::{ByteRange, NodeRun};
 use crate::domain::unit::Span;
@@ -96,14 +96,14 @@ fn names_holding(named: &[(tree_sitter::Node, String)], bytes: ByteRange) -> Vec
         .collect()
 }
 
-/// The names of the nodes inside the bytes, each once, in file order.
-fn names_inside(named: &[(tree_sitter::Node, String)], bytes: ByteRange) -> Vec<String> {
-    named
+/// The names of the calls inside the bytes, each once, in file order.
+fn names_inside(calls: &[Call], bytes: ByteRange) -> Vec<String> {
+    calls
         .iter()
-        .filter(|(node, _)| bytes.contains(ByteRange::of(node)))
-        .fold(Vec::new(), |mut names, (_, name)| {
-            if !names.contains(name) {
-                names.push(name.clone());
+        .filter(|call| bytes.contains(call.run.bytes()))
+        .fold(Vec::new(), |mut names, call| {
+            if !names.contains(&call.name) {
+                names.push(call.name.clone());
             }
             names
         })
