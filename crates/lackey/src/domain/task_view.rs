@@ -56,9 +56,10 @@ pub struct TaskView {
     pub spent_usd: f64,
     /// What it may spend, in dollars.
     pub cap_usd: f64,
-    /// While the agent runs, `unknownCountedHigh` when a model it used has no known price, so
-    /// its calls are counted at the dearest known price: an editor that shows `spentUsd` adds
-    /// `(price unknown, counted high)` after it. `known` otherwise, and once its run has ended.
+    /// `unknownCountedHigh` when a model the task used has no known price, so its calls are
+    /// counted at the dearest known price: an editor that shows `spentUsd` adds `(price
+    /// unknown, counted high)` after it. `known` otherwise. While the agent runs it is the
+    /// line's; once the run has ended, the record's.
     pub pricing: Pricing,
     /// Where it was asked: the instruction's line, which its mark stays on.
     pub home: Place,
@@ -229,7 +230,7 @@ pub fn task_view_of(
         pricing: if runs {
             progress.pricing
         } else {
-            Pricing::Known
+            record.pricing
         },
         home,
         steps: progress.steps.clone(),
@@ -391,6 +392,18 @@ mod tests {
         assert_eq!(ended.standing, TaskStanding::Ended);
         assert_eq!(ended.spent_usd, 0.71);
         assert_eq!(ended.text, "lackey: done \u{b7} rename Order to Purchase");
+        assert_eq!(ended.pricing, Pricing::Known);
+        let counted_high = TaskRecord {
+            pricing: Pricing::UnknownCountedHigh,
+            ..done.clone()
+        };
+        let ended_high = task_view_of(
+            &counted_high,
+            &progress_at_five_of_sixteen(),
+            first_run_start(),
+            home(),
+        );
+        assert_eq!(ended_high.pricing, Pricing::UnknownCountedHigh);
 
         // a spend counted on a model with no known price says so while the agent runs
         let counted_high = TaskProgress {

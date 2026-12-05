@@ -8,8 +8,9 @@ use crate::domain::log_text::{
     answer_not_taken_text, cap_spent_text, done_text, first_line_said, not_continued_text,
     session_gone_text,
 };
-use crate::domain::session_spend::RunCost;
+use crate::domain::session_spend::{RunCost, SessionSpend};
 use crate::domain::task::{OpenQuestion, TaskRecord};
+use crate::domain::token_cost::{Pricing, Spend};
 
 use super::follow::state_after;
 use super::task_deps::{LiveTask, TaskDeps};
@@ -77,7 +78,10 @@ pub const TASK_VERB: &str = "task";
 ///    from claude's report, which is the whole session's so far (`run_cost`). A stopped run is
 ///    charged what its stream showed (the tokens of the calls seen, at the model's price, or at
 ///    the dearest known price for a model with none); one that showed none, one that ended
-///    early, and a result without a cost are charged what was left of the cap, as every call the suite cannot see the end of is. A run that never took
+///    early, and a result without a cost are charged what was left of the cap, as every call
+///    the suite cannot see the end of is. A run whose stream showed a model with no known price
+///    is charged at least that high count, whatever claude reported, and the record keeps that
+///    it was counted high (`pricing`). A run that never took
 ///    its answer is charged nothing, and its question is put back. A run that was to carry an
 ///    earlier task on and got nothing from the agent is charged nothing either.
 /// 2. The ledger: one errand for this run, product `lackey`, verb `task`, at the run's cost, so
@@ -95,6 +99,7 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
         record.seconds_run += live.run_seconds(now).round() as u64;
         record.cost_usd += run.cost;
         record.session_spend = run.spend;
+        record.pricing = record.pricing.and(run.pricing);
         match &ending {
             Ending::Finished(finished) => {
                 record.turns += finished.turns;
@@ -142,25 +147,51 @@ pub fn finish_task(live: &LiveTask, ending: Ending, deps: &TaskDeps) -> TaskReco
     record
 }
 
-/// What this run cost and the session's spend after it: claude's report when the run ended with
-/// one, else the stream's estimate for a stop, else what was left of the cap.
-fn run_cost(live: &LiveTask, ending: &Ending, deps: &TaskDeps) -> RunCost {
+/// What this run cost, the session's spend after it, and how the stream's calls were priced.
+struct ThisRun {
+    cost: f64,
+    spend: SessionSpend,
+    pricing: Pricing,
+}
+
+/// What this run cost: claude's report when the run ended with one (at least the stream's high
+/// count, when a model had no known price), else the stream's estimate for a stop, else what
+/// was left of the cap.
+fn run_cost(live: &LiveTask, ending: &Ending, deps: &TaskDeps) -> ThisRun {
     let before = live.record();
     let cap_left = (deps.config.budget_per_task - before.cost_usd).max(0.0);
     let spend = before.session_spend;
-    match ending {
-        Ending::Finished(Finished {
-            cost: Some(reported),
-            ..
-        }) => spend.reported(*reported),
-        Ending::Finished(_) | Ending::EndedEarly { .. } => spend.estimated(cap_left),
-        Ending::Stopped | Ending::CapReached => spend.estimated(
-            live.cost_seen(&deps.prices)
-                .map_or(cap_left, |seen| seen.usd),
-        ),
-        Ending::SessionGone | Ending::AnswerNotTaken { .. } | Ending::NotContinued(_) => {
+    let seen = live.cost_seen(&deps.prices);
+    let RunCost { cost, spend } = match (ending, seen) {
+        (
+            Ending::Finished(Finished {
+                cost: Some(reported),
+                ..
+            }),
+            Some(Spend {
+                usd,
+                pricing: Pricing::UnknownCountedHigh,
+            }),
+        ) => spend.reported_at_least(*reported, usd),
+        (
+            Ending::Finished(Finished {
+                cost: Some(reported),
+                ..
+            }),
+            _,
+        ) => spend.reported(*reported),
+        (Ending::Finished(_) | Ending::EndedEarly { .. }, _) => spend.estimated(cap_left),
+        (Ending::Stopped | Ending::CapReached, _) => {
+            spend.estimated(seen.map_or(cap_left, |seen| seen.usd))
+        }
+        (Ending::SessionGone | Ending::AnswerNotTaken { .. } | Ending::NotContinued(_), _) => {
             spend.estimated(0.0)
         }
+    };
+    ThisRun {
+        cost,
+        spend,
+        pricing: seen.map_or(Pricing::Known, |seen| seen.pricing),
     }
 }
 

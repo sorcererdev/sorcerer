@@ -2,6 +2,7 @@
 //! changed file, a task's line in `lackey log`, and the small formats they share.
 
 use crate::domain::task::{TaskRecord, TaskState};
+use crate::domain::token_cost::Pricing;
 
 /// The most characters of the instruction a title keeps.
 const TITLE_CHARACTERS: usize = 48;
@@ -144,6 +145,21 @@ fn files_and_unsaved_text(files: usize, not_saved: usize) -> String {
     }
 }
 
+/// Dollars spent, with `(price unknown, counted high)` after them when a model had no known
+/// price and its calls were counted at the dearest known one: `$0.40 (price unknown, counted
+/// high)`.
+pub fn spent_text(cost: f64, pricing: Pricing) -> String {
+    match pricing {
+        Pricing::Known => usd(cost),
+        Pricing::UnknownCountedHigh => format!("{} ({})", usd(cost), counted_high_text()),
+    }
+}
+
+/// What a spend counted at the dearest known price says after it.
+pub fn counted_high_text() -> &'static str {
+    "price unknown, counted high"
+}
+
 /// The message at the end of a task:
 /// `lackey: done · refuse late cancellations · 4 files · $0.71 · 1m35s`. A task that
 /// failed or was stopped says so in place of `done`. Files the editor holds changed but unsaved
@@ -159,7 +175,7 @@ pub fn done_text(task: &TaskRecord, seconds: f64, not_saved: usize) -> String {
         format!("lackey: {word}"),
         title_of(&task.instruction),
         files_and_unsaved_text(task.files.len(), not_saved),
-        usd(task.cost_usd),
+        spent_text(task.cost_usd, task.pricing),
         seconds_text(seconds),
     ];
     if let (TaskState::Failed, Some(note)) = (task.state, &task.note) {

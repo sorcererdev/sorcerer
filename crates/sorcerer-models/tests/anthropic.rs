@@ -219,6 +219,7 @@ fn cancel_returns_promptly() {
 #[test]
 fn the_dearest_shipped_price_is_no_less_than_any_shipped_model() {
     let [dearest_input, dearest_output] = dearest_shipped_price();
+    assert!(dearest_input > 0.0 && dearest_output > 0.0);
     for alias in ["sonnet", "haiku", "opus"] {
         let [input, output] = shipped_price(alias).unwrap();
         assert!(
@@ -227,4 +228,15 @@ fn the_dearest_shipped_price_is_no_less_than_any_shipped_model() {
         );
     }
     assert_eq!(shipped_price("made-up-model-9"), None);
+}
+
+#[test]
+fn a_model_id_with_a_context_window_or_a_date_is_priced_as_the_model() {
+    let sonnet = shipped_price("claude-sonnet-5-5");
+    assert!(sonnet.is_some());
+    assert_eq!(shipped_price("claude-sonnet-5-5[1m]"), sonnet);
+    assert_eq!(shipped_price("claude-sonnet-5-5-20261101"), sonnet);
+    assert_eq!(shipped_price("claude-sonnet-5-5-20261101[1m]"), sonnet);
+    assert_eq!(shipped_price("made-up-model-9[1m]"), None);
+    assert_eq!(shipped_price("<synthetic>"), None);
 }

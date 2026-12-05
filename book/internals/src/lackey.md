@@ -98,7 +98,8 @@ connections answered at once; past that a connection is closed unanswered.
   back goes out with the next fragment.
 - `token_cost.rs`: `TokenUsage`, `usage_of` (a message's `usage`, cache writes split 5m / 1h),
   `Prices` (the known prices, `known: fn(&str) -> Option<[f64; 2]>`, and `dearest`, which a
-  model with no known price is counted at, so the cap stops early, never late), `Pricing`
+  model with no known price is counted at; a message that used no tokens, such as claude's
+  `<synthetic>` error text, is counted at nothing and leaves the pricing `Known`), `Pricing`
   (`Known` or `UnknownCountedHigh`; `and` adds two), `Spend` (`usd` and its `pricing`) and
   `UsageSeen` (the calls by message id, the last usage of each; `cost` at `Prices`, `[input,
   output]` per million tokens, cache reads at 0.1, writes at 1.25 or 2 times the input price;
@@ -383,10 +384,14 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    `stopped`; a gone session is `done` with the note `session gone`; an answer never taken is
    `waiting` again with its question put back and the note `answer not taken: <claude's first
    line>`, and an early end's note carries that line too, `noted_with`), the run's cost
-   (`run_cost`: claude's report through `SessionSpend::reported`; a stop is charged
-   `LiveTask::cost_seen` at `TaskDeps::prices`, which the wiring sets to
-   `sorcerer_models::adapters::anthropic::shipped_price` and `dearest_shipped_price()` (each of
-   input and output the highest in `PRICES`, computed, not a second number), and a stop that saw no call, an early
+   (`run_cost`: claude's report through `SessionSpend::reported`, or, when the stream's
+   `cost_seen` was `UnknownCountedHigh`, through `SessionSpend::reported_at_least`, which
+   charges the larger of the report and the high count and keeps the excess in
+   `counted_since`; a stop is charged `LiveTask::cost_seen` at `TaskDeps::prices`, which the
+   wiring sets to `sorcerer_models::adapters::anthropic::shipped_price` and
+   `dearest_shipped_price()` (each of input and output the highest in `PRICES`, computed, not a
+   second number); the run's `Pricing` is added to `TaskRecord::pricing`, which `spent_so_far`,
+   `done_text` (`spent_text`) and the ended view read; a stop that saw no call, an early
    end or a result with no `total_cost_usd` is charged what was left of `budget_per_task`, each
    through `SessionSpend::estimated`; a gone session and an answer never taken cost nothing:
    `claude` prints `system/init` before it calls a model, so a run with no output spent
@@ -885,7 +890,7 @@ lands after the one that says the task ended. `lackey.taskState` answers `task_v
   "text": "5 of 16 · writing invoice.py (212 lines) · $0.61",   // ended: the done message
   "startedAt": "2026-12-03T22:14:05Z", "earlierSeconds": 0,     // this run; the earlier runs
   "spentUsd": 0.61, "capUsd": 2.0,
-  "pricing": "known",          // known | unknownCountedHigh (while the agent runs; known once ended)
+  "pricing": "known",          // known | unknownCountedHigh (the line's while the agent runs; the record's once ended)
   "home": { "uri": "file:///p/models/order.py", "line": 11 },  // lines from 0
   "steps": [ { "text": "models/order.py", "state": "done" } ], // waiting | doing | done; [] with no list
   "question": null,            // or { "text", "uri", "line", "inNote" }

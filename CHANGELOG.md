@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- lackey: a call on a model with no known price is counted at the dearest known price, not $0, so the task's cap can stop it early but never late; the task line says `(price unknown, counted high)`.
+- lackey: a call on a model with no known price is counted at the dearest known price, not $0, and a run Claude reports for less is charged that count, so the cap is never later than at the model's real price (when that is no dearer than the dearest known); the task line, done message and task view say `(price unknown, counted high)`.
 
 ## 0.15.0 — 2026-12-04
 

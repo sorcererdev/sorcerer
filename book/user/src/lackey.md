@@ -691,8 +691,7 @@ reports (`total_cost_usd`) is what the same calls would have cost on the API; it
 number Claude reports, so it is the one lackey records, caps and shows. A task you stop is
 charged what its stream showed: every call's tokens, at the model's shipped price (cache reads
 at a tenth of the input price, cache writes at 1.25 times, or twice for an hour; a model with no
-shipped price at the dearest shipped one, today Opus's), so a stop
-after 12 seconds costs cents, not $2.00. It undercounts by the call that was running when you
+shipped price at the dearest shipped one), so a stop after 12 seconds costs cents, not $2.00. It undercounts by the call that was running when you
 stopped it. A stop before any call was seen, a task that ended without reporting its end, and
 an end that reports no cost are charged the whole cap, since their cost cannot be seen. One
 end costs nothing: a resumed run in which Claude ended before it printed anything, since it
@@ -705,10 +704,16 @@ agent works it adds what the stream shows to what the task's earlier runs cost, 
 reaches `budget_per_task` it stops the agent, as *Stop this task* does, and says `lackey: this
 task has spent its $2.00 · stopped · 11 files, 11 not saved`. (Claude's own `--max-budget-usd`
 is still passed, at what is left, but it knows nothing of the earlier runs.) The stop works from
-the stream's estimate, so a task may end a few cents over $2.00; the record keeps Claude's exact
-figure when one comes. A model with no shipped price is counted at the dearest shipped price
-(`price unknown, counted high` on the task's line), so on such a model the cap may stop a task
-early, but never late. An answer to a task with less than $0.05 of its cap left is refused:
+the stream's estimate, so a task may end a few cents over $2.00 (the call that was running when
+it stopped is not counted yet); the record keeps Claude's exact figure when one comes.
+
+**A model with no shipped price.** Its calls are counted at the dearest shipped price, and the
+task's line, its done message and its view say `price unknown, counted high`. A run on such a
+model that ends with Claude's report is charged the larger of the report and that count, since
+Claude may not know the model's price either, and an answer resumes it from there. So the cap
+stops such a task no later than it would if the model's real price were known and no dearer
+than the dearest shipped one: it may stop early, and may still end a few cents over $2.00 as
+above. An answer to a task with less than $0.05 of its cap left is refused:
 `lackey: this task has spent its $2.00 · write a new instruction`.
 
 Claude reports a session's cost as the total so far, every run of it, not each run's. So lackey

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::domain::log_text::{files_text, seconds_text, usd};
+use crate::domain::log_text::{counted_high_text, files_text, seconds_text, usd};
 use crate::domain::mediums::TOOL_PREFIX;
 use crate::domain::plan::{PlanProgress, Step};
 use crate::domain::token_cost::Pricing;
@@ -264,11 +264,6 @@ fn spend_part(progress: &TaskProgress) -> String {
         Pricing::Known => spend,
         Pricing::UnknownCountedHigh => format!("{spend} ({})", counted_high_text()),
     }
-}
-
-/// What a spend counted at the dearest known price says after it.
-fn counted_high_text() -> &'static str {
-    "price unknown, counted high"
 }
 
 #[cfg(test)]

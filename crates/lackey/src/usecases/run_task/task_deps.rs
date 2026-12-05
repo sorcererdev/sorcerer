@@ -164,16 +164,17 @@ impl LiveTask {
     }
 
     /// What the task has spent over all its runs: the earlier runs' cost on its record and the
-    /// calls this run's stream showed so far, counted high when one's model has no known price.
+    /// calls this run's stream showed so far, counted high when an earlier run was or when one
+    /// call's model has no known price.
     ///
     /// Example: earlier runs that cost $0.50 and one call this run on a model with no price,
     /// worth $0.30 at the dearest known price, have spent $0.80, counted high.
     pub fn spent_so_far(&self, prices: &Prices) -> Spend {
-        let earlier = lock(&self.record).cost_usd;
+        let earlier = self.record();
         let seen = self.cost_seen(prices).unwrap_or_default();
         Spend {
-            usd: earlier + seen.usd,
-            pricing: seen.pricing,
+            usd: earlier.cost_usd + seen.usd,
+            pricing: earlier.pricing.and(seen.pricing),
         }
     }
 

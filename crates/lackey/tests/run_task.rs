@@ -16,7 +16,7 @@ use lackey::domain::placement::ReplyPlace;
 use lackey::domain::plan::{Step as PlanStep, StepState};
 use lackey::domain::status::TaskProgress;
 use lackey::domain::task::{FilesSettled, OpenQuestion, TaskRecord, TaskState};
-use lackey::domain::token_cost::TokenUsage;
+use lackey::domain::token_cost::{Pricing, TokenUsage};
 use lackey::ports::agent::{Session, SessionId};
 use lackey::ports::editor::{Asked, Editor, PermissionAsk, TaskReply, Written};
 use lackey::usecases::run_task::{LiveTask, TaskDeps, answer_request};
@@ -1710,6 +1710,51 @@ fn a_task_is_stopped_when_its_spend_reaches_the_cap_across_runs() {
         finished.last().unwrap().1,
         "lackey: this task has spent its $2.00 · stopped · 0 files"
     );
+}
+
+#[test]
+fn a_run_on_a_model_with_no_price_is_charged_its_high_count_so_the_next_run_stops_in_time() {
+    // claude reports $0.10 for a run the stream showed worth $1.50 at the dearest price
+    let parked = parked(
+        vec![
+            a_call_on_an_unpriced_model_costing("msg_1", 1.50),
+            Step::Finish(0.10),
+        ],
+        vec![vec![
+            a_call_on_an_unpriced_model_costing("msg_2", 0.30),
+            tool_use("Read", json!({ "file_path": "src/cancel.txt" })),
+            a_call_on_an_unpriced_model_costing("msg_3", 0.30),
+            Step::Hang,
+        ]],
+    );
+    let first = parked.record();
+    assert!(close(first.cost_usd, 1.50), "{}", first.cost_usd);
+    assert_eq!(first.pricing, Pricing::UnknownCountedHigh);
+    assert!(close(first.session_spend.counted_since, 1.40));
+    let finished = parked.editor.finished.lock().unwrap().clone();
+    assert!(
+        finished[0]
+            .1
+            .contains("$1.50 (price unknown, counted high)"),
+        "{}",
+        finished[0].1
+    );
+
+    let requests = || parked.agent.requests.lock().unwrap().clone();
+    let record = parked.answer("go on").unwrap();
+    assert!(close(requests()[1].budget_usd, 0.50));
+    assert_eq!(record.state, TaskState::Stopped);
+    assert!(close(record.cost_usd, 2.10), "{}", record.cost_usd);
+    assert_eq!(record.pricing, Pricing::UnknownCountedHigh);
+    let progress = parked.editor.progress.lock().unwrap().clone();
+    assert!(
+        progress
+            .iter()
+            .any(|line| line.contains("$1.80 of $2.00 (price unknown, counted high)")),
+        "{progress:#?}"
+    );
+    assert_eq!(parked.ledger_rows().len(), 2);
+    assert!(close(parked.ledger_rows()[0], 1.50));
 }
 
 #[test]
