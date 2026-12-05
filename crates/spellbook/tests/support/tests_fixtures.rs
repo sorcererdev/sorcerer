@@ -41,7 +41,7 @@ fn new_is_empty() {
 ";
 
 const TESTS_SCM: &str = r#"
-((attribute_item (attribute [(identifier) @_a (scoped_identifier name: (identifier) @_a)]))
+((attribute_item (attribute [(identifier) @_a (scoped_identifier name: (identifier) @_a)])) @test
   . [(attribute_item) (line_comment)]*
   . (function_item name: (identifier) @test.name) @test
   (#eq? @_a "test"))
@@ -109,6 +109,26 @@ location = 'panicked at ([^ :]+):([0-9]+):[0-9]+:$'
 broken   = '^error(\[E[0-9]+\])?: '
 "#
     )
+}
+
+/// Makes the stand-in runner report every test passed (and exit 0), for a run after a fix.
+pub fn make_the_runner_pass(root: &Path) {
+    let file = root.join(".sorcerer/languages/rust/language.toml");
+    let passing = shell_words(
+        "echo 'test features::workouts::domain::workout::tests::add_set_appends ... ok'",
+        "Write-Output 'test features::workouts::domain::workout::tests::add_set_appends ... ok' #",
+    );
+    let table = std::fs::read_to_string(&file).unwrap();
+    let run_all = table
+        .lines()
+        .find(|line| line.starts_with("run_all = "))
+        .unwrap()
+        .to_string();
+    std::fs::write(
+        &file,
+        table.replace(&run_all, &format!("run_all = {passing:?}")),
+    )
+    .unwrap();
 }
 
 /// A git project holding the workout code, its tests, the `[test]` table and `tests.scm`.

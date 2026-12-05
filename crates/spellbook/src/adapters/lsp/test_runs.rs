@@ -18,7 +18,7 @@
 //!
 //! One run at a time in a project: a new run stops the one going, and so does `shutdown`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,7 +37,9 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project_tests::results_view::{
     ViewFor, ViewLine, output_line, results_view, running_view,
 };
-use sorcerer_core::domain::project_tests::test_run::{RunEnded, TestPlace, TestRun, TestStatus};
+use sorcerer_core::domain::project_tests::test_run::{
+    RunEnded, RunRequest, TestPlace, TestResult, TestRun, TestStatus,
+};
 use sorcerer_core::domain::project_tests::tests_for_place::{Jump, JumpPlace};
 use sorcerer_core::ports::test_runner::StopFlag;
 use sorcerer_lsp::{Reply, path_of, uri_of};
@@ -298,26 +300,31 @@ impl Server {
     /// The run's failures as diagnostics: every file the run covered loses the ones it had,
     /// and gets the new ones; each such file is published again.
     fn show_failures(&self, tests: &ProjectTests, run: &TestRun) {
+        if !matches!(run.ended, RunEnded::Passed | RunEnded::Failed) {
+            return;
+        }
         let marks = failure_marks(tests, run, &self.root);
-        let covered: Vec<PathBuf> = run
+        let covered: BTreeSet<PathBuf> = run
             .expected
             .iter()
             .map(|test| self.root.join(&test.file))
             .chain(marks.keys().cloned())
             .collect();
-        {
+        let cleared: BTreeSet<PathBuf> = {
             let mut failures = lock(&self.test_runs.failures);
-            for path in &covered {
+            // A run of every test covers every test shown, whatever file holds it.
+            let cleared: BTreeSet<PathBuf> = match run.request {
+                RunRequest::All { .. } => failures.keys().cloned().collect(),
+                _ => covered.clone(),
+            };
+            for path in &cleared {
                 failures.remove(path);
             }
             failures.extend(marks);
-        }
-        let mut republished: Vec<&PathBuf> = Vec::new();
-        for path in &covered {
-            if !republished.contains(&path) {
-                self.republish(path);
-                republished.push(path);
-            }
+            cleared
+        };
+        for path in cleared.union(&covered) {
+            self.republish(path);
         }
     }
 
@@ -443,7 +450,6 @@ fn failure_marks(
     run: &TestRun,
     root: &Path,
 ) -> HashMap<PathBuf, Vec<FailureMark>> {
-    let mut marks: HashMap<PathBuf, Vec<FailureMark>> = HashMap::new();
     let texts: HashMap<String, String> = run
         .expected
         .iter()
@@ -452,44 +458,51 @@ fn failure_marks(
             Some((test.file.clone(), text))
         })
         .collect();
-    for failed in run
-        .results
-        .iter()
-        .filter(|result| result.status == TestStatus::Failed)
-    {
+    run.failed()
+        .filter_map(|failed| FailureMark::of(failed, run, &texts, root))
+        .fold(HashMap::new(), |mut marks, (path, mark)| {
+            marks.entry(path).or_insert_with(Vec::new).push(mark);
+            marks
+        })
+}
+
+impl FailureMark {
+    /// A failure's mark and the path of the file it goes in: on its test (the expected test
+    /// whose id is the reported name), with where it failed as related information when that
+    /// is elsewhere; on where it failed when no test is known; nowhere when neither is.
+    fn of(
+        failed: &TestResult,
+        run: &TestRun,
+        texts: &HashMap<String, String>,
+        root: &Path,
+    ) -> Option<(PathBuf, FailureMark)> {
         let expected = run.expected.iter().find(|test| test.id == failed.name);
         let declared = expected.map(|test| TestPlace {
             file: test.file.clone(),
             line: test.case.span.start,
         });
-        let Some(at) = declared.clone().or_else(|| failed.place.clone()) else {
-            continue;
-        };
+        let at = declared.clone().or_else(|| failed.place.clone())?;
         let related = failed
             .place
             .clone()
             .filter(|place| Some(place) != declared.as_ref());
         let fingerprint = expected.and_then(|test| {
-            texts
-                .get(&test.file)
-                .map(|text| fingerprint(text, test.case.span))
+            let text = texts.get(&test.file)?;
+            Some(fingerprint(text, test.case.span))
         });
-        marks
-            .entry(root.join(&at.file))
-            .or_default()
-            .push(FailureMark {
-                diagnostic: failure_diagnostic(
-                    &at,
-                    related.as_ref(),
-                    &failed.label,
-                    &failed.message,
-                    root,
-                ),
-                test: expected.map_or(failed.name.clone(), |test| test.case.name.clone()),
-                fingerprint,
-            });
+        let mark = FailureMark {
+            diagnostic: failure_diagnostic(
+                &at,
+                related.as_ref(),
+                &failed.label,
+                &failed.message,
+                root,
+            ),
+            test: expected.map_or(failed.name.clone(), |test| test.case.name.clone()),
+            fingerprint,
+        };
+        Some((root.join(&at.file), mark))
     }
-    marks
 }
 
 fn failure_diagnostic(

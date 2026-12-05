@@ -8,8 +8,8 @@
 use crate::Result;
 use crate::domain::captures::{Captures, TEST, TEST_GROUP, TEST_GROUP_NAME, TEST_NAME};
 use crate::domain::language::{Language, Loaded};
-use crate::domain::node_run::ByteRange;
-use crate::domain::unit::{Span, lines_of};
+use crate::domain::node_run::{ByteRange, NodeRun};
+use crate::domain::unit::Span;
 
 /// The query file that says what a test is.
 pub const TESTS_QUERY: &str = "tests.scm";
@@ -46,19 +46,42 @@ pub fn test_cases_of(lang: &Loaded, text: &str) -> Result<Vec<TestCase>> {
     let captures = Captures::of(lang, &tree, text);
     let groups = captures.named_by(TEST_GROUP, TEST_GROUP_NAME, text);
     let calls = captures.calls(text);
-    Ok(captures
-        .named_by(TEST, TEST_NAME, text)
+    Ok(test_runs(&captures, text)
         .into_iter()
         .map(|(test, name)| {
-            let bytes = ByteRange::of(&test);
+            let bytes = test.bytes();
             TestCase {
                 name,
                 groups: names_holding(&groups, bytes),
-                span: lines_of(&test),
+                span: test.lines(),
                 calls: names_inside(&calls, bytes),
             }
         })
         .collect())
+}
+
+/// Each test as the run of the nodes its match captures `@test` (an attribute and the function
+/// after it, say, so a cursor on the attribute is inside the test), with its `@test.name`; in
+/// file order. Two matches of one test (one from each of two attributes) are one test, the
+/// widest.
+fn test_runs<'t>(captures: &Captures<'t>, text: &str) -> Vec<(NodeRun<'t>, String)> {
+    let mut found: Vec<(NodeRun<'t>, String)> = captures
+        .matches()
+        .iter()
+        .filter_map(|captured| {
+            let nodes = captured
+                .iter()
+                .filter(|(name, _)| name == TEST)
+                .map(|(_, node)| *node)
+                .collect();
+            let name = captured.iter().find(|(name, _)| name == TEST_NAME)?.1;
+            Some((NodeRun::of(nodes)?, text[name.byte_range()].to_string()))
+        })
+        .collect();
+    found.sort_by_key(|(run, _)| (run.bytes().end, run.bytes().start));
+    found.dedup_by_key(|(run, _)| run.bytes().end);
+    found.sort_by_key(|(run, _)| run.bytes().start);
+    found
 }
 
 /// The names of the nodes that hold the bytes and are not those bytes, outermost first.

@@ -18,11 +18,14 @@ use crate::domain::project_tests::junit_report::{ReportedCase, reported_cases};
 use crate::domain::project_tests::output_lines::OutputLines;
 use crate::domain::project_tests::paired_file::{code_path_of, tests_path_in};
 use crate::domain::project_tests::test_cases::{TestCase, has_tests_query, test_cases_of};
+use crate::domain::project_tests::test_command::ExpectedTest;
 use crate::domain::project_tests::test_command::{
     CommandTables, RunScope, TestCommand, command_stop_text, test_command,
 };
+use crate::domain::project_tests::test_run::RunRequest;
 use crate::domain::project_tests::test_run::{
-    HeardResult, LAST_RUN_STORE, LastRun, ProcessEnded, RunTally, TestRun,
+    FailurePatterns, HeardResult, LAST_RUN_STORE, LastRun, ProcessEnded, RunEnded, RunTally,
+    TestRun,
 };
 use crate::domain::project_tests::test_table::{OutputFormat, TestTable, test_table};
 use crate::domain::project_tests::tests_for_place::{
@@ -128,14 +131,17 @@ impl ProjectTests {
         &self,
         language: &Language,
         scope: RunScope,
-        unsaved: Vec<String>,
+        request: RunRequest,
     ) -> Result<PlannedRun, String> {
         let table = test_table(language).map_err(|e| e.to_string())?;
         let imports = imports_table(language).map_err(|e| e.to_string())?;
+        let dir = self.run_dir(&table, tests_file_of(&scope));
+        let run_dir = self.relative_dir(&dir);
         let tables = CommandTables {
             language,
             test: &table,
             imports: &imports,
+            run_dir: &run_dir,
         };
         let cases_of_file = match &scope {
             RunScope::Chosen(chosen) => self
@@ -146,16 +152,16 @@ impl ProjectTests {
         let command = test_command(&tables, &scope, &cases_of_file)
             .map_err(|stop| command_stop_text(&stop))?;
         let reading = Reading::of(&table, &language.name)?;
-        let dir = self.run_dir(&table, &scope);
         Ok(PlannedRun {
             title: title_of(&scope),
             language: language.name.clone(),
+            request,
             covered: covered_by(&scope),
             command,
             dir,
             timeout: table.timeout.map(Duration::from_secs),
             reading,
-            unsaved,
+            unsaved: Vec::new(),
         })
     }
 
@@ -169,10 +175,7 @@ impl ProjectTests {
         match asked {
             TestsAsked::Here { file, line } => self.plan_place(file, Asked::Line(*line)),
             TestsAsked::File { file } => self.plan_place(file, Asked::File),
-            TestsAsked::All { file } => {
-                let language = self.language_running_all(file.as_deref())?;
-                self.plan(language, RunScope::All, Vec::new())
-            }
+            TestsAsked::All { file } => self.plan_all(file.as_deref()),
             TestsAsked::Last => self.plan_last(),
             TestsAsked::Failed => self.plan_failed(),
         }
@@ -182,7 +185,20 @@ impl ProjectTests {
         let pair = self.pair_of(file)?;
         let chosen = tests_for_place(&pair, asked).map_err(|no| no_tests_text(&no))?;
         let language = self.language_of(file)?;
-        self.plan(language, RunScope::Chosen(chosen), Vec::new())
+        let file = forward_slashes(file);
+        let request = match asked {
+            Asked::Line(line) => RunRequest::Here { file, line },
+            Asked::File => RunRequest::File { file },
+        };
+        self.plan(language, RunScope::Chosen(chosen), request)
+    }
+
+    fn plan_all(&self, file: Option<&Path>) -> Result<PlannedRun, String> {
+        let language = self.language_running_all(file)?;
+        let request = RunRequest::All {
+            file: file.map(forward_slashes),
+        };
+        self.plan(language, RunScope::All, request)
     }
 
     /// The language whose `run_all` runs every test: the file's, or, with no file, the one
@@ -205,24 +221,21 @@ impl ProjectTests {
         }
     }
 
-    /// The last run again, as it was made.
+    /// The last run asked again of the tables as they are now: what was asked is kept, never
+    /// the command, so nothing runs that the current (trusted) `[test]` table does not make.
     fn plan_last(&self) -> Result<PlannedRun, String> {
         let last = self.last_run().ok_or(NO_LAST_RUN)?;
-        let language = self.named_language(&last.language)?;
-        let table = test_table(language).map_err(|e| e.to_string())?;
-        Ok(PlannedRun {
-            title: last.title.clone(),
-            language: last.language.clone(),
-            covered: last.expected.iter().map(|test| test.file.clone()).collect(),
-            command: TestCommand {
-                args: last.command.clone(),
-                expected: last.expected.clone(),
+        match &last.request {
+            RunRequest::Here { file, line } => {
+                self.plan_place(&inside_project(file)?, Asked::Line(*line))
+            }
+            RunRequest::File { file } => self.plan_place(&inside_project(file)?, Asked::File),
+            RunRequest::All { file } => match file {
+                Some(file) => self.plan_all(Some(&inside_project(file)?)),
+                None => self.plan_all(None),
             },
-            dir: self.project.root.join(&last.dir),
-            timeout: table.timeout.map(Duration::from_secs),
-            reading: Reading::of(&table, &language.name)?,
-            unsaved: Vec::new(),
-        })
+            RunRequest::Ids { ids } => self.plan_ids(&last, ids.clone()),
+        }
     }
 
     /// The tests that failed in the last run, by the names the runner reported them with.
@@ -232,18 +245,22 @@ impl ProjectTests {
         if ids.is_empty() {
             return Err(NONE_FAILED.to_string());
         }
-        let expected = last
+        self.plan_ids(&last, ids)
+    }
+
+    /// Tests by id through the current `run_tests` (an id that starts with `-` is refused
+    /// there). What the last run knew of them places their results, a file outside the
+    /// project left out.
+    fn plan_ids(&self, last: &TestRun, ids: Vec<String>) -> Result<PlannedRun, String> {
+        let expected: Vec<ExpectedTest> = last
             .expected
             .iter()
-            .filter(|test| ids.contains(&test.id))
+            .filter(|test| ids.contains(&test.id) && inside_project(&test.file).is_ok())
             .cloned()
             .collect();
         let language = self.named_language(&last.language)?;
-        let planned = self.plan(language, RunScope::Again { ids, expected }, Vec::new())?;
-        Ok(PlannedRun {
-            dir: self.project.root.join(&last.dir),
-            ..planned
-        })
+        let request = RunRequest::Ids { ids: ids.clone() };
+        self.plan(language, RunScope::Again { ids, expected }, request)
     }
 
     fn named_language(&self, name: &str) -> Result<&Language, String> {
@@ -261,12 +278,12 @@ impl ProjectTests {
 
     /// The folder a run starts in: the nearest folder above the test file that holds one of
     /// `[test] root`'s marker files, else the project's root.
-    fn run_dir(&self, table: &TestTable, scope: &RunScope) -> PathBuf {
+    fn run_dir(&self, table: &TestTable, tests_file: Option<&Path>) -> PathBuf {
         let root = &self.project.root;
-        let (Some(markers), RunScope::Chosen(chosen)) = (&table.root, scope) else {
+        let (Some(markers), Some(tests_file)) = (&table.root, tests_file) else {
             return root.clone();
         };
-        root.join(&chosen.tests_file)
+        root.join(tests_file)
             .ancestors()
             .skip(1)
             .take_while(|dir| dir.starts_with(root))
@@ -284,9 +301,10 @@ impl ProjectTests {
         each: &mut dyn FnMut(RunEvent),
     ) -> TestRun {
         let started = Instant::now();
+        self.remove_old_report(planned);
         let mut tally = RunTally::new(
             planned.reading.lines.clone(),
-            planned.reading.location.clone(),
+            planned.reading.failures.clone(),
         );
         let process = runner.run(
             &planned.command.args,
@@ -308,6 +326,7 @@ impl ProjectTests {
         let run = TestRun {
             title: planned.title.clone(),
             language: planned.language.clone(),
+            request: planned.request.clone(),
             command: planned.command.args.clone(),
             dir: self.relative_dir(&planned.dir),
             expected: planned.command.expected.clone(),
@@ -320,6 +339,14 @@ impl ProjectTests {
         };
         self.keep(&run);
         run
+    }
+
+    /// Removes the report a run reads, so a report left by an earlier run is never read as
+    /// this run's (a runner that stops before writing one leaves none).
+    fn remove_old_report(&self, planned: &PlannedRun) {
+        if let Some(report) = &planned.reading.report {
+            let _ = std::fs::remove_file(planned.dir.join(report));
+        }
     }
 
     /// The JUnit report's tests, for a run read that way that ran to its end. A report that
@@ -353,11 +380,21 @@ impl ProjectTests {
             .unwrap_or_else(|_| forward_slashes(dir))
     }
 
-    /// Keeps the run as the project's last; a store that cannot be written loses only that.
+    /// Keeps the run as the project's last. A run stopped (by a new run, or by the person) is
+    /// not kept: its thread may end after the run that replaced it. The file is only a cache,
+    /// so one that cannot be read (an older version) is replaced; a store that cannot be written
+    /// loses only that.
     fn keep(&self, run: &TestRun) {
-        if let Ok(store) = Store::<LastRun>::in_project(&self.project, LAST_RUN_STORE) {
-            let _ = store.update(|last| last.run = Some(run.clone()));
+        if run.ended == RunEnded::Stopped {
+            return;
         }
+        let Ok(store) = Store::<LastRun>::in_project(&self.project, LAST_RUN_STORE) else {
+            return;
+        };
+        if let Snapshot::Unreadable(_) = store.read().unwrap_or(Snapshot::Absent) {
+            let _ = std::fs::remove_file(store.path());
+        }
+        let _ = store.update(|last| last.run = Some(run.clone()));
     }
 
     /// The project's last run, when one was kept and can be read.
@@ -408,6 +445,8 @@ pub struct PlannedRun {
     pub title: String,
     /// The language whose `[test]` runs it.
     pub language: String,
+    /// What was asked, kept with the run.
+    pub request: RunRequest,
     /// The files it covers, from the root with `/`: whose unsaved changes it would not run.
     pub covered: Vec<String>,
     pub command: TestCommand,
@@ -424,7 +463,7 @@ pub struct PlannedRun {
 pub struct Reading {
     pub lines: Option<OutputLines>,
     pub report: Option<PathBuf>,
-    pub location: Option<regex::Regex>,
+    pub failures: FailurePatterns,
 }
 
 impl Reading {
@@ -432,12 +471,16 @@ impl Reading {
     /// read would say nothing.
     fn of(table: &TestTable, language: &str) -> Result<Reading, String> {
         let patterns = table.lines.clone().unwrap_or_default();
-        let location = match &patterns.location {
-            Some(pattern) => Some(
-                regex::Regex::new(pattern)
-                    .map_err(|e| bad_key_text(language, "lines.location", &e.to_string()))?,
-            ),
-            None => None,
+        let compiled = |key: &str, pattern: &Option<String>| {
+            pattern
+                .as_ref()
+                .map(|pattern| regex::Regex::new(pattern))
+                .transpose()
+                .map_err(|e| bad_key_text(language, &format!("lines.{key}"), &e.to_string()))
+        };
+        let failures = FailurePatterns {
+            location: compiled("location", &patterns.location)?,
+            not_message: compiled("not_message", &patterns.not_message)?,
         };
         match table.format {
             None => Err(no_format_text(language)),
@@ -446,7 +489,7 @@ impl Reading {
                     bad_key_text(language, &format!("lines.{}", bad.key), &bad.why)
                 })?),
                 report: None,
-                location,
+                failures,
             }),
             Some(OutputFormat::JunitXml) => Ok(Reading {
                 lines: None,
@@ -456,7 +499,7 @@ impl Reading {
                         .clone()
                         .ok_or_else(|| no_report_text(language))?,
                 )),
-                location,
+                failures,
             }),
         }
     }
@@ -482,6 +525,28 @@ fn title_of(scope: &RunScope) -> String {
         RunScope::All => "all tests".to_string(),
         RunScope::Again { ids, .. } if ids.len() == 1 => "the test that failed".to_string(),
         RunScope::Again { ids, .. } => format!("the {} tests that failed", ids.len()),
+    }
+}
+
+/// The test file a scope runs, when it runs one: where `[test] root` looks from.
+fn tests_file_of(scope: &RunScope) -> Option<&Path> {
+    match scope {
+        RunScope::Chosen(chosen) => Some(&chosen.tests_file),
+        RunScope::Again { expected, .. } => expected.first().map(|test| Path::new(&test.file)),
+        RunScope::All => None,
+    }
+}
+
+/// A file the last run names, when it is a plain path inside the project (relative, no `..`):
+/// the state file is the project's, and may say anything.
+fn inside_project(file: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(file);
+    let plain = path
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)));
+    match plain && !file.is_empty() {
+        true => Ok(path),
+        false => Err(outside_the_project_text(file)),
     }
 }
 
@@ -511,7 +576,7 @@ const NONE_FAILED: &str = "no test failed in the last run";
 const NO_RUN_ALL: &str =
     "no language sets [test] run_all: add it to .sorcerer/languages/<name>/language.toml";
 
-/// `rust and python set [test] run_all: name a file to say which`.
+/// `lang_a and lang_b set [test] run_all: name a file to say which`.
 fn several_run_all_text(languages: &[&Language]) -> String {
     let names: Vec<&str> = languages
         .iter()
@@ -521,6 +586,10 @@ fn several_run_all_text(languages: &[&Language]) -> String {
         "{} set [test] run_all: name a file to say which",
         names.join(" and ")
     )
+}
+
+fn outside_the_project_text(file: &str) -> String {
+    format!("the last run names {file}, which is not a file in this project: nothing runs")
 }
 
 fn no_language_text(file: &Path) -> String {

@@ -104,7 +104,7 @@ pub fn sequence_trust_reasons(root: &Path) -> Vec<CheckToTrust> {
     checks_declared(root)
         .into_iter()
         .map(|declared| CheckToTrust {
-            command: declared.args.join(" "),
+            command: shown_command(&declared.args),
             file: declared.file,
             step: declared.step,
             title: declared.title,
@@ -128,6 +128,32 @@ pub fn trust_checks(list: &TrustList, root: &Path) -> sorcerer_core::Result<()> 
     list.trust_commands(root, &checks_digest(root))
 }
 
+/// A command as `spellbook trust` lists it: each argument as written, but one holding a space,
+/// a quote or a control character (a line break, a terminal escape) quoted with its escapes
+/// shown, so no argument can hide or forge a line of the listing.
+///
+/// Example: `["make", "a b", "x\ny"]` is `make "a b" "x\ny"`.
+fn shown_command(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            let outside_slots = template_slots().replace_all(arg, "");
+            let plain = !arg.is_empty()
+                && !arg.chars().any(|c| c.is_control() || c == '"' || c == '\'')
+                && !outside_slots.chars().any(char::is_whitespace);
+            match plain {
+                true => arg.clone(),
+                false => format!("{arg:?}"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A template's slots (`{= ids =}`): their spaces are the template's, not an argument split.
+fn template_slots() -> regex::Regex {
+    regex::Regex::new(r"\{=[^=]*=\}").expect("a fixed pattern")
+}
+
 /// A language's `[test]` command the user is asked to trust: the editor's server runs the
 /// project's tests with it.
 ///
@@ -149,7 +175,7 @@ pub fn test_command_trust_reasons(root: &Path) -> Vec<TestCommandToTrust> {
         .map(|declared| TestCommandToTrust {
             file: declared.file,
             key: declared.title,
-            command: declared.args.join(" "),
+            command: shown_command(&declared.args),
         })
         .collect()
 }
@@ -160,15 +186,24 @@ fn test_commands_declared(root: &Path) -> Vec<DeclaredCheck> {
     let Ok(entries) = std::fs::read_dir(root.join(".sorcerer/languages")) else {
         return Vec::new();
     };
-    let mut names: Vec<String> = entries
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+    // Listed exactly as the loader lists the layers (`grammar.rs::project_layers`), so no
+    // language it loads (a folder whose name is not UTF-8 among them) is missing here.
+    let mut folders: Vec<(String, PathBuf)> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| {
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                entry.path(),
+            )
+        })
         .collect();
-    names.sort();
-    names
+    folders.sort();
+    folders
         .into_iter()
-        .flat_map(|name| {
+        .flat_map(|(name, folder)| {
             let file = format!(".sorcerer/languages/{name}/language.toml");
-            let text = std::fs::read_to_string(root.join(&file)).unwrap_or_default();
+            let text = std::fs::read_to_string(folder.join("language.toml")).unwrap_or_default();
             test_commands_in(&file, &text)
         })
         .collect()

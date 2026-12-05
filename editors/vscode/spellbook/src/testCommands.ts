@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { ExecuteCommandRequest, type LanguageClient } from 'vscode-languageclient/node';
 import { placesAction, type TestsForAnswer } from './testPlaces';
 import {
-  applyNotification, documentText, EMPTY_RESULTS, foldsOf, fromResults, linksOf, rangesByRole, ROLES, type ResultLine, type ResultsModel,
+  applyNotification, Coalescer, documentText, EMPTY_RESULTS, foldsOf, fromResults, linksOf, rangesByRole, ROLES, type ResultLine, type ResultsModel,
   type Role, type TestRunNotification,
 } from './testView';
 
@@ -53,7 +53,14 @@ export function registerTests(context: vscode.ExtensionContext, clientFor: (fold
   command('spellbook.stopTests', () => tests.stop());
   command('spellbook.goToTests', () => tests.goToTests());
   command('spellbook.showTestResults', () => tests.showResults());
-  return { listen: client => client.onNotification(TEST_RUN_NOTIFICATION, (note: TestRunNotification) => results.apply(note)) };
+  // every listen is a new source: a restarted client starts its run numbers again
+  let sources = 0;
+  return {
+    listen: client => {
+      const source = `client-${++sources}`;
+      client.onNotification(TEST_RUN_NOTIFICATION, (note: TestRunNotification) => results.apply(note, source));
+    },
+  };
 }
 
 // The results document: its model, the text shown for it and the colours, links and folds
@@ -64,6 +71,8 @@ class ResultsDocument implements vscode.TextDocumentContentProvider, vscode.Docu
   private readonly foldsChanged = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
   readonly onDidChangeFoldingRanges = this.foldsChanged.event;
+  // appends are drawn at most every 50 ms; started and ended draw at once
+  private readonly appends = new Coalescer(() => this.render());
   private readonly looks = new Map<Role, vscode.TextEditorDecorationType>(ROLES.map(role => [role, vscode.window.createTextEditorDecorationType(LOOKS[role])]));
 
   registrations(): vscode.Disposable[] {
@@ -75,6 +84,7 @@ class ResultsDocument implements vscode.TextDocumentContentProvider, vscode.Docu
       vscode.workspace.onDidChangeTextDocument(e => e.document.uri.toString() === RESULTS.toString() && this.paint()),
       vscode.window.onDidChangeVisibleTextEditors(() => this.paint()),
       ...this.looks.values(),
+      { dispose: () => this.appends.flush() },
     ];
   }
 
@@ -83,10 +93,16 @@ class ResultsDocument implements vscode.TextDocumentContentProvider, vscode.Docu
   }
 
   // apply draws one notification; one that opens a run also shows the document
-  apply(note: TestRunNotification): void {
-    const next = applyNotification(this.model, note);
+  apply(note: TestRunNotification, source: string): void {
+    const next = applyNotification(this.model, note, source);
     if (next === this.model) return;
-    this.show(next);
+    this.model = next;
+    if (note.started === undefined && note.ended === undefined) {
+      this.appends.request();
+      return;
+    }
+    this.appends.flush();
+    this.render();
     if (note.started !== undefined) void this.open(false);
   }
 
@@ -97,6 +113,11 @@ class ResultsDocument implements vscode.TextDocumentContentProvider, vscode.Docu
 
   private show(model: ResultsModel): void {
     this.model = model;
+    this.appends.flush();
+    this.render();
+  }
+
+  private render(): void {
     this.changed.fire(RESULTS);
     this.foldsChanged.fire();
     this.paint();

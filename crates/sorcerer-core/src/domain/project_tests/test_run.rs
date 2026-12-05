@@ -91,6 +91,26 @@ pub enum RunEnded {
     },
 }
 
+/// What a run was asked for, kept with it so that "the last run again" asks the same of the
+/// tables as they are now (and as trusted now). The command itself is never kept to be run
+/// again: a project's state files are the project's, so a stored command would run without the
+/// trust its `[test]` table needs.
+///
+/// Example: `Here { file: "src/a/b.ext", line: 9 }`; the failures of a run asked again are
+/// `Ids { ids: ["a::b::tests::one"] }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum RunRequest {
+    /// The tests for a line of a file (from the project's root with `/`, the line from 1).
+    Here { file: String, line: u32 },
+    /// A file's tests.
+    File { file: String },
+    /// Every test, by the language of the file (or the one language that sets `run_all`).
+    All { file: Option<String> },
+    /// Tests by the ids the runner reported them with, through `run_tests`.
+    Ids { ids: Vec<String> },
+}
+
 /// A whole run: what ran and why, each result, and the whole output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TestRun {
@@ -98,7 +118,9 @@ pub struct TestRun {
     pub title: String,
     /// The language whose `[test]` ran it.
     pub language: String,
-    /// The program and its arguments.
+    /// What was asked: what "the last run again" asks again.
+    pub request: RunRequest,
+    /// The program and its arguments, as a record of what ran (never run again from here).
     pub command: Vec<String>,
     /// The folder it ran in, from the project's root (empty: the root).
     pub dir: String,
@@ -140,7 +162,7 @@ pub struct LastRun {
 }
 
 impl Versioned for LastRun {
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2;
 }
 
 /// What is known of a run while it goes: fed each line, it keeps the output and each result
@@ -149,12 +171,28 @@ impl Versioned for LastRun {
 pub struct RunTally {
     /// The line reader, for `format = "lines"`; none for a report read at the end.
     reader: Option<OutputLines>,
-    location: Option<regex::Regex>,
+    failures: FailurePatterns,
     output: Vec<String>,
     /// Each test by its reported name, in the order first heard.
     results: Vec<TestResult>,
     broken: Option<String>,
     first_error_line: Option<String>,
+}
+
+/// What a failure's own lines are read with: `[test.lines] location` (its place) and
+/// `not_message` (lines of its first paragraph that are the runner's advice, not the message).
+#[derive(Debug, Clone, Default)]
+pub struct FailurePatterns {
+    pub location: Option<regex::Regex>,
+    pub not_message: Option<regex::Regex>,
+}
+
+impl FailurePatterns {
+    fn is_not_message(&self, line: &str) -> bool {
+        self.not_message
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(line))
+    }
 }
 
 /// A test's status as soon as a line says it, for a progress line.
@@ -165,12 +203,12 @@ pub struct HeardResult {
 }
 
 impl RunTally {
-    /// A tally reading lines with `reader` (none: the results come from a report), places
-    /// read with `location`.
-    pub fn new(reader: Option<OutputLines>, location: Option<regex::Regex>) -> RunTally {
+    /// A tally reading lines with `reader` (none: the results come from a report), a
+    /// failure's place and message read with `failures`.
+    pub fn new(reader: Option<OutputLines>, failures: FailurePatterns) -> RunTally {
         RunTally {
             reader,
-            location,
+            failures,
             output: Vec::new(),
             results: Vec::new(),
             broken: None,
@@ -195,7 +233,9 @@ impl RunTally {
                 None
             }
             Heard::FailureLine { test, line } => {
-                self.result_named(&test).lines.push(line);
+                self.result_named(&test, TestStatus::Failed)
+                    .lines
+                    .push(line);
                 None
             }
             Heard::Other => None,
@@ -208,20 +248,21 @@ impl RunTally {
     }
 
     fn set(&mut self, name: String, status: TestStatus) -> HeardResult {
-        self.result_named(&name).status = status;
+        self.result_named(&name, status).status = status;
         HeardResult { name, status }
     }
 
-    /// The result with the name, made (as passed, until a line says otherwise) when first
-    /// heard: a failure's lines can come before or after its `failed` line.
-    fn result_named(&mut self, name: &str) -> &mut TestResult {
+    /// The result with the name, made with `first` when first heard: a failure's lines can
+    /// come before or after its `failed` line, and a test known only by its failure's lines
+    /// (its result line named it otherwise) failed, it did not pass.
+    fn result_named(&mut self, name: &str, first: TestStatus) -> &mut TestResult {
         let at = match self.results.iter().position(|result| result.name == name) {
             Some(at) => at,
             None => {
                 self.results.push(TestResult {
                     name: name.to_string(),
                     label: name.to_string(),
-                    status: TestStatus::Passed,
+                    status: first,
                     lines: Vec::new(),
                     message: Vec::new(),
                     place: None,
@@ -252,8 +293,13 @@ impl RunTally {
             Some(cases) => (cases.into_iter().map(result_reported).collect(), 0),
             None => (self.results.clone(), 1),
         };
-        let results = with_messages(results, self.location.as_ref(), opening_lines);
-        let results = with_places(results, self.location.as_ref(), expected, project_file);
+        let results = with_messages(results, &self.failures, opening_lines);
+        let results = with_places(
+            results,
+            self.failures.location.as_ref(),
+            expected,
+            project_file,
+        );
         let ended = self.how_it_ended(process, &results);
         (results, self.output, ended)
     }
@@ -305,14 +351,16 @@ fn result_reported(case: ReportedCase) -> TestResult {
 /// first.
 fn with_messages(
     results: Vec<TestResult>,
-    location: Option<&regex::Regex>,
+    failures: &FailurePatterns,
     opening_lines: usize,
 ) -> Vec<TestResult> {
     results
         .into_iter()
         .map(|result| {
             let after_opening = result.lines.get(opening_lines..).unwrap_or_default();
-            let start = location
+            let start = failures
+                .location
+                .as_ref()
                 .and_then(|location| {
                     after_opening
                         .iter()
@@ -322,6 +370,7 @@ fn with_messages(
             let message = after_opening[start..]
                 .iter()
                 .take_while(|line| !line.trim().is_empty())
+                .filter(|line| !failures.is_not_message(line))
                 .map(|line| line.trim_end().to_string())
                 .collect();
             TestResult { message, ..result }

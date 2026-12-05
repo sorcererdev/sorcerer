@@ -72,6 +72,11 @@ pub enum CommandStop {
         key: &'static str,
         why: String,
     },
+    /// A test id that would reach the runner as an option (it starts with `-`): a test's name
+    /// is the project's text, and no name may become a flag.
+    OptionLikeId {
+        id: String,
+    },
 }
 
 /// The tables a command is made from.
@@ -79,6 +84,10 @@ pub struct CommandTables<'a> {
     pub language: &'a Language,
     pub test: &'a TestTable,
     pub imports: &'a ImportsTable,
+    /// The folder the runner runs in, from the project's root with `/` (empty: the root). The
+    /// module slots name a file from there, so a workspace's crate `crates/app` names
+    /// `crates/app/src/a.ext` as its `src/a.ext` does.
+    pub run_dir: &'a str,
 }
 
 /// The command for the scope, and the tests it is expected to report. `cases_of_file` are
@@ -151,9 +160,15 @@ impl FileSlots {
     fn of(tables: &CommandTables, chosen: &TestsChosen) -> FileSlots {
         let file = forward_slashes(&chosen.tests_file);
         let module_of = |path: &Path| {
-            tables
-                .imports
-                .import_name_of(tables.language, &forward_slashes(path))
+            let file = forward_slashes(path);
+            let from_run_dir = match tables.run_dir {
+                "" => file.as_str(),
+                dir => file
+                    .strip_prefix(dir)
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .unwrap_or(&file),
+            };
+            tables.imports.import_name_of(tables.language, from_run_dir)
         };
         FileSlots {
             dir: chosen
@@ -245,7 +260,12 @@ impl CommandTables<'_> {
         }
         command.iter().try_fold(Vec::new(), |mut args, arg| {
             match is_ids_slot(arg) {
-                true => args.extend(ids.iter().cloned()),
+                true => {
+                    if let Some(id) = ids.iter().find(|id| id.starts_with('-')) {
+                        return Err(CommandStop::OptionLikeId { id: id.clone() });
+                    }
+                    args.extend(ids.iter().cloned())
+                }
                 false => args.push(fill(arg, values).map_err(|why| self.bad_template(key, why))?),
             }
             Ok(args)
@@ -291,6 +311,11 @@ pub fn command_stop_text(stop: &CommandStop) -> String {
         ),
         CommandStop::BadTemplate { language, key, why } => {
             format!("[test] {key} for {language}: {why}")
+        }
+        CommandStop::OptionLikeId { id } => {
+            format!(
+                "the test id `{id}` starts with -, so the runner would read it as an option: nothing runs"
+            )
         }
     }
 }

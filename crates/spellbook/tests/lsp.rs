@@ -3540,7 +3540,10 @@ fn a_test_run_streams_its_lines_draws_its_results_and_marks_its_failure() {
         .filter(|mark| mark.source.as_deref() == Some("spellbook test"))
         .collect();
     assert_eq!(failed.len(), 1, "{marks:?}");
-    assert_eq!(failed[0].range.start.line, 3, "on the test, line 4 from 0");
+    assert_eq!(
+        failed[0].range.start.line, 2,
+        "on the test from its attribute, line 3 from 0"
+    );
     assert!(failed[0].message.contains("assertion failed: weight > 0"));
     let results = s.command("spellbook.testResults", json!([]));
     assert!(
@@ -3563,7 +3566,7 @@ fn going_to_the_tests_jumps_to_the_one_place_and_names_a_file_not_there_yet() {
     assert_eq!(reply["places"][0]["label"], "add_set_appends");
     let shown = s.shown_document();
     assert_eq!(shown["uri"], s.uri(support::WORKOUT_TEST));
-    assert_eq!(shown["selection"]["start"]["line"], 3);
+    assert_eq!(shown["selection"]["start"]["line"], 2);
     std::fs::remove_file(dir.path().join(support::WORKOUT_TEST)).unwrap();
     let reply = s.command(
         "spellbook.testsFor",
@@ -3592,5 +3595,38 @@ fn a_code_file_offers_its_test_actions() {
         ]
     );
     assert!(titles(support::WORKOUT_TEST).contains(&"spellbook: Go to the code".to_string()));
+    s.stop();
+}
+
+/// I4: a run of every test that passes takes away every failure shown, whatever file holds it.
+#[test]
+fn a_green_run_of_every_test_clears_the_failures_shown() {
+    let dir = support::tests_project();
+    let s = served_tests(dir.path());
+    s.command(
+        "spellbook.test",
+        json!([{ "uri": s.uri(support::WORKOUT_TEST), "scope": "file" }]),
+    );
+    test_run_note(&s, "ended");
+    let has_failure = |marks: &[Diagnostic]| {
+        marks
+            .iter()
+            .any(|mark| mark.source.as_deref() == Some("spellbook test"))
+    };
+    assert!(has_failure(&s.marks(support::WORKOUT_TEST)));
+    support::make_the_runner_pass(dir.path());
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    s.command("spellbook.test", json!([{ "scope": "all" }]));
+    test_run_note(&s, "ended");
+    assert!(!has_failure(&s.marks(support::WORKOUT_TEST)));
+    s.stop();
+}
+
+/// N1: no test action is offered in a project not trusted with its `[test]` commands.
+#[test]
+fn a_project_not_trusted_with_its_test_commands_offers_no_test_actions() {
+    let dir = support::tests_project();
+    let s = served(dir.path());
+    assert!(every_code_action(&s, support::WORKOUT, 8).is_empty());
     s.stop();
 }

@@ -224,6 +224,9 @@ fn summary_parts(run: &TestRun, line: LineBuilder) -> LineBuilder {
         RunEnded::TimedOut { seconds } => {
             line.part(&format!("stopped after {seconds} s"), Role::Broken)
         }
+        RunEnded::NoTestsRan if !run.expected.is_empty() => {
+            line.part(NO_TEST_MATCHED, Role::Broken)
+        }
         RunEnded::NoTestsRan => line.part("no tests ran", Role::Dim),
         RunEnded::Passed | RunEnded::Failed => {
             let counts = [
@@ -392,6 +395,9 @@ fn keys_line() -> ViewLine {
 }
 
 // The view's text.
+
+/// A run of known tests that reported none: their ids are not what the runner calls them.
+const NO_TEST_MATCHED: &str = "no tests ran: no test matched the ids it ran with ([test] test_id)";
 
 /// `workout_test.rs:41`.
 fn place_text(place: &TestPlace) -> String {

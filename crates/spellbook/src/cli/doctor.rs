@@ -178,16 +178,13 @@ fn language_tests_text(language: &Language, env: &dyn Env) -> Result<String, Str
     ))
 }
 
-/// How many `@test` captures a `tests.scm` writes (comment lines left out).
+/// How many tests a `tests.scm` describes: its `@test.name` captures, one a pattern (a
+/// pattern may write `@test` on several nodes), comment lines left out.
 fn test_patterns_in(text: &str) -> usize {
     text.lines()
         .filter(|line| !line.trim_start().starts_with(';'))
-        .flat_map(|line| {
-            line.match_indices("@test")
-                .map(move |(at, _)| &line[at + 5..])
-        })
-        .filter(|after| !after.starts_with(|c: char| c == '.' || c.is_alphanumeric() || c == '_'))
-        .count()
+        .map(|line| line.matches("@test.name").count())
+        .sum()
 }
 
 const NO_TEST_TABLE: &str = "no language sets [test]: a pack or .sorcerer/languages/<name>/language.toml does (see Tests in the spellbook chapter)";

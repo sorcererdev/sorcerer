@@ -33,11 +33,13 @@ use super::findings::finding_mark;
 use super::project_paths::project_relative;
 use crate::adapters::checking::Checking;
 use crate::adapters::generator_dir::project_model_conventions;
+use crate::adapters::sequence_dir::checks_trusted;
 use crate::adapters::wiring::Wired;
 use crate::domain::aggregate::NotAnAggregate;
 use crate::domain::finding::{Finding, is_kept_by_sync};
 use crate::domain::generator::Generator;
 use crate::domain::model_conventions::ModelConventions;
+use crate::domain::step_status::Trusted;
 use crate::ports::generators::Generators;
 use crate::usecases::find_aggregates::{is_under_roots, root_in_file};
 use crate::usecases::fixes_for::{FixOffer, built_in_fix_offer, fixes_for};
@@ -82,14 +84,16 @@ impl Server {
 
     /// In a file whose language pairs it with tests: test here, test this file, and go to the
     /// tests (from a test file, go to the code). Read from the tables alone, nothing parsed;
-    /// none in a project not trusted.
+    /// none in a project not trusted with its `[test]` commands as they are now.
     fn test_actions(
         &self,
         project: &Project,
         params: &CodeActionParams,
         path: &Path,
     ) -> Vec<CodeActionOrCommand> {
-        if !model_action_wanted(params) || !self.trusted(project) {
+        if !model_action_wanted(params)
+            || checks_trusted(self.cfg.trust.as_ref(), &project.root) == Trusted::No
+        {
             return Vec::new();
         }
         let Some(file) = project_relative(project, path) else {

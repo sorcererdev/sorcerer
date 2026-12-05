@@ -1649,9 +1649,12 @@ program and `Env::which`, `test_patterns_in` counts `@test` captures, the table'
 
 **Trust.** `adapters/sequence_dir.rs::test_command_trust_reasons` reads each
 `.sorcerer/languages/<name>/language.toml`'s `[test] run_tests`, `run_file` and `run_all` loosely
-(`test_commands_declared`, as `DeclaredCheck`s keyed `<file> [test] <key>`), and `checks_digest`
+(`test_commands_declared`, as `DeclaredCheck`s keyed `<file> [test] <key>`; the folders listed and
+read exactly as `grammar.rs::project_layers` loads them, a name that is not UTF-8 included, so the
+digest covers every language the loader runs), and `checks_digest`
 hashes them after the sequences' checks, so a project with no `[test]` command keeps its digest and
-a changed command needs `spellbook trust` again. `cli/trust.rs::test_commands_text` lists them;
+a changed command needs `spellbook trust` again. `cli/trust.rs::test_commands_text` lists them, each command through `shown_command` (an argument
+with a space outside a `{= … =}` slot, a quote or a control character quoted);
 `doctor`'s `trust_row` counts them as checks.
 
 **In the server.** `adapters/lsp/test_runs.rs`. `Server::test` (`spellbook.test [{ uri,
@@ -1668,14 +1671,16 @@ and the failures shown (`failures`, by editor path: `FailureMark { diagnostic, t
 along with the marks and findings (a publish replaces a file's whole set). `failure_marks` puts a
 failure on its test's line (the expected test whose id is the reported name), with its failure's
 own place as related information when that differs; a run removes the marks of every file it
-covered before adding its own, and republishes them. `forget_changed_failures` (from
+covered before adding its own (a run of every test, `RunRequest::All`, every file holding a
+mark), and republishes them; a run that did not end `Passed` or `Failed` changes nothing.
+`FailureMark::of` builds one mark. `forget_changed_failures` (from
 `Server::saved`) keeps a mark only while its test's text has the same fingerprint.
 `test_stop`, `test_results` (the last run's `results_view` again) and `tests_for`
 (`spellbook.testsFor [{ uri, position?, editorPicks? }]`: one place is shown with
 `show_document`; several open the first unless the editor picks; a missing file is said unless the
 editor opens it) answer at once. `code_actions.rs::test_actions` offers `spellbook: Test here`,
 `spellbook: Test this file` and `spellbook: Go to tests` (`Go to the code` when `role_of` says the
-file is a test file) on any line of a paired file in a trusted project, from the tables alone.
+file is a test file) on any line of a paired file while `checks_trusted` is `Yes`, from the tables alone.
 `Product::shutdown` stops the run going.
 
 ## Why a grammars port

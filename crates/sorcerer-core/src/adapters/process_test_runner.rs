@@ -38,6 +38,9 @@ impl TestRunner for ProcessTestRunner {
         stop: &StopFlag,
         each_line: &mut dyn FnMut(&str, Stream),
     ) -> ProcessEnded {
+        if args.is_empty() {
+            return ProcessEnded::CouldNotStart(NO_PROGRAM.to_string());
+        }
         let mut running = match start(command_of(args, dir)) {
             Ok(running) => running,
             Err(e) => return ProcessEnded::CouldNotStart(could_not_start_text(args, &e)),
@@ -78,14 +81,15 @@ impl Lines {
         }
     }
 
-    /// Hands over every line left, until both streams have closed (at most
-    /// [`OUTPUT_GRACE`] once nothing more arrives).
+    /// Hands over every line left, until both streams have closed. When nothing arrives for
+    /// [`OUTPUT_GRACE`] while one is still open, it says so in a last line rather than cut
+    /// silently.
     fn hand_over_the_rest(mut self, each_line: &mut dyn FnMut(&str, Stream)) {
         while self.open_streams > 0 {
             match self.received.recv_timeout(OUTPUT_GRACE) {
                 Ok(Some((line, stream))) => each_line(&line, stream),
                 Ok(None) => self.open_streams -= 1,
-                Err(_) => return,
+                Err(_) => return each_line(OUTPUT_NOT_ALL_READ, Stream::Out),
             }
         }
         while let Ok(Some((line, stream))) = self.received.try_recv() {
@@ -159,6 +163,13 @@ fn wait_handing_over(
 }
 
 // The runner's text.
+
+const NO_PROGRAM: &str = "the command is empty: there is no program to run";
+
+/// The line after the output when a stream was still open after the grace: what came later
+/// was not read.
+pub const OUTPUT_NOT_ALL_READ: &str =
+    "(the run's programs were stopped; output still on its way after that was not read)";
 
 fn could_not_start_text(args: &[String], e: &std::io::Error) -> String {
     format!("could not start {}: {e}", args[0])

@@ -354,7 +354,8 @@ spellbook installed.
   `[imports] resolve` backwards the same way, for the `{= module =}` and `{= code_module =}`
   slots: of the templates made of text and one plain `{= path =}`, the one that leaves the
   shortest path wins (`src/a/mod.rs` is `a`, not `a::mod`).
-- `test_cases.rs`: `test_cases_of(loaded, text)` gives each `@test` as a `TestCase { name,
+- `test_cases.rs`: `test_cases_of(loaded, text)` gives each `@test` (the run of the nodes one match
+  writes it on, `test_runs`; two matches ending together are one test, the widest) as a `TestCase { name,
   groups, span, calls }`: its `@test.name`, the `@test.group.name`s of the groups around it
   (outermost first), its lines, and the names its `@reference.call`s call (R8's calls), each
   once. `has_tests_query(language)` is whether `queries/tests.scm` exists.
@@ -370,19 +371,28 @@ spellbook installed.
 - `test_command.rs`: `test_command(CommandTables, RunScope::Chosen | All, cases_of_file)` fills
   `test_id` per test (`ExpectedTest { id, file, case }`) and `file_id`, and the scope's command
   (`run_tests` with an argument that is exactly `{= ids =}` made one per id; `run_file`;
-  `run_all`). A missing key is `CommandStop::MissingKey`, named by `command_stop_text`.
+  `run_all`; `RunScope::Again` runs ids through `run_tests`). A missing key is
+  `CommandStop::MissingKey`, an id that starts with `-` `CommandStop::OptionLikeId`, named by
+  `command_stop_text`. `CommandTables::run_dir` makes the module slots name a file from the folder
+  the runner runs in (a workspace's crate).
 - `output_lines.rs`: `OutputLines` (fed one line at a time, colour codes stripped by
   `without_colours`) says what a line means (`Heard::Passed | Failed | Skipped | Broken |
   FailureLine | Other`); a failure's lines run from `opens` to the next `opens` or `closes`.
   `junit_report.rs`: `reported_cases(xml)` (roxmltree), each `<testcase name>` with its
   outcome and its failure and output lines.
-- `test_run.rs`: `RunTally` keeps the output and each result as lines arrive, and `ended(…)`
+- `test_run.rs`: `RunTally` (given the line reader and `FailurePatterns { location, not_message }`)
+  keeps the output and each result as lines arrive (a result first heard in a failure's lines is
+  `Failed`), and `ended(…)`
   gives the results (each placed by its failure's `location`, else by the expected test whose id
   is the reported name; labelled by the test's own name; its `message` the first paragraph
   after the location line) and `RunEnded` (`Passed`, `Failed`, `Broken { why }`, `NoTestsRan`,
   `Stopped`, `TimedOut { seconds }`): failed when a test failed, else broken on a `broken` line
-  or a non-zero exit (the first line of error output says why). `TestRun` is a whole run;
-  `LastRun` (`Versioned`) is `.sorcerer/state/tests/last.json`.
+  or a non-zero exit (the first line of error output says why). `TestRun` is a whole run, with its
+  `RunRequest` (`Here`, `File`, `All`, `Ids`): what was asked. `LastRun` (`Versioned`, version 2)
+  is `.sorcerer/state/tests/last.json`. Its `command` and `dir` are a record only: the state
+  file is the project's (a repository can carry one), so `plan_last` asks the `RunRequest` again of
+  the current, trusted table and `plan_failed` runs the failed names through `plan_ids`; a file it
+  names must be a plain path inside the project (`inside_project`).
 - `results_view.rs`: `results_view(run, KeysLine, project_file)` and `running_view`/
   `output_line` draw `ViewLine { text, spans: [RoleSpan { start, end, role }], target, fold }`,
   spans in UTF-16 code units, roles a fixed set (`passed failed broken skipped name message
@@ -396,8 +406,12 @@ line over as it arrives, polls the flag and the optional timeout, then `stop_gro
 over what is left. `ProjectTests::pair_of(file)` reads the pair (`role_of`), `plan(language,
 scope, unsaved)` makes a `PlannedRun` (command, folder: the nearest above the test file holding
 a `[test] root` marker, else the root; `Reading`: the line reader or the report, and the
-`location` pattern), `run(planned, runner, stop, each)` runs it, telling `each` a
-`RunEvent::Line` or `RunEvent::Result` as they come, and keeps it (`last_run()` reads it back).
+`FailurePatterns`), `run(planned, runner, stop, each)` removes a JUnit report left from before
+(`remove_old_report`), runs it, telling `each` a `RunEvent::Line` or `RunEvent::Result` as they
+come, and keeps it unless it was stopped (`keep`: an unreadable older file is replaced;
+`last_run()` reads it back). `ProcessTestRunner` refuses an empty command, and when a pipe is
+still open `OUTPUT_GRACE` after the group stopped it says so in a last line
+(`OUTPUT_NOT_ALL_READ`) rather than cut silently.
 `tests/project_tests.rs` covers it with a fake runner and one script standing in for a runner.
 
 ## Fingerprints

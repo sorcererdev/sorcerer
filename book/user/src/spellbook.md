@@ -2877,7 +2877,7 @@ broken   = '^error(\[E[0-9]+\])?: '
 
 ```scheme
 ; .sorcerer/languages/rust/queries/tests.scm: a function under #[test] or #[tokio::test]
-((attribute_item (attribute [(identifier) @_a (scoped_identifier name: (identifier) @_a)]))
+((attribute_item (attribute [(identifier) @_a (scoped_identifier name: (identifier) @_a)])) @test
   . [(attribute_item) (line_comment)]*
   . (function_item name: (identifier) @test.name) @test
   (#eq? @_a "test"))
@@ -2890,14 +2890,15 @@ broken   = '^error(\[E[0-9]+\])?: '
 | `file_id` | what selects every test of one file, over the same slots but `name` and `groups` |
 | `run_tests`, `run_file`, `run_all` | the command for some tests, a file's tests, every test. No shell: one string an argument. An argument that is exactly `{= ids =}` becomes one argument per test; `{= file_id =}` is the file's id |
 | `format` | `"lines"` (read with `[test.lines]` as the lines arrive) or `"junit-xml"` with `report = "<path>"` (the JUnit report the runner writes, read when it ends; each `<testcase name>` is a test, so `test_id` must give that `name`) |
-| `root` | marker files, such as `["Cargo.toml"]`: the runner runs in the nearest folder above the test file holding one (a workspace's crate). Without it, in the project's root |
+| `root` | marker files, such as `["Cargo.toml"]`: the runner runs in the nearest folder above the test file holding one (a workspace's crate), and the module slots name a file from there (`crates/app/src/a/b.rs` is `a::b`). Without it, in the project's root |
 | `timeout` | seconds after which a run is stopped. No default: a run goes on until it ends or you stop it |
-| `[test.lines]` | `passed` and `failed` (required), `skipped`, `opens`, `closes`, `location` (group 1 the path, group 2 the line), `broken`: regular expressions over each line, colour codes taken out first |
+| `[test.lines]` | `passed` and `failed` (required), `skipped`, `opens`, `closes`, `location` (group 1 the path, group 2 the line), `broken`, `not_message` (lines of a failure's first paragraph that are the runner's advice, such as `^note: `, left out of its message): regular expressions over each line, colour codes taken out first. A test known only by a failure's own lines failed |
 
 No key fills itself in from another: a run whose command is missing stops with a sentence naming
 the key (`[test] run_file is missing for rust: add it to .sorcerer/languages/rust/language.toml`),
 and every key is read strictly, so a typo is an error, not a silent default. `tests.scm` captures
-`@test` (the whole test) and `@test.name`, and may capture `@test.group` with `@test.group.name`
+`@test` (the whole test; written on the attribute and the function, the test runs from the
+first to the last, so the attribute's line is inside it) and `@test.name`, and may capture `@test.group` with `@test.group.name`
 (a `describe`, a test class, a module of tests). A language with `[test]` and no `tests.scm` still
 runs a file's tests and jumps between files; "the tests here" then says `no queries/tests.scm for
 rust: running the file's tests`.
@@ -2928,8 +2929,8 @@ Tests are not matched by their names (`test_add_set_…`): the calls say it.
 spellbook test FILE:LINE            the tests for that line
 spellbook test FILE                 the file's tests (a code file's: its test file's)
 spellbook test                      every test (run_all of the one language that sets it)
-spellbook test --last               the last run again
-spellbook test --failed             the tests that failed in the last run
+spellbook test --last               what the last run asked, asked again of the [test] table as it is now
+spellbook test --failed             the tests that failed in the last run, by their ids through run_tests
 spellbook test … --json             the whole run as JSON when it ends
 spellbook test … --quickfix         one line a failure: path:line:1: test: message
 spellbook tests-for FILE[:LINE]     where the tests for that place are (from a test: the code it calls first)
@@ -2956,7 +2957,13 @@ Nothing is cut: every line of output is kept. Tests run on the files as saved, i
 the runner's own build cache is used. ctrl-c stops the run and everything it started.
 `:cexpr system('spellbook test --quickfix')` fills vim's quickfix list.
 
-The last run is kept whole in `.sorcerer/state/tests/last.json`. `spellbook doctor`'s `tests` row
+The last run is kept whole in `.sorcerer/state/tests/last.json`, with what was asked (the place,
+the file, or the ids). `--last` and `--failed` ask that again of the `[test]` table as it is now:
+a command is never run from that file, and a test id that starts with `-` is refused (it would
+reach the runner as an option). A run that names known tests and gets no result says `no test
+matched the ids it ran with`: `test_id` does not say what the runner calls them. A run you stop
+is not kept. With `format = "junit-xml"` the report is removed before each run, so an old one is
+never read. `spellbook doctor`'s `tests` row
 names each language's runner and whether it is on the PATH, how many tests `tests.scm` describes,
 and where the table comes from: `rust: runner cargo (found) · tests.scm 1 pattern · [test] from the
 project`.
@@ -2964,13 +2971,15 @@ project`.
 ### Tests in the editor
 
 The editor's server runs the same commands, only in a project on your trust list with these very
-commands: `spellbook trust` lists each `[test]` command beside the sequences' checks, and a changed
-command needs `spellbook trust` again. On every line of a file that has a test file (or is one),
+commands: `spellbook trust` lists each `[test]` command beside the sequences' checks (an argument
+holding a space, a quote or a control character is shown quoted), and a changed command needs
+`spellbook trust` again. Until then the test actions are not offered. On every line of a file that has a test file (or is one),
 the server offers `spellbook: Test here`, `spellbook: Test this file` and `spellbook: Go to tests`
 (in a test file, `spellbook: Go to the code`), so any editor's code-action menu runs them. A run
 shows a progress line, and each failure is an error on its test (source `spellbook test`, with
 where it failed as related information when that is elsewhere); it goes when a run covers the test
-again, or when you change the test and save. One run at a time: a new run stops the one going.
+again (a run of every test that ends covers every failure shown), or when you change the test and
+save. A run that is stopped, times out or does not compile leaves the failures as they were. One run at a time: a new run stops the one going.
 Neovim and VS Code draw the results in a buffer of their own (below); any other editor gets a
 message when the run ends.
 

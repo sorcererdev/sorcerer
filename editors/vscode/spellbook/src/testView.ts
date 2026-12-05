@@ -28,15 +28,18 @@ export interface ResultLine {
   fold?: number;
 }
 
-// What the document holds: the title of the latest run and its lines. `run` is the highest run
-// number seen, 0 before any.
+// What the document holds: the title of the run drawn last and its lines. `run` is that run's
+// number (0 before any) and `source` the client that sent it. Run numbers start at 1 in every
+// server, so `latest` keeps the highest run number seen per source: staleness is judged there.
 export interface ResultsModel {
   run: number;
+  source: string;
+  latest: Readonly<Record<string, number>>;
   title: string;
   lines: ResultLine[];
 }
 
-export const EMPTY_RESULTS: ResultsModel = { run: 0, title: '', lines: [] };
+export const EMPTY_RESULTS: ResultsModel = { run: 0, source: '', latest: {}, title: '', lines: [] };
 
 // The notification's body: `started` or `ended` carry the title and every line (the document is
 // replaced), `append` carries only the new lines.
@@ -48,24 +51,29 @@ export interface TestRunNotification {
   lines?: ResultLine[];
 }
 
-// applyNotification is the model after one notification. A notification of an older run than
-// the one shown is ignored (it arrived late), and so is an `append` for a run that has not
-// started.
+// applyNotification is the model after one notification from `source` (one language client; a
+// restarted client is a new source). A notification of an older run than the latest of that same
+// source is ignored (it arrived late), and so is an `append` for a run that is not the one drawn.
+// Another source's run numbers are never compared.
 //
 // Example: `started` of run 4 replaces run 3's lines; an `append` of run 3 that arrives after
-// that changes nothing.
-export function applyNotification(model: ResultsModel, note: TestRunNotification): ResultsModel {
-  if (note.run < model.run) return model;
-  if (note.started !== undefined) return { run: note.run, title: note.started, lines: note.lines ?? [] };
-  if (note.ended !== undefined) return { run: note.run, title: note.ended, lines: note.lines ?? model.lines };
-  if (note.append && note.run === model.run) return { ...model, lines: [...model.lines, ...note.append] };
+// that changes nothing. A second source's run 1 is drawn even after the first reached run 5.
+export function applyNotification(model: ResultsModel, note: TestRunNotification, source = ''): ResultsModel {
+  if (note.run < (model.latest[source] ?? 0)) return model;
+  const latest = { ...model.latest, [source]: note.run };
+  if (note.started !== undefined) return { run: note.run, source, latest, title: note.started, lines: note.lines ?? [] };
+  if (note.ended !== undefined) {
+    const same = model.source === source && model.run === note.run;
+    return { run: note.run, source, latest, title: note.ended, lines: note.lines ?? (same ? model.lines : []) };
+  }
+  if (note.append && note.run === model.run && source === model.source) return { ...model, lines: [...model.lines, ...note.append] };
   return model;
 }
 
 // fromResults is the model for the answer of `spellbook.testResults`, which has no run number:
 // it never replaces a run that is already drawn.
 export function fromResults(model: ResultsModel, answer: { title: string; lines: ResultLine[] }): ResultsModel {
-  return model.run > 0 ? model : { run: 0, title: answer.title, lines: answer.lines };
+  return model.run > 0 ? model : { ...model, title: answer.title, lines: answer.lines };
 }
 
 // A line of only `key` spans lists Neovim's keys (`⏎ go to   r run again …`); VS Code has its
@@ -144,4 +152,33 @@ export function foldsOf(lines: readonly ResultLine[]): Fold[] {
     if (end > index) folds.push({ start: index, end });
   });
   return folds;
+}
+
+// Coalescer runs `render` at most once per `delayMs` however often `request` is called: the first
+// request starts a timer and the render at its end covers every request made meanwhile. `flush`
+// renders at once (when something is waiting) and cancels the timer. `setTimer` and `clearTimer`
+// are the clock, so a test can drive it.
+export class Coalescer<Timer = ReturnType<typeof setTimeout>> {
+  private waiting: Timer | undefined;
+  private pending = false;
+
+  constructor(
+    private readonly render: () => void,
+    private readonly delayMs = 50,
+    private readonly setTimer: (run: () => void, ms: number) => Timer = (run, ms) => setTimeout(run, ms) as unknown as Timer,
+    private readonly clearTimer: (timer: Timer) => void = timer => clearTimeout(timer as unknown as ReturnType<typeof setTimeout>),
+  ) {}
+
+  request(): void {
+    this.pending = true;
+    if (this.waiting === undefined) this.waiting = this.setTimer(() => this.flush(), this.delayMs);
+  }
+
+  flush(): void {
+    if (this.waiting !== undefined) this.clearTimer(this.waiting);
+    this.waiting = undefined;
+    if (!this.pending) return;
+    this.pending = false;
+    this.render();
+  }
 }

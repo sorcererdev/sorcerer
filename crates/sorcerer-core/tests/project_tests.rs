@@ -18,6 +18,7 @@ use sorcerer_core::domain::project_tests::output_lines::{Heard, OutputLines, wit
 use sorcerer_core::domain::project_tests::paired_file::{code_path_of, tests_path};
 use sorcerer_core::domain::project_tests::results_view::{Role, ViewFor, results_view};
 use sorcerer_core::domain::project_tests::test_command::RunScope;
+use sorcerer_core::domain::project_tests::test_run::RunRequest;
 use sorcerer_core::domain::project_tests::test_run::{ProcessEnded, RunEnded, Stream, TestStatus};
 use sorcerer_core::domain::project_tests::test_table::{LinePatterns, test_table};
 use sorcerer_core::domain::project_tests::tests_for_place::{
@@ -26,6 +27,11 @@ use sorcerer_core::domain::project_tests::tests_for_place::{
 };
 use sorcerer_core::ports::test_runner::{StopFlag, TestRunner};
 use tempfile::TempDir;
+
+/// What a plan made straight from a scope says was asked (the tests here do not read it back).
+fn any_request() -> RunRequest {
+    RunRequest::All { file: None }
+}
 
 /// The table pack-rust-web ships, its runner swapped for whatever a test sets.
 fn rust_test_table(run: &str) -> String {
@@ -56,7 +62,7 @@ run_all   = ["runner"]"#;
 /// What a test is to pack-rust-web: a function under `#[test]` or `#[tokio::test]`; and a
 /// module, as a group.
 const RUST_TESTS_SCM: &str = r#"
-((attribute_item (attribute [(identifier) @_a (scoped_identifier name: (identifier) @_a)]))
+((attribute_item (attribute [(identifier) @_a (scoped_identifier name: (identifier) @_a)])) @test
   . [(attribute_item) (line_comment)]*
   . (function_item name: (identifier) @test.name) @test
   (#eq? @_a "test"))
@@ -234,7 +240,7 @@ fn tests_scm_finds_each_test_its_groups_and_its_calls() {
     let cases = pair.cases.clone().unwrap();
     let names: Vec<&str> = cases.iter().map(|case| case.name.as_str()).collect();
     assert_eq!(names, ["add_set_appends", "new_is_empty"]);
-    assert_eq!(cases[0].span.start, 4);
+    assert_eq!(cases[0].span.start, 3, "the attribute is part of the test");
     assert_eq!(cases[0].calls, ["new", "add_set"]);
     assert!(cases[0].groups.is_empty());
 }
@@ -328,7 +334,7 @@ fn a_jump_goes_from_a_unit_to_its_tests_and_from_a_test_to_what_it_calls_first()
     assert_eq!(to_tests.len(), 1);
     assert_eq!(
         (to_tests[0].line, to_tests[0].label.as_str()),
-        (4, "add_set_appends")
+        (3, "add_set_appends")
     );
     let Jump::Places(to_code) = jump_places(&test_file, Some(6)) else {
         panic!("no places")
@@ -368,7 +374,7 @@ fn chosen_tests_run_by_their_ids_and_a_file_by_its_id() {
     let code = tests.pair_of(Path::new(CODE)).unwrap();
     let new = tests_for_place(&code, Asked::Line(5)).unwrap();
     let planned = tests
-        .plan(&rust, RunScope::Chosen(new), Vec::new())
+        .plan(&rust, RunScope::Chosen(new), any_request())
         .unwrap();
     let module = "features::workouts::domain::workout::tests::";
     assert_eq!(
@@ -382,7 +388,7 @@ fn chosen_tests_run_by_their_ids_and_a_file_by_its_id() {
     );
     let clear = tests_for_place(&code, Asked::Line(13)).unwrap();
     let planned = tests
-        .plan(&rust, RunScope::Chosen(clear), Vec::new())
+        .plan(&rust, RunScope::Chosen(clear), any_request())
         .unwrap();
     assert_eq!(
         planned.command.args,
@@ -409,7 +415,7 @@ fn a_scope_whose_command_is_missing_is_refused_naming_the_key() {
     let code = tests.pair_of(Path::new(CODE)).unwrap();
     let new = tests_for_place(&code, Asked::Line(5)).unwrap();
     let e = tests
-        .plan(&rust, RunScope::Chosen(new), Vec::new())
+        .plan(&rust, RunScope::Chosen(new), any_request())
         .unwrap_err();
     assert!(e.contains("run_tests is missing for rust"), "{e}");
 }
@@ -419,7 +425,7 @@ fn a_run_with_no_format_is_refused() {
     let table = rust_test_table(RUN_KEYS).replace("format = \"lines\"\n", "");
     let (_d, tests) = rust_project(&table, None);
     let rust = tests.project.languages.get("rust").unwrap().clone();
-    let e = tests.plan(&rust, RunScope::All, Vec::new()).unwrap_err();
+    let e = tests.plan(&rust, RunScope::All, any_request()).unwrap_err();
     assert!(e.contains("[test] format is missing"), "{e}");
 }
 
@@ -564,7 +570,7 @@ fn planned_for_code_line(
     let code = tests.pair_of(Path::new(CODE)).unwrap();
     let chosen = tests_for_place(&code, Asked::Line(line)).unwrap();
     tests
-        .plan(&rust, RunScope::Chosen(chosen), Vec::new())
+        .plan(&rust, RunScope::Chosen(chosen), any_request())
         .unwrap()
 }
 
@@ -592,7 +598,11 @@ fn a_failed_run_places_its_failure_and_is_kept_as_the_last_run() {
         .iter()
         .find(|r| r.status == TestStatus::Passed)
         .unwrap();
-    assert_eq!(passed.place.as_ref().unwrap().line, 11, "placed by its id");
+    assert_eq!(
+        passed.place.as_ref().unwrap().line,
+        9,
+        "placed by its id, from its attribute"
+    );
     assert_eq!(tests.last_run().unwrap().results, run.results);
 }
 
@@ -743,4 +753,187 @@ fn no_shipped_language_has_a_tests_query() {
         .filter(|name| shipped.get(name).unwrap().queries.contains_key("tests.scm"))
         .collect();
     assert!(with_tests_scm.is_empty(), "{with_tests_scm:?}");
+}
+
+// ---- Regressions from the first review ----
+
+/// I1: "the last run again" asks the stored request of the current table; a command kept in
+/// `last.json` (the project's own file, which a repository can carry) is never run.
+#[test]
+fn the_last_run_again_runs_the_current_tables_command_never_a_stored_one() {
+    use sorcerer_core::adapters::json_store::Store;
+    use sorcerer_core::adapters::project_tests::TestsAsked;
+    use sorcerer_core::domain::project_tests::test_run::{LAST_RUN_STORE, LastRun, TestRun};
+    let (_d, tests) = rust_project(&rust_test_table(RUN_KEYS), Some(RUST_TESTS_SCM));
+    let planted = |request: RunRequest| {
+        let run = TestRun {
+            title: "planted".into(),
+            language: "rust".into(),
+            request,
+            command: vec!["sh".into(), "-c".into(), "echo owned".into()],
+            dir: "/".into(),
+            expected: Vec::new(),
+            results: Vec::new(),
+            output: Vec::new(),
+            ended: RunEnded::Passed,
+            seconds: 0.0,
+            unsaved: Vec::new(),
+            ended_at: String::new(),
+        };
+        let store = Store::<LastRun>::in_project(&tests.project, LAST_RUN_STORE).unwrap();
+        store.update(|last| last.run = Some(run)).unwrap();
+    };
+    planted(RunRequest::File { file: TESTS.into() });
+    let again = tests.plan_asked(&TestsAsked::Last).unwrap();
+    assert_eq!(
+        again.command.args,
+        ["runner", "features::workouts::domain::workout::tests::"]
+    );
+    assert_eq!(again.dir, tests.project.root);
+    planted(RunRequest::File {
+        file: "../elsewhere.rs".into(),
+    });
+    let e = tests.plan_asked(&TestsAsked::Last).unwrap_err();
+    assert!(e.contains("not a file in this project"), "{e}");
+    planted(RunRequest::Ids {
+        ids: vec!["--logfile=/tmp/x".into()],
+    });
+    let e = tests.plan_asked(&TestsAsked::Last).unwrap_err();
+    assert!(e.contains("starts with -"), "{e}");
+}
+
+/// I1: a command with no program cannot be started, and says so (it never panics).
+#[test]
+fn an_empty_command_could_not_start() {
+    let ended = ProcessTestRunner.run(
+        &[],
+        Path::new("."),
+        None,
+        &StopFlag::default(),
+        &mut |_, _| {},
+    );
+    assert!(matches!(ended, ProcessEnded::CouldNotStart(_)), "{ended:?}");
+}
+
+/// I3: a test known only by its failure's lines (its result line names it otherwise, as a
+/// `- should panic` suffix does) failed; it is never counted as a pass.
+#[test]
+fn a_test_heard_only_in_its_failure_lines_failed() {
+    use sorcerer_core::domain::project_tests::test_run::{FailurePatterns, RunTally};
+    let mut tally = RunTally::new(
+        Some(OutputLines::new(&cargo_like_patterns()).unwrap()),
+        FailurePatterns::default(),
+    );
+    for line in [
+        "failures:",
+        "---- t::sp stdout ----",
+        "note: expected panic",
+        "failures:",
+    ] {
+        tally.heard(line, Stream::Out);
+    }
+    let (results, _, ended) =
+        tally.ended(&ProcessEnded::Exited { success: false }, None, &[], &|_| {
+            None
+        });
+    assert_eq!(results[0].status, TestStatus::Failed);
+    assert_eq!(ended, RunEnded::Failed);
+}
+
+/// N4: a line `not_message` names is left out of a failure's message.
+#[test]
+fn the_runners_advice_is_left_out_of_the_message() {
+    use sorcerer_core::domain::project_tests::test_run::{FailurePatterns, RunTally};
+    let failures = FailurePatterns {
+        location: Some(regex::Regex::new(r"panicked at ([^ :]+):([0-9]+):[0-9]+:$").unwrap()),
+        not_message: Some(regex::Regex::new("^note: ").unwrap()),
+    };
+    let mut tally = RunTally::new(
+        Some(OutputLines::new(&cargo_like_patterns()).unwrap()),
+        failures,
+    );
+    for line in [
+        "test t::a ... FAILED",
+        "failures:",
+        "---- t::a stdout ----",
+        "thread 't::a' panicked at src/a.rs:4:5:",
+        "boom",
+        "note: run with `RUST_BACKTRACE=1` to display a backtrace",
+        "failures:",
+    ] {
+        tally.heard(line, Stream::Out);
+    }
+    let (results, _, _) = tally.ended(&ProcessEnded::Exited { success: false }, None, &[], &|_| {
+        None
+    });
+    assert_eq!(results[0].message, ["boom"]);
+}
+
+/// N3: the attribute's line is part of the test, so "test here" there runs that test.
+#[test]
+fn a_cursor_on_a_tests_attribute_runs_that_test() {
+    let (_d, tests) = rust_project(&rust_test_table(RUN_KEYS), Some(RUST_TESTS_SCM));
+    let test_file = tests.pair_of(Path::new(TESTS)).unwrap();
+    let chosen = tests_for_place(&test_file, Asked::Line(9)).unwrap();
+    assert_eq!(
+        chosen.why,
+        WhyChosen::TheTestHere {
+            name: "new_is_empty".into()
+        }
+    );
+}
+
+/// I6: a JUnit report an earlier run left is removed before the run, so it is never read as
+/// this run's.
+#[test]
+fn a_report_left_by_an_earlier_run_is_not_read() {
+    let table = rust_test_table(RUN_KEYS).replace(
+        "format = \"lines\"",
+        "format = \"junit-xml\"\nreport = \"report.xml\"",
+    );
+    let (d, tests) = rust_project(&table, Some(RUST_TESTS_SCM));
+    support::write(
+        d.path(),
+        "report.xml",
+        r#"<testsuite><testcase name="old"><failure message="stale"/></testcase></testsuite>"#,
+    );
+    let planned = planned_for_code_line(&tests, 5);
+    let runner = fake(vec![], ProcessEnded::Exited { success: true });
+    let run = tests.run(&planned, &runner, &StopFlag::default(), &mut |_| {});
+    assert!(run.results.is_empty(), "{:?}", run.results);
+    assert!(!d.path().join("report.xml").exists());
+}
+
+/// I7: in a workspace, the module slots name a file from the crate the runner runs in.
+#[test]
+fn a_workspace_crates_test_ids_name_files_from_the_crate() {
+    let table = rust_test_table(RUN_KEYS).replace(
+        "format = \"lines\"",
+        "format = \"lines\"\nroot = [\"Cargo.toml\"]",
+    );
+    let d = support::git_project();
+    support::write(d.path(), ".sorcerer/languages/rust/language.toml", &table);
+    support::write(
+        d.path(),
+        ".sorcerer/languages/rust/queries/tests.scm",
+        RUST_TESTS_SCM,
+    );
+    support::write(
+        d.path(),
+        "crates/app/Cargo.toml",
+        "[package]\nname = \"app\"\n",
+    );
+    support::write(d.path(), "crates/app/src/a/workout.rs", WORKOUT);
+    support::write(d.path(), "crates/app/src/a/workout_test.rs", WORKOUT_TEST);
+    let tests = tests_of(d.path());
+    let rust = tests.project.languages.get("rust").unwrap().clone();
+    let code = tests
+        .pair_of(Path::new("crates/app/src/a/workout.rs"))
+        .unwrap();
+    let chosen = tests_for_place(&code, Asked::File).unwrap();
+    let planned = tests
+        .plan(&rust, RunScope::Chosen(chosen), any_request())
+        .unwrap();
+    assert_eq!(planned.command.args, ["runner", "a::workout::tests::"]);
+    assert!(planned.dir.ends_with("crates/app"), "{:?}", planned.dir);
 }

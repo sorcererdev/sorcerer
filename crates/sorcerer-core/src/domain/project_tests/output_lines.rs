@@ -59,7 +59,7 @@ impl OutputLines {
 
     /// What the line means; a failure's lines are known by the `opens` line before them.
     ///
-    /// Example: with the patterns of `cargo test`, `test a::b ... ok` is `Passed("a::b")`;
+    /// Example: with `passed = '^test (.+) ok$'` and the like, `test a::b ... ok` is `Passed("a::b")`;
     /// `---- a::c stdout ----` and the lines after it, up to `failures:`, are
     /// `FailureLine { test: "a::c", … }`.
     pub fn read(&mut self, line: &str) -> Heard {

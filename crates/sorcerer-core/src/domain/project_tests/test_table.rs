@@ -95,6 +95,9 @@ pub struct LinePatterns {
     pub location: Option<String>,
     /// A line that says the run could not start (it did not compile): nothing was tested.
     pub broken: Option<String>,
+    /// A line of a failure's first paragraph that is the runner's own advice, left out of the
+    /// message (it stays in the failure's output).
+    pub not_message: Option<String>,
 }
 
 /// The language's `[test]` table; an unknown key is an error naming the language and the table.

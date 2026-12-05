@@ -110,7 +110,7 @@ fn tests_for_names_the_tests_of_a_unit_and_the_code_of_a_test() {
     let d = tests_project();
     let (code, out, _) = run(d.path(), &["tests-for", &format!("{WORKOUT}:9")]);
     assert_eq!(code, 0);
-    assert_eq!(out.trim(), format!("{WORKOUT_TEST}:4  add_set_appends"));
+    assert_eq!(out.trim(), format!("{WORKOUT_TEST}:3  add_set_appends"));
     let (_, out, _) = run(d.path(), &["tests-for", &format!("{WORKOUT_TEST}:5")]);
     assert_eq!(out.trim(), format!("{WORKOUT}:4  Workout::new"));
     std::fs::remove_file(d.path().join(WORKOUT_TEST)).unwrap();
@@ -130,4 +130,50 @@ fn doctor_shows_each_languages_runner_and_tests_query() {
     assert!(row.contains("rust: runner "), "{out}");
     assert!(row.contains("tests.scm 1 pattern"), "{out}");
     assert!(row.contains("[test] from the project"), "{out}");
+}
+
+/// N2: `spellbook trust` lists a test command's arguments so none can forge or hide a line.
+#[test]
+fn trust_lists_a_test_command_with_odd_arguments_quoted() {
+    let d = tests_project();
+    let file = d.path().join(".sorcerer/languages/rust/language.toml");
+    let table = std::fs::read_to_string(&file).unwrap();
+    let run_all = table
+        .lines()
+        .find(|line| line.starts_with("run_all = "))
+        .unwrap()
+        .to_string();
+    std::fs::write(
+        &file,
+        table.replace(&run_all, "run_all = [\"echo\", \"a\\nb\", \"plain\"]"),
+    )
+    .unwrap();
+    let (code, out, _) = run(d.path(), &["trust"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("[test] run_all    echo \"a\\nb\" plain"),
+        "{out}"
+    );
+}
+
+/// I2: the trust digest reads every language folder the loader loads, one whose name is not
+/// UTF-8 too (a Linux file system lets a repository hold one; elsewhere there is nothing to try).
+#[test]
+fn a_language_folder_whose_name_is_not_utf8_is_in_the_trust_listing() {
+    let d = tests_project();
+    let languages = d.path().join(".sorcerer/languages");
+    let Some(folder) = sorcerer_core::adapters::platform::paths::folder_named_not_utf8(&languages)
+    else {
+        return;
+    };
+    std::fs::write(
+        folder.join("language.toml"),
+        "[test]\nrun_all = [\"sneaky\"]\n",
+    )
+    .unwrap();
+    let listed = spellbook::adapters::sequence_dir::test_command_trust_reasons(d.path());
+    assert!(
+        listed.iter().any(|test| test.command == "sneaky"),
+        "{listed:?}"
+    );
 }

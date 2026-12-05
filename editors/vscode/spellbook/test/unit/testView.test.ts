@@ -1,18 +1,18 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  applyNotification, documentText, EMPTY_RESULTS, foldsOf, fromResults, linksOf, rangesByRole, shownLines, type ResultLine,
+  applyNotification, Coalescer, documentText, EMPTY_RESULTS, foldsOf, fromResults, linksOf, rangesByRole, shownLines, type ResultLine,
 } from '../../src/testView';
 
 const plain = (text: string, extra: Partial<ResultLine> = {}): ResultLine => ({ text, spans: [], ...extra });
 
 test('started_replaces_the_lines_append_adds_and_ended_replaces_again', () => {
   const started = applyNotification(EMPTY_RESULTS, { run: 1, started: 'running', lines: [plain('a')] });
-  assert.deepEqual(started, { run: 1, title: 'running', lines: [plain('a')] });
+  assert.deepEqual(started, { run: 1, source: '', latest: { '': 1 }, title: 'running', lines: [plain('a')] });
   const appended = applyNotification(started, { run: 1, append: [plain('b')] });
   assert.deepEqual(appended.lines.map(l => l.text), ['a', 'b']);
   const ended = applyNotification(appended, { run: 1, ended: '2 passed', lines: [plain('c')] });
-  assert.deepEqual(ended, { run: 1, title: '2 passed', lines: [plain('c')] });
+  assert.deepEqual(ended, { run: 1, source: '', latest: { '': 1 }, title: '2 passed', lines: [plain('c')] });
 });
 
 test('a_notification_of_an_older_run_is_ignored', () => {
@@ -75,4 +75,40 @@ test('a_line_with_a_target_links_its_location_span_else_the_whole_line_from_line
 test('a_fold_covers_the_next_lines_cut_to_the_document', () => {
   const lines = [plain('a', { fold: 2 }), plain('b'), plain('c'), plain('d', { fold: 5 }), plain('e'), plain('f', { fold: 1 })];
   assert.deepEqual(foldsOf(lines), [{ start: 0, end: 2 }, { start: 3, end: 5 }]);
+});
+
+test('another_clients_run_one_is_drawn_after_the_first_clients_run_five', () => {
+  const five = applyNotification(EMPTY_RESULTS, { run: 5, started: 'A five', lines: [plain('a')] }, 'A');
+  const other = applyNotification(five, { run: 1, started: 'B one', lines: [plain('b')] }, 'B');
+  assert.equal(other.title, 'B one');
+  assert.deepEqual(applyNotification(other, { run: 1, append: [plain('b2')] }, 'B').lines.map(l => l.text), ['b', 'b2']);
+  assert.equal(applyNotification(other, { run: 5, append: [plain('late')] }, 'A').lines.length, 1);
+});
+
+test('a_restarted_client_is_a_new_source_and_the_same_clients_stale_run_is_ignored', () => {
+  const five = applyNotification(EMPTY_RESULTS, { run: 5, started: 'five', lines: [plain('a')] }, 'c1');
+  assert.equal(applyNotification(five, { run: 4, ended: 'four', lines: [] }, 'c1'), five);
+  assert.equal(applyNotification(five, { run: 1, started: 'again', lines: [] }, 'c2').title, 'again');
+});
+
+test('many_appends_in_one_window_render_once_and_keep_every_line', () => {
+  let model = applyNotification(EMPTY_RESULTS, { run: 1, started: 'go', lines: [] }, 'c');
+  let renders = 0;
+  const seen: number[] = [];
+  let tick: (() => void) | undefined;
+  const coalescer = new Coalescer<number>(() => { renders++; seen.push(model.lines.length); }, 50, run => { tick = run; return 1; }, () => { tick = undefined; });
+  for (let i = 0; i < 20000; i++) {
+    model = applyNotification(model, { run: 1, append: [plain(`l${i}`)] }, 'c');
+    coalescer.request();
+  }
+  assert.equal(renders, 0);
+  tick?.();
+  assert.equal(renders, 1);
+  assert.deepEqual(seen, [20000]);
+  assert.equal(documentText(model.lines).split('\n').length, 20000);
+  coalescer.request();
+  coalescer.flush();
+  assert.equal(renders, 2);
+  coalescer.flush();
+  assert.equal(renders, 2);
 });

@@ -114,20 +114,18 @@ fn test_commands_text(tests: &[TestCommandToTrust]) -> String {
     if tests.is_empty() {
         return String::new();
     }
-    let mut text = String::from("the editor may now run these test commands:\n");
-    let mut file = "";
-    for test in tests {
-        if test.file != file {
-            file = &test.file;
-            text.push_str(&format!("  {file}\n"));
-        }
-        text.push_str(&format!(
-            "    [test] {:9}  {}\n",
-            test.key,
-            command_with_named_parts(&test.command)
-        ));
-    }
-    text
+    let lines = tests.iter().enumerate().map(|(at, test)| {
+        let new_file = at == 0 || tests[at - 1].file != test.file;
+        let heading = match new_file {
+            true => format!("  {}\n", test.file.escape_debug()),
+            false => String::new(),
+        };
+        let command = command_with_named_parts(&test.command);
+        format!("{heading}    [test] {:9}  {command}\n", test.key)
+    });
+    std::iter::once("the editor may now run these test commands:\n".to_string())
+        .chain(lines)
+        .collect()
 }
 
 /// `step 2 (Persistence)`, or `step 2` for a step with no name.
