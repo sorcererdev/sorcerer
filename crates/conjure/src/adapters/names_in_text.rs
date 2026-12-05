@@ -2,7 +2,7 @@
 //! compared on. No language is named here; a language whose queries capture no
 //! `@reference.call` simply has no calls.
 
-use sorcerer_core::domain::captures::{ARGUMENTS, Captures};
+use sorcerer_core::domain::captures::{ARGUMENTS, Call, Captures};
 use sorcerer_core::domain::language::Loaded;
 use sorcerer_core::domain::unit::units_of;
 use tree_sitter::Node;
@@ -21,12 +21,13 @@ pub fn names_in(lang: &Loaded, text: &str) -> Vec<NamedInText> {
     };
     let captures = Captures::of(lang, &tree, text);
     let argument_lists = captures.nodes(&[ARGUMENTS]);
-    let calls = captures.calls(text).into_iter().filter_map(|(call, name)| {
+    let calls = captures.calls(text).into_iter().filter_map(|call| {
+        let start = call.run.first().start_position();
         Some(NamedInText {
             kind: NameKind::Call,
-            name: callee_of(call, &name, &captures, &argument_lists, text)?,
-            line: call.start_position().row as u32 + 1,
-            column: call.start_position().column as u32,
+            name: callee_of(&call, &captures, &argument_lists, text)?,
+            line: start.row as u32 + 1,
+            column: start.column as u32,
         })
     });
     let definitions = units_of(lang, text)
@@ -47,25 +48,25 @@ pub fn names_in(lang: &Loaded, text: &str) -> Vec<NamedInText> {
 /// every argument list inside it cut to its brackets and its spaces squeezed. A call whose
 /// text before its list is empty (the list is where the call starts) is named by its `@name`.
 fn callee_of(
-    call: Node,
-    name: &str,
+    call: &Call,
     captures: &Captures,
     argument_lists: &[Node],
     text: &str,
 ) -> Option<String> {
+    let (start, name) = (call.run.bytes().start, call.name.as_str());
     let end = match captures.arguments_of(call) {
-        Some(list) if text[call.start_byte()..list.start_byte()].trim().is_empty() => {
+        Some(list) if text[start..list.start_byte()].trim().is_empty() => {
             return Some(name.split_whitespace().collect::<String>()).filter(|n| !n.is_empty());
         }
         Some(list) => list.start_byte(),
-        None => call.start_byte() + text[call.byte_range()].find(name)? + name.len(),
+        None => start + text[start..call.run.bytes().end].find(name)? + name.len(),
     };
     let inner_lists: Vec<&Node> = argument_lists
         .iter()
-        .filter(|list| list.start_byte() >= call.start_byte() && list.end_byte() <= end)
+        .filter(|list| list.start_byte() >= start && list.end_byte() <= end)
         .collect();
     let mut callee = String::new();
-    let mut at = call.start_byte();
+    let mut at = start;
     for list in inner_lists {
         if list.start_byte() < at {
             continue;

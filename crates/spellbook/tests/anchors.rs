@@ -240,6 +240,17 @@ fn a_call_owns_the_argument_list_anywhere_inside_it_even_before_a_trailing_lambd
 }
 
 #[test]
+fn a_dart_call_is_found_by_its_callee_as_written_or_its_name() {
+    let dart = "void f() {\n  repo.save(a, b);\n  a.b(1).c(2);\n}\n";
+    let at = |phrase: &str| resolve_in("lib/calls.dart", dart, phrase);
+    assert_eq!(at("end of call repo.save"), in_line(1, 16, ", "));
+    assert_eq!(at("end of call save"), in_line(1, 16, ", "));
+    assert_eq!(at("end of call a.b(1).c"), in_line(2, 12, ", "));
+    assert_eq!(at("end of call c"), in_line(2, 12, ", "));
+    assert_eq!(at("end of call b"), in_line(2, 7, ", "));
+}
+
+#[test]
 fn a_comment_in_a_body_or_a_list_is_not_an_item() {
     let text = "class A:\n    def f(self, a):\n        x = 1\n        # the end\n";
     assert_eq!(

@@ -5,7 +5,7 @@
 //! | capture | written in | what it marks |
 //! |---|---|---|
 //! | `@definition.<kind>`, `@name` | `tags.scm` (and `impls.scm`) | a definition and its name |
-//! | `@reference.call`, `@name` | `tags.scm` (and `calls.scm`) | a call (or a struct literal) and the name it calls |
+//! | `@reference.call`, `@name` | `tags.scm` (and `calls.scm`) | a call (or a struct literal) and the name it calls; written on several sibling nodes of one match (a head and the selectors after it), the run from the first to the last |
 //! | `@function.outer`, `@class.outer` | `textobjects.scm` | a whole definition, decorators or attributes included; written on several sibling nodes of one match (a doc, a signature, the definition), the run from the first to the last |
 //! | `@function.inner`, `@class.inner` | `textobjects.scm` | a definition's body: the block, or the items inside it |
 //! | `@statement.outer` | `textobjects.scm` | one statement of a block |
@@ -25,7 +25,7 @@
 //! | `@shape.nested` | `shapes.scm` | a part of the file that is not its top level (a module's body, a function's body) |
 //! | `@annotation`, `@annotated` | `annotations.scm` | an attribute, decorator or annotation, and the item it marks |
 //!
-//! A definition or an outer capture written on several nodes of one match is one
+//! A definition, an outer or a call capture written on several nodes of one match is one
 //! [`NodeRun`]: from the first of those nodes to the last (see `node_run`). Every other capture
 //! written twice is two captures.
 //!
@@ -133,6 +133,18 @@ pub struct AnnotatedItem<'t> {
     pub annotation: String,
 }
 
+/// A call the queries capture, and the name it calls.
+///
+/// Example: Dart's `repo.save(a, b)` is the run from `repo` to `(a, b)`, named `save`.
+#[derive(Debug, Clone)]
+pub struct Call<'t> {
+    /// The call's nodes: the whole call in most languages; in a grammar with no call node, what
+    /// is called and the argument part after it.
+    pub run: NodeRun<'t>,
+    /// The text of the match's `@name`: the function or method called, without its receiver.
+    pub name: String,
+}
+
 /// Every match of every query file of a language over one file's tree.
 pub struct Captures<'t> {
     matches: Vec<CapturedMatch<'t>>,
@@ -208,34 +220,53 @@ impl<'t> Captures<'t> {
     }
 
     /// Each call the queries capture (`@reference.call`), with the text of its `@name`, in file
-    /// order. A call two patterns capture is kept once.
+    /// order. A call is the run its match captures: one node in most languages, or a head and
+    /// the selectors after it where the grammar has no node for a call. Calls whose runs end at
+    /// the same node are one call, and the longest run is kept: that is how two patterns, one
+    /// matching `a.b(2)` and one only `.b(2)`, give one call.
     ///
     /// Example: over `f(g(x))`, the calls are `f(g(x))` named `f` and `g(x)` named `g`.
-    pub fn calls(&self, text: &str) -> Vec<(Node<'t>, String)> {
-        self.named(REFERENCE_CALL, text)
+    pub fn calls(&self, text: &str) -> Vec<Call<'t>> {
+        let found: Vec<Call<'t>> = self
+            .matches
+            .iter()
+            .filter_map(|captures| {
+                let run = run_in(captures, REFERENCE_CALL)?;
+                let name = captures.iter().find(|(name, _)| name == "name")?.1;
+                Some(Call {
+                    run,
+                    name: text[name.byte_range()].to_string(),
+                })
+            })
+            .collect();
+        longest_per_last_node(found)
     }
 
     /// The `@arguments` list the call owns, anywhere inside it: the list inside the call that
     /// no smaller call inside it holds. Of several such lists (one inside an uncaptured call
     /// inside this one), the one no other holds; of several left, the first. A call with no
-    /// list of its own (a macro, a block passed alone) has none.
+    /// list of its own (a macro, a block passed alone) has none. A shorter run ending at the
+    /// call's own last node is the same call, not a smaller one.
     ///
     /// Examples: in `f(g(x))`, `(g(x))` is `f`'s and `(x)` is `g`'s. In `a.b(1).c(2)`, `(2)`
     /// is the outer call's and `(1)` the inner's. In Kotlin's `k(1) { g(3) }`, `(1)` is `k`'s
     /// although the call goes on after it, and `(3)` is `g`'s.
-    pub fn arguments_of(&self, call: Node<'t>) -> Option<Node<'t>> {
-        let calls = self.nodes(&[REFERENCE_CALL]);
+    pub fn arguments_of(&self, call: &Call<'t>) -> Option<Node<'t>> {
+        let whole = call.run.bytes();
+        let smaller_calls: Vec<NodeRun<'t>> = self
+            .runs(&[REFERENCE_CALL])
+            .into_iter()
+            .filter(|other| {
+                whole.contains(other.bytes())
+                    && other.bytes() != whole
+                    && other.last().id() != call.run.last().id()
+            })
+            .collect();
         let owned: Vec<Node<'t>> = self
             .nodes(&[ARGUMENTS])
             .into_iter()
-            .filter(|list| holds(call, *list))
-            .filter(|list| {
-                !calls.iter().any(|smaller| {
-                    holds(call, *smaller)
-                        && smaller.byte_range() != call.byte_range()
-                        && holds(*smaller, *list)
-                })
-            })
+            .filter(|list| call.run.holds(*list))
+            .filter(|list| !smaller_calls.iter().any(|smaller| smaller.holds(*list)))
             .collect();
         owned
             .iter()
@@ -376,6 +407,20 @@ fn run_in<'t>(captures: &CapturedMatch<'t>, name: &str) -> Option<NodeRun<'t>> {
             .map(|(_, node)| *node)
             .collect(),
     )
+}
+
+/// One call for each last node, the one whose run starts first, in file order (an outer call
+/// before a call inside it that starts where it does).
+fn longest_per_last_node(mut calls: Vec<Call>) -> Vec<Call> {
+    calls.sort_by_key(|call| (call.run.last().id(), call.run.bytes().start));
+    calls.dedup_by_key(|call| call.run.last().id());
+    calls.sort_by_key(|call| {
+        (
+            call.run.bytes().start,
+            std::cmp::Reverse(call.run.bytes().end),
+        )
+    });
+    calls
 }
 
 fn in_file_order(nodes: &mut Vec<Node>) {
