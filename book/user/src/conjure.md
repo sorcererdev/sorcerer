@@ -373,7 +373,7 @@ first wrote `std::fs::write(…)` in a command, the second just leaves the line 
 walk-in is no longer saved. Conjure never holds a change back for this, but it says it.
 
 After a retry that keeps the rules, conjure compares the two answers by the language's queries:
-each call (named by its callee as written, `std::fs::write`, `self.clock.record`) and each
+each call (named by its callee as written, `std::fs::write`, `self.clock.record`; a call whose text before its arguments is empty is named by its name) and each
 definition the first answer added and the second has nowhere in the change. A call the second
 answer moved into another file of the change (an adapter) is not a drop, and neither is a
 placeholder the first answer left alone. One drop is kept per line.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A call's argument list is found wherever it sits in the call.** Kotlin calls take part in conjure's retry check and `call repo.save` anchors match (a trailing lambda no longer hides the list); a call whose text before its arguments is empty is named by its name.
+
 ## 0.15.0 — 2026-12-04
 
 Fifteen more languages (thirty-one in all), lackey tells you how a long task is going, and Jev reads

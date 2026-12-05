@@ -4,7 +4,7 @@
 #   predates Kotlin 2 syntax that main parses. There is no release since 2024. Fallback: 0.3.8.
 textobjects.scm  nvim-treesitter/nvim-treesitter-textobjects  5c7b0263797dfd1bd6202f2b219f3b53a80b2187  queries/kotlin/textobjects.scm  Apache-2.0 (queries/LICENSE-nvim-treesitter)
 tags.scm         fwcd/tree-sitter-kotlin main  d6af96d2e23ef0a8ff5ab512864378cf08fba311  queries/tags.scm  MIT (queries/LICENSE-tree-sitter-kotlin)
-calls.scm        sorcerer's own (not vendored): a call marked at its `call_suffix`, with the name from the node before it.
+calls.scm        sorcerer's own (not vendored): the whole `call_expression` as the call, with its name; the engine finds the list the call owns.
 lists.scm        sorcerer's own (not vendored): `@parameters` and `@arguments`, the lists anchors put items into.
 placeholders.scm sorcerer's own (not vendored): `@placeholder`, `TODO(…)`.
 preamble.scm     sorcerer's own (not vendored): `@preamble`, the `package` header.
