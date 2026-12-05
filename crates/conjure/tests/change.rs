@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use conjure::adapters::scry_files::read_findings;
 use conjure::domain::change_prompt::CHANGE_SYSTEM;
 use conjure::domain::context_choice::Closeness;
-use conjure::domain::rules::{RULES_CAP, rules_text};
+use conjure::domain::rules::rules_text;
 use conjure::domain::scry_notes::{FindingsRead, ScryNote, StoredFinding, notes_near};
 use conjure::domain::situation::{CursorIn, RelatedFile, Situation, situation_text};
 use sorcerer_core::domain::unit::Span;
@@ -50,7 +50,6 @@ fn fixed_situation() -> Situation {
             closeness: Closeness::Imported,
             names: vec!["Booking".into()],
         }],
-        left_for_room: vec![],
         session: "diff --git a/x b/x\n+changed\n".into(),
         finding_asked: Some(note("handle returns before refunding", false)),
         notes: vec![note("a note", false), note("an old note", true)],
@@ -71,23 +70,6 @@ fn the_prompt_is_as_recorded() {
     }
     let golden = std::fs::read_to_string(&path).unwrap();
     assert_eq!(recorded, golden, "UPDATE_GOLDEN=1 rewrites the golden file");
-}
-
-/// conjure-context-choice: related files are whole or not shown at all. One left out for room
-/// is named, so the writer knows it exists and does not rewrite it unseen.
-#[test]
-fn a_related_file_left_out_for_room_is_named_not_shown() {
-    let s = Situation {
-        left_for_room: vec!["src/slot.rs".into(), "src/table.py".into()],
-        ..fixed_situation()
-    };
-    let text = situation_text(&s);
-    assert!(
-        text.contains("Also related, but left out for room (not shown, so do not rewrite them): src/slot.rs, src/table.py."),
-        "{text}"
-    );
-    assert!(text.contains("Related file src/models.py:\n"));
-    assert!(!situation_text(&fixed_situation()).contains("left out for room"));
 }
 
 /// overnight Q8: a writer shown a file with a spellbook region is told the region's lines come
@@ -276,16 +258,11 @@ fn a_moved_unit_marks_its_note_stale() {
 }
 
 #[test]
-fn rules_are_cut_at_3000_characters() {
+fn rules_over_3000_characters_are_given_whole() {
     let long = "x".repeat(4000);
-    let toml = format!("context = \"{long}\"\n");
+    let toml = format!("context = \"{long}\"\n[[rule]]\ntext = \"Last rule.\"\n");
     let text = rules_text(&toml, |_| None).unwrap();
-    assert!(
-        text.ends_with("… (rules cut at 3000 characters)"),
-        "{}",
-        &text[text.len() - 60..]
-    );
-    assert!(text.chars().count() < RULES_CAP + 60);
+    assert_eq!(text, format!("{long}\n\n- Last rule."));
 }
 
 #[test]
@@ -802,17 +779,23 @@ fn conjure_guide_outside_the_project_is_named_not_read() {
         shown.contains("The guide for this hole, ../secret.md, is outside the project: not read."),
         "{shown}"
     );
-    let shown = guided_situation("guides/long.md", 2);
-    assert!(
-        shown.contains("The guide for this hole, guides/long.md, is over 32 KB: not read."),
-        "{shown}"
-    );
-    assert!(!shown.contains("a line of a long guide"), "{shown}");
     let shown = guided_situation("guides/missing.md", 2);
     assert!(
         shown.contains("The guide for this hole, guides/missing.md, is not there: not read."),
         "{shown}"
     );
+}
+
+/// A guide of 46 KB (over the 32 KB the old cap allowed) is sent whole, every line of it.
+#[test]
+fn conjure_sends_a_long_guide_whole() {
+    let shown = guided_situation("guides/long.md", 2);
+    assert_eq!(
+        shown.matches("a line of a long guide").count(),
+        2000,
+        "{shown}"
+    );
+    assert!(!shown.contains("not read"), "{shown}");
 }
 
 const NOTED_CART: &str = "class Cart:\n    # conjure: total is the sum of the items\n    def total(self):\n        pass\n\n    def empty(self):\n        return True\n";
@@ -1081,16 +1064,16 @@ fn the_session_and_related_files_reach_the_situation() {
     );
 }
 
-/// conjure-context-choice (the user's ruling on walk 2): a related file is never cut at 120
-/// lines. It is shown whole; one that does not fit the step's budget is left out whole and
-/// named, the import the unit uses kept first.
+/// conjure-context-choice (the user's ruling on walk 2, and no arbitrary limits): a related
+/// file is never cut, and none is left out for room however large; the import the unit uses
+/// comes first.
 #[test]
-fn related_files_come_whole_and_one_without_room_is_named() {
+fn related_files_come_whole_however_large() {
     let d = git_project();
     let long_but_fitting = format!("class Item:\n{}", "    price = 1\n".repeat(300));
-    let too_big = format!("class Huge:\n{}", "    x = 1\n".repeat(3_000));
+    let big = format!("class Huge:\n{}", "    x = 1\n".repeat(3_000));
     write(d.path(), "src/shop/item.py", &long_but_fitting);
-    write(d.path(), "src/shop/huge.py", &too_big);
+    write(d.path(), "src/shop/huge.py", &big);
     write(
         d.path(),
         "src/shop/cart.py",
@@ -1100,17 +1083,13 @@ fn related_files_come_whole_and_one_without_room_is_named() {
     let rig = Rig::new(d.path(), "<goal>nothing</goal>");
     conjure_change(&ask("src/shop/cart.py", 6), &rig.deps()).unwrap();
     let shown = &rig.writer.situations()[0];
+    assert!(shown.contains(&long_but_fitting), "{shown}");
+    assert!(shown.contains(&big), "the large file is shown whole");
+    assert!(!shown.contains("left out for room"), "{shown}");
     assert!(
-        shown.contains(&long_but_fitting),
-        "a 301-line file is shown whole"
-    );
-    assert!(
-        !shown.contains("class Huge"),
-        "too big for the budget: not shown"
-    );
-    assert!(
-        shown.contains("left out for room (not shown, so do not rewrite them): src/shop/huge.py."),
-        "{shown}"
+        shown.find("Related file src/shop/item.py").unwrap()
+            < shown.find("Related file src/shop/huge.py").unwrap(),
+        "the import the unit uses comes first"
     );
 }
 

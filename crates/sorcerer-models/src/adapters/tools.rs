@@ -1,7 +1,8 @@
 //! The loop researcher's three tools, in Rust, under fences: `read` (with
 //! a line range), `grep` and `glob`, over a [`CodebaseView`]. A fenced path
 //! is refused with one line and never read; fenced hits are dropped and
-//! counted. Output is capped so one call cannot flood the context.
+//! counted. A read and a grep come in pages (400 lines, 100 hits, 200 characters a line); what a
+//! page leaves out is always said, with how to get it.
 
 use std::path::{Path, PathBuf};
 
@@ -24,7 +25,7 @@ pub fn specs(tools: &[Tool]) -> Vec<ToolSpec> {
         .map(|t| match t {
             Tool::Read => ToolSpec {
                 name: "read".into(),
-                description: format!("Read a file of the project, with line numbers (at most {READ_LINES} lines; ask for a range for more)."),
+                description: format!("Read a file of the project, with line numbers, {READ_LINES} lines at a time. When lines are left, the result says which start_line to read next."),
                 schema: json!({"type": "object", "properties": {
                     "path": {"type": "string", "description": "relative to the project root"},
                     "start_line": {"type": "integer"}, "end_line": {"type": "integer"}
@@ -32,7 +33,7 @@ pub fn specs(tools: &[Tool]) -> Vec<ToolSpec> {
             },
             Tool::Grep => ToolSpec {
                 name: "grep".into(),
-                description: format!("Search the project's files for a regular expression; at most {GREP_HITS} hits as path:line: text."),
+                description: format!("Search the project's files for a regular expression; the first {GREP_HITS} hits as path:line: text, each line cut at {GREP_WIDTH} characters. The result says what was left out and how to get it."),
                 schema: json!({"type": "object", "properties": {
                     "pattern": {"type": "string"}, "glob": {"type": "string", "description": "only files matching this glob"}
                 }, "required": ["pattern"]}),
@@ -106,10 +107,13 @@ impl Lines {
     }
 }
 
-/// The asked-for lines of a file, each with its number, at most 400 of them. A fenced
+/// The asked-for lines of a file, each with its number, 400 of them at most. When more were
+/// asked for, the last line says how many are left and which `start_line` reads them. A fenced
 /// file, or one outside the project, is refused without being read.
 ///
-/// Example: lines 10 to 12 of `app.py` come back as `10\t...`, `11\t...`, `12\t...`.
+/// Example: lines 10 to 12 of `app.py` come back as `10\t...`, `11\t...`, `12\t...`. A
+/// whole file of 1,641 lines gives lines 1 to 400, then
+/// `… 1,241 more lines; read again with start_line 401`.
 fn read(path: &Path, lines: Lines, view: &dyn CodebaseView, fences: &Fences) -> ToolOutput {
     let Some(relative) = fences.relative(path).filter(|_| fences.allows(path)) else {
         return ToolOutput::text(format!(
@@ -121,27 +125,48 @@ fn read(path: &Path, lines: Lines, view: &dyn CodebaseView, fences: &Fences) -> 
         Ok(text) => text,
         Err(e) => return ToolOutput::text(format!("error: {e}")),
     };
-    let numbered: Vec<String> = text
+    let asked: Vec<(usize, &str)> = text
         .lines()
         .enumerate()
         .map(|(index, line)| (index + 1, line))
         .filter(|(number, _)| lines.includes(*number))
-        .map(|(number, line)| format!("{number}\t{line}"))
         .collect();
-    let shown = first_of(numbered, READ_LINES, |_| {
-        format!("… (truncated at {READ_LINES} lines; ask for a range)")
-    });
     ToolOutput {
-        text: shown.join("\n"),
+        text: page_of_lines(&asked).join("\n"),
         read: Some(relative),
     }
 }
 
-/// The hits as `path:line: text`, at most 100, each text cut at 200 characters. Hits in
-/// fenced files are not shown, only counted.
+/// The first page of numbered lines, then, when there are more, one line saying how many and
+/// where to read on.
+fn page_of_lines(asked: &[(usize, &str)]) -> Vec<String> {
+    let page = asked
+        .iter()
+        .take(READ_LINES)
+        .map(|(number, line)| format!("{number}\t{line}"));
+    let next = asked.get(READ_LINES).map(|(number, _)| *number);
+    let more = asked.len().saturating_sub(READ_LINES);
+    page.chain(next.map(|next| log_more_lines(more, next)))
+        .collect()
+}
+
+fn log_more_lines(more: usize, next: usize) -> String {
+    let lines = if more == 1 {
+        "1 more line".to_string()
+    } else {
+        format!("{} more lines", thousands(more))
+    };
+    format!("… {lines}; read again with start_line {next}")
+}
+
+/// The hits as `path:line: text`, the first 100, each text cut at 200 characters. A hit
+/// left out, and the rest of a cut line, are said. Hits in fenced files are not shown, only
+/// counted.
 ///
 /// Example: 3 hits in `app.py` and 1 in `.env` show the three and end with
-/// "(1 hit in fenced paths not shown)".
+/// "(1 hit in fenced paths not shown)". 137 hits show 100 and then
+/// "… 37 more matches; narrow the pattern or search a sub-folder (set glob to src/sub/**)".
+/// A 250-character line shows 200 characters then "… line continues, 50 more characters".
 fn grep(pattern: &str, glob: Option<&str>, view: &dyn CodebaseView, fences: &Fences) -> String {
     let hits = match view.grep(pattern, glob) {
         Ok(hits) => hits,
@@ -156,13 +181,11 @@ fn grep(pattern: &str, glob: Option<&str>, view: &dyn CodebaseView, fences: &Fen
                 "{}:{}: {}",
                 forward_slashes(&hit.path),
                 hit.line,
-                hit.text.chars().take(GREP_WIDTH).collect::<String>()
+                text_cut_at_width(&hit.text)
             )
         })
         .collect();
-    let shown = first_of(lines, GREP_HITS, |more| {
-        format!("… ({more} more hits not shown; narrow the pattern or the glob)")
-    });
+    let shown = first_of(lines, GREP_HITS, log_more_matches);
     let shown = if shown.is_empty() {
         vec!["no hits".to_string()]
     } else {
@@ -179,6 +202,30 @@ fn grep(pattern: &str, glob: Option<&str>, view: &dyn CodebaseView, fences: &Fen
         .chain(fenced_note)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The text up to 200 characters; a longer one ends with how much of it is not shown.
+fn text_cut_at_width(text: &str) -> String {
+    let more = text.chars().count().saturating_sub(GREP_WIDTH);
+    if more == 0 {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(GREP_WIDTH).collect();
+    format!(
+        "{kept}… line continues, {} more characters",
+        thousands(more)
+    )
+}
+
+fn log_more_matches(more: usize) -> String {
+    let matches = if more == 1 {
+        "1 more match".to_string()
+    } else {
+        format!("{} more matches", thousands(more))
+    };
+    format!(
+        "… {matches}; narrow the pattern or search a sub-folder (set glob to a folder such as src/sub/**)"
+    )
 }
 
 /// Every project file matching the glob, one a line; fenced files are left out. Nothing is cut
@@ -207,6 +254,19 @@ fn first_of(lines: Vec<String>, cap: usize, left_out: impl Fn(usize) -> String) 
     }
     let note = left_out(lines.len() - cap);
     lines.into_iter().take(cap).chain([note]).collect()
+}
+
+/// `1241` as `1,241`.
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn plural(n: usize, one: &str) -> String {

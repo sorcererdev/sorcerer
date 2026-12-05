@@ -1,18 +1,7 @@
-//! Choosing the related files a step is shown: whole files, the closest first, each kept while
-//! it fits the step's budget and left out whole when it does not. No file is ever cut.
+//! Ordering the related files a step is shown: whole files, the closest first. Every one is
+//! sent and none is cut; a step too large for the model fails with the model's too-long error.
 
 use crate::domain::situation::RelatedFile;
-
-/// The related files chosen for one step may come to about 6,000 tokens in all (some 24,000
-/// characters, or 600 lines of code).
-pub const CONTEXT_BUDGET_TOKENS: usize = 6_000;
-
-/// Roughly how many tokens a model reads for a text: one for every 4 bytes, rounded up.
-///
-/// Example: a 1,000-character file is about 250 tokens.
-pub fn tokens_of(text: &str) -> usize {
-    text.len().div_ceil(4)
-}
 
 /// How close a related file is to the step, closest first: a closer file is kept before a
 /// farther one when they do not all fit.
@@ -26,35 +15,6 @@ pub enum Closeness {
     BesideAnImport,
     /// The file one folder up from an import that declares its folder (`ports/mod.rs`).
     DeclaringAnImport,
-}
-
-/// The related files a step is shown, closest first, and those left out whole for room.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Chosen {
-    pub kept: Vec<RelatedFile>,
-    pub left_for_room: Vec<RelatedFile>,
-}
-
-/// The files that fit `budget` tokens, taken in the order given (closest first): each file is
-/// kept whole when it fits in what is left, and left out whole when it does not, so a smaller,
-/// farther file may still come in after a large one is left out. No file is ever cut.
-///
-/// Example: with a budget of 100 tokens, files of 60, 50 and 30 tokens keep the first and the
-/// third (90 tokens) and leave the second out.
-pub fn chosen_within(files: Vec<RelatedFile>, budget: usize) -> Chosen {
-    files
-        .into_iter()
-        .fold((Chosen::default(), budget), |(mut chosen, left), file| {
-            let tokens = tokens_of(&file.text);
-            if tokens <= left {
-                chosen.kept.push(file);
-                (chosen, left - tokens)
-            } else {
-                chosen.left_for_room.push(file);
-                (chosen, left)
-            }
-        })
-        .0
 }
 
 /// The related files closest first (a stable order: files equally close keep the order they
@@ -109,22 +69,14 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_does_not_fit_is_left_out_whole_and_a_smaller_one_still_comes_in() {
+    fn a_large_file_is_kept_whole_in_the_order_given() {
         let files = vec![
-            related("a", 240, Closeness::Imported, &[]),
-            related("b", 200, Closeness::Imported, &[]),
-            related("c", 120, Closeness::Imported, &[]),
+            related("a", 100_000, Closeness::Imported, &[]),
+            related("b", 10, Closeness::Imported, &[]),
         ];
-        let chosen = chosen_within(files, 100);
-        let paths = |files: &[RelatedFile]| -> Vec<String> {
-            files
-                .iter()
-                .map(|f| f.path.to_string_lossy().into_owned())
-                .collect()
-        };
-        assert_eq!(paths(&chosen.kept), ["a", "c"]);
-        assert_eq!(paths(&chosen.left_for_room), ["b"]);
-        assert_eq!(chosen.kept[0].text.len(), 240, "kept whole");
+        let ordered = closest_first(files, "");
+        assert_eq!(ordered.len(), 2);
+        assert_eq!(ordered[0].text.len(), 100_000);
     }
 
     #[test]

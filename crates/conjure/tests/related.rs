@@ -72,7 +72,7 @@ fn a_rust_use_list_and_a_glob_and_an_alias_are_read_too() {
 }
 
 #[test]
-fn related_files_stop_at_eight_and_come_whole() {
+fn every_import_comes_whole_with_no_count_cap() {
     let d = git_project();
     let mut imports = String::new();
     for i in 0..10 {
@@ -81,7 +81,7 @@ fn related_files_stop_at_eight_and_come_whole() {
     }
     write(d.path(), "main.py", &imports);
     let found = related(d.path(), "python", "main.py");
-    assert_eq!(found.len(), 8);
+    assert_eq!(found.len(), 10);
     assert!(found.iter().all(|(_, t)| t.lines().count() == 200));
 }
 
@@ -225,7 +225,7 @@ fn a_python_protocol_brings_its_adapters_and_contract_test_but_not_unrelated_nei
 }
 
 #[test]
-fn files_beside_stop_at_four_for_one_import_and_skip_fenced_ones() {
+fn every_file_beside_an_import_comes_and_fenced_ones_are_skipped() {
     let d = git_project();
     write(d.path(), "src/a/port.py", "class Port:\n    pass\n");
     for i in 0..6 {
@@ -252,7 +252,8 @@ fn files_beside_stop_at_four_for_one_import_and_skip_fenced_ones() {
             "src/a/user1.py",
             "src/a/user2.py",
             "src/a/user3.py",
-            "src/a/user4.py"
+            "src/a/user4.py",
+            "src/a/user5.py"
         ]
     );
     assert!(found.left_out.is_empty(), "{:?}", found.left_out);

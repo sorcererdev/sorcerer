@@ -43,13 +43,12 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   `ChangeDeps::checker`; only when they have an error, the old texts too; `rules_broken` between
   them. Texts that cannot be checked break nothing.
 - `conjure_change/situation.rs`: `situation_for` gathers the test file (`tests_path`), the
-  related files (`related_with_room`: `closest_first` over the unit's text, then `chosen_within`
-  the budget), the session (`session_of`: `changed_since("HEAD")`, each diff, new files), scry's
+  related files (`closest_first` over the unit's text; every file is kept), the session (`session_of`: `changed_since("HEAD")`, each diff, new files), scry's
   notes and the finding asked for, the rules, and the guide of the hole on the cursor's line
   (`guide_of_the_hole_at`: `guide_named_for` takes `hole_here_at`'s path on that line, else the
   one guided hole in the unit's span, none when there are several; read through the view only when
   `is_inside_the_project`, unfenced (a spellbook guide under `.sorcerer/spellbook/` is read like
-  any file, since only `.sorcerer/state/` is fenced), there and at most `GUIDE_BYTES`; otherwise a
+  any file, since only `.sorcerer/state/` is fenced), there; otherwise a
   `GuideText::NotRead`), then `situation_text`.
 - `conjure_change/write.rs`: `write_once`, the one call to the writer.
 - `conjure_change/check.rs`: `checked_files`: each written path through `landing_of`
@@ -65,24 +64,21 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   read strictly from `Language.rest`.
 - `change_prompt.rs`: `CHANGE_SYSTEM`. `situation.rs`: `Situation`, `RelatedFile` (path, whole
   text, `closeness`, the `names` it defines), `GuideText` (`Read { path, text }` or
-  `NotRead { path, why: GuideNotRead }`, the hole's guide, `GUIDE_BYTES` 32 KB), `situation_text`
+  `NotRead { path, why: GuideNotRead }`, the hole's guide, always whole), `situation_text`
   (`guide_lines` puts the guide after the test file under a fence longer than its own backtick
-  runs; `left_for_room_lines` names the
-  related files left out for room; `generated_regions_lines` adds core's `GENERATED_REGIONS_LINE`
-  when the file, its test file or a related file holds a `spellbook:region`), `session_text`, and the caps (`RELATED_FILES` 8,
-  `RELATED_FILES_BESIDE` 4 and `RELATED_FILES_BESIDE_IN_ALL` 6; the session block is whole, every changed line and every new
-  file's name).
-- `context_choice.rs`: choosing related files whole under a step's budget:
-  `CONTEXT_BUDGET_TOKENS` (6,000), `tokens_of` (a token for every 4 bytes), `Closeness`
+  runs; `generated_regions_lines` adds core's `GENERATED_REGIONS_LINE`
+  when the file, its test file or a related file holds a `spellbook:region`), `session_text` (the session block is whole, every changed line and every new
+  file's name). No count or size cap is left in the situation: what is too large for the model
+  fails the call with `Error::TooLong`.
+- `context_choice.rs`: ordering the related files, all of them whole: `Closeness`
   (`UsedByTheUnit`, `Imported`, `BesideAnImport`, `DeclaringAnImport`), `closest_first` (an import
-  whose names the unit uses moves up), `chosen_within` (each file kept whole while it fits, else
-  left out whole: `Chosen { kept, left_for_room }`), `mentions_word`. Why a fixed order and not
+  whose names the unit uses moves up), `mentions_word`. Why a fixed order and not
   a model's pick: measured in `notes/durandal/conjure-context-choice-report-2026-11-27.md` (Jev
   picking the files dropped `ports/mod.rs` on the add-port step and said "no change" 6 of 8 times).
 - `scry_notes.rs`: conjure's own reading of scry's findings file: `StoredFinding`,
   `StoredFindings` (`Versioned`, version 2), `FindingsRead`, `notes_near`, `ScryNote`.
   `rules.rs`: `rules_text` over `context`, `include` and `[[rule]] text` of `.sorcerer/scry.toml`
-  (`RULES_CAP` 3000). Products never import each other: these are conjure's readers.
+  (whole, never cut). Products never import each other: these are conjure's readers.
 - `reply.rs`: `read_reply`, `ChangeReply` (the same path twice keeps the last block; `is_nothing`).
 - `edits.rs`: `lexical_relative`, `Landing`, `DropReason`, `NameCase`, and a re-export of the
   host's `sorcerer_lsp::line_edits` (`in_base_line_endings`, `line_edits`, `LineEdit`,
