@@ -10,9 +10,6 @@ use sorcerer_core::domain::versioned::Versioned;
 use crate::domain::record::RecordedDrop;
 use crate::domain::retry_drops::CheckedDrop;
 
-/// The newest 20 notes are kept; an older one is let go when a new one comes.
-pub const MAX_NOTES: usize = 20;
-
 /// One drop left for scry, with the change it came from.
 ///
 /// Example: `{ "change": "3fa9c0", "at": "2026-11-27T12:00:00Z", "drop": { "name":
@@ -36,8 +33,8 @@ impl Versioned for DropNotes {
 }
 
 impl DropNotes {
-    /// The notes with a change's said drops added (a legitimate drop is not left for scry), the
-    /// newest 20 kept.
+    /// The notes with a change's said drops added (a legitimate drop is not left for scry);
+    /// every note is kept until its change is undone or replaced (`without_change`).
     pub fn with_change(&self, change: &str, at: DateTime<Utc>, drops: &[CheckedDrop]) -> DropNotes {
         let added = drops
             .iter()
@@ -47,10 +44,8 @@ impl DropNotes {
                 at,
                 drop: RecordedDrop::from(drop),
             });
-        let all: Vec<DropNote> = self.notes.iter().cloned().chain(added).collect();
-        let skip = all.len().saturating_sub(MAX_NOTES);
         DropNotes {
-            notes: all.into_iter().skip(skip).collect(),
+            notes: self.notes.iter().cloned().chain(added).collect(),
         }
     }
 
@@ -64,5 +59,37 @@ impl DropNotes {
                 .cloned()
                 .collect(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::retry_drops::{DropVerdict, Dropped, NameKind};
+
+    fn unintended(n: u32) -> CheckedDrop {
+        CheckedDrop {
+            dropped: Dropped {
+                kind: NameKind::Call,
+                name: format!("write_{n}"),
+                file: "src/seat.txt".into(),
+                line: n,
+                line_text: String::new(),
+                column: 0,
+            },
+            verdict: DropVerdict::LooksUnintended,
+            rules: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn every_said_drop_is_kept_however_many() {
+        let at: DateTime<Utc> = "2026-12-04T12:00:00Z".parse().unwrap();
+        let notes = (0..30).fold(DropNotes::default(), |notes, n| {
+            notes.with_change(&format!("change{n}"), at, &[unintended(n)])
+        });
+        assert_eq!(notes.notes.len(), 30);
+        assert_eq!(notes.notes[0].change, "change0");
+        assert_eq!(notes.without_change("change0").notes.len(), 29);
     }
 }

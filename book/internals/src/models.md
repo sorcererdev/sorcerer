@@ -38,7 +38,12 @@ Each adapter builds the ledger row (`Errand`) for its own calls. `price(prices, 
 from `ANTHROPIC_API_KEY` only, tools native. `ALIASES` maps
 `sonnet`, `haiku`, `opus`, `strong` and `cheap` to model ids, and `PRICES` holds dollars
 per million tokens from Anthropic's pricing page (dated in the source). Both can be
-overridden in `[model.providers.anthropic]`.
+overridden in `[model.providers.anthropic]`. `shipped_price` reads the shipped table alone,
+for a cost seen outside this provider (lackey's stream). It prices an id with a release date
+after it (`claude-sonnet-5-5-20261101`) as the model itself (`model_without_release_date`), and
+gives an id with a context window after it (`claude-sonnet-5-5[1m]`) no price, since a long
+context can cost more, so lackey counts it high. `dearest_shipped_price` is the
+highest input and the highest output price in it, which lackey counts a model with no price at.
 
 Every HTTP provider sends through `post_json` in `adapters/http.rs`, which returns a
 `JsonReply` (the JSON and the seconds taken). `send_until_not_busy` retries a 429 or 529
@@ -144,7 +149,7 @@ The three tools run over the `CodebaseView`, under fences:
 |---|---|---|
 | `read` | the file's lines, numbered, optionally a range | 400 lines |
 | `grep` | `path:line: text` for each hit | 100 hits, 200 characters a line |
-| `glob` | matching paths | 200 paths |
+| `glob` | matching paths | none: every match (too many fails the model call) |
 
 `tools::run` returns a `ToolOutput`: the text the model sees and the file read, if any.
 `first_of` keeps the first lines up to a cap and adds one line saying how many were left
@@ -174,7 +179,7 @@ names `max_tokens_exceeded`) is posted once more by `post_reading_all_it_can` wi
 `TypeSafe-Danger-Zone-Long-Context: true` header (262k); over that too it is `Error::TooLong`,
 which `ask_one_request` hands up like a cancel instead of making the answers `Unsure`, so a caller
 that must not guess about a part of its input hears that Jev could not read it. Nothing is
-trimmed to fit, and each caller shows it plainly: lackey's triage warns once (`Triage::too_large_for_jev`), scry skips the pass with `Halt::JevCannotRead` ("the change is larger than Jev can read"), conjure says the drop `TooLargeForJev`; the ledger row of that call has `ok` false with the reason as its note. A reply that does not fit a question's shape, or a call
+trimmed to fit, and each caller shows it plainly: lackey's triage warns once (`Triage::too_large_for_jev`), scry skips the pass with `Halt::JevCannotRead(file)` ("the code of a finding in <file> (its whole unit, or the whole file) is larger than Jev can read"), conjure says the drop `TooLargeForJev`; the ledger row of that call has `ok` false with the reason as its note. A reply that does not fit a question's shape, or a call
 that fails, makes that request's answers `Unsure`: a decider never guesses, and a pass that gets
 `Unsure` stops. Each call is a ledger row with verb `decide`.
 
@@ -197,11 +202,12 @@ corpus measured, in the neutral wording (its claim points at no file), with one 
 1. **With a decider**, the cheap model (`haiku`) checks first through the researcher. Jev
    then asks three yes/no guards in one call: does the reason speak to the claim
    (`why-fits`), is the cited code what the claim is about (`evidence-fits`), and does the
-   verdict follow from the reason (`verdict-follows`). The guards see up to three
-   citations with twelve lines of code each. If any guard is under the threshold (0.60,
+   verdict follow from the reason (`verdict-follows`). The guards see every citation, each
+   with the whole code it stands on, never cut to a size. If any guard is under the threshold (0.60,
    where the prose corpus met every passing score), or unsure, or the first verdict is
    `cannot_tell`, or the first check failed, the strong model (`sonnet`) checks again and
-   its verdict stands (`Escalation::ToTheStrongModel`).
+   its verdict stands (`Escalation::ToTheStrongModel`; `JevCouldNotRead` when the guards'
+   questions were larger than Jev can read, below).
 2. **Without a decider**, the strong model checks alone.
 3. **Citations are confirmed** (`ClaimCheck::confirm`, reading through `CitedFile::open`): inside the root, not fenced and readable,
    then the named unit's span; when the unit does not resolve (or none is named), the cited
@@ -212,9 +218,19 @@ corpus measured, in the neutral wording (its claim points at no file), with one 
    `unit_named` reads `.` and `::` alike, since a model may join a method either way whatever
    the prompt said, and takes a bare name that ends exactly one qualified name. Each
    confirmed citation carries the fingerprint of its lines, so a later change to the cited
-   code shows. `guard_evidence` (with `evidence_start`, `evidence_label`, `twelve_lines_from`) agrees: it shows the guards the cited line when it is inside
-   the file, else the line the unit is defined on (`Unit.definition`, below a doc comment or
-   decorators the unit takes in).
+   code shows. `guard_evidence` (with `evidence_lines`, `evidence_label`, `each_code_once` and
+   `EvidenceBlock`) shows the guards every citation with the whole code it stands on: the
+   named unit; else the narrowest unit holding the cited line (`unit_at`); else the whole
+   file. Each stretch of code goes once, its lines numbered (`{:>4} {line}`), under the labels
+   (`path:Unit line N`, joined by `; `) of every citation on it: a block inside a wider block
+   of the same file (one unit cited twice, a unit and its whole file) joins the widest.
+   Evidence larger than Jev can read fails Jev's call with `Error::TooLong`; nothing is cut.
+   `ClaimCheck::guards_on` turns that into `GuardsSay::CannotRead`, which `check_claim` treats
+   like a doubtful guard: the strong model checks and its verdict stands, with
+   `Escalation::JevCouldNotRead` on `Checked` (scry's run log says `escalated: yes, the guards
+   were larger than Jev can read`; lackey's reply ends with a paragraph saying the strong model
+   checked because Jev could not read the cited code, `answer_regions::checked_text`). Any
+   other Jev failure still fails the check.
 
 `Checked` carries the confirmed `citations` (empty when any failed) and `cited`: every
 `RawCitation` of the reply the verdict came from, each a `Cited` with its `CitationCheck` (`Confirmed`, `ConfirmedOnTheLineOnly` or

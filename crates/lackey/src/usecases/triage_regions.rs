@@ -1,6 +1,6 @@
 //! Triage on idle: the person's changes to a file since the last look, cut into regions, each
 //! new region classified (by a free rule, else by Jev in one batch, with the region's context:
-//! the lines around it, its section, the session's changes), and kept.
+//! its whole file, its section, the session's changes), and kept.
 
 use std::path::Path;
 use std::sync::Arc;

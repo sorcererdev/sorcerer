@@ -130,13 +130,15 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   [Adding a language](adding-a-language.md#what-lackey-reads)) and each new one is asked of
   Jev: is it a question, a claim, an instruction or an aside (the file's own content), and do
   you want it answered, checked or done now? Jev reads the region with its context, not alone:
-  the 20 lines above it and 10 below, for a paragraph the heading it sits under and whether
+  the whole file it is in (the region's lines marked), for a paragraph the heading it sits under and whether
   that section holds anything else, and your session's changes (everything changed since the
   branch split off `origin/HEAD`, else `main` or `master`, your file first, all of it, never
-  cut), then what you typed since the last look. When the branch's changes are larger than Jev can
-  read (over 262,000 tokens, which only a very large branch reaches), nothing Jev would classify
-  is offered for that look, and you are told once a session (`lackey: this branch's changes are
-  larger than Jev can read; no offers until they shrink`); the failed call's row in the
+  cut), then what you typed since the last look. When the file and the branch's changes together
+  are larger than Jev can read (over 262,000 tokens: a very large branch, or a very large file
+  such as a generated one), nothing Jev would classify in that file is offered for that look,
+  and you are told once a session for each file (`lackey: src/schema.rs and this branch's
+  changes are larger than Jev can read together; no offers in src/schema.rs until one of them
+  is smaller`); the failed call's row in the
   project's ledger (`.sorcerer/state/ledger.jsonl`) says why. So `Fill this in` under an empty
   `## Example` heading is offered, and the same words in a finished section, or `TODO(ada):
   later`, are not. A fenced file never goes, as a region or in the session's changes. It acts
@@ -158,7 +160,8 @@ The server is `lackey lsp`, one per project. It works on two clocks:
 - **Save**: each question in the saved file is answered by one read-only research call (one to
   three sentences, the code cited as `path:line`, Read, Grep and Glob only; sonnet, at most $0.25
   a call), and each claim is checked by the claim checker scry uses (haiku, Jev's guards, sonnet
-  when they doubt). While a call runs its line says `⟳ lackey: researching…` (a claim:
+  when they doubt, or when the cited code is larger than Jev can read: then the reply ends
+  saying the strong model checked because Jev could not read the cited code). While a call runs its line says `⟳ lackey: researching…` (a claim:
   `checking…`) and the status line `researching: <the question>`, so you know something is
   spending (the hint that it is answered at save goes while it runs); saving again meanwhile does not ask the same question twice. A call that fails says
   why on its line, `lackey: could not answer: <why> · save to ask again`, and the next save
@@ -168,7 +171,7 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   three sentences) or a note of its own (steps, a list, a table, code, several paragraphs). Jev
   reads what you asked, the answer, its shape as code counts it (lines, sentences, a heading, a
   list, a table, a fenced block, how many `path:line` citations), where you asked (a comment, a
-  docstring, prose, a note, an empty section) and the lines around; lackey writes it inline
+  docstring, prose, a note, an empty section) and the whole file; lackey writes it inline
   when Jev gives inline at least 0.5. Either way it lands by itself, with no keypress: inline
   is real text written under the question in one undoable edit, as a comment in the file's
   language (`<!-- … -->` around it all where comments close; a paragraph in prose or a file
@@ -225,7 +228,10 @@ says how far along the task is, what it does now, what it has spent and how long
   whole file has been written; `thinking` shows while it waits on the model, and `waiting on
   Claude (retrying (attempt 2 of 10))` when Claude is retrying or compacting the conversation.
 - **The spend** is what the calls seen so far would cost at the model's price; from three
-  quarters of the task's cap it shows the cap, `$1.52 of $2.00`.
+  quarters of the task's cap it shows the cap, `$1.52 of $2.00`. A call on a model lackey has no
+  price for is counted at the dearest price it knows, and the spend says so: `$0.40 (price
+  unknown, counted high)`. The task view's header (Neovim and VS Code) says the same after its
+  `$0.40 of $2.00`.
 - **The clock** is the time the task has run. On this line it is redrawn whenever the line
   changes, so it moves as the agent works; the corner line (Neovim) and the status bar (VS Code)
   tick it every second. A task resumed by your answer goes on from what its earlier runs took,
@@ -691,8 +697,8 @@ On a subscription you pay no dollars per call: the numbers are *usage*. The cost
 reports (`total_cost_usd`) is what the same calls would have cost on the API; it is the only
 number Claude reports, so it is the one lackey records, caps and shows. A task you stop is
 charged what its stream showed: every call's tokens, at the model's shipped price (cache reads
-at a tenth of the input price, cache writes at 1.25 times, or twice for an hour), so a stop
-after 12 seconds costs cents, not $2.00. It undercounts by the call that was running when you
+at a tenth of the input price, cache writes at 1.25 times, or twice for an hour; a model with no
+shipped price at the dearest shipped one), so a stop after 12 seconds costs cents, not $2.00. It undercounts by the call that was running when you
 stopped it. A stop before any call was seen, a task that ended without reporting its end, and
 an end that reports no cost are charged the whole cap, since their cost cannot be seen. One
 end costs nothing: a resumed run in which Claude ended before it printed anything, since it
@@ -705,8 +711,19 @@ agent works it adds what the stream shows to what the task's earlier runs cost, 
 reaches `budget_per_task` it stops the agent, as *Stop this task* does, and says `lackey: this
 task has spent its $2.00 · stopped · 11 files, 11 not saved`. (Claude's own `--max-budget-usd`
 is still passed, at what is left, but it knows nothing of the earlier runs.) The stop works from
-the stream's estimate, so a task may end a few cents over $2.00; the record keeps Claude's exact
-figure when one comes. An answer to a task with less than $0.05 of its cap left is refused:
+the stream's estimate, so a task may end a few cents over $2.00 (the call that was running when
+it stopped is not counted yet); the record keeps Claude's exact figure when one comes.
+
+**A model with no shipped price.** A model id with a long context window after it
+(`claude-sonnet-5-5[1m]`) counts as one, since a long context can cost more than the table
+says; a release date after an id (`-20261101`) does not. Its calls are counted at the dearest
+shipped price, and the
+task's line, its done message and its view say `price unknown, counted high`. A run on such a
+model that ends with Claude's report is charged the larger of the report and that count, since
+Claude may not know the model's price either, and an answer resumes it from there. So the cap
+stops such a task no later than it would if the model's real price were known and no dearer
+than the dearest shipped one: it may stop early, and may still end a few cents over $2.00 as
+above. An answer to a task with less than $0.05 of its cap left is refused:
 `lackey: this task has spent its $2.00 · write a new instruction`.
 
 Claude reports a session's cost as the total so far, every run of it, not each run's. So lackey

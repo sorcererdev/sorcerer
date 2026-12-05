@@ -70,8 +70,8 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   runs; `left_for_room_lines` names the
   related files left out for room; `generated_regions_lines` adds core's `GENERATED_REGIONS_LINE`
   when the file, its test file or a related file holds a `spellbook:region`), `session_text`, and the caps (`RELATED_FILES` 8,
-  `RELATED_FILES_BESIDE` 4 and `RELATED_FILES_BESIDE_IN_ALL` 6, `SESSION_LINES` 300,
-  `NEW_FILE_NAMES` 20).
+  `RELATED_FILES_BESIDE` 4 and `RELATED_FILES_BESIDE_IN_ALL` 6; the session block is whole, every changed line and every new
+  file's name).
 - `context_choice.rs`: choosing related files whole under a step's budget:
   `CONTEXT_BUDGET_TOKENS` (6,000), `tokens_of` (a token for every 4 bytes), `Closeness`
   (`UsedByTheUnit`, `Imported`, `BesideAnImport`, `DeclaringAnImport`), `closest_first` (an import
@@ -98,13 +98,13 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   the first answer has more of than the files before and than the retry, over the whole change,
   so a move between files is no drop; `one_per_line` keeps the earliest, then shortest, name per
   line), `drop_questions` (one `Choice` per drop, `rule_asked_for_removal`, `moved_elsewhere`,
-  `behaviour_lost`, at most `MAX_DROPS_ASKED` 5, shared context `goal`, `rules`, `first_answer`,
+  `behaviour_lost`, every drop however many, shared context `goal`, `rules`, `first_answer`,
   `retry` and its own `dropped-N`, so all go as one Jev call), `verdict_of` (the mass on the two
   legitimate options summed, as the guard pattern does: at least 0.7 `Legitimate(WhyRemoved)`, at
   most 0.3 `LooksUnintended`, else `Unsure`), `CheckedDrop`, `retry_step_text`,
   `said_drops_text`, `quiet_drops_text`.
 - `drop_notes.rs`: `DropNotes` (`Versioned`, version 1) of `DropNote`s (change id, time,
-  `RecordedDrop`): `with_change` adds a change's said drops and keeps the newest `MAX_NOTES` 20,
+  `RecordedDrop`): `with_change` adds a change's said drops and keeps every note,
   `without_change` takes them back. scry reads the file with its own reader.
 - `record.rs`: `ChangeRecord` (`retry_drops: Vec<RecordedDrop>`, left out of the line when empty, so
   the record stays version 1), `Choice`, `Attempt`, `Trigger`, `change_id`. `budget.rs`:
@@ -130,8 +130,8 @@ then returns `Checked { timed_out }`, `written_and_checked` ends the goal with `
 sets `RulesOutcome::NotChecked`, and the answer is used unchecked (fail open; `tests/spellbook_timeout.rs`,
 the `Hanging` double in `tests/rules_check.rs`); `rules_for` runs `spellbook rules --json FILE` and reads `RuleNote`s,
 none on any failure), `project_context.rs` (`FilesContext`,
-the live `ProjectContext`), `names_in_text.rs` (`names_in`: each `@reference.call` named by
-`callee_of`, its text before its own `@arguments` (to its `@name` without one) with inner argument
+the live `ProjectContext`), `names_in_text.rs` (`names_in`: each `@reference.call` (`Captures::calls`) named by
+`callee_of`, its text before its own `@arguments` (`Captures::arguments_of`; to its `@name` without one, or when that text is empty) with inner argument
 lists cut to their brackets, and each unit from `units_of` on the line it is defined on,
 `Unit.definition.start`, not on a decorator or doc comment its span takes in; no language named),
 `drop_notes_file.rs` (`note_drops`, `forget_drops` on `.sorcerer/state/conjure/drops.json`

@@ -1,0 +1,11 @@
+{
+  "choice": "aside",
+  "confidence": 0.72,
+  "probabilities": {
+    "aside": 0.79,
+    "claim": 0.0,
+    "instruction": 0.2,
+    "question": 0.01
+  },
+  "type": "choice"
+}

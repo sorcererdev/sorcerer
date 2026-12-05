@@ -176,7 +176,7 @@ fn handle_unit() -> sorcerer_core::domain::unit::Unit {
 }
 
 #[test]
-fn notes_keep_open_and_unverified_near_the_unit_at_most_five() {
+fn notes_keep_every_open_and_unverified_finding_near_the_unit() {
     let mut all = vec![
         finding(
             "a",
@@ -218,7 +218,8 @@ fn notes_keep_open_and_unverified_near_the_unit_at_most_five() {
         Some(std::path::Path::new("src/cancel__test.py")),
         |_, _| Some("aaaaaaa".into()),
     );
-    assert_eq!(notes.len(), 5);
+    // a, b, t and the six x: every one, however many
+    assert_eq!(notes.len(), 9);
     let statements: Vec<&str> = notes.iter().map(|n| n.statement.as_str()).collect();
     assert!(statements[..2].contains(&"statement a") && statements[..2].contains(&"statement b"));
     assert!(
@@ -345,7 +346,7 @@ fn a_version_2_file_is_read_for_the_fields_conjure_needs() {
 }
 
 #[test]
-fn the_session_keeps_the_languages_files_and_cuts_at_300_lines() {
+fn the_session_keeps_the_languages_files_whole_however_long() {
     use conjure::domain::situation::session_text;
     let globs = {
         let mut b = globset::GlobSetBuilder::new();
@@ -372,10 +373,11 @@ fn the_session_keeps_the_languages_files_and_cuts_at_300_lines() {
     let text = session_text(&diffs, &new_files, &globs);
     assert!(text.contains("+line 0"));
     assert!(!text.contains("Binary files") && !text.contains("notes.md"));
-    assert!(text.contains("… (50 more lines)"), "{text}");
-    assert_eq!(text.lines().filter(|l| l.starts_with("+line")).count(), 300);
+    // every line of both diffs (250 and 100, once 300 at most) and every new file
+    assert_eq!(text.lines().filter(|l| l.starts_with("+line")).count(), 350);
+    assert!(!text.contains("more"), "{text}");
     assert!(text.contains("New files, not yet in git: new0.py, new1.py"));
-    assert!(text.contains("new19.py … (5 more)"), "{text}");
+    assert!(text.contains("new23.py, new24.py\n"), "{text}");
     assert!(!text.contains("x.md"));
 }
 

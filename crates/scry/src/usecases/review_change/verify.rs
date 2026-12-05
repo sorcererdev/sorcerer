@@ -687,6 +687,7 @@ fn check_text(
         match checked.escalation {
             Escalation::No => "no",
             Escalation::ToTheStrongModel => "yes",
+            Escalation::JevCouldNotRead => "yes, the guards were larger than Jev can read",
         },
         verdict_word(checked.verdict),
         checked.why,
@@ -700,4 +701,34 @@ fn check_text(
         text.push_str(&format!("  - cited {}\n", citation(x)));
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_whose_guards_jev_could_not_read_says_so_in_the_run_log() {
+        let checked = Checked {
+            verdict: Verdict::Wrong,
+            why: "it returns 0".into(),
+            citations: Vec::new(),
+            cited: Vec::new(),
+            escalation: Escalation::JevCouldNotRead,
+            errands: Vec::new(),
+        };
+        let text = check_text(
+            &FindingId("3fa9c0".into()),
+            &checked,
+            0.05,
+            Status::Refuted,
+            &[],
+        );
+        assert!(
+            text.starts_with(
+                "- 3fa9c0 claim check: models: none recorded; escalated: yes, the guards were larger than Jev can read; verdict wrong"
+            ),
+            "{text}"
+        );
+    }
 }

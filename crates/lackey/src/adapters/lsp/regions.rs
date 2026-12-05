@@ -98,8 +98,11 @@ impl Server {
             talk: &talk,
         };
         if triage_change(&look, &deps, cancel).jev_window == JevWindow::Exceeded {
-            self.client
-                .say_once("jev-too-large", MessageType::WARNING, JEV_CANNOT_READ);
+            self.client.say_once(
+                &format!("jev-too-large:{file}"),
+                MessageType::WARNING,
+                &jev_cannot_read_text(&file),
+            );
         }
     }
 
@@ -234,6 +237,13 @@ impl Server {
     }
 }
 
-/// What the person is told, once a session, when the branch is larger than Jev can read.
-const JEV_CANNOT_READ: &str =
-    "lackey: this branch's changes are larger than Jev can read; no offers until they shrink";
+/// What the person is told, once a session for each file, when the file and the branch's
+/// changes (Jev reads both whole, with the region) are larger than Jev can read together.
+///
+/// Example: `lackey: src/schema.rs and this branch's changes are larger than Jev can read
+/// together; no offers in src/schema.rs until one of them is smaller`.
+fn jev_cannot_read_text(file: &str) -> String {
+    format!(
+        "lackey: {file} and this branch's changes are larger than Jev can read together; no offers in {file} until one of them is smaller"
+    )
+}

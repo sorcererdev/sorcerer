@@ -103,7 +103,7 @@ each grammar got there.
 - **Go** imports name a module path (`github.com/acme/app/booking`), not a file, so conjure does
   not follow them; a test file your project names still comes along. A method's unit is named
   without its type (`IsFor`).
-- **Java** imports are followed under `src/main/java` (Maven's layout).
+- **Java** imports are followed under `src/main/java` (Maven's layout). A record is never a stub.
 - **C#** imports are not followed (`using` names a namespace, not a file). A file-scoped `namespace` does not prefix unit names. In config, the language is
   written `c-sharp` (`language = "c-sharp"` in a generator).
 - **C and C++**: `.h` is C. A C++ project that keeps its headers in `.h` files claims them in its
@@ -118,12 +118,15 @@ each grammar got there.
   last release, 0.3.8 (2024-08), cannot parse Kotlin 2 syntax that main can. Units are classes
   (interfaces and enums too), objects, named companion objects, functions and methods; properties
   and type aliases are no unit. Imports are followed under `src/main/kotlin` (Gradle's layout). A
-  function with no body, or `{}`, or only `TODO(…)`, is a stub. A `call` anchor names the
-  function alone (`call save`, not `call repo.save`).
+  function with no body, or `{}`, or only `TODO(…)`, is a stub; a `data class` is never one, and nor is a class
+  declared by its constructor parameters alone (`class Table(val n: Int)`; with `{}` it is). A call is named by
+  its callee as written (`call repo.save` and `call save` both match), and a trailing lambda after the
+  arguments is fine.
 - **Scala** units are classes, traits, objects, enums, and the `def`s in them or at the top of a
   file (Scala 3); a `package` is no unit and `val`s, `type`s and enum cases are not either.
   Imports are not followed: the grammar writes `import a.b.C` as separate words, which conjure
-  cannot join into a path. A `def` with no body, or `{}`, or only `???`, is a stub.
+  cannot join into a path. A `def` with no body, or `{}`, or only `???`, is a stub; a `case class` is never one, and nor is a class
+  declared by its parameters alone (`class Table(n: Int)`; with `{}` it is).
 - **Swift** pins the tag `0.7.3-with-generated-files`: the 0.7.3 release itself ships no
   generated parser. An `import` names a module, not a file, so conjure follows nothing. An
   extension is a unit named by the type it extends; a protocol's requirements are not units. A
@@ -153,7 +156,8 @@ each grammar got there.
   path is a string or `__DIR__ . '/x.php'`. An interface's methods have no body, so they read as
   stubs.
 - **Lua** units are functions: `function f`, `local function f`, `function M.f` and
-  `function M:f`, each named by its last word (`f`). A function assigned to a variable
+  `function M:f`, each named by its whole name (`f`, `M.f`, `M:f`; a function in a table
+  constructor, `{ f = function() end }`, is named by the field alone). A function assigned to a variable
   (`local f = function() end`) is a unit when it is the whole right-hand side. `require("a.b")`
   is looked for at `a/b.lua`, `a/b/init.lua` and the same under `lua/`.
 - **Elixir** units are `defmodule`, `defprotocol` and `defimpl` (each a module) and the functions

@@ -1,9 +1,10 @@
-//! What Jev reads besides a region's own text: the lines around it, for a paragraph the section
-//! it sits in, and the session's changes. Measured on `corpus/lackey/triage` (2026-11-27):
-//! with this context, triage offered 34 of 37 asks against 12 with the text alone, at about
-//! 3,750 input tokens ($0.00016) a region.
+//! What Jev reads besides a region's own text: the whole file it is in, for a paragraph the
+//! section it sits in, and the session's changes. Measured on `corpus/lackey/triage`
+//! (2026-11-27, with 20 lines above and 10 below in place of the whole file): with this
+//! context, triage offered 34 of 37 asks against 12 with the text alone. Nothing is cut to a
+//! size: a file over Jev's window fails the call (see `Jev::ask`).
 //!
-//! No language is named: the lines around are plain lines, and a section is found by the
+//! No language is named: the file is plain lines, and a section is found by the
 //! heading marks in `library/prose.toml`.
 
 use serde::Deserialize;
@@ -12,16 +13,12 @@ use sorcerer_core::domain::unit::Span;
 
 use crate::domain::region::{Region, RegionPlace};
 
-/// Lines of the file shown above the region, and below it.
-pub const LINES_ABOVE: usize = 20;
-pub const LINES_BELOW: usize = 10;
-
 const SHIPPED_PROSE: &str = include_str!("../../library/prose.toml");
 
 /// The context of one region, as Jev's state holds it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TriageContext {
-    /// The lines around the region, the region's own marked `> `.
+    /// The whole file the region is in, the region's own lines marked `> `.
     pub around: String,
     /// For a paragraph under a heading: which heading, and whether the section holds anything
     /// else. `None` for code, and for a paragraph with no heading above it.
@@ -64,26 +61,17 @@ pub fn context_of(
     }
 }
 
-/// Up to 20 lines above the region and 10 below, the region's own lines marked `> ` and the
-/// others indented by two spaces, so the region stands out among them.
+/// The whole file, the region's own lines marked `> ` and every other line indented by two
+/// spaces, so the region stands out in it. Nothing is left out, however long the file.
 ///
 /// Example: for line 2 of `a\nb\nc\n`, the text `  a\n> b\n  c\n`.
 pub fn around_text(text: &str, span: Span) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let (start, end) = (
-        span.start as usize - 1,
-        (span.end as usize).min(lines.len()),
-    );
-    let from = start.saturating_sub(LINES_ABOVE);
-    let to = (end + LINES_BELOW).min(lines.len());
-    (from..to)
-        .map(|n| {
-            let mark = if (start..end).contains(&n) {
-                "> "
-            } else {
-                "  "
-            };
-            format!("{mark}{}\n", lines[n])
+    let region = (span.start as usize - 1)..(span.end as usize);
+    text.lines()
+        .enumerate()
+        .map(|(n, line)| {
+            let mark = if region.contains(&n) { "> " } else { "  " };
+            format!("{mark}{line}\n")
         })
         .collect()
 }
@@ -196,11 +184,14 @@ mod tests {
     }
 
     #[test]
-    fn the_lines_around_mark_the_regions_own() {
+    fn the_whole_file_is_shown_with_the_regions_lines_marked() {
         assert_eq!(around_text("a\nb\nc\n", span(2, 2)), "  a\n> b\n  c\n");
-        let long: String = (1..=50).map(|n| format!("{n}\n")).collect();
-        let around = around_text(&long, span(30, 30));
-        assert!(around.starts_with("  10\n") && around.ends_with("  40\n"));
+        // a region deep in a long file still shows every line of it
+        let long: String = (1..=500).map(|n| format!("{n}\n")).collect();
+        let around = around_text(&long, span(300, 301));
+        assert!(around.starts_with("  1\n") && around.ends_with("  500\n"));
+        assert!(around.contains("  299\n> 300\n> 301\n  302\n"));
+        assert_eq!(around.lines().count(), 500);
     }
 
     #[test]

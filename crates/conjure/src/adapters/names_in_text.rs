@@ -9,9 +9,6 @@ use tree_sitter::Node;
 
 use crate::domain::retry_drops::{NameKind, NamedInText};
 
-/// What `@reference.call` marks: a call (or a struct literal).
-const CALL: &str = "reference.call";
-
 /// Every call and definition in the text, in file order; none when the parser gives up.
 ///
 /// A call is named by its callee as written, its argument lists shortened to their brackets
@@ -24,17 +21,14 @@ pub fn names_in(lang: &Loaded, text: &str) -> Vec<NamedInText> {
     };
     let captures = Captures::of(lang, &tree, text);
     let argument_lists = captures.nodes(&[ARGUMENTS]);
-    let calls = captures
-        .named(CALL, text)
-        .into_iter()
-        .filter_map(|(call, name)| {
-            Some(NamedInText {
-                kind: NameKind::Call,
-                name: callee_of(call, &name, &argument_lists, text)?,
-                line: call.start_position().row as u32 + 1,
-                column: call.start_position().column as u32,
-            })
-        });
+    let calls = captures.calls(text).into_iter().filter_map(|(call, name)| {
+        Some(NamedInText {
+            kind: NameKind::Call,
+            name: callee_of(call, &name, &captures, &argument_lists, text)?,
+            line: call.start_position().row as u32 + 1,
+            column: call.start_position().column as u32,
+        })
+    });
     let definitions = units_of(lang, text)
         .unwrap_or_default()
         .into_iter()
@@ -50,15 +44,19 @@ pub fn names_in(lang: &Loaded, text: &str) -> Vec<NamedInText> {
 }
 
 /// The call's text before its own argument list (or up to its name, when it has none), with
-/// every argument list inside it cut to its brackets and its spaces squeezed.
-fn callee_of(call: Node, name: &str, argument_lists: &[Node], text: &str) -> Option<String> {
-    let inside =
-        |node: &Node| node.start_byte() >= call.start_byte() && node.end_byte() <= call.end_byte();
-    let own_list = argument_lists
-        .iter()
-        .filter(|list| inside(list) && list.end_byte() == call.end_byte())
-        .min_by_key(|list| list.start_byte());
-    let end = match own_list {
+/// every argument list inside it cut to its brackets and its spaces squeezed. A call whose
+/// text before its list is empty (the list is where the call starts) is named by its `@name`.
+fn callee_of(
+    call: Node,
+    name: &str,
+    captures: &Captures,
+    argument_lists: &[Node],
+    text: &str,
+) -> Option<String> {
+    let end = match captures.arguments_of(call) {
+        Some(list) if text[call.start_byte()..list.start_byte()].trim().is_empty() => {
+            return Some(name.split_whitespace().collect::<String>()).filter(|n| !n.is_empty());
+        }
         Some(list) => list.start_byte(),
         None => call.start_byte() + text[call.byte_range()].find(name)? + name.len(),
     };

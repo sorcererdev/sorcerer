@@ -1,4 +1,4 @@
-comment 6-6 in close_table
+comment 6-6 in M.close_table
   |   -- which bookings stay open?
-hunk 8-8 in close_table
+hunk 8-8 in M.close_table
   |   local kept = #bookings

@@ -12,9 +12,6 @@ use sorcerer_models::domain::decide::{Answer, Question, Shape, UnsureAnswer, Wei
 
 use crate::domain::spellbook_findings::RulesOutcome;
 
-/// At most 5 drops are put to Jev; any more are said as not checked.
-pub const MAX_DROPS_ASKED: usize = 5;
-
 /// A drop is legitimate when Jev puts at least this much of its answer on "the rule asked for
 /// it" and "it moved elsewhere" together.
 const LEGITIMATE_AT: f64 = 0.7;
@@ -83,7 +80,7 @@ pub enum DropVerdict {
     LooksUnintended,
     /// Jev was not sure either way.
     Unsure,
-    /// Jev was not asked (no key, the call failed, more than 5 drops).
+    /// Jev was not asked (no key, or the call failed).
     NotChecked,
     /// What Jev was asked was larger than it can read, even with its long context.
     TooLargeForJev,
@@ -251,7 +248,7 @@ pub struct RetryAsked {
     pub retry_diff: String,
 }
 
-/// One question per drop (at most [`MAX_DROPS_ASKED`]), each a choice between the rule asking
+/// One question per drop, every drop however many, each a choice between the rule asking
 /// for the removal, the code moving elsewhere, and behaviour the goal needs being lost. They
 /// share the rules, the goal and both diffs, each whole, so they go to Jev as one call.
 ///
@@ -261,7 +258,6 @@ pub struct RetryAsked {
 pub fn drop_questions(drops: &[Dropped], asked: &RetryAsked) -> Vec<Question> {
     drops
         .iter()
-        .take(MAX_DROPS_ASKED)
         .enumerate()
         .map(|(n, dropped)| Question {
             kind: format!("retry-drop-{n}"),
@@ -596,5 +592,31 @@ mod tests {
         };
         assert_eq!(context("first_answer"), Some(long_diff.clone()));
         assert_eq!(context("retry"), Some(long_diff));
+    }
+
+    #[test]
+    fn every_drop_is_asked_however_many() {
+        let drops: Vec<Dropped> = (1..=12)
+            .map(|n| Dropped {
+                kind: NameKind::Call,
+                name: format!("write_{n}"),
+                file: "src/seat.txt".into(),
+                line: n,
+                line_text: String::new(),
+                column: 0,
+            })
+            .collect();
+        let asked = RetryAsked {
+            rules: String::new(),
+            goal: String::new(),
+            first_diff: String::new(),
+            retry_diff: String::new(),
+        };
+        let kinds: Vec<String> = drop_questions(&drops, &asked)
+            .into_iter()
+            .map(|question| question.kind)
+            .collect();
+        assert_eq!(kinds.len(), 12);
+        assert_eq!(kinds[11], "retry-drop-11");
     }
 }

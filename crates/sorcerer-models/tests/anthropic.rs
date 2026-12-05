@@ -7,7 +7,7 @@ use sorcerer_core::Cancel;
 use sorcerer_core::adapters::env::MapEnv;
 use sorcerer_core::domain::config::ProviderConfig;
 use sorcerer_models::Error;
-use sorcerer_models::adapters::anthropic::Anthropic;
+use sorcerer_models::adapters::anthropic::{Anthropic, dearest_shipped_price, shipped_price};
 use sorcerer_models::domain::model::{
     Completion, Content, Message, ModelId, Role, StopReason, ToolCall, ToolSpec,
 };
@@ -214,4 +214,29 @@ fn cancel_returns_promptly() {
         .unwrap_err();
     assert!(matches!(e, Error::Cancelled), "{e}");
     assert!(t.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn the_dearest_shipped_price_is_no_less_than_any_shipped_model() {
+    let [dearest_input, dearest_output] = dearest_shipped_price();
+    assert!(dearest_input > 0.0 && dearest_output > 0.0);
+    for alias in ["sonnet", "haiku", "opus"] {
+        let [input, output] = shipped_price(alias).unwrap();
+        assert!(
+            input <= dearest_input && output <= dearest_output,
+            "{alias}"
+        );
+    }
+    assert_eq!(shipped_price("made-up-model-9"), None);
+}
+
+#[test]
+fn a_dated_model_id_is_priced_as_the_model_and_a_long_context_one_is_unknown() {
+    let sonnet = shipped_price("claude-sonnet-5-5");
+    assert!(sonnet.is_some());
+    assert_eq!(shipped_price("claude-sonnet-5-5-20261101"), sonnet);
+    assert_eq!(shipped_price("claude-sonnet-5-5[1m]"), None);
+    assert_eq!(shipped_price("claude-sonnet-5-5-20261101[1m]"), None);
+    assert_eq!(shipped_price("made-up-model-9[1m]"), None);
+    assert_eq!(shipped_price("<synthetic>"), None);
 }

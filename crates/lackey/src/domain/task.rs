@@ -7,6 +7,7 @@ use sorcerer_core::domain::fnv::fnv64;
 
 use crate::domain::placement::ReplyPlace;
 use crate::domain::session_spend::SessionSpend;
+use crate::domain::token_cost::Pricing;
 
 /// The record's shape; a line of another version is skipped when read.
 pub const TASK_RECORD_VERSION: u32 = 1;
@@ -121,6 +122,11 @@ pub struct TaskRecord {
     /// A line written before there was one reads as a session with nothing reported.
     #[serde(default)]
     pub session_spend: SessionSpend,
+    /// Whether `cost_usd` counts a call on a model with no known price at the dearest known
+    /// price (`unknownCountedHigh`), so the done message and the task's view say so. A line
+    /// written before there was one reads `known`.
+    #[serde(default)]
+    pub pricing: Pricing,
     /// The question the task waits on, if any; a line written before there were any has none.
     #[serde(default)]
     pub question: Option<OpenQuestion>,
@@ -164,6 +170,7 @@ impl TaskRecord {
             cost_usd: 0.0,
             turns: 0,
             session_spend: SessionSpend::default(),
+            pricing: Pricing::Known,
             question: None,
             files_settled: None,
             runner: None,

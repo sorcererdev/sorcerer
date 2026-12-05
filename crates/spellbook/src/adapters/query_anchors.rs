@@ -8,9 +8,7 @@
 use std::path::Path;
 
 use sorcerer_core::Result;
-use sorcerer_core::domain::captures::{
-    ARGUMENTS, COMMENT, Captures, DOCSTRING, PARAMETERS, PREAMBLE,
-};
+use sorcerer_core::domain::captures::{COMMENT, Captures, DOCSTRING, PARAMETERS, PREAMBLE};
 use sorcerer_core::domain::language::Loaded;
 use sorcerer_core::domain::node_run::{ByteRange, NodeRun};
 use sorcerer_core::domain::unit::{WholeDefinition, definitions_of};
@@ -287,7 +285,7 @@ impl<'a> Parsed<'a> {
         };
         let calls: Vec<Node<'a>> = self
             .captures
-            .named("reference.call", self.text)
+            .calls(self.text)
             .into_iter()
             .filter(|(call, called)| *called == name || self.callee_text(*call) == name)
             .map(|(call, _)| call)
@@ -296,7 +294,7 @@ impl<'a> Parsed<'a> {
         let what = format!("call `{name}`");
         match calls.as_slice() {
             [] => Resolution::Missing { what },
-            [call] => match self.arguments_of(*call) {
+            [call] => match self.captures.arguments_of(*call) {
                 Some(list) => self.in_list(list, position),
                 None => refused(&format!("{what} has no argument list")),
             },
@@ -433,17 +431,10 @@ impl<'a> Parsed<'a> {
         })
     }
 
-    /// A call's `@arguments` list: the one that is the call's own child.
-    fn arguments_of(&self, call: Node<'a>) -> Option<Node<'a>> {
-        self.captures
-            .nodes(&[ARGUMENTS])
-            .into_iter()
-            .find(|list| list.parent().is_some_and(|parent| parent.id() == call.id()))
-    }
-
     /// A call's text up to its arguments: `repo.save` in `repo.save(x)`.
     fn callee_text(&self, call: Node<'a>) -> &'a str {
         let end = self
+            .captures
             .arguments_of(call)
             .map_or(call.end_byte(), |arguments| arguments.start_byte());
         self.text[call.start_byte()..end].trim()

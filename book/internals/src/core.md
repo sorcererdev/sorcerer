@@ -309,15 +309,17 @@ That is an accepted risk: an engine branch on `"c"` or `"r"` is not caught, and 
 only guard. Everything it needs from a tree is a capture the
 language's queries write. `Captures::of(loaded, tree, text)` runs every query file once and keeps
 each match; `nodes(names)`, `is(name, node)`, `named(capture, text)` (with the match's `@name`)
-and `runs(names)` (one `NodeRun` per match and name: the nodes a name marks in one match, first
-to last) read them, and these helpers answer the questions products ask. A definition is a
-`&NodeRun` (`NodeRun::from(node)` makes one of a single node):
+read them, `runs(names)` (one `NodeRun` per match and name: the nodes a name marks in one match,
+first to last), `calls(text)` (each `@reference.call` with its name) and four helpers answer the
+questions products ask. A definition is a `&NodeRun` (`NodeRun::from(node)` makes one of a single
+node):
 
 | helper | answers | from |
 |---|---|---|
 | `body_of(definition)` | the definition's own body | `@function.inner`/`@class.inner` inside it that no smaller `@function.outer`/`@class.outer` holds (one of the definition's own nodes is not smaller) |
 | `body_items(definition)` | the body's items, comments out | the same, a block whose children are `@statement.outer` opened into them, `@comment.outer` dropped |
 | `own(name, definition)` | a capture that belongs to the definition (its `@parameters`) | the same ownership rule |
+| `arguments_of(call)` | the `@arguments` list the call owns, anywhere inside it | the lists inside the call that no smaller `@reference.call` inside it holds; of several, the one no other holds, then the first (`f(g(x))`: `(g(x))` is `f`'s; Kotlin's `k(1) { g(3) }`: `(1)` is `k`'s) |
 | `list_items(list)` | a bracketed list's items | `@parameter.inner` whose parent is the list |
 
 The table of capture names, and which query file writes each, is the module's doc comment;

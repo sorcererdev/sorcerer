@@ -16,6 +16,8 @@ imports.scm      sorcerer's own (not vendored): `@import.path`, a whole `import`
 #   textobjects.scm: the class capture is each member of the body; the function capture is each
 #   statement of a braced body, or the body of an `= x` or indented definition (so an empty `{}`
 #   reads as empty); `@statement.outer` and `@parameter.inner` are added at the nodes the lists
-#   hold (upstream's `@parameter.inner` was the parameter's name, not the item).
+#   hold (upstream's `@parameter.inner` was the parameter's name, not the item). A case class's name
+#   stands for its body, and so do a plain class's parameters when it has no body, so neither is a
+#   stub.
 # Scala `[test]` is left out (a project's choice). `[imports]` is left out: the grammar writes an
 # import's path as separate identifiers, so no one node holds `a.b.C` for `@import.path`.

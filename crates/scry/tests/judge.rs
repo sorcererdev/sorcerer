@@ -7,8 +7,9 @@ use chrono::Utc;
 use scry::domain::finding::{Evidence, Finding, FindingId, Place, Scores, Status};
 use scry::domain::findings::Findings;
 use scry::domain::judging::{
-    Match, NITPICK_IS, SAME_THRESHOLD, WORTH_SAYING_IS, asked_on, candidates, cited_code,
-    confidence_of, finding_text, match_stored, nitpick, place, same_problem,
+    FindingAt, Match, NITPICK_IS, SAME_THRESHOLD, SameProblemCode, WORTH_SAYING_IS, asked_on,
+    candidates, cited_code, confidence_of, finding_text, match_stored, nitpick, place,
+    same_problem, same_problem_code,
 };
 use scry::domain::review_prompt::RawFinding;
 use scry::domain::scope::ScopedUnit;
@@ -162,7 +163,11 @@ fn candidates_share_the_file_the_rule_or_a_cited_range_and_skip_resolved_and_gon
 
 #[test]
 fn same_problem_question_has_inspects_wording() {
-    let q = same_problem("A", "B", "ca", "cb");
+    let apart = SameProblemCode::Apart {
+        a: "ca".into(),
+        b: "cb".into(),
+    };
+    let q = same_problem("A", "B", &apart);
     assert_eq!(q.kind, "same");
     assert_eq!(
         q.instructions,
@@ -181,6 +186,58 @@ fn same_problem_question_has_inspects_wording() {
     assert_eq!(values, ["A", "B", "ca", "cb"]);
     assert_eq!(q.unsure, UnsureAnswer::NotAllowed);
     assert_eq!(SAME_THRESHOLD, 0.5);
+    // code both findings share goes once
+    let q = same_problem("A", "B", &SameProblemCode::Shared("both".into()));
+    assert_eq!(
+        q.context[2..],
+        [(
+            "code at A and B (their first lines marked A> and B>)".to_string(),
+            "both".to_string()
+        )]
+    );
+}
+
+/// Two findings in the same unit share one copy of it, each first line
+/// marked; findings in different units (or files) get their own code.
+#[test]
+fn same_problem_code_sends_a_shared_unit_once_with_both_lines_marked() {
+    let text: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+    let units = [
+        unit("Order", UnitKind::Class, 1, 30),
+        unit("Order.cancel", UnitKind::Method, 10, 20),
+        unit("Order.refund", UnitKind::Method, 22, 28),
+    ];
+    let at = |file: &'static str, line: u32| FindingAt {
+        file: Path::new(file),
+        text: &text,
+        units: &units,
+        line,
+    };
+    let SameProblemCode::Shared(both) = same_problem_code(&at("o.py", 12), &at("o.py", 15)) else {
+        panic!("one unit is shared")
+    };
+    let lines: Vec<&str> = both.lines().collect();
+    assert_eq!(lines.len(), 11);
+    assert_eq!(lines[0], "     10 line 10");
+    assert_eq!(lines[2], "A>   12 line 12");
+    assert_eq!(lines[5], "B>   15 line 15");
+    let SameProblemCode::Shared(same_line) = same_problem_code(&at("o.py", 12), &at("o.py", 12))
+    else {
+        panic!("one unit is shared")
+    };
+    assert!(same_line.contains("AB>  12 line 12"));
+    // another unit, or the same lines of another file: each apart
+    assert_eq!(
+        same_problem_code(&at("o.py", 12), &at("o.py", 25)),
+        SameProblemCode::Apart {
+            a: cited_code(&text, &units, 12),
+            b: cited_code(&text, &units, 25),
+        }
+    );
+    assert!(matches!(
+        same_problem_code(&at("o.py", 12), &at("p.py", 12)),
+        SameProblemCode::Apart { .. }
+    ));
 }
 
 #[test]
@@ -311,17 +368,21 @@ fn asked_on_changes_with_the_unit_and_the_rule_text() {
 }
 
 #[test]
-fn cited_code_is_eight_lines_either_side_numbered_to_four() {
-    let text: String = (1..=30).map(|n| format!("line {n}\n")).collect();
-    let c = cited_code(&text, 12);
+fn cited_code_is_the_whole_unit_numbered_to_four() {
+    let text: String = (1..=300).map(|n| format!("line {n}\n")).collect();
+    let class = unit("Order", UnitKind::Class, 1, 280);
+    let method = unit("Order.cancel", UnitKind::Method, 10, 250);
+    let units = [class, method];
+    // the narrowest unit holding the line, whole, however long
+    let c = cited_code(&text, &units, 12);
     let ls: Vec<&str> = c.lines().collect();
-    assert_eq!(ls.len(), 17);
-    assert_eq!(ls[0], "   4 line 4");
-    assert_eq!(ls[16], "  20 line 20");
-    // clamped at both ends
-    let c = cited_code(&text, 3);
-    assert!(c.starts_with("   1 line 1\n"));
-    assert!(cited_code(&text, 28).ends_with("  30 line 30"));
+    assert_eq!(ls.len(), 241);
+    assert_eq!(ls[0], "  10 line 10");
+    assert_eq!(ls[240], " 250 line 250");
+    assert_eq!(cited_code(&text, &units, 260).lines().count(), 280);
+    // a line no unit holds: the whole file
+    let c = cited_code(&text, &units, 290);
+    assert!(c.starts_with("   1 line 1\n") && c.ends_with(" 300 line 300"));
 }
 
 fn fixture() -> tempfile::TempDir {

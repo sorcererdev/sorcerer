@@ -10,7 +10,9 @@
 //!    all three are yes with at least 0.60 probability, that verdict
 //!    stands. Otherwise (a doubtful or unsure guard, a `cannot_tell`, or a
 //!    first check that failed) the strong model (sonnet) checks again and
-//!    its verdict stands.
+//!    its verdict stands. When the guards' questions are larger than Jev
+//!    can read, the strong model checks too, and the result says so
+//!    (`Escalation::JevCouldNotRead`).
 //! 2. Without a decider, the strong model checks alone.
 //! 3. Every place a verdict cites is looked for in the project (it must be
 //!    inside the project and not fenced). One that is not found turns the
@@ -28,7 +30,7 @@ use sorcerer_core::domain::fences::Fences;
 use sorcerer_core::domain::fingerprint::fingerprint;
 use sorcerer_core::domain::language::Languages;
 use sorcerer_core::domain::paths::forward_slashes;
-use sorcerer_core::domain::unit::{Span, Unit};
+use sorcerer_core::domain::unit::{Span, Unit, unit_at};
 use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::claim::{
@@ -93,7 +95,9 @@ impl<'a> CheckClaimDeps<'a> {
 
 /// Checks one claim with the cascade the module comment describes. It
 /// fails when the claim is about the web, when the strong model's check
-/// fails, when Jev fails, or when it is cancelled.
+/// fails, when Jev fails (other than by being given more than it can read:
+/// then the strong model checks, `Escalation::JevCouldNotRead`), or when it
+/// is cancelled.
 pub fn check_claim(claim: &Claim, deps: &CheckClaimDeps, cancel: &Cancel) -> Result<Checked> {
     refuse_web_claims(claim)?;
     let check = ClaimCheck {
@@ -106,16 +110,19 @@ pub fn check_claim(claim: &Claim, deps: &CheckClaimDeps, cancel: &Cancel) -> Res
         let strong = check.by_model(deps.strong, &mut errands)?;
         return Ok(strong.checked(Escalation::No, errands));
     };
-    if let Ok(first) = check.by_model(deps.first, &mut errands)
-        && check.guards_trust(decider, &first)?
-    {
-        return Ok(first.checked(Escalation::No, errands));
-    }
+    let escalation = match check.by_model(deps.first, &mut errands) {
+        Ok(first) => match check.guards_on(decider, &first)? {
+            GuardsSay::Trust => return Ok(first.checked(Escalation::No, errands)),
+            GuardsSay::Doubt => Escalation::ToTheStrongModel,
+            GuardsSay::CannotRead => Escalation::JevCouldNotRead,
+        },
+        Err(_) => Escalation::ToTheStrongModel,
+    };
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
     let strong = check.by_model(deps.strong, &mut errands)?;
-    Ok(strong.checked(Escalation::ToTheStrongModel, errands))
+    Ok(strong.checked(escalation, errands))
 }
 
 fn refuse_web_claims(claim: &Claim) -> Result<()> {
@@ -262,23 +269,45 @@ impl ClaimCheck<'_> {
         Some((citation, check))
     }
 
-    /// Whether Jev trusts the first model's verdict: it is not
-    /// `cannot_tell`, and all three guards say yes with at least the
-    /// threshold's probability. An unsure guard counts as no.
-    fn guards_trust(&self, decider: &dyn Decider, first: &ModelVerdict) -> Result<bool> {
+    /// What Jev's guards say of the first model's verdict: trust it when it
+    /// is not `cannot_tell` and all three guards say yes with at least the
+    /// threshold's probability; doubt it otherwise (an unsure guard counts
+    /// as no); `CannotRead` when the guards' questions are larger than Jev
+    /// can read. Any other failure of Jev fails the check.
+    fn guards_on(&self, decider: &dyn Decider, first: &ModelVerdict) -> Result<GuardsSay> {
         if first.verdict == Verdict::CannotTell {
-            return Ok(false);
+            return Ok(GuardsSay::Doubt);
         }
         let evidence = guard_evidence(&first.raw, self.deps.view, self.deps.fences);
-        let answers = decider.ask(
+        let answers = match decider.ask(
             &guard_questions(self.claim, first.verdict, &first.why, &evidence),
             self.cancel,
-        )?;
-        Ok(answers.len() == 3
+        ) {
+            Ok(answers) => answers,
+            Err(Error::TooLong { .. }) => return Ok(GuardsSay::CannotRead),
+            Err(other) => return Err(other),
+        };
+        let all_yes = answers.len() == 3
             && answers
                 .iter()
-                .all(|weighed| weighed.answer.p_yes().unwrap_or(0.0) >= self.deps.threshold))
+                .all(|weighed| weighed.answer.p_yes().unwrap_or(0.0) >= self.deps.threshold);
+        Ok(if all_yes {
+            GuardsSay::Trust
+        } else {
+            GuardsSay::Doubt
+        })
     }
+}
+
+/// What Jev's guards say of the first model's verdict.
+enum GuardsSay {
+    /// The verdict stands.
+    Trust,
+    /// The strong model checks again.
+    Doubt,
+    /// The guards' questions were larger than Jev can read: the strong
+    /// model checks again, and the check says why (`JevCouldNotRead`).
+    CannotRead,
 }
 
 /// A cited file the checker may read: its path from the project root and
@@ -357,40 +386,111 @@ fn words_of(name: &str) -> Vec<&str> {
         .collect()
 }
 
-/// What the guards see as evidence: the first three citations, each
-/// labelled `path:Unit line N` and followed by 12 lines of its code.
+/// What the guards see as evidence: every citation's whole code, each
+/// stretch of code once, numbered, under the labels (`path:Unit line N`) of
+/// every citation that stands on it. A citation stands on the named unit;
+/// when no unit is named or the file has none by that name, on the
+/// narrowest unit holding the cited line; with neither, on the whole file.
+/// Code inside code already shown (the same unit cited twice, a unit and
+/// its whole file) is not shown again: its label joins the wider one.
+/// Nothing is cut to a size: evidence over Jev's window fails the call
+/// (see `Jev::ask`).
 ///
-/// The 12 lines start 4 before the cited line when the file has it, else
-/// at the line the named unit is defined on (below its doc comment or
-/// decorators), else at the top of the file. Example: a
-/// citation of `orders.py:cancel line 41` shows lines 37 to 48.
+/// Example: citations of `orders.py:cancel line 41` and `orders.py line
+/// 45`, where `cancel` is lines 38 to 60, show lines 38 to 60 once:
+/// ```text
+/// orders.py:cancel line 41; orders.py line 45
+///   38 def cancel(repo, id):
+/// ```
+/// and so on to line 60.
 fn guard_evidence(raw: &[RawCitation], view: &dyn CodebaseView, fences: &Fences) -> String {
-    raw.iter()
-        .take(3)
+    let cited: Vec<EvidenceBlock> = raw
+        .iter()
         .filter_map(|cited| {
             let file = CitedFile::open(cited, view, fences)?;
-            let start = evidence_start(cited, &file, view);
-            Some(format!(
-                "{}\n{}",
-                evidence_label(cited, &file),
-                twelve_lines_from(&file.text, start)
-            ))
+            Some(EvidenceBlock {
+                lines: evidence_lines(cited, &file, view),
+                cited_as: vec![evidence_label(cited, &file)],
+                path: file.path,
+                text: file.text,
+            })
         })
+        .collect();
+    each_code_once(&cited)
+        .iter()
+        .map(EvidenceBlock::text)
         .collect::<Vec<_>>()
-        .join("\n\n")
+        .join("\n")
 }
 
-fn evidence_start(cited: &RawCitation, file: &CitedFile, view: &dyn CodebaseView) -> u32 {
-    let unit_start = cited
+/// One stretch of cited code, with the label of every citation on it.
+#[derive(Clone)]
+struct EvidenceBlock {
+    path: PathBuf,
+    text: String,
+    lines: Span,
+    cited_as: Vec<String>,
+}
+
+impl EvidenceBlock {
+    /// The labels joined by `; `, then the lines, each as its number
+    /// right-aligned in four columns, a space, and the code.
+    fn text(&self) -> String {
+        let code: String = self
+            .text
+            .lines()
+            .enumerate()
+            .map(|(index, line)| (index as u32 + 1, line))
+            .filter(|(n, _)| (self.lines.start..=self.lines.end).contains(n))
+            .map(|(n, line)| format!("{n:>4} {line}\n"))
+            .collect();
+        format!("{}\n{code}", self.cited_as.join("; "))
+    }
+
+    fn holds(&self, other: &EvidenceBlock) -> bool {
+        self.path == other.path
+            && self.lines.start <= other.lines.start
+            && other.lines.end <= self.lines.end
+    }
+}
+
+/// The blocks with each stretch of code once, in the order first cited: a
+/// block inside another of the same file joins the widest one holding it.
+fn each_code_once(cited: &[EvidenceBlock]) -> Vec<EvidenceBlock> {
+    let widest_holding = |block: &EvidenceBlock| {
+        cited
+            .iter()
+            .filter(|wider| wider.holds(block))
+            .max_by_key(|wider| wider.lines.end - wider.lines.start)
+            .map_or(block.lines, |wider| wider.lines)
+    };
+    cited.iter().fold(Vec::new(), |mut blocks, block| {
+        let lines = widest_holding(block);
+        match blocks
+            .iter_mut()
+            .find(|shown: &&mut EvidenceBlock| shown.path == block.path && shown.lines == lines)
+        {
+            Some(shown) => shown.cited_as.extend(block.cited_as.iter().cloned()),
+            None => blocks.push(EvidenceBlock {
+                lines,
+                ..block.clone()
+            }),
+        }
+        blocks
+    })
+}
+
+/// The lines a citation stands on (see [`guard_evidence`]).
+fn evidence_lines(cited: &RawCitation, file: &CitedFile, view: &dyn CodebaseView) -> Span {
+    let units = view.units(&file.path).unwrap_or_default();
+    let named = cited
         .unit
         .as_deref()
-        .and_then(|name| file.unit_named(name, view))
-        .map(|unit| unit.definition.start);
-    match (cited.line, unit_start) {
-        (Some(line), _) if line >= 1 && line <= file.line_count() => line.saturating_sub(4).max(1),
-        (_, Some(start)) => start,
-        _ => 1,
-    }
+        .and_then(|name| unit_named(&units, name));
+    let holding_the_line = cited.line.and_then(|line| unit_at(&units, line));
+    named
+        .or(holding_the_line)
+        .map_or_else(|| file.every_line(), |unit| unit.span)
 }
 
 fn evidence_label(cited: &RawCitation, file: &CitedFile) -> String {
@@ -404,14 +504,6 @@ fn evidence_label(cited: &RawCitation, file: &CitedFile) -> String {
         .map(|line| format!(" line {line}"))
         .unwrap_or_default();
     format!("{}{unit}{line}", forward_slashes(&file.path))
-}
-
-fn twelve_lines_from(text: &str, start: u32) -> String {
-    text.lines()
-        .skip(start as usize - 1)
-        .take(12)
-        .map(|line| format!("{line}\n"))
-        .collect()
 }
 
 #[allow(clippy::too_many_lines)]
