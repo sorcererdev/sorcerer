@@ -96,13 +96,11 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
     // 0:08 a save checks it: the verdict in the margin, and the offer
     s.save(FILE);
     let marks = s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: does not hold"))
+        marks.iter().any(|m| m.message.starts_with("does not hold"))
     });
     let verdict = marks
         .iter()
-        .find(|m| m.message.starts_with("lackey: does not hold"))
+        .find(|m| m.message.starts_with("does not hold"))
         .unwrap();
     assert_eq!(verdict.range.start.line, 4);
     assert!(
@@ -232,9 +230,7 @@ fn saving_every_file_a_task_changed_keeps_it() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     let marks = s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     assert_eq!(marks[0].severity, Some(lsp_types::DiagnosticSeverity::HINT));
     s.run_action(FILE, 5, "lackey: do this");
@@ -286,9 +282,7 @@ fn on_a_two_file_task_the_asked_file_counts_the_files_and_the_other_says_other_f
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     s.run_action(FILE, 5, "lackey: do this");
     s.shown_message("lackey: done");
@@ -332,9 +326,7 @@ fn a_final_newline_the_editor_adds_to_a_write_is_nobodys_edit() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     s.run_action(FILE, 5, "lackey: do this");
     s.shown_message("lackey: done");
@@ -446,7 +438,7 @@ fn a_stub_is_offered_by_rule_with_no_jev() {
     assert!(
         marks[0]
             .message
-            .starts_with("lackey: I can do this · ~$0.50 · sonnet"),
+            .starts_with("I can do this · ~$0.50 · sonnet"),
         "{marks:?}"
     );
     assert_eq!(marks[0].range.start.line, 4);
@@ -471,10 +463,7 @@ fn a_stub_typed_before_the_server_saw_the_file_is_offered() {
         "def total(cart):\n    return 1\n\n\ndef tax(cart):\n    pass\n",
     );
     let marks = s.marks_until("src/cart.py", |marks| !marks.is_empty());
-    assert!(
-        marks[0].message.starts_with("lackey: I can do this"),
-        "{marks:?}"
-    );
+    assert!(marks[0].message.starts_with("I can do this"), "{marks:?}");
     assert_eq!(marks[0].range.start.line, 4);
     s.stop();
 }
@@ -501,7 +490,7 @@ fn a_stub_and_its_comment_on_one_line_offer_one_row_of_each() {
     let marks = s.marks_until("src/cart.py", |marks| !marks.is_empty());
     let offers = marks
         .iter()
-        .filter(|m| m.message.starts_with("lackey: I can do this"))
+        .filter(|m| m.message.starts_with("I can do this"))
         .count();
     assert_eq!(offers, 1, "{marks:?}");
     let titles = s.titles("src/cart.py", 6);
@@ -540,7 +529,7 @@ fn a_question_answered_on_save_with_no_placement_is_put_inline_by_its_action() {
     assert!(
         marks[0]
             .message
-            .starts_with("lackey: Tax is added at checkout (src/tax.py:1).\n$0.02"),
+            .starts_with("Tax is added at checkout (src/tax.py:1).\n$0.02"),
         "{}",
         marks[0].message
     );
@@ -570,7 +559,7 @@ fn an_unanswered_question_says_it_is_answered_at_save() {
     assert_eq!(marks.len(), 1);
     assert_eq!(
         marks[0].message,
-        "lackey: a question \u{b7} I answer it when you save"
+        "a question \u{b7} I answer it when you save"
     );
     assert_eq!(marks[0].severity, Some(lsp_types::DiagnosticSeverity::HINT));
     s.stop();
@@ -588,7 +577,7 @@ fn the_answer_replaces_the_at_save_mark() {
     let marks = s.marks_until("src/cart.py", |marks| {
         marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: Tax is added"))
+            .any(|mark| mark.message.starts_with("Tax is added"))
     });
     assert_eq!(marks.len(), 1, "{marks:?}");
     s.stop();
@@ -609,10 +598,7 @@ fn a_question_whose_answer_is_running_does_not_also_say_at_save() {
     s.save("src/cart.py");
     s.marks_until("src/cart.py", |marks| marks.is_empty());
     let marks = s.marks_until("src/cart.py", answered);
-    assert!(
-        marks[0].message.starts_with("lackey: Tax is added"),
-        "{marks:?}"
-    );
+    assert!(marks[0].message.starts_with("Tax is added"), "{marks:?}");
     s.stop();
 }
 
@@ -863,13 +849,11 @@ fn a_tasks_reply_jev_placed_is_moved_and_dismissed_like_an_answer() {
     };
     cancel_becomes(&written);
     let marks = s.marks_until("src/cancel.py", |marks| {
-        marks
-            .iter()
-            .any(|mark| mark.message == "lackey: said below")
+        marks.iter().any(|mark| mark.message == "said below")
     });
     let said = marks
         .iter()
-        .find(|mark| mark.message == "lackey: said below")
+        .find(|mark| mark.message == "said below")
         .unwrap();
     assert_eq!(said.range.start.line, 1, "on the instruction's line");
     let titles = s.titles("src/cancel.py", 2);
@@ -895,7 +879,7 @@ fn a_tasks_reply_jev_placed_is_moved_and_dismissed_like_an_answer() {
     s.marks_until("src/cancel.py", |marks| {
         marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: said in t"))
+            .any(|mark| mark.message.starts_with("said in t"))
     });
     s.run_action("src/cancel.py", 2, "lackey: Put inline");
     cancel_becomes(&written);
@@ -903,9 +887,7 @@ fn a_tasks_reply_jev_placed_is_moved_and_dismissed_like_an_answer() {
     s.run_action("src/cancel.py", 2, "lackey: Dismiss what lackey said");
     cancel_becomes(&|text| text == COMMENTED);
     s.marks_until("src/cancel.py", |marks| {
-        marks
-            .iter()
-            .all(|mark| !mark.message.starts_with("lackey: said"))
+        marks.iter().all(|mark| !mark.message.starts_with("said"))
     });
     s.stop();
 }
@@ -1203,9 +1185,7 @@ fn the_done_message_counts_the_files_not_saved() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     s.run_action(FILE, 5, "lackey: do this");
     let done = s.shown_message("lackey: done");
@@ -1394,7 +1374,7 @@ fn a_question_being_researched_says_so_on_its_line_and_a_long_answer_opens_besid
     let marks = s.marks_until("src/cart.py", answered);
     assert!(
         marks[0].message.starts_with(
-            "lackey: answered in 2026-11-26-why-is-the-tax-not-in-here.md \u{b7} <leader>mo opens it"
+            "answered in 2026-11-26-why-is-the-tax-not-in-here.md \u{b7} <leader>mo opens it"
         ),
         "{}",
         marks[0].message
@@ -1472,7 +1452,7 @@ fn a_failed_answer_says_why_on_its_line_and_the_next_save_asks_again() {
     let marks = s.marks_until("src/cart.py", answered);
     assert!(
         marks[0].message.starts_with(
-            "lackey: could not answer: claude: Reached maximum budget ($0.25) (error_max_budget_usd) · save to ask again"
+            "could not answer: claude: Reached maximum budget ($0.25) (error_max_budget_usd) · save to ask again"
         ),
         "{}",
         marks[0].message
@@ -1481,7 +1461,7 @@ fn a_failed_answer_says_why_on_its_line_and_the_next_save_asks_again() {
     let marks = s.marks_until("src/cart.py", |marks| {
         marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: Tax is added"))
+            .any(|mark| mark.message.starts_with("Tax is added"))
     });
     assert_eq!(marks.len(), 1);
     assert_eq!(researcher.prompts.lock().unwrap().len(), 2);
@@ -1623,9 +1603,7 @@ fn the_marks_move_with_lines_added_above_them_while_the_task_runs() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     // saved, so the agent's read of the disk is the buffer it writes over
     s.save(FILE);
@@ -1690,9 +1668,7 @@ fn the_instruction_line_keeps_its_mark_while_another_file_is_written() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     s.run_action(FILE, 5, "lackey: do this");
     s.shown_message("lackey: done");
@@ -1759,10 +1735,7 @@ fn an_instruction_written_in_a_note_is_offered() {
         "# Plan\n\n## Plan for implementation\n\nGive me the step by step files to update here.\n",
     );
     let marks = s.marks_until(NOTE, |marks| !marks.is_empty());
-    assert!(
-        marks[0].message.starts_with("lackey: I can do this"),
-        "{marks:?}"
-    );
+    assert!(marks[0].message.starts_with("I can do this"), "{marks:?}");
     s.stop();
 }
 
@@ -1863,10 +1836,10 @@ fn a_short_answer_is_written_under_its_question_with_an_origin_line() {
     let marks = s.marks_until("src/cart.py", |marks| {
         marks
             .first()
-            .is_some_and(|mark| mark.message.starts_with("lackey: answered below"))
+            .is_some_and(|mark| mark.message.starts_with("answered below"))
     });
     assert!(
-        marks[0].message.starts_with("lackey: answered below"),
+        marks[0].message.starts_with("answered below"),
         "{}",
         marks[0].message
     );
@@ -1921,7 +1894,7 @@ fn an_answer_the_editor_refuses_because_the_person_typed_waits_on_its_mark() {
     s.marks_until("src/cart.py", |marks| {
         marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: Tax is added"))
+            .any(|mark| mark.message.starts_with("Tax is added"))
     });
     assert_eq!(
         s.text("src/cart.py").as_deref(),
@@ -2088,7 +2061,7 @@ fn put_inline_and_move_to_a_note_swap_the_placement_and_record_a_label() {
     s.marks_until("src/cart.py", |marks| {
         marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: answered in"))
+            .any(|mark| mark.message.starts_with("answered in"))
     });
     s.run_action("src/cart.py", 2, "lackey: Put inline");
     buffer_becomes(&s, &inline_answer());
@@ -2111,7 +2084,7 @@ fn with_no_jev_the_reply_waits_on_its_mark_with_both_actions() {
     let (s, _) = placing_served(&project, None, StubResearcher::replying("Tax is added."));
     let marks = ask_and_save(&project, &s);
     assert!(
-        marks[0].message.starts_with("lackey: Tax is added."),
+        marks[0].message.starts_with("Tax is added."),
         "{}",
         marks[0].message
     );
@@ -2191,7 +2164,7 @@ fn a_placement_is_a_ledger_row_under_the_triage_cap() {
     s.save("src/cart.py");
     let marks = s.marks_until("src/cart.py", answered);
     assert!(
-        marks[0].message.starts_with("lackey: Tax is added."),
+        marks[0].message.starts_with("Tax is added."),
         "the cap is spent: it waits on its mark: {}",
         marks[0].message
     );
@@ -3007,7 +2980,7 @@ fn a_quick_question_is_written_under_the_instruction_and_the_line_below_is_the_a
     s.type_text(ASKED_IN, &with_answer("keep it, but add a TODO"));
     s.marks_until(ASKED_IN, |marks| {
         marks.iter().any(|mark| {
-            mark.message == "lackey: your answer · lackey: send this answer sends it"
+            mark.message == "your answer · lackey: send this answer sends it"
                 && mark.range.start.line == 3
         })
     });
@@ -3851,9 +3824,7 @@ fn a_waiting_task_whose_files_are_all_saved_is_still_answered_and_resumed() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     s.run_action(FILE, 5, "lackey: do this");
     s.shown_message("lackey: done");
@@ -3994,7 +3965,7 @@ fn an_instruction_jev_says_continues_is_offered_as_a_resume() {
         .unwrap();
     assert_eq!(
         mark.message,
-        "lackey: I can do this \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}"
+        "I can do this \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}"
     );
     let titles = s.titles(ASKED_IN, 4);
     assert_eq!(
@@ -4204,17 +4175,13 @@ fn an_answer_typed_elsewhere_is_offered_never_sent() {
     let elsewhere = format!("{COMMENTED}    # keep the table as it is\n");
     s.type_text(ASKED_IN, &elsewhere);
     let marks = s.marks_until(ASKED_IN, |marks| {
-        marks.iter().any(|mark| {
-            mark.message
-                .starts_with("lackey: this reads as your answer")
-        })
+        marks
+            .iter()
+            .any(|mark| mark.message.starts_with("this reads as your answer"))
     });
     let mark = marks
         .iter()
-        .find(|mark| {
-            mark.message
-                .starts_with("lackey: this reads as your answer")
-        })
+        .find(|mark| mark.message.starts_with("this reads as your answer"))
         .unwrap();
     assert_eq!(mark.range.start.line, 3, "{marks:?}");
     let titles = s.titles(ASKED_IN, 4);
@@ -4244,15 +4211,14 @@ fn an_answer_typed_elsewhere_is_offered_never_sent() {
     // Jev also called the answer an instruction: once it is sent and its question is closed,
     // its line carries no offer, so the do-this key cannot start a task with the answer
     let marks = s.marks_until(ASKED_IN, |marks| {
-        !marks.iter().any(|mark| {
-            mark.message
-                .starts_with("lackey: this reads as your answer")
-        })
+        !marks
+            .iter()
+            .any(|mark| mark.message.starts_with("this reads as your answer"))
     });
     assert!(
         !marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: I can do this")),
+            .any(|mark| mark.message.starts_with("I can do this")),
         "{marks:?}"
     );
     let titles = s.titles(ASKED_IN, 4);
