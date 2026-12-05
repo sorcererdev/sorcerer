@@ -32,6 +32,11 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # the shipped grammars that are not vendored (all but Python and Rust), fetched at their
       # pins for the tests, which never touch the network; cached until a pin changes
+      # the Rust build cache restores all of target/, which can hold hollow target/test-grammars
+      # folders (its cleanup deletes their files); the fetch keeps any folder it finds, so
+      # start from nothing and let the grammar cache below be the only source of checkouts
+      - run: rm -rf target/test-grammars
+        shell: bash
       - uses: actions/cache@v4
         with:
           path: target/test-grammars

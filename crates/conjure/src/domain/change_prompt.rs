@@ -8,6 +8,7 @@ pub const CHANGE_SYSTEM: &str = concat!(
     "You take one small step on a programmer's code where their cursor is. Read what is there and do the next small thing ",
     "that leaves the code more right than you found it: fix a syntax error, fill or continue a body, make a failing test pass, ",
     "write a missing test; or nothing, when the code is complete and its tests pass. ",
+    "When the person left a note for you, doing what it asks is the step, whatever else you see. ",
     "The code on screen is the person's work in progress, not a rejected attempt: continue their intent, keep what already ",
     "works, change only what the step needs. A red test is the clearest goal, but a step need not turn every test green, ",
     "and a step needs no test to be worth taking. ",
