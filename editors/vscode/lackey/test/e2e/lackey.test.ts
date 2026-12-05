@@ -179,7 +179,7 @@ describe('lackey (fake claude)', () => {
       return found.length > 0 ? found : undefined;
     });
     assert.equal(marks[0].range.start.line, 5);
-    assert.ok(vscode.languages.getDiagnostics(uri).some(d => d.code === 'said' && d.range.start.line === 0 && d.message === 'lackey: total is a stub too'), why(ws, uri));
+    assert.ok(vscode.languages.getDiagnostics(uri).some(d => d.code === 'said' && d.range.start.line === 0 && d.message === 'total is a stub too'), why(ws, uri));
 
     // Show diff: VS Code's diff view, the text before the task on the left
     await press('lackey.keys.showDiff', doc, 5);
@@ -299,7 +299,7 @@ describe('lackey (fake claude)', () => {
     const hint = await until('the send hint on the answer', () => vscode.languages.getDiagnostics(uri)
       .find(d => d.source === 'lackey' && d.code === 'answer' && d.range.start.line === question + 1))
       .catch(err => { throw new Error(`${String(err)}\n${why(ws, uri)}\n${doc.getText()}`); });
-    assert.equal(hint.message, 'lackey: your answer · ctrl+m a sends it');
+    assert.equal(hint.message, 'your answer · ctrl+m a sends it');
     // typing it sends nothing: only the key does (R14)
     assert.ok(!JSON.stringify(fakeLog()).includes('the person answered'), why(ws, uri));
 

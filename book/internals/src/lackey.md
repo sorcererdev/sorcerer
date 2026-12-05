@@ -695,9 +695,9 @@ record's `file` gets the count, the others `other file`), the agent's (`said_mar
 permission choices waiting on a line (`ask_marks`), the agent's questions (`question_marks`:
 `lackey waits for your answer: type it below, or pick one` in the warning colour on the
 question's lines, `waits_text`, the question itself when it waits on its mark; the hint
-`lackey: your answer · <sendAnswer key> sends it` on the typed answer) and a task's replies on their instruction's line, where
-`instruction_lines` finds it now (`task_reply_marks`, `data.reply`: a faint `lackey: said below`,
-`lackey: said in <note> · <key> opens it`, or `lackey said more: …` for one that waits). Ranges end at the end of the last line (`lines_of`, UTF-16).
+`your answer · <sendAnswer key> sends it` on the typed answer) and a task's replies on their instruction's line, where
+`instruction_lines` finds it now (`task_reply_marks`, `data.reply`: a faint `said below`,
+`said in <note> · <key> opens it`, or `lackey said more: …` for one that waits). A mark's message never starts with `lackey: `: the editor prints the source `lackey` before it, so the prefix would show twice (sorcerer.nvim turns the source on for lackey's marks). Ranges end at the end of the last line (`lines_of`, UTF-16).
 
 **The actions** (`commands.rs`): `code_actions` gives, per line, the found regions' actions
 once (`regions_actions`: the offer of the offering region spanning the most lines while no task
