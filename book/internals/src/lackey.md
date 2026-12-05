@@ -156,7 +156,7 @@ connections answered at once; past that a connection is closed unanswered.
   `estimate.rs` (`estimate_usd`: the median after five tasks), `log_text.rs` (`usd`, `asked_text`
 (the person's words without comment marks: a reply note's heading),
   `title_of`: the first sentence, ended only by `.`, `?` or `!` before a space or the end,
-  without the comment marks in front (`without_comment_marks`); `offer_title`, `done_text`,
+  without the comment marks in front (`without_comment_marks`); `OfferPrice`, `offer_subject` (the person's words, `RegionRecord::words_to_quote`, set by `cutting::persons_words_in` as `RegionRecord::persons_words`: the run of lines holding the latest change; `Estimate`; the first word keeps its case when it has an inner capital, `lowered_first_letter`; or `fill in <unit>` for a rule's stub), `offer_title`, `offer_mark_text` (the float: what you wrote, what would run, how Jev read it, the keys), `done_text`,
   `task_mark_text`, `task_line`), `prompt.rs` (`EDITOR_RULES`; `WritesLand` and `agent_rules`,
   which adds `ON_THE_DISK` for a task from the terminal so its closing notify does not call the
   change unsaved; `TaskPlace`, `task_prompt`).
@@ -263,7 +263,7 @@ the file, and keeps `MayContinue` with no word from Jev when it cannot be asked)
 `label_region.rs` (`label_region`, `dismiss_region`, `label_placement`), `place_reply.rs`
 (`place_reply`: Jev asked within the triage cap (`asked_of_jev`), then `write_as` the placement
 with its origin line; no answer is `WaitsOnItsMark`; it gives back a `PlacedReply`, the `Placed`
-and its `JevWindow`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_text`),
+and its `JevWindow`; `PlaceDeps`, `Origin`), `offer_task.rs` (`offer_price`),
 `end_task.rs` (`record_task_end`; `record_files_settled`, applied to the task's latest record,
 not the editor's copy from its end), `report_cost.rs` (a day a row, by verb), `show_log.rs`.
 
@@ -715,10 +715,10 @@ send the answer and the dismiss key has one action),
 is, and *Dismiss what lackey said*, a title of its own so the dismiss key still means the
 region), a marked task's *Show diff*, *Undo this task*, *Keep this task* (`keep_title`), *Show journal*, and
 *Stop this task* and *Show journal* while one runs. An instruction's offer is
-`offer_actions`: by its `MayContinue::offer`, *do this* alone, or *do this · continues "…"*
+`offer_actions`: by its `MayContinue::offer`, *do this* alone, or *do this: “…” · continues “…”*
 (`lackey.continue [region, earlier task]` → `continue_region` (`tasks.rs`) → `start_task` with
 `TaskBegins::Continues` → `TaskRunner::continue_with`) and *do this as a new task* beside it,
-or only *as a new task* saying `continuing needs Jev`; `publisher.rs`'s `offer_mark` says the
+or only *as a new task* saying `continuing needs Jev`; `publisher.rs`'s `offer_mark` (which builds no text: `offer_mark_text`, with the keys the editor named) says the
 same on the line. A region Jev took for the answer to a question still open
 (`answer_it_offers`, `continuing.rs` in the server) offers *send this as your answer to "…"*
 (`lackey.sendAsAnswer [region, question]` → `send_region_as_answer` → `answer_question`, the

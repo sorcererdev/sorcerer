@@ -16,9 +16,10 @@ use lsp_types::{
 use serde_json::{Value, json};
 use sorcerer_lsp::path_of;
 
-use crate::domain::continuing::{MayContinue, TaskOffer};
+use crate::domain::continuing::TaskOffer;
 use crate::domain::log_text::{
-    ContinuingNeedsJev, continues_offer_title, new_task_offer_title, send_as_answer_title,
+    ContinuingNeedsJev, continues_offer_title, new_task_offer_title, offer_subject, offer_title,
+    send_as_answer_title,
 };
 use crate::domain::placement::{Placement, ReplyPlace};
 use crate::domain::region_record::{RegionRecord, ReplyVerdict};
@@ -208,23 +209,29 @@ impl Server {
     /// when Jev could not be asked, only *do this as a new task*, saying continuing needs Jev.
     fn offer_actions(&self, record: &RegionRecord) -> Vec<CodeActionOrCommand> {
         let id = &record.region.id;
+        let subject = offer_subject(record);
+        let price = self.offer_price();
         let as_new = |needs_jev| {
-            let title = new_task_offer_title(&self.offer_price(), needs_jev);
+            let title = new_task_offer_title(&subject, &price, needs_jev);
             action(&title, "lackey.do", json!([id]))
         };
-        match record.triaged.continues.as_ref().map(MayContinue::offer) {
-            None | Some(TaskOffer::New) => {
-                vec![action(&self.offer_title(), "lackey.do", json!([id]))]
+        match record.task_offer() {
+            TaskOffer::New => {
+                vec![action(
+                    &offer_title(&subject, &price),
+                    "lackey.do",
+                    json!([id]),
+                )]
             }
-            Some(TaskOffer::Continues { task, title }) => vec![
+            TaskOffer::Continues { task, title } => vec![
                 action(
-                    &continues_offer_title(&title),
+                    &continues_offer_title(&subject, &title),
                     "lackey.continue",
                     json!([id, task]),
                 ),
                 as_new(ContinuingNeedsJev::No),
             ],
-            Some(TaskOffer::NewSinceContinuingNeedsJev) => vec![as_new(ContinuingNeedsJev::Yes)],
+            TaskOffer::NewSinceContinuingNeedsJev => vec![as_new(ContinuingNeedsJev::Yes)],
         }
     }
 

@@ -18,14 +18,14 @@ function bodies are offered.
 
 **Your first offer.** In a Python file (or any code language sorcerer ships, in its own comment),
 on a line of its own at the end (not inside a function), write `# Add a median(prices) function
-that returns the middle price.` and stop typing. About two seconds later a faint hint appears (source `lackey`, message `I can do this · ~$0.50 · sonnet`);
+that returns the middle price.` and stop typing. About two seconds later a faint hint appears (source `lackey`, message `I can do this: “add a median(prices) function that returns the…” · ~$0.50 · sonnet`);
 `ctrl+m a` runs it. A comment inside a function that describes a change may be read as an aside
 and get no offer: put the request above the function, or label it with `ctrl+m l l`. The whole
 path is in [Getting started](https://github.com/sorcererdev/sorcerer/blob/main/book/user/src/lackey.md#getting-started).
 
 The extension is thin: it starts `lackey lsp` for each workspace folder and VS Code does most
 of the rest. **Marks** are diagnostics of source `lackey` (the Problems panel, the squiggles,
-the hover); their **code actions** are the lightbulb's: `lackey: do this · ~$0.50 · sonnet`,
+the hover); their **code actions** are the lightbulb's: `lackey: do this: “…” · ~$0.50 · sonnet`,
 *Show code*, *Open the answer*, *Put inline*, *Move to a note*, *Dismiss*, the four labels (`lackey: this was a question` …),
 and on a finished task's mark *Show diff*, *Undo this task* and *Show journal*; *Stop this task*
 on any line while one runs. A question the agent asks on a line is a mark there with one action
