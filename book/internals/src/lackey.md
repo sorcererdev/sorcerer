@@ -1068,7 +1068,15 @@ asserts exactly what was sent, with no wall clock deciding it; `close` closes a 
 first's file, so its view is sent while the second is the one the server heard last;
 `two_files_changed` serves a finished two-file task for the *Keep this task* tests, which look at
 the `sorcerer/save` the server sends, the message for an editor without it, the closed-unsaved
-files, and that lackey saves nothing unasked). `tests/place_reply.rs`: `place_reply` over a recording `ReplyPlaces`
+files, and that lackey saves nothing unasked). Two moments in it come later than they look,
+and a test waits for what says they came, never a fixed pause: *do this* answers before its
+task starts (`lackey.do` runs `do_region` on a thread), so `task_runs` polls `lackey.taskState`
+until it says `running`; and an agent's question is written (the line under the instruction, or
+the task's note and its `sorcerer/note`) before `ask_the_person` records it and
+`Server::ask_question` keeps it, so until then no line offers *send this answer*, and
+`question_asked` waits for the `lackey asks (…)` message said once it is kept. Waiting for the
+text alone flaked on Windows CI, where the steps between (the record written to
+`tasks.jsonl`, the task's view) run slower. `tests/place_reply.rs`: `place_reply` over a recording `ReplyPlaces`
 and `StubJev::placing`. `tests/session_changes.rs`:
 `GitSession` over a real git repository (a branch commit, an unsaved-in-git change, a new
 file, and a `.env` that never shows). No test calls a model.
