@@ -15,7 +15,9 @@ use std::sync::{Arc, Mutex};
 
 use lackey::adapters::grammar_syntax::GrammarSyntax;
 use lackey::domain::config::LackeyConfig;
+use lackey::domain::log_text::offer_subject;
 use lackey::domain::region_record::{Label, RegionRecord};
+use lackey::domain::triage::Kind;
 use lackey::domain::triage_context::{FileDiff, SessionDiffs, added_file_diff, latest_change};
 use lackey::ports::region_store::RegionStore;
 use lackey::ports::session_changes::SessionChanges;
@@ -50,6 +52,10 @@ struct Case {
     hard: bool,
     #[serde(default)]
     held_out: bool,
+    /// For a case acted on as an instruction: the words its offer must quote (the offer's
+    /// subject, without the quote marks).
+    #[serde(default)]
+    says: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +79,8 @@ struct Outcome {
     /// case's text.
     acted: Option<String>,
     regions_cut: Vec<String>,
+    /// What the offer names the task by, when the case is acted on as an instruction.
+    offer_says: Option<String>,
 }
 
 #[test]
@@ -104,6 +112,11 @@ fn the_triage_corpus_reaches_its_passing_scores() {
     assert!(
         uncut.is_empty(),
         "cases whose region was not cut: {uncut:?}"
+    );
+    let unsaid = offers_that_do_not_say_what_they_should(&outcomes);
+    assert!(
+        unsaid.is_empty(),
+        "offers that say the wrong thing: {unsaid:?}"
     );
     let (offered, false_offers) = scored(&outcomes);
     assert!(
@@ -165,22 +178,45 @@ fn triaged(
     triage_change(&look, &deps, &Cancel::default());
     let kept = regions.of_file(&case.file);
     let wanted = squashed(&case.region);
+    let cut = kept
+        .iter()
+        .find(|record| squashed(&record.region.text) == wanted);
     Outcome {
         case: case.clone(),
-        acted: kept
-            .iter()
-            .find(|record| squashed(&record.region.text) == wanted)
+        acted: cut.map(|record| {
+            record
+                .triaged
+                .kind
+                .map_or("-".into(), |kind| kind.word().into())
+        }),
+        offer_says: cut
+            .filter(|record| record.triaged.kind == Some(Kind::Instruction))
             .map(|record| {
-                record
-                    .triaged
-                    .kind
-                    .map_or("-".into(), |kind| kind.word().into())
+                offer_subject(record)
+                    .trim_matches(|c| c == '\u{201c}' || c == '\u{201d}')
+                    .to_string()
             }),
         regions_cut: kept
             .iter()
             .map(|record| record.region.text.clone())
             .collect(),
     }
+}
+
+/// The cases acted on as an instruction whose offer does not quote what the case says it
+/// must (`says`), or that say nothing.
+fn offers_that_do_not_say_what_they_should(outcomes: &[Outcome]) -> Vec<String> {
+    outcomes
+        .iter()
+        .filter(|outcome| outcome.offer_says.is_some())
+        .filter(|outcome| outcome.case.says != outcome.offer_says)
+        .map(|outcome| {
+            format!(
+                "{}: says {:?}, the offer says {:?}",
+                outcome.case.id, outcome.case.says, outcome.offer_says
+            )
+        })
+        .collect()
 }
 
 /// The text with each `[find, replace]` applied to the first `find`.
@@ -379,8 +415,12 @@ fn print_table(outcomes: &[Outcome]) {
         };
         if verbose || wrong {
             let hard = if outcome.case.hard { " (hard)" } else { "" };
+            let says = outcome
+                .offer_says
+                .as_ref()
+                .map_or(String::new(), |says| format!("  offer: {says}"));
             println!(
-                "  {:5} {:11} -> {acted}{hard}",
+                "  {:5} {:11} -> {acted}{hard}{says}",
                 outcome.case.id, outcome.case.label
             );
             if outcome.acted.is_none() {

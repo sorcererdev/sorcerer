@@ -1,8 +1,11 @@
 //! The sentences lackey says about tasks: the offer, the done message, the mark on a
 //! changed file, a task's line in `lackey log`, and the small formats they share.
 
+use crate::domain::continuing::{MayContinue, TaskOffer};
+use crate::domain::region_record::RegionRecord;
 use crate::domain::task::{TaskRecord, TaskState};
 use crate::domain::token_cost::Pricing;
+use crate::domain::triage::Triaged;
 
 /// The most characters of the instruction a title keeps.
 const TITLE_CHARACTERS: usize = 48;
@@ -76,7 +79,13 @@ fn first_sentence(text: &str) -> &str {
         .trim()
 }
 
+/// The text with its first letter lowered, unless its first word has a capital inside it
+/// (`TODO`, `JSON`, `CancelBooking`), which lowering would spoil (`tODO`).
 fn lowered_first_letter(text: &str) -> String {
+    let first_word = text.split_whitespace().next().unwrap_or_default();
+    if first_word.chars().skip(1).any(char::is_uppercase) {
+        return text.to_string();
+    }
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_lowercase().chain(chars).collect(),
@@ -84,30 +93,167 @@ fn lowered_first_letter(text: &str) -> String {
     }
 }
 
-/// The code action that offers an instruction, with its estimate and model:
-/// `lackey: do this · ~$0.50 · sonnet`; when the day's budget is spent,
-/// `lackey: do this · budget spent`.
-pub fn offer_title(estimate: Option<f64>, model: &str) -> String {
-    match estimate {
-        Some(dollars) => format!("lackey: do this · ~{} · {model}", usd(dollars)),
-        None => "lackey: do this · budget spent".to_string(),
+/// What an offer costs: the estimate and the model a task would run on, or that the day's
+/// budget is spent. `task_cap` is the most one task may spend.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OfferPrice {
+    /// `None` when the day's budget is spent.
+    pub estimate: Option<f64>,
+    pub model: String,
+    pub task_cap: f64,
+}
+
+impl OfferPrice {
+    /// `~$0.50 · sonnet`, or `budget spent`.
+    pub fn text(&self) -> String {
+        match self.estimate {
+            Some(dollars) => format!("~{} · {}", usd(dollars), self.model),
+            None => "budget spent".to_string(),
+        }
     }
 }
 
-/// The offer for an instruction Jev says carries a finished task on (R12):
-/// `lackey: do this · continues "rename Order to Purchase"`.
-pub fn continues_offer_title(title: &str) -> String {
-    format!("lackey: do this · continues \u{201c}{title}\u{201d}")
+/// What the offer names the task by: the person's own words in quotes
+/// (`“refuse cancellations less than two hours before…”`), or, for an empty body lackey
+/// fills in by rule, `fill in total_in_cents`.
+pub fn offer_subject(record: &RegionRecord) -> String {
+    match (&record.region.unit, record.triaged.by_rule) {
+        (Some(unit), true) => format!("fill in {unit}"),
+        _ => format!("\u{201c}{}\u{201d}", quoted_words(record.words_to_quote())),
+    }
 }
 
-/// The offer beside it, or alone when Jev could not say: `lackey: do this as a new task ·
-/// ~$0.50 · sonnet`, and with no word from Jev, `… · continuing needs Jev`.
-pub fn new_task_offer_title(price: &str, needs_jev: ContinuingNeedsJev) -> String {
-    let offer = format!("lackey: do this as a new task · {price}");
+/// The title of the words, or, for words that are only marks (`?`), the words themselves.
+fn quoted_words(words: &str) -> String {
+    match title_of(words) {
+        title if title.is_empty() => words.trim().to_string(),
+        title => title,
+    }
+}
+
+/// The code action that offers an instruction, with its subject, estimate and model:
+/// `lackey: do this: “refuse cancellations less than two hours before…” · ~$0.50 · sonnet`;
+/// when the day's budget is spent, `… · budget spent`. Editors find the action by the
+/// start `lackey: do this`.
+pub fn offer_title(subject: &str, price: &OfferPrice) -> String {
+    format!("lackey: do this: {subject} · {}", price.text())
+}
+
+/// The offer for an instruction Jev says carries a finished task on (R12):
+/// `lackey: do this: “now the tests too” · continues “rename Order to Purchase”`.
+pub fn continues_offer_title(subject: &str, continues: &str) -> String {
+    format!("lackey: do this: {subject} · {}", continues_text(continues))
+}
+
+/// The offer beside it, or alone when Jev could not say: `lackey: do this as a new task:
+/// “now the tests too” · ~$0.50 · sonnet`, and with no word from Jev, `… · continuing needs
+/// Jev`.
+pub fn new_task_offer_title(
+    subject: &str,
+    price: &OfferPrice,
+    needs_jev: ContinuingNeedsJev,
+) -> String {
+    let offer = format!(
+        "lackey: do this as a new task: {subject} · {}",
+        price.text()
+    );
     match needs_jev {
         ContinuingNeedsJev::No => offer,
         ContinuingNeedsJev::Yes => format!("{offer} · continuing needs Jev"),
     }
+}
+
+fn continues_text(title: &str) -> String {
+    format!("continues \u{201c}{title}\u{201d}")
+}
+
+/// The first line of an offer's mark, which says what lackey would do:
+/// `I can do this: “refuse cancellations less than two hours before…” · ~$0.50 · sonnet`;
+/// for an instruction that carries a finished task on,
+/// `… · continues “rename Order to Purchase”`; when Jev could not say whether it does,
+/// `… · ~$0.50 · sonnet · continuing needs Jev`.
+pub fn offer_mark_first_line(record: &RegionRecord, price: &OfferPrice) -> String {
+    let subject = offer_subject(record);
+    match record.triaged.continues.as_ref().map(MayContinue::offer) {
+        None | Some(TaskOffer::New) => format!("I can do this: {subject} · {}", price.text()),
+        Some(TaskOffer::Continues { title, .. }) => {
+            format!("I can do this: {subject} · {}", continues_text(&title))
+        }
+        Some(TaskOffer::NewSinceContinuingNeedsJev) => format!(
+            "I can do this: {subject} · {} · continuing needs Jev",
+            price.text()
+        ),
+    }
+}
+
+/// An offer's whole mark, the words a float or a hover shows: the first line, what the person
+/// wrote and where, what lackey would run, how Jev read it, and the keys.
+///
+/// Example, for a comment in `CancelBooking.handle` at line 31:
+///
+/// ```text
+/// I can do this: “cancelling less than two hours before the slot…” · ~$0.50 · sonnet
+/// You wrote, in CancelBooking.handle (src/cancel_booking.py:31):
+///   Cancelling less than two hours before the slot should be refused.
+/// I would run one Claude Code task with those words as its instruction: sonnet, about $0.50, stopped at $2.00. Its edits land in your buffers, unsaved.
+/// Read as an instruction (Jev: 0.72 not the file's own content, 0.41 asked for now).
+/// <leader>ma does it · <leader>mlx dismisses it · <leader>mll says what it was
+/// ```
+pub fn offer_mark_text(
+    record: &RegionRecord,
+    price: &OfferPrice,
+    first_line: u32,
+    keys_hint: &str,
+) -> String {
+    [
+        offer_mark_first_line(record, price),
+        offer_wrote_text(record, first_line),
+        format!("  {}", asked_text(&record.region.text)),
+        offer_would_run_text(record, price),
+        offer_read_text(&record.triaged),
+        keys_hint.to_string(),
+    ]
+    .join("\n")
+}
+
+fn offer_wrote_text(record: &RegionRecord, first_line: u32) -> String {
+    let region = &record.region;
+    match &region.unit {
+        Some(unit) => format!("You wrote, in {unit} ({}:{first_line}):", region.file),
+        None => format!("You wrote, at {}:{first_line}:", region.file),
+    }
+}
+
+fn offer_would_run_text(record: &RegionRecord, price: &OfferPrice) -> String {
+    let what = match record.triaged.continues.as_ref().map(MayContinue::offer) {
+        Some(TaskOffer::Continues { title, .. }) => format!(
+            "carry on the finished task \u{201c}{title}\u{201d} in its own session with those words as its next instruction"
+        ),
+        _ => "run one Claude Code task with those words as its instruction".to_string(),
+    };
+    match price.estimate {
+        Some(dollars) => format!(
+            "I would {what}: {}, about {}, stopped at {}. Its edits land in your buffers, unsaved.",
+            price.model,
+            usd(dollars),
+            usd(price.task_cap)
+        ),
+        None => {
+            format!("I would {what}, but today's budget is spent, so nothing runs until it resets.")
+        }
+    }
+}
+
+fn offer_read_text(triaged: &Triaged) -> String {
+    if triaged.by_rule {
+        return "Read as an instruction because the body is empty (a rule, no Jev).".to_string();
+    }
+    let score = |p: Option<f64>| p.map_or("?".to_string(), |p| format!("{p:.2}"));
+    format!(
+        "Read as an instruction (Jev: {} not the file\u{2019}s own content, {} asked for now).",
+        score(triaged.jev_kind.map(|(_, not_aside)| not_aside)),
+        score(triaged.addressed)
+    )
 }
 
 /// Whether an offer says that continuing the finished task needs Jev.
@@ -358,18 +504,116 @@ mod tests {
             "make average return 0.0 for an empty list"
         );
         assert_eq!(title_of("// Refuse late ones */"), "refuse late ones");
+        assert_eq!(title_of("# TODO: handle errors"), "TODO: handle errors");
         assert_eq!(title_of("`total` should round?"), "`total` should round");
     }
 
+    fn price() -> OfferPrice {
+        OfferPrice {
+            estimate: Some(0.5),
+            model: "sonnet".into(),
+            task_cap: 2.0,
+        }
+    }
+
+    fn offered(text: &str, unit: Option<&str>, by_rule: bool) -> RegionRecord {
+        use crate::domain::region::{Region, RegionPlace};
+        let region = Region::new(
+            "notes/cancel.txt",
+            sorcerer_core::domain::unit::Span { start: 31, end: 31 },
+            text,
+            RegionPlace::Comment,
+            unit.map(str::to_string),
+        );
+        RegionRecord {
+            region,
+            triaged: Triaged {
+                kind: Some(crate::domain::triage::Kind::Instruction),
+                jev_kind: Some((crate::domain::triage::Kind::Instruction, 0.72)),
+                addressed: Some(0.41),
+                wants_now: None,
+                needs_decision: None,
+                by_rule,
+                continues: None,
+                answers: None,
+            },
+            reply: None,
+            dismissed: false,
+            at: DateTime::from_timestamp(0, 0).unwrap(),
+            persons_words: None,
+        }
+    }
+
     #[test]
-    fn the_offer_names_its_estimate_or_the_spent_budget() {
+    fn the_offer_quotes_the_persons_words_and_names_its_price() {
+        let record = offered(
+            "Refuse cancellations less than two hours before the slot.",
+            None,
+            false,
+        );
+        let subject = offer_subject(&record);
         assert_eq!(
-            offer_title(Some(0.5), "sonnet"),
-            "lackey: do this · ~$0.50 · sonnet"
+            offer_title(&subject, &price()),
+            "lackey: do this: \u{201c}refuse cancellations less than two hours before…\u{201d} · ~$0.50 · sonnet"
+        );
+        let spent = OfferPrice {
+            estimate: None,
+            ..price()
+        };
+        assert_eq!(
+            offer_title("\u{201c}x\u{201d}", &spent),
+            "lackey: do this: \u{201c}x\u{201d} · budget spent"
         );
         assert_eq!(
-            offer_title(None, "sonnet"),
-            "lackey: do this · budget spent"
+            new_task_offer_title("\u{201c}x\u{201d}", &price(), ContinuingNeedsJev::Yes),
+            "lackey: do this as a new task: \u{201c}x\u{201d} · ~$0.50 · sonnet · continuing needs Jev"
+        );
+        assert_eq!(
+            continues_offer_title(
+                "\u{201c}now the tests too\u{201d}",
+                "rename Order to Purchase"
+            ),
+            "lackey: do this: \u{201c}now the tests too\u{201d} · continues \u{201c}rename Order to Purchase\u{201d}"
+        );
+    }
+
+    #[test]
+    fn an_offer_quotes_the_new_lines_not_the_old_block() {
+        let mut record = offered("Old sentence.\nNow add the refund.", None, false);
+        record.persons_words = Some("Now add the refund.".into());
+        assert_eq!(
+            offer_mark_first_line(&record, &price()),
+            "I can do this: \u{201c}now add the refund\u{201d} · ~$0.50 · sonnet"
+        );
+    }
+
+    #[test]
+    fn an_empty_body_is_filled_in_by_rule() {
+        let record = offered("", Some("total_in_cents"), true);
+        assert_eq!(
+            offer_mark_first_line(&record, &price()),
+            "I can do this: fill in total_in_cents · ~$0.50 · sonnet"
+        );
+        assert!(
+            offer_mark_text(&record, &price(), 31, "keys").contains("because the body is empty")
+        );
+    }
+
+    #[test]
+    fn the_float_says_what_lackey_would_run() {
+        let record = offered(
+            "Cancelling less than two hours before the slot should be refused.",
+            Some("CancelBooking.handle"),
+            false,
+        );
+        assert_eq!(
+            offer_mark_text(&record, &price(), 31, "<leader>ma does it"),
+            "I can do this: \u{201c}cancelling less than two hours before the slot…\u{201d} · ~$0.50 · sonnet\n\
+             You wrote, in CancelBooking.handle (notes/cancel.txt:31):\n\
+             \x20 Cancelling less than two hours before the slot should be refused.\n\
+             I would run one Claude Code task with those words as its instruction: sonnet, about $0.50, stopped at $2.00. Its edits land in your buffers, unsaved.\n\
+             Read as an instruction (Jev: 0.72 not the file\u{2019}s own content, 0.41 asked for now).\n\
+             <leader>ma does it"
         );
     }
 

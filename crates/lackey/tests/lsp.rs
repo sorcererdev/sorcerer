@@ -114,7 +114,7 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
     );
     let titles = s.titles(FILE, 5);
     for title in [
-        "lackey: do this · ~$0.50 · sonnet",
+        "lackey: do this: \u{201c}cancelling less than two hours before the slot…\u{201d} · ~$0.50 · sonnet",
         "lackey: Show code",
         "lackey: Dismiss",
         "lackey: this was a claim",
@@ -232,9 +232,7 @@ fn saving_every_file_a_task_changed_keeps_it() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     let marks = s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     assert_eq!(marks[0].severity, Some(lsp_types::DiagnosticSeverity::HINT));
     s.run_action(FILE, 5, "lackey: do this");
@@ -286,9 +284,7 @@ fn on_a_two_file_task_the_asked_file_counts_the_files_and_the_other_says_other_f
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     s.run_action(FILE, 5, "lackey: do this");
     s.shown_message("lackey: done");
@@ -332,9 +328,7 @@ fn a_final_newline_the_editor_adds_to_a_write_is_nobodys_edit() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     s.run_action(FILE, 5, "lackey: do this");
     s.shown_message("lackey: done");
@@ -446,7 +440,7 @@ fn a_stub_is_offered_by_rule_with_no_jev() {
     assert!(
         marks[0]
             .message
-            .starts_with("lackey: I can do this · ~$0.50 · sonnet"),
+            .starts_with("I can do this: fill in tax · ~$0.50 · sonnet"),
         "{marks:?}"
     );
     assert_eq!(marks[0].range.start.line, 4);
@@ -471,10 +465,7 @@ fn a_stub_typed_before_the_server_saw_the_file_is_offered() {
         "def total(cart):\n    return 1\n\n\ndef tax(cart):\n    pass\n",
     );
     let marks = s.marks_until("src/cart.py", |marks| !marks.is_empty());
-    assert!(
-        marks[0].message.starts_with("lackey: I can do this"),
-        "{marks:?}"
-    );
+    assert!(marks[0].message.starts_with("I can do this"), "{marks:?}");
     assert_eq!(marks[0].range.start.line, 4);
     s.stop();
 }
@@ -501,12 +492,12 @@ fn a_stub_and_its_comment_on_one_line_offer_one_row_of_each() {
     let marks = s.marks_until("src/cart.py", |marks| !marks.is_empty());
     let offers = marks
         .iter()
-        .filter(|m| m.message.starts_with("lackey: I can do this"))
+        .filter(|m| m.message.starts_with("I can do this"))
         .count();
     assert_eq!(offers, 1, "{marks:?}");
     let titles = s.titles("src/cart.py", 6);
     for title in [
-        "lackey: do this · ~$0.50 · sonnet",
+        "lackey: do this: fill in tax · ~$0.50 · sonnet",
         "lackey: Dismiss",
         "lackey: this was an instruction",
     ] {
@@ -1203,9 +1194,7 @@ fn the_done_message_counts_the_files_not_saved() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     s.run_action(FILE, 5, "lackey: do this");
     let done = s.shown_message("lackey: done");
@@ -1560,9 +1549,7 @@ fn the_marks_move_with_lines_added_above_them_while_the_task_runs() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     // saved, so the agent's read of the disk is the buffer it writes over
     s.save(FILE);
@@ -1627,9 +1614,7 @@ fn the_instruction_line_keeps_its_mark_while_another_file_is_written() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     s.run_action(FILE, 5, "lackey: do this");
     s.shown_message("lackey: done");
@@ -1696,10 +1681,7 @@ fn an_instruction_written_in_a_note_is_offered() {
         "# Plan\n\n## Plan for implementation\n\nGive me the step by step files to update here.\n",
     );
     let marks = s.marks_until(NOTE, |marks| !marks.is_empty());
-    assert!(
-        marks[0].message.starts_with("lackey: I can do this"),
-        "{marks:?}"
-    );
+    assert!(marks[0].message.starts_with("I can do this"), "{marks:?}");
     s.stop();
 }
 
@@ -3788,9 +3770,7 @@ fn a_waiting_task_whose_files_are_all_saved_is_still_answered_and_resumed() {
     s.settle(Duration::from_millis(100));
     s.type_text(FILE, &with_claim());
     s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: I can do this"))
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
     });
     s.run_action(FILE, 5, "lackey: do this");
     s.shown_message("lackey: done");
@@ -3930,20 +3910,20 @@ fn an_instruction_jev_says_continues_is_offered_as_a_resume() {
         .find(|mark| mark.range.start.line == 3)
         .unwrap();
     assert_eq!(
-        mark.message,
-        "lackey: I can do this \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}"
+        mark.message.lines().next().unwrap(),
+        "I can do this: \u{201c}and log each refusal\u{201d} \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}"
     );
     let titles = s.titles(ASKED_IN, 4);
     assert_eq!(
         titles[0],
-        "lackey: do this \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}",
+        "lackey: do this: \u{201c}and log each refusal\u{201d} \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}",
         "{titles:?}"
     );
     assert!(
-        titles[1].starts_with("lackey: do this as a new task \u{b7} ~$"),
+        titles[1].starts_with("lackey: do this as a new task: "),
         "{titles:?}"
     );
-    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    s.run_action(ASKED_IN, 4, "lackey: do this: ");
     s.shown_message("lackey: done \u{b7} and log each refusal");
     let requests = a.agent.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 2);
@@ -3976,7 +3956,7 @@ fn a_continue_on_a_session_that_is_gone_says_so_and_as_a_new_task_stays_on_the_l
     s.marks_until(ASKED_IN, |marks| {
         marks.iter().any(|mark| mark.message.contains("continues"))
     });
-    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    s.run_action(ASKED_IN, 4, "lackey: do this: ");
     s.shown_message(
         "lackey: the earlier task could not be continued (its session is gone) \u{b7} nothing was spent \u{b7} do this as a new task",
     );
@@ -3990,7 +3970,7 @@ fn a_continue_on_a_session_that_is_gone_says_so_and_as_a_new_task_stays_on_the_l
             .any(|title| title.starts_with("lackey: do this as a new task")),
         "{titles:?}"
     );
-    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    s.run_action(ASKED_IN, 4, "lackey: do this: ");
     let refused = s.shown_message("lackey: task ");
     assert!(
         refused.ends_with("cannot be continued \u{b7} do this as a new task"),
@@ -4036,10 +4016,7 @@ fn after_a_task_that_failed_an_instruction_is_offered_only_as_a_new_task() {
         .filter(|title| title.starts_with("lackey: do this"))
         .collect();
     assert_eq!(offers.len(), 1, "{titles:?}");
-    assert!(
-        offers[0].starts_with("lackey: do this \u{b7} ~$"),
-        "{titles:?}"
-    );
+    assert!(offers[0].starts_with("lackey: do this: "), "{titles:?}");
     a.s.stop();
 }
 
@@ -4058,10 +4035,7 @@ fn an_instruction_jev_says_is_new_work_is_offered_as_always() {
         .filter(|title| title.starts_with("lackey: do this"))
         .collect();
     assert_eq!(offers.len(), 1, "{titles:?}");
-    assert!(
-        offers[0].starts_with("lackey: do this \u{b7} ~$"),
-        "{titles:?}"
-    );
+    assert!(offers[0].starts_with("lackey: do this: "), "{titles:?}");
     s.run_action(ASKED_IN, 4, "lackey: do this");
     s.shown_message("lackey: done \u{b7} and log each refusal");
     let requests = a.agent.requests.lock().unwrap().clone();
@@ -4100,7 +4074,11 @@ fn with_no_jev_an_instruction_where_a_task_finished_is_offered_only_as_a_new_tas
         .find(|mark| mark.range.start.line == 8)
         .unwrap();
     assert!(
-        mark.message.ends_with("\u{b7} continuing needs Jev"),
+        mark.message
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with("\u{b7} continuing needs Jev"),
         "{marks:?}"
     );
     let titles = s.titles(CART, 9);
@@ -4110,7 +4088,7 @@ fn with_no_jev_an_instruction_where_a_task_finished_is_offered_only_as_a_new_tas
         .collect();
     assert_eq!(offers.len(), 1, "{titles:?}");
     assert!(
-        offers[0].starts_with("lackey: do this as a new task \u{b7} ")
+        offers[0].starts_with("lackey: do this as a new task: ")
             && offers[0].ends_with("\u{b7} continuing needs Jev"),
         "{titles:?}"
     );
@@ -4189,7 +4167,7 @@ fn an_answer_typed_elsewhere_is_offered_never_sent() {
     assert!(
         !marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: I can do this")),
+            .any(|mark| mark.message.starts_with("I can do this")),
         "{marks:?}"
     );
     let titles = s.titles(ASKED_IN, 4);

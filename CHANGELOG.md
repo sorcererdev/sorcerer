@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **lackey's offer says what it will do.** The hint and the *do this* action quote your own words (`I can do this: “refuse cancellations less than two hours before…” · ~$0.50 · sonnet`, and `fill in total_in_cents` for an empty body), from the lines you just wrote rather than the whole comment block; the hover says what you wrote and where, that one Claude Code task would run with those words (model, price, per-task cap, edits unsaved), how Jev read it and the keys. Titles keep starting `lackey: do this`.
+
 ## 0.16.0 — 2026-12-04
 
 Nothing given to a model is cut to a size any more, units take in their signatures and doc

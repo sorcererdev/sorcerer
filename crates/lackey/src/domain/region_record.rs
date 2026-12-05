@@ -21,6 +21,11 @@ pub struct RegionRecord {
     pub reply: Option<Reply>,
     pub dismissed: bool,
     pub at: DateTime<Utc>,
+    /// The lines of the region the person wrote or changed in the look that cut it, which an
+    /// offer quotes: a line added at the end of a doc comment, not the comment's first
+    /// sentence. A record written before there was one has none (the region's text is quoted).
+    #[serde(default)]
+    pub persons_words: Option<String>,
 }
 
 /// The answer to a question, or the verdict on a claim.
@@ -53,6 +58,11 @@ pub enum ReplyVerdict {
 }
 
 impl RegionRecord {
+    /// The words an offer quotes: what the person changed in the region, else its whole text.
+    pub fn words_to_quote(&self) -> &str {
+        self.persons_words.as_deref().unwrap_or(&self.region.text)
+    }
+
     /// The kind lackey acts on, unless the person dismissed it.
     pub fn acting_kind(&self) -> Option<Kind> {
         (!self.dismissed).then_some(self.triaged.kind).flatten()

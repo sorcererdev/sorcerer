@@ -113,6 +113,26 @@ pub fn persons_changed_lines(before: &str, after: &str, landed_by_tools: &[Strin
     runs_of(&lines)
 }
 
+/// The lines of the region that the person wrote or changed in this look: what an offer
+/// quotes. `None` when none of them is (the region was cut for another reason).
+///
+/// Example: a doc comment cut at lines 4-6, of which the person added line 6, gives line 6
+/// only; a comment written whole gives all of it.
+pub fn persons_words_in(region: &Region, changed: &[Span], after: &str) -> Option<String> {
+    let in_region = |line: u32| region.lines.start <= line && line <= region.lines.end;
+    let changed_now = |line: u32| {
+        changed
+            .iter()
+            .any(|run| run.start <= line && line <= run.end)
+    };
+    let words: Vec<&str> = (1u32..)
+        .zip(after.lines())
+        .filter(|(line, _)| in_region(*line) && changed_now(*line))
+        .map(|(_, text)| text)
+        .collect();
+    (!words.is_empty()).then(|| words.join("\n"))
+}
+
 /// The two texts of a change, their lines, and what is known about them, by layout-free text:
 /// which lines were in the file before, which are in it after, which tools landed.
 struct Change<'a> {
@@ -680,5 +700,23 @@ mod tests {
         assert!(regions_of("a.txt", "}\n)\n", &[span(1, 2)], &shape).is_empty());
         let long = "x\n".repeat(50);
         assert!(regions_of("a.txt", &long, &[span(1, 50)], &shape).is_empty());
+    }
+
+    #[test]
+    fn a_line_added_to_a_block_is_the_words_to_quote() {
+        let after = "# Old sentence.\n# More of it.\n# Now add the refund.\n";
+        let region = Region::new(
+            "a.txt",
+            Span { start: 1, end: 3 },
+            after,
+            RegionPlace::Comment,
+            None,
+        );
+        let changed = [Span { start: 3, end: 3 }];
+        assert_eq!(
+            persons_words_in(&region, &changed, after).as_deref(),
+            Some("# Now add the refund.")
+        );
+        assert_eq!(persons_words_in(&region, &[], after), None);
     }
 }
