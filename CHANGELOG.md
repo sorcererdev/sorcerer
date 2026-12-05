@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+## 0.16.0 — 2026-12-04
+
+Nothing given to a model is cut to a size any more, units take in their signatures and doc
+comments, and lackey counts an unpriced model high.
+
+### Nothing given to a model is cut
+
+- **Jev reads whole code, never a window of lines.** Lackey's triage and placement show Jev the
+  whole file a region is in (was 20 lines above and 10 below), scry's same-problem and nitpick
+  questions the whole unit a finding is in (was 8 lines either side; two findings in one unit
+  share one copy), the claim checker's guards see every citation with its whole unit, numbered and
+  each once (was the first 3, 12 lines each), and conjure asks about every dropped call or
+  definition after a rules retry (was at most 5). Conjure's writer and lackey's agent get every
+  open scry finding near the code (was at most 5). A request too large for Jev is said as such,
+  naming the file, never cut.
+- **The claim checker still gives a verdict when Jev cannot read its guards.** When the cited
+  code is larger than Jev can read, sonnet checks the claim, as it does when a guard doubts, and
+  scry's run log and lackey's reply say why (was: the check failed).
+- **Conjure gives the writer everything, and the researcher says what a page left out.**
+  Conjure's and lackey's rules (were cut at 3,000 characters), a hole's guide (one over 32 KB was
+  left out), and every related file (were at most 8 imports, 4 beside one and 6 beside in all,
+  and a 6,000-token budget) now go whole; a request too large for the model is refused by the
+  provider, and the change stops with its message. The researcher's `read`, `grep` and long lines
+  still come in pages (400 lines, 100 hits, 200 characters), and each page now says what it left
+  out and how to get it (`… 1,241 more lines; read again with start_line 401`).
+- **Nothing else given to a model is cut to a size.** Conjure's writer reads all your
+  uncommitted changes and every new file's name (was 300 lines and 20 names); the researcher's
+  `glob` lists every match (was 200); conjure keeps every drop it leaves for scry until its change
+  is undone (was the newest 20).
+
+### Units and languages
+
 - **Haskell, Elm and Dart units take in their signature and doc comment.** A Haskell function's
   unit runs from its haddock and type signature to its first equation; an Elm function's from its
   `{-| … -}` doc comment and type annotation to its body; a Dart function's or method's from its
@@ -17,35 +49,30 @@
 - **`before function F` lands above the whole function**, in every language: above its
   decorators, attributes, type signature and doc comment. A Python generator or fix that inserted
   `before function f` under `@decorator` now inserts above it.
-- **Jev reads whole code, never a window of lines.** Lackey's triage and placement show Jev the
-  whole file a region is in (was 20 lines above and 10 below), scry's same-problem and nitpick
-  questions the whole unit a finding is in (was 8 lines either side; two findings in one unit
-  share one copy), the claim checker's guards every citation with its whole unit, numbered and
-  each once (was the first 3, 12 lines each), and conjure asks about every dropped call or
-  definition after a rules retry (was at most 5). Conjure's writer and lackey's agent get every
-  open scry finding near the code (was at most 5). A request too large for Jev is said as such,
-  naming the file, never cut.
-- **Conjure gives the writer everything, and the researcher says what a page left out.**
-  Conjure's and lackey's rules (were cut at 3,000 characters), a hole's guide (was over 32 KB left out), and
-  every related file (were at most 8 imports, 4 beside one and 6 beside in all, and a 6,000-token
-  budget) now go whole; what is too large for the model is refused by it and the change stops with the provider's message. The researcher's
-  `read`, `grep` and long lines still come in pages (400 lines, 100 hits, 200 characters), and
-  each page now says what it left out and how to get it (`… 1,241 more lines; read again with
-  start_line 401`).
-- **The claim checker still gives a verdict when Jev cannot read its guards.** When the cited
-  code is larger than Jev can read, sonnet checks the claim, as it does when a guard doubts, and
-  scry's run log and lackey's reply say why (was: the check failed).
-- **Nothing else given to a model is cut to a size.** Conjure's writer reads all your
-  uncommitted changes and every new file's name (was 300 lines and 20 names); the researcher's
-  `glob` lists every match (was 200); conjure keeps every drop it leaves for scry until its change
-  is undone (was the newest 20).
-- **A call's argument list is found wherever it sits in the call.** Kotlin calls take part in conjure's retry check and `call repo.save` anchors match (a trailing lambda no longer hides the list); a call whose text before its arguments is empty is named by its name.
-- Languages: a Kotlin data class, a Scala case class and a Java record are never stubs (a class declared by its parameters alone is not one either), and Lua units are named by the whole name (`Booking.new`, `Booking:close`), not the last word.
+- **A call's argument list is found wherever it sits in the call.** Kotlin calls take part in
+  conjure's retry check and `call repo.save` anchors match them (a trailing lambda no longer hides
+  the list). A call with nothing written before its argument list is named by the language's
+  `@name` capture.
+- **Data classes and Lua names.** A Kotlin data class, a Scala case class and a Java record are
+  never stubs (a class declared by its parameters alone is not one either), and Lua units are
+  named by their whole name (`Booking.new`, `Booking:close`), not the last word. Lua findings
+  stored before the upgrade read as stale once.
+
+### lackey
+
+- **An unpriced model is counted high.** A call on a model with no known price, or on a
+  long-context model (an id ending `[1m]`), is counted at the dearest known price, not $0, and a
+  run Claude reports as costing less is charged that count. The $2 cap therefore stops the task no
+  later than the model's real price would, unless that model is dearer than every known one. The
+  task line, the done message and the task view say `(price unknown, counted high)`.
 - **Only the latest task in a file can be continued.** When the latest task asked in the file
   failed, was stopped or was undone, a new instruction there runs as a new task; lackey no longer
   reaches back to an older finished task, whose session remembers the work you threw away.
-- **VS Code: do this asks which offer.** Where an instruction may continue a finished task, `ctrl+m a` shows a quick pick of the two offers, as Neovim does; one offer still runs directly.
-- **lackey: an unpriced model is counted high.** A call on a model with no known price is counted at the dearest known price, not $0, and a run Claude reports for less is charged that count, so the cap is never later than at the model's real price (when that is no dearer than the dearest known); the task line, done message and task view say `(price unknown, counted high)`.
+- **VS Code: do this asks which offer.** Where an instruction may continue a finished task,
+  `ctrl+m a` shows a quick pick of the two offers (continue it, or a new task), as Neovim does;
+  one offer still runs directly.
+- **sorcerer.nvim v0.16.0**: the task buffer's header says `(price unknown, counted high)` beside
+  the spend while a model the task used has no known price.
 
 ## 0.15.0 — 2026-12-04
 
