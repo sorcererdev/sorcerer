@@ -31,3 +31,21 @@ case class Empty(n: Int) {}
 
 /** A class declared by its parameters. */
 class Plain(n: Int)
+
+/** A case class with only a comment in its body. */
+case class Quiet() {
+  // nothing yet
+}
+
+/** A case class with a member. */
+case class Counted(n: Int) {
+  def twice(): Int = n * 2
+}
+
+/** A class with parameters and a member. */
+class Holder(a: Int) {
+  def again(): Int = a
+}
+
+/** A class with parameters and an empty body. */
+class Hollow(a: Int) {}

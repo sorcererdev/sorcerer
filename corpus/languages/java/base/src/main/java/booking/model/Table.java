@@ -8,3 +8,8 @@ record Nothing() {}
 
 /** A record with a comment inside its body. */
 record Named(String label) { /* nothing yet */ }
+
+/** A record with a member. */
+record Counted(int n) {
+    int twice() { return n * 2; }
+}

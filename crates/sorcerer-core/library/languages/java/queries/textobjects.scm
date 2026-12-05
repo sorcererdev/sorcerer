@@ -99,7 +99,6 @@
 
 (return_statement) @statement.outer
 
-; a record declares data whatever follows its name (no components, an empty `{}`, a comment
-; inside it): its name stands for its body, so it is never a stub
+; a record's body is its class body, as a class's is: a record, empty or not, is never a stub
 (record_declaration
-  name: (identifier) @class.inner)
+  body: (class_body) @class.inner)

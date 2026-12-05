@@ -5,6 +5,8 @@ src/main/java/booking/model/Booking.java:11-13 method Booking.isFor
 src/main/java/booking/model/Table.java:4-4 class Table
 src/main/java/booking/model/Table.java:7-7 class Nothing
 src/main/java/booking/model/Table.java:10-10 class Named
+src/main/java/booking/model/Table.java:13-15 class Counted
+src/main/java/booking/model/Table.java:14-14 method Counted.twice
 src/main/java/booking/service/CloseTable.java:6-10 class CloseTable
 src/main/java/booking/service/CloseTable.java:7-9 method CloseTable.closeTable stub
 src/test/java/booking/service/CloseTableTest.java:6-11 class CloseTableTest

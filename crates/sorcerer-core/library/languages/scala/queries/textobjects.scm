@@ -66,11 +66,35 @@
   (block_comment)
 ] @comment.outer
 
-; a case class declares data whatever follows its name (no parameters, `extends`, an empty `{}`):
-; its name stands for its body, so it is never a stub
+; a case class with no body, or an empty one (`{}` or only comments), declares data: its name
+; stands for its body, so it is not a stub. A case class with members keeps its members as its body.
 (class_definition
   "case"
-  name: (identifier) @class.inner)
+  name: (identifier) @class.inner
+  !body)
+
+(class_definition
+  "case"
+  name: (identifier) @class.inner
+  body: (template_body
+    .
+    "{"
+    .
+    "}"
+    .))
+
+(class_definition
+  "case"
+  name: (identifier) @class.inner
+  body: (template_body
+    "{"
+    .
+    [
+      (comment)
+      (block_comment)
+    ]+
+    .
+    "}"))
 
 ; a class with parameters and no body (`class Table(n: Int)`) declares data too: the parameters
 ; are its body

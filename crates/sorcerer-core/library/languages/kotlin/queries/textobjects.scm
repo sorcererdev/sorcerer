@@ -77,16 +77,50 @@
   (real_literal)
 ] @number.inner
 
-; a data class declares data whatever follows its name (no parameters, supertypes, an empty
-; `{}`): its name stands for its body, so it is never a stub
+; a data class with no body, or an empty one (`{}` or only comments), declares data: its name
+; stands for its body, so it is not a stub. A data class with members keeps its members as its body.
 (class_declaration
   (modifiers
     (class_modifier
       "data"))
-  (type_identifier) @class.inner)
+  (type_identifier) @class.inner
+  [
+    (primary_constructor)
+    (delegation_specifier)
+    (type_constraints)
+    (type_parameters)
+  ] .)
+
+(class_declaration
+  (modifiers
+    (class_modifier
+      "data"))
+  (type_identifier) @class.inner
+  (class_body
+    .
+    "{"
+    .
+    "}"
+    .))
+
+(class_declaration
+  (modifiers
+    (class_modifier
+      "data"))
+  (type_identifier) @class.inner
+  (class_body
+    "{"
+    .
+    [
+      (line_comment)
+      (multiline_comment)
+    ]+
+    .
+    "}"))
 
 ; a class with constructor parameters and no body (`class Table(val n: Int)`) declares data too:
 ; the parameters are its body
 (class_declaration
   (primary_constructor
-    (class_parameter)) @class.inner)
+    (class_parameter)) @class.inner
+  .)

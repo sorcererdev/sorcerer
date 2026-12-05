@@ -118,14 +118,14 @@ each grammar got there.
   last release, 0.3.8 (2024-08), cannot parse Kotlin 2 syntax that main can. Units are classes
   (interfaces and enums too), objects, named companion objects, functions and methods; properties
   and type aliases are no unit. Imports are followed under `src/main/kotlin` (Gradle's layout). A
-  function with no body, or `{}`, or only `TODO(…)`, is a stub; a `data class` is never one,
-  and nor is a class declared by its constructor parameters alone. A `call` anchor names the
+  function with no body, or `{}`, or only `TODO(…)`, is a stub; a `data class` is never one, and nor is a class
+  declared by its constructor parameters alone (`class Table(val n: Int)`; with `{}` it is). A `call` anchor names the
   function alone (`call save`, not `call repo.save`).
 - **Scala** units are classes, traits, objects, enums, and the `def`s in them or at the top of a
   file (Scala 3); a `package` is no unit and `val`s, `type`s and enum cases are not either.
   Imports are not followed: the grammar writes `import a.b.C` as separate words, which conjure
-  cannot join into a path. A `def` with no body, or `{}`, or only `???`, is a stub; a `case class` is never one,
-  and nor is a class declared by its parameters alone.
+  cannot join into a path. A `def` with no body, or `{}`, or only `???`, is a stub; a `case class` is never one, and nor is a class
+  declared by its parameters alone (`class Table(n: Int)`; with `{}` it is).
 - **Swift** pins the tag `0.7.3-with-generated-files`: the 0.7.3 release itself ships no
   generated parser. An `import` names a module, not a file, so conjure follows nothing. An
   extension is a unit named by the type it extends; a protocol's requirements are not units. A
