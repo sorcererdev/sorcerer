@@ -225,7 +225,7 @@ connections answered at once; past that a connection is closed unanswered.
   uncut: a question at the end of a long report must reach Jev),
   `final_text_kind_of`, and the rule without Jev, `ends_in_a_question`.
 - `scry_notes.rs`, `rules.rs`: scry's findings file and steering file, read by lackey's own
-  readers (copies of conjure's: products never import each other).
+  readers (copies of conjure's: products never import each other). `rules_text` gives the rules whole, never cut; they go into the agent's task prompt, not into a Jev question.
 
 **Ports** (`src/ports/`): `agent.rs` (`Agent::start(&TaskRequest) -> Running`;
 `Running::next_event(wait)`, `close_input`, `stop`; `TaskRequest`, `WayBack`, `NextEvent`,

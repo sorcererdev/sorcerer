@@ -11,7 +11,7 @@
   open scry finding near the code (was at most 5). A request too large for Jev is said as such,
   naming the file, never cut.
 - **Conjure gives the writer everything, and the researcher says what a page left out.**
-  Conjure's rules (were cut at 3,000 characters), a hole's guide (was over 32 KB left out), and
+  Conjure's and lackey's rules (were cut at 3,000 characters), a hole's guide (was over 32 KB left out), and
   every related file (were at most 8 imports, 4 beside one and 6 beside in all, and a 6,000-token
   budget) now go whole; what is too large fails as the model's too-long error. The researcher's
   `read`, `grep` and long lines still come in pages (400 lines, 100 hits, 200 characters), and
