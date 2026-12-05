@@ -1,3 +1,4 @@
+src/main/kotlin/booking/Calls.kt:3-6 function callsEverywhere
 src/main/kotlin/booking/Registry.kt:8-8 class Registry stub
 src/main/kotlin/booking/model/Booking.kt:4-12 class Booking
 src/main/kotlin/booking/model/Booking.kt:6-6 method Booking.none

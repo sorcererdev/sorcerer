@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A call's argument list is found wherever it sits in the call.** Kotlin calls take part in conjure's retry check and `call repo.save` anchors match (a trailing lambda no longer hides the list); a call whose text before its arguments is empty is named by its name.
 - Languages: a Kotlin data class, a Scala case class and a Java record are never stubs (a class declared by its parameters alone is not one either), and Lua units are named by the whole name (`Booking.new`, `Booking:close`), not the last word.
 - **Only the latest task in a file can be continued.** When the latest task asked in the file
   failed, was stopped or was undone, a new instruction there runs as a new task; lackey no longer
