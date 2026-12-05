@@ -645,3 +645,22 @@ fn trust_puts_the_root_on_the_list() {
     let (_, out, _) = run_with_env(d.path(), &env, &["trust", "--revoke"], "");
     assert_eq!(out, format!("was not trusted: {}\n", root.display()));
 }
+
+#[test]
+fn an_excluded_file_exits_2_without_calling_the_model() {
+    let d = cart_project();
+    write(d.path(), "src/shop/notes.py", "x = 1\n");
+    write(
+        d.path(),
+        ".sorcerer/config.toml",
+        "[conjure]\nexclude = [\"src/shop/notes.*\"]\n",
+    );
+    let (code, out, err) = run(d.path(), &["src/shop/notes.py:1"], CART_REPLY);
+    assert_eq!(code, 2);
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.contains("src/shop/notes.py is excluded by [conjure] exclude"),
+        "{err}"
+    );
+    assert!(!d.path().join(".sorcerer/state/ledger.jsonl").exists());
+}

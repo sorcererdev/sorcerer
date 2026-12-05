@@ -245,7 +245,11 @@ person's) or `Recorded` (the record is written: no change, landed in part, or ke
 `LandedChange::note` says why on the marks, and only the Show actions are offered). `settled` lists
 the files whose marks are gone for good. `project_relative` and `project_file` (`project_paths.rs`) map an editor path to the
 project's `/`-separated path on the canonical path, as scry's server does; `project_file` also
-requires a language and refuses a file the `exclude` globs match (`excludes`).
+requires a language, a file the fences let it write, and no `exclude` match. The matching is one
+type, `ExcludedPaths` (`domain/excluded_paths.rs`: `from_config`, `excludes`, a path as written
+or through its links), used by the menu (`project_file`), `find_site` (`refuse_a_file_not_to_touch`:
+`ChangeRefused::Excluded`, before any model call, so the command and the CLI refuse too) and
+`landing_of` (a written path dropped as `DropReason::Excluded`).
 
 `commands.rs`: `capabilities` (code actions; the commands `conjure.conjure`, `conjure.undo`,
 `conjure.tryHarder`, `conjure.why`, `conjure.show`). `code_actions` offers nothing when

@@ -1,12 +1,13 @@
 //! The place in the code a change is asked at.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sorcerer_core::domain::facts::Facts;
 use sorcerer_core::domain::language::Language;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::unit::{Span, Unit};
 
+use crate::domain::excluded_paths::ExcludedPaths;
 use crate::domain::hole_here::{hole_unit_at, line_unit_at};
 use crate::domain::instruction_note::InstructionNotes;
 
@@ -29,17 +30,13 @@ pub(super) struct Site {
 /// The unit under the cursor (or at the start of the selection) and its facts. When the parser
 /// lost the unit, the broken region around the cursor stands in for it, for the writer to repair.
 /// A line in no unit that holds a spellbook hole (in a template, say, or a language with no
-/// units) is that hole's own line. A file of no language, or a line in no unit, no broken region
-/// and no hole is the line itself (the selected lines, when some are), so a change can be asked
-/// anywhere in a file of a language. Only a file of no language is `OutsideAUnit`.
+/// units) is that hole's own line. A line in no unit, no broken region and no hole is the line
+/// itself (the selected lines, when some are), so a change can be asked anywhere in a file of a
+/// language. A file that is fenced or excluded is refused, and a file of no language is
+/// `OutsideAUnit`.
 pub(super) fn find_site(request: &ChangeRequest, deps: &ChangeDeps) -> Result<Site, ChangeRefused> {
+    refuse_a_file_not_to_touch(&request.file, deps)?;
     let failed = |e: sorcerer_core::Error| ChangeRefused::Failed(e.to_string());
-    if !deps.fences.allows(&request.file) {
-        return Err(ChangeRefused::Failed(format!(
-            "{} is fenced: a model is never shown it",
-            forward_slashes(&request.file)
-        )));
-    }
     let language = deps
         .project
         .languages
@@ -47,18 +44,7 @@ pub(super) fn find_site(request: &ChangeRequest, deps: &ChangeDeps) -> Result<Si
         .ok_or(ChangeRefused::OutsideAUnit)?;
     let text = deps.view.text(&request.file).map_err(failed)?;
     let anchor = request.selection.map_or(request.line, |lines| lines.start);
-    let (unit, facts) = match unit_at(request, anchor, deps).map_err(failed)? {
-        Some(unit) => {
-            let facts = deps.view.facts(&request.file, &unit).map_err(failed)?;
-            (unit, facts)
-        }
-        None => (
-            hole_unit_at(&text, anchor).unwrap_or_else(|| {
-                line_unit_at(&text, request.selection.unwrap_or(line_span(anchor)))
-            }),
-            Facts::default(),
-        ),
-    };
+    let (unit, facts) = place_of(request, &text, anchor, deps).map_err(failed)?;
     let notes = InstructionNotes::in_unit(
         &request.file,
         &text,
@@ -74,6 +60,40 @@ pub(super) fn find_site(request: &ChangeRequest, deps: &ChangeDeps) -> Result<Si
         facts,
         notes,
     })
+}
+
+/// Refuses a file a model is never shown (fenced) or conjure never writes (`exclude`), before
+/// any model is called.
+fn refuse_a_file_not_to_touch(file: &Path, deps: &ChangeDeps) -> Result<(), ChangeRefused> {
+    if !deps.fences.allows(file) {
+        return Err(ChangeRefused::Failed(format!(
+            "{} is fenced: a model is never shown it",
+            forward_slashes(file)
+        )));
+    }
+    let excluded =
+        ExcludedPaths::from_config(deps.config, deps.name_case).map_err(ChangeRefused::Failed)?;
+    if excluded.excludes(file, deps.fences) {
+        return Err(ChangeRefused::Excluded(forward_slashes(file)));
+    }
+    Ok(())
+}
+
+/// The unit or broken region at the anchor with its facts; else the hole on that line; else the
+/// line itself, or the selected lines.
+fn place_of(
+    request: &ChangeRequest,
+    text: &str,
+    anchor: u32,
+    deps: &ChangeDeps,
+) -> sorcerer_core::Result<(Unit, Facts)> {
+    if let Some(unit) = unit_at(request, anchor, deps)? {
+        let facts = deps.view.facts(&request.file, &unit)?;
+        return Ok((unit, facts));
+    }
+    let unit = hole_unit_at(text, anchor)
+        .unwrap_or_else(|| line_unit_at(text, request.selection.unwrap_or(line_span(anchor))));
+    Ok((unit, Facts::default()))
 }
 
 fn line_span(line: u32) -> Span {

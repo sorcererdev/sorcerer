@@ -629,9 +629,7 @@ fn a_line_in_no_unit_is_the_place_and_the_change_stays_around_it() {
     assert_eq!(change.unit_lines, Span { start: 3, end: 3 });
     let shown = &rig.writer.situations()[0];
     assert!(
-        shown.contains(
-            "The cursor is on line 3 of src/shop/notes.py (line 3), which is in no definition"
-        ),
+        shown.contains("The cursor is on line 3 of src/shop/notes.py, which is in no definition"),
         "{shown}"
     );
     assert!(
@@ -1704,4 +1702,88 @@ fn the_research_writer_records_a_retry_as_a_retry() {
     };
     writer.write_retry("s", &Cancel::default()).unwrap();
     assert_eq!(spy.asked.lock().unwrap()[0].verb, "conjure-retry");
+}
+
+#[test]
+fn selected_lines_in_no_unit_are_the_place() {
+    let d = cart_project();
+    write(
+        d.path(),
+        "src/shop/notes.py",
+        "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\nf = 6\ng = 7\n",
+    );
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    let mut request = ask("src/shop/notes.py", 4);
+    request.selection = Some(Span { start: 4, end: 6 });
+    let change = conjure_change(&request, &rig.deps()).unwrap();
+    assert_eq!(change.unit, "lines 4-6");
+    assert_eq!(change.unit_lines, Span { start: 4, end: 6 });
+    let shown = &rig.writer.situations()[0];
+    assert!(
+        shown
+            .contains("The cursor is on lines 4-6 of src/shop/notes.py, which is in no definition"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn try_harder_on_a_line_site_keeps_the_line_situation() {
+    let d = cart_project();
+    write(d.path(), "src/shop/notes.py", "# only a comment\n\nx = 1\n");
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    let first = conjure_change(&ask("src/shop/notes.py", 3), &rig.deps()).unwrap();
+    let mut harder = ask("src/shop/notes.py", 3);
+    harder.attempt = AttemptKind::TryHarder;
+    harder.situation = Some(first.situation.clone());
+    let again = conjure_change(&harder, &rig.deps()).unwrap();
+    assert_eq!(again.unit, "line 3");
+    assert!(
+        again
+            .situation
+            .contains("The cursor is on line 3 of src/shop/notes.py"),
+        "{}",
+        again.situation
+    );
+    assert_eq!(rig.writer.situations()[1], first.situation);
+}
+
+#[test]
+fn a_finding_on_a_line_site_leads_the_situation_with_the_line_place() {
+    let d = cart_project();
+    write(d.path(), "src/shop/notes.py", "# only a comment\n\nx = 1\n");
+    write(
+        d.path(),
+        ".sorcerer/state/scry/findings.json",
+        r#"{"version": 2, "data": {"findings": [{"id": "3fa9c0", "issue_type": "bug", "rule": null,
+        "statement": "x is magic", "place": {"file": "src/shop/notes.py", "unit": null,
+        "lines": {"start": 3, "end": 3}, "fingerprint": null}, "evidence": [], "status": "open"}]}}"#,
+    );
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    let mut request = ask("src/shop/notes.py", 3);
+    request.finding = Some("3fa9c0".into());
+    conjure_change(&request, &rig.deps()).unwrap();
+    let shown = &rig.writer.situations()[0];
+    assert!(
+        shown.starts_with("The person asked you to conjure for this finding: [bug] x is magic"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("The cursor is on line 3 of src/shop/notes.py"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn an_excluded_file_is_refused_before_the_writer_is_asked() {
+    let d = cart_project();
+    write(d.path(), "src/shop/notes.py", "x = 1\n");
+    write(
+        d.path(),
+        ".sorcerer/config.toml",
+        "[conjure]\nexclude = [\"src/shop/notes.*\"]\n",
+    );
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    let refused = conjure_change(&ask("src/shop/notes.py", 1), &rig.deps()).unwrap_err();
+    assert_eq!(refused, ChangeRefused::Excluded("src/shop/notes.py".into()));
+    assert!(rig.writer.situations().is_empty());
 }

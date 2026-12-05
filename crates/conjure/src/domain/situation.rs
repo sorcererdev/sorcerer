@@ -190,12 +190,9 @@ fn where_the_cursor_is(s: &Situation) -> String {
             s.span.end
         ),
         CursorIn::Line => format!(
-            "The cursor is on {} of {} (line {}), which is in no definition and holds no placeholder. Make the change the person asks for there: change those lines (lines {}-{}) and the lines right next to them, and leave the rest of the file as it is, unless the change needs more. The whole file is shown for context.",
+            "The cursor is on {} of {}, which is in no definition and holds no placeholder. Make the change the person asks for there: change those lines and the lines right next to them, and leave the rest of the file as it is, unless the change needs more. The whole file is shown for context.",
             s.unit,
             forward_slashes(&s.file),
-            s.line,
-            s.span.start,
-            s.span.end
         ),
         CursorIn::Definition => format!(
             "The cursor is in `{}` in {}, line {} (the unit is lines {}-{}).",

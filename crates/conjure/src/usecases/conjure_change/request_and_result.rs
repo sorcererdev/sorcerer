@@ -105,6 +105,8 @@ pub struct ConjuredChange {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChangeRefused {
     OutsideAUnit,
+    /// The file matches a `[conjure] exclude` glob, as written or through a link.
+    Excluded(String),
     DaySpent {
         budget: f64,
     },
@@ -123,6 +125,9 @@ impl ChangeRefused {
     pub fn text(&self) -> String {
         match self {
             ChangeRefused::OutsideAUnit => "put the cursor in a function to conjure".into(),
+            ChangeRefused::Excluded(file) => {
+                format!("conjure: {file} is excluded by [conjure] exclude")
+            }
             ChangeRefused::DaySpent { budget } => day_spent_text(*budget),
             ChangeRefused::NotAnswered { why, .. } => {
                 format!("conjure: the model did not answer: {why}")

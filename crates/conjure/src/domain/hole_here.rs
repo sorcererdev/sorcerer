@@ -145,6 +145,21 @@ mod tests {
     }
 
     #[test]
+    fn a_line_or_a_selection_is_its_own_unit() {
+        let text = "a\nb\nc\nd\n";
+        let one = line_unit_at(text, Span { start: 2, end: 2 });
+        assert_eq!(
+            (one.name.as_str(), one.span),
+            ("line 2", Span { start: 2, end: 2 })
+        );
+        let some = line_unit_at(text, Span { start: 2, end: 4 });
+        assert_eq!(
+            (some.name.as_str(), some.span),
+            ("lines 2-4", Span { start: 2, end: 4 })
+        );
+    }
+
+    #[test]
     fn a_word_that_only_ends_in_hole_is_not_a_hole() {
         assert!(hole_unit_at("manhole cover: x\n", 1).is_none());
         assert!(hole_unit_at("a hole in the wall: x\n", 1).is_none());

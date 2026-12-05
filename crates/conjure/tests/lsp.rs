@@ -2401,3 +2401,26 @@ fn a_retry_that_drops_a_call_says_so_leaves_it_for_scry_and_undo_takes_it_back()
     );
     s.stop();
 }
+
+#[test]
+fn the_command_on_an_excluded_file_is_refused_before_the_writer_is_asked() {
+    let dir = project();
+    write(
+        dir.path(),
+        ".sorcerer/config.toml",
+        "[conjure]\nexclude = [\"src/b.*\"]\n",
+    );
+    let s = served(dir.path(), Script::replying(&[&three_files()]));
+    s.open("src/b.py");
+    let id = s.request(
+        "workspace/executeCommand",
+        json!({ "command": "conjure.conjure", "arguments": [s.uri("src/b.py"), 2] }),
+    );
+    s.response(id);
+    assert_eq!(
+        s.shown_message(),
+        "conjure: src/b.py is excluded by [conjure] exclude"
+    );
+    assert!(s.script.seen().is_empty());
+    s.stop();
+}

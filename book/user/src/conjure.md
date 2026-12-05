@@ -177,11 +177,15 @@ instead (below).
 message, `conjure: no change · <goal>`, is shown in Neovim as a warning, so it stays on screen
 and in `:messages` when the progress line ends a moment later.
 
-**A line conjure cannot work on.** Conjure offers itself inside a function, on a hole, or where
-the code does not parse; on a `use` line, say, there is nothing to offer. In Neovim the keys
-then say so instead of the editor's "No code actions available": `<leader>mn` and `<leader>mcn`
-say `conjure: nothing to do on this line · conjure works inside a function, on a hole, or where
-the code does not parse`; `<leader>mct`, `<leader>mcu` and `<leader>mcw` say `conjure: no change
+**A file conjure cannot work on.** Conjure offers itself on every line of a file in a language
+sorcerer knows, whether the line is in a function, on a hole, where the code does not parse, or
+none of those (a `use` line, say). It offers nothing in a file of no language, in a fenced file,
+or in one that `[conjure] exclude` matches (the same rule the command line and a landing change
+use, with links resolved; the command line and the editor command refuse such a file with `conjure:
+<file> is excluded by [conjure] exclude` before any model is called). In Neovim the keys then say
+so instead of the editor's "No code actions available": `<leader>mn` and `<leader>mcn` say
+`conjure: nothing to do on this line · conjure works inside a function, on a hole, or where
+the code does not parse` (the plugin's older wording; the cause is now the file, not the line); `<leader>mct`, `<leader>mcu` and `<leader>mcw` say `conjure: no change
 of conjure's on this line`.
 
 **Failure.** A model that does not answer (a timeout, say) is one message, `conjure: the model did
