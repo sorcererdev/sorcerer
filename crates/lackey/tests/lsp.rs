@@ -1423,6 +1423,37 @@ fn a_question_being_researched_says_so_on_its_line_and_a_long_answer_opens_besid
     s.stop();
 }
 
+/// 2026-12-04: the person added a question as the last line of a function's doc comment, saved,
+/// and saw no `researching…` mark: the mark went on the comment block's first line, six lines
+/// above the question (and, that line being 96 characters long, past the window's edge). The
+/// mark belongs on the line the person wrote.
+#[test]
+fn a_question_at_the_end_of_a_comment_block_says_researching_on_its_own_line() {
+    let documented = "# Adds up the cart.\n# Tax is not counted here.\n# Rounds to cents.\ndef total(cart):\n    return sum(cart)\n";
+    let asked = "# Adds up the cart.\n# Tax is not counted here.\n# Rounds to cents.\n# why is the tax not in here?\ndef total(cart):\n    return sum(cart)\n";
+    let project = TempProject::with(&[("src/cart.py", documented)]);
+    let (s, _) = question_served(
+        &project,
+        StubResearcher::replying("Tax is added at checkout.").taking(Duration::from_millis(200)),
+    );
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", asked);
+    state_holds(&project, &s, "regions.json", "why is the tax");
+    s.save("src/cart.py");
+    s.marks_until("src/cart.py", answered);
+    assert!(working_cleared(&s), "the question's line was never cleared");
+    assert_eq!(
+        working_sent(&s).first(),
+        Some(&vec![(
+            3,
+            "\u{27f3} lackey: researching\u{2026}".to_string()
+        )]),
+        "the mark is on the question's line (3, from 0), not the block's first (0)"
+    );
+    s.stop();
+}
+
 /// 2026-11-27: an answer failed and showed nothing; the region was never asked again. Now the
 /// failure is on the line with why, and the next save asks again.
 #[test]
