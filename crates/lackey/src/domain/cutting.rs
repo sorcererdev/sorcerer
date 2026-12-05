@@ -84,9 +84,28 @@ pub struct ShapeUnit {
     pub is_stub: bool,
 }
 
-/// The lines of `after` (from 1) the person changed since `before`, as runs. A deletion counts
-/// as the line after it, unless every deleted line is still in the file (it moved). A change is
-/// left out when it is not the person's typing:
+/// What the person changed in a file since the last look: the lines they typed, as runs of
+/// the new text, and the places where they deleted whole lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PersonsChanges {
+    /// The runs of lines (from 1) of the new text the person typed.
+    pub typed: Vec<Span>,
+    /// The places where whole lines of the person's went, in file order.
+    pub deletions: Vec<Deletion>,
+}
+
+/// A place where whole lines were deleted: between line `above` of the new text and the line
+/// after it. `above` is 0 when the lines went from the top of the file.
+///
+/// Example: from `a\nb\nc\n` to `a\nc\n`, the deletion is between line 1 (`a`) and line 2
+/// (`c`), so `above` is 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Deletion {
+    pub above: u32,
+}
+
+/// What the person changed between `before` and `after`. A change is left out when it is not
+/// the person's typing:
 ///
 /// - a line a tool landed in the file a moment ago (it is in `landed_by_tools`: spellbook's
 ///   sync, a conjure step, a lackey task), or a change that is neighbouring tool lines
@@ -98,19 +117,33 @@ pub struct ShapeUnit {
 ///   lines, or changing quote marks);
 /// - a line of layout only (blank, or a closing bracket).
 ///
+/// A deletion is left out the same way when every line it took is still in the file (it
+/// moved) or is a tool's (the person deleted an answer lackey put there).
+///
 /// Lines are compared by their [`layout_free`] text, so `x = ('a',)` and `x = "a"` are the same.
 ///
-/// Example: from `a\nb\nc\n` to `a\nB\nc\nd\n`, lines 2 and 4 changed; with `d` landed by a
-/// tool, only line 2.
-pub fn persons_changed_lines(before: &str, after: &str, landed_by_tools: &[String]) -> Vec<Span> {
+/// Example: from `a\nb\nc\n` to `a\nB\nc\nd\n`, lines 2 and 4 were typed; with `d` landed by a
+/// tool, only line 2. From `a\nb\nc\n` to `a\nc\n`, nothing was typed and line `b` was deleted
+/// below line 1.
+pub fn persons_changes(before: &str, after: &str, landed_by_tools: &[String]) -> PersonsChanges {
     let change = Change::new(before, after, landed_by_tools);
-    let lines: Vec<u32> = TextDiff::from_lines(before, after)
+    let diff = TextDiff::from_lines(before, after);
+    let persons_ops: Vec<&DiffOp> = diff
         .ops()
         .iter()
         .filter(|op| op.tag() != DiffTag::Equal && !change.laid_out_again(op))
+        .collect();
+    let typed: Vec<u32> = persons_ops
+        .iter()
         .flat_map(|op| change.persons_lines(op))
         .collect();
-    runs_of(&lines)
+    PersonsChanges {
+        typed: runs_of(&typed),
+        deletions: persons_ops
+            .iter()
+            .filter_map(|op| change.persons_deletion(op))
+            .collect(),
+    }
 }
 
 /// The two texts of a change, their lines, and what is known about them, by layout-free text:
@@ -157,19 +190,10 @@ impl<'a> Change<'a> {
             })
     }
 
-    /// The person's lines (from 1) of one change of the diff: a deletion is the line after it,
-    /// unless every deleted line is still in the file; otherwise each new line that is not
-    /// layout only, not already in the file and not a tool's.
+    /// The person's lines (from 1) of one change of the diff: each new line that is not layout
+    /// only, not already in the file and not a tool's. A deletion has none.
     fn persons_lines(&self, op: &DiffOp) -> Vec<u32> {
-        let range = op.new_range();
-        if range.is_empty() {
-            let moved = self.before_lines[op.old_range()]
-                .iter()
-                .all(|line| self.still_there.contains(&layout_free(line)));
-            let line_after = (range.start as u32 + 1).min(self.after_lines.len().max(1) as u32);
-            return if moved { Vec::new() } else { vec![line_after] };
-        }
-        range
+        op.new_range()
             .filter(|&index| self.persons_line(self.after_lines[index]))
             .map(|index| index as u32 + 1)
             .collect()
@@ -178,6 +202,26 @@ impl<'a> Change<'a> {
     fn persons_line(&self, line: &str) -> bool {
         let line = layout_free(line);
         !line.is_empty() && !self.already_there.contains(&line) && !self.tool_lines.contains(&line)
+    }
+
+    /// Where one change of the diff deleted lines of the person's: a change that only took
+    /// lines away, when one of them is neither still in the file nor a tool's.
+    fn persons_deletion(&self, op: &DiffOp) -> Option<Deletion> {
+        let DiffOp::Delete {
+            old_index,
+            old_len,
+            new_index,
+        } = *op
+        else {
+            return None;
+        };
+        let theirs = self.before_lines[old_index..old_index + old_len]
+            .iter()
+            .map(|line| layout_free(line))
+            .any(|line| !self.still_there.contains(&line) && !self.tool_lines.contains(&line));
+        theirs.then_some(Deletion {
+            above: new_index as u32,
+        })
     }
 }
 
@@ -215,11 +259,17 @@ fn runs_of(lines: &[u32]) -> Vec<Span> {
 ///    its section;
 /// 3. a unit whose body does nothing yet, when its lines changed;
 /// 4. the rest of a changed run, outside comments, when it holds a letter and is at most 40
-///    lines.
+///    lines;
+/// 5. a comment block or a paragraph that lines were deleted from inside, keeping lines of it
+///    on both sides: its text is new, so it may mean something new.
+///
+/// Any other deletion makes no region: nothing the person wrote is left to ask about. Deleting
+/// a question and the answer under it leaves the code that follows untouched, so that code is
+/// no region.
 ///
 /// Example: in a file of two functions, typing a comment above the second and a line in its
 /// body gives a comment region and a hunk region, both naming the second function.
-pub fn regions_of(file: &str, text: &str, changed: &[Span], shape: &Shape) -> Vec<Region> {
+pub fn regions_of(file: &str, text: &str, changes: &PersonsChanges, shape: &Shape) -> Vec<Region> {
     let lines: Vec<&str> = text.lines().collect();
     let line_text = |span: Span| -> String {
         lines[(span.start - 1) as usize..span.end.min(lines.len() as u32) as usize]
@@ -236,7 +286,8 @@ pub fn regions_of(file: &str, text: &str, changed: &[Span], shape: &Shape) -> Ve
         }
     };
     let blocks = comment_blocks(&shape.comments);
-    let runs: Vec<Span> = changed
+    let runs: Vec<Span> = changes
+        .typed
         .iter()
         .filter(|run| run.start as usize <= lines.len())
         .copied()
@@ -278,8 +329,53 @@ pub fn regions_of(file: &str, text: &str, changed: &[Span], shape: &Shape) -> Ve
             }
         }
     }
+    for deletion in &changes.deletions {
+        if let Some((span, place)) = deleted_from_inside(*deletion, &lines, shape, &blocks) {
+            add(span, place);
+        }
+    }
     regions.sort_by_key(|region| region.lines.start);
     regions
+}
+
+/// The comment block or paragraph a deletion took lines from inside, with its place: the
+/// lines above and below the deletion are in the same block, or both prose in one paragraph.
+///
+/// Example: deleting the middle line of a three-line comment gives the two lines left; deleting
+/// the last line of a comment, with code below it, gives nothing.
+fn deleted_from_inside(
+    deletion: Deletion,
+    lines: &[&str],
+    shape: &Shape,
+    blocks: &[Span],
+) -> Option<(Span, RegionPlace)> {
+    let (above, below) = (deletion.above, deletion.above + 1);
+    if above == 0 || below as usize > lines.len() {
+        return None;
+    }
+    if let Some(block) = blocks
+        .iter()
+        .find(|block| block.holds(above) && block.holds(below))
+    {
+        return Some((*block, RegionPlace::Comment));
+    }
+    let in_a_paragraph = |line: u32| {
+        shape.is_prose(line)
+            && !blocks.iter().any(|block| block.holds(line))
+            && !lines[line as usize - 1].trim().is_empty()
+    };
+    (in_a_paragraph(above) && in_a_paragraph(below))
+        .then(|| {
+            paragraphs_touching(
+                lines,
+                Span {
+                    start: above,
+                    end: above,
+                },
+            )
+        })
+        .and_then(|paragraphs| paragraphs.into_iter().next())
+        .map(|paragraph| (paragraph, RegionPlace::Prose))
 }
 
 /// The comments joined into blocks, in file order. A comment that has its lines to itself joins
@@ -437,6 +533,14 @@ mod tests {
         Span { start, end }
     }
 
+    /// Changes that are these runs typed, and no deletion.
+    fn typed(runs: &[Span]) -> PersonsChanges {
+        PersonsChanges {
+            typed: runs.to_vec(),
+            deletions: Vec::new(),
+        }
+    }
+
     fn own_lines(start: u32, end: u32) -> CommentLines {
         own_lines_at(start, end, 0)
     }
@@ -473,14 +577,49 @@ mod tests {
     fn changed_lines_are_runs_in_the_new_text() {
         let none: Vec<String> = Vec::new();
         assert_eq!(
-            persons_changed_lines("a\nb\nc\n", "a\nB\nc\nd\n", &none),
-            [span(2, 2), span(4, 4)]
+            persons_changes("a\nb\nc\n", "a\nB\nc\nd\n", &none),
+            typed(&[span(2, 2), span(4, 4)])
         );
         assert_eq!(
-            persons_changed_lines("a\nb\nc\n", "a\nc\n", &none),
-            [span(2, 2)]
+            persons_changes("a\nb\nc\n", "a\nc\n", &none),
+            PersonsChanges {
+                typed: Vec::new(),
+                deletions: vec![Deletion { above: 1 }],
+            }
         );
-        assert!(persons_changed_lines("a\n", "a\n", &none).is_empty());
+        assert_eq!(
+            persons_changes("a\n", "a\n", &none),
+            PersonsChanges::default()
+        );
+    }
+
+    #[test]
+    fn a_deletion_of_lines_moved_or_landed_by_a_tool_is_not_the_persons() {
+        let answer = vec!["# Tax is added at checkout.".to_string()];
+        // the person's question and the tool's answer under it: the question was theirs
+        assert_eq!(
+            persons_changes(
+                "q()\n# why?\n# Tax is added at checkout.\nx()\n",
+                "q()\nx()\n",
+                &answer
+            )
+            .deletions,
+            [Deletion { above: 1 }]
+        );
+        // the tool's answer alone
+        assert_eq!(
+            persons_changes(
+                "q()\n# Tax is added at checkout.\nx()\n",
+                "q()\nx()\n",
+                &answer
+            ),
+            PersonsChanges::default()
+        );
+        // a line moved down: deleted here, typed there, and it was in the file
+        assert_eq!(
+            persons_changes("a()\nb()\nc()\n", "b()\nc()\na()\n", &answer),
+            PersonsChanges::default()
+        );
     }
 
     #[test]
@@ -488,38 +627,46 @@ mod tests {
         let landed = vec!["pub mod clock;".to_string()];
         // a tool's line beside the person's
         assert_eq!(
-            persons_changed_lines(
+            persons_changes(
                 "pub mod a;\n",
                 "pub mod a;\npub mod clock;\n# why?\n",
                 &landed
             ),
-            [span(3, 3)]
+            typed(&[span(3, 3)])
         );
         // imports sorted: the lines were there
         assert!(
-            persons_changed_lines(
+            persons_changes(
                 "import b\nimport a\nx = 1\n",
                 "import a\nimport b\nx = 1\n",
                 &landed
             )
+            .typed
             .is_empty()
         );
         // a call rewrapped with a trailing comma, and a blank line added
         let one = "f(alpha, beta)\n";
         let wrapped = "f(\n    alpha,\n    beta,\n)\n\n";
-        assert!(persons_changed_lines(one, wrapped, &landed).is_empty());
+        assert_eq!(
+            persons_changes(one, wrapped, &landed),
+            PersonsChanges::default()
+        );
         // a tool's one line, wrapped by the formatter before anyone looked
         let tool_line = vec!["from shop.ports.clock import SystemClock".to_string()];
         assert!(
-            persons_changed_lines(
+            persons_changes(
                 "x = 1\n",
                 "from shop.ports.clock import (\n    SystemClock,\n)\nx = 1\n",
                 &tool_line
             )
+            .typed
             .is_empty()
         );
         // brackets dropped and quotes changed
-        assert!(persons_changed_lines("x = (\n    'a'\n)\n", "x = \"a\"\n", &landed).is_empty());
+        assert_eq!(
+            persons_changes("x = (\n    'a'\n)\n", "x = \"a\"\n", &landed),
+            PersonsChanges::default()
+        );
     }
 
     #[test]
@@ -531,7 +678,7 @@ mod tests {
             has_language: true,
             ..Shape::default()
         };
-        let regions = regions_of("a.txt", text, &[span(3, 4)], &shape);
+        let regions = regions_of("a.txt", text, &typed(&[span(3, 4)]), &shape);
         assert_eq!(regions.len(), 2);
         assert_eq!(
             (regions[0].place, regions[0].lines),
@@ -554,7 +701,7 @@ mod tests {
             has_language: true,
             ..Shape::default()
         };
-        let regions = regions_of("a.txt", text, &[span(7, 7)], &shape);
+        let regions = regions_of("a.txt", text, &typed(&[span(7, 7)]), &shape);
         assert_eq!(regions.len(), 1);
         assert_eq!(
             (regions[0].place, regions[0].lines),
@@ -589,6 +736,55 @@ mod tests {
         assert_eq!(comment_blocks(&comments), [span(1, 2), span(4, 5)]);
     }
 
+    /// 2026-12-04: deleting a question and lackey's answer under it, at the end of a doc
+    /// comment, made a hunk of the untouched function line after them, and Jev's weak verdict
+    /// on it was offered as a task.
+    #[test]
+    fn a_deletion_makes_no_region_unless_it_leaves_a_block_on_both_sides() {
+        let before = "/// Answers a saved file.\n/// Why is it called that?\n// It runs on save.\n// — lackey\nfn answer_saved() {}\n";
+        let after = "/// Answers a saved file.\nfn answer_saved() {}\n";
+        let landed = vec!["// It runs on save.".to_string(), "// — lackey".to_string()];
+        let shape = Shape {
+            comments: vec![own_lines(1, 1)],
+            units: vec![unit("answer_saved", span(2, 2), false)],
+            has_language: true,
+            ..Shape::default()
+        };
+        let changes = persons_changes(before, after, &landed);
+        assert!(regions_of("a.txt", after, &changes, &shape).is_empty());
+
+        // a line deleted from inside a comment block: the block left is new text
+        let inside = "// one\n// three\nx()\n";
+        let shape = Shape {
+            comments: vec![own_lines(1, 1), own_lines(2, 2)],
+            has_language: true,
+            ..Shape::default()
+        };
+        let changes = persons_changes("// one\n// two\n// three\nx()\n", inside, &[]);
+        let regions = regions_of("a.txt", inside, &changes, &shape);
+        let found: Vec<(RegionPlace, Span)> = regions
+            .iter()
+            .map(|region| (region.place, region.lines))
+            .collect();
+        assert_eq!(found, [(RegionPlace::Comment, span(1, 2))]);
+
+        // in prose: a line deleted inside a paragraph cuts it again, a whole paragraph nothing
+        let notes = "First line.\nThird line.\n\nNext.\n";
+        let changes = persons_changes(
+            "First line.\nSecond line.\nThird line.\n\nNext.\n",
+            notes,
+            &[],
+        );
+        let regions = regions_of("notes.txt", notes, &changes, &Shape::default());
+        assert_eq!(regions.len(), 1);
+        assert_eq!(
+            (regions[0].place, regions[0].lines),
+            (RegionPlace::Prose, span(1, 2))
+        );
+        let changes = persons_changes("Gone.\n\nNext.\n", "Next.\n", &[]);
+        assert!(regions_of("notes.txt", "Next.\n", &changes, &Shape::default()).is_empty());
+    }
+
     #[test]
     fn a_stub_is_one_region_and_its_body_no_hunk() {
         let text = "g():\n  nothing\n";
@@ -598,7 +794,7 @@ mod tests {
             has_language: true,
             ..Shape::default()
         };
-        let regions = regions_of("a.txt", text, &[span(1, 2)], &shape);
+        let regions = regions_of("a.txt", text, &typed(&[span(1, 2)]), &shape);
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].place, RegionPlace::Stub);
     }
@@ -606,7 +802,7 @@ mod tests {
     #[test]
     fn prose_is_cut_by_paragraph() {
         let text = "One idea.\nStill it.\n\nAnother.\n";
-        let regions = regions_of("notes.txt", text, &[span(2, 2)], &Shape::default());
+        let regions = regions_of("notes.txt", text, &typed(&[span(2, 2)]), &Shape::default());
         assert_eq!(regions.len(), 1);
         assert_eq!(
             (regions[0].place, regions[0].lines),
@@ -620,12 +816,17 @@ mod tests {
         let regions = regions_of(
             "mine.md",
             text,
-            &[span(1, 1), span(3, 3)],
+            &typed(&[span(1, 1), span(3, 3)]),
             &Shape::default(),
         );
         let lines: Vec<Span> = regions.iter().map(|region| region.lines).collect();
         assert_eq!(lines, [span(3, 3)]);
-        let alone = regions_of("mine.md", "# Ideas\n", &[span(1, 1)], &Shape::default());
+        let alone = regions_of(
+            "mine.md",
+            "# Ideas\n",
+            &typed(&[span(1, 1)]),
+            &Shape::default(),
+        );
         assert_eq!(alone.len(), 1, "a heading typed alone is still a region");
     }
 
@@ -642,7 +843,7 @@ mod tests {
         let regions = regions_of(
             "a.page",
             text,
-            &[span(1, 1), span(3, 3), span(5, 5)],
+            &typed(&[span(1, 1), span(3, 3), span(5, 5)]),
             &shape,
         );
         let found: Vec<(RegionPlace, Span)> = regions
@@ -666,7 +867,7 @@ mod tests {
             has_language: true,
             ..Shape::default()
         };
-        let alone = regions_of("a.page", "Title\n=====\n", &[span(1, 2)], &shape);
+        let alone = regions_of("a.page", "Title\n=====\n", &typed(&[span(1, 2)]), &shape);
         assert_eq!(alone.len(), 1);
         assert_eq!(alone[0].place, RegionPlace::Prose);
     }
@@ -677,8 +878,8 @@ mod tests {
             has_language: true,
             ..Shape::default()
         };
-        assert!(regions_of("a.txt", "}\n)\n", &[span(1, 2)], &shape).is_empty());
+        assert!(regions_of("a.txt", "}\n)\n", &typed(&[span(1, 2)]), &shape).is_empty());
         let long = "x\n".repeat(50);
-        assert!(regions_of("a.txt", &long, &[span(1, 50)], &shape).is_empty());
+        assert!(regions_of("a.txt", &long, &typed(&[span(1, 50)]), &shape).is_empty());
     }
 }

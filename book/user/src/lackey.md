@@ -127,7 +127,11 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   paragraph of prose; a function whose body does nothing yet; or a bare hunk of code. Prose is
   what the file's language captures as `@prose` and `@heading`, such as Markdown's paragraphs
   and headings, or the whole of a file no language covers or whose grammar would not load: see
-  [Adding a language](adding-a-language.md#what-lackey-reads)) and each new one is asked of
+  [Adding a language](adding-a-language.md#what-lackey-reads). Deleting lines makes a region
+  only when it takes lines from inside a comment or a paragraph and leaves some of it on both
+  sides, since what is left reads differently; any other deletion, such as deleting a question
+  and the answer lackey wrote under it, leaves nothing of yours to ask about, and the code after
+  it is never a region. A region's mark goes when its text does, at the next look) and each new one is asked of
   Jev: is it a question, a claim, an instruction or an aside (the file's own content), and do
   you want it answered, checked or done now? Jev reads the region with its context, not alone:
   the whole file it is in (the region's lines marked), for a paragraph the heading it sits under and whether

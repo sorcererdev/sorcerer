@@ -616,6 +616,58 @@ fn a_question_whose_answer_is_running_does_not_also_say_at_save() {
     s.stop();
 }
 
+/// 2026-12-04: the person deleted a question and the answer lackey put under it. The answer's
+/// mark seemed to slide onto the code below and stay there, even after `:e`: the next look had
+/// counted the deletion as a change to the untouched line after it, and Jev's verdict on that
+/// line was kept as a region of its own. A deletion leaves nothing to triage, so the file's
+/// marks go and none comes back, on the next look, the save, or when the file is opened again.
+#[test]
+fn deleting_a_question_and_its_answer_leaves_no_mark_on_the_code_after_them() {
+    let diagnostics = "textDocument/publishDiagnostics";
+    let project = TempProject::with(&[("src/cart.py", CART)]);
+    let (s, _) = question_served(&project, StubResearcher::replying("Tax is added."));
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", ASKED);
+    state_holds(&project, &s, "regions.json", "why is the tax");
+    s.save("src/cart.py");
+    s.marks_until("src/cart.py", answered);
+    s.run_action("src/cart.py", 2, "lackey: Put inline");
+    s.settle(Duration::from_millis(300));
+    assert!(s.text("src/cart.py").unwrap().contains("# Tax is added."));
+    s.notifications(diagnostics);
+
+    s.type_text("src/cart.py", CART);
+    s.save("src/cart.py");
+    let published = s.notifications(diagnostics);
+    assert!(
+        !published.is_empty(),
+        "the look after the deletion published nothing"
+    );
+    assert!(
+        published
+            .iter()
+            .all(|marks| marks["diagnostics"].as_array().unwrap().is_empty()),
+        "{published:?}"
+    );
+    assert!(
+        !project.state("regions.json").contains("return sum(cart)"),
+        "{}",
+        project.state("regions.json")
+    );
+
+    s.close("src/cart.py");
+    s.open("src/cart.py");
+    let reopened = s.notifications(diagnostics);
+    assert!(
+        reopened
+            .iter()
+            .all(|marks| marks["diagnostics"].as_array().unwrap().is_empty()),
+        "{reopened:?}"
+    );
+    s.stop();
+}
+
 #[test]
 fn a_dismissed_region_goes_and_a_label_is_a_line_of_the_corpus() {
     let project = TempProject::with(&[(FILE, BEFORE)]);
