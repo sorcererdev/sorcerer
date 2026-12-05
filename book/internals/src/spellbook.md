@@ -92,7 +92,7 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `FixBuiltins` (the slots `files` bound, `dir`, `stem`, `file`, `finding`), `fix_inputs`,
   `fix_label`, `check_fix` (with `FixGenerator::{Absent, Broken, Takes}`: the load-time check of
   a fix against the project's generators), `finding_for_instruction` (one line, no quotes or
-  backslashes, 60 characters) and `with_instructions_filled` (the values inside a `replace`
+  backslashes, whole however long) and `with_instructions_filled` (the values inside a `replace`
   hole's instruction filled before rendering, since `pieces` cannot nest `{= =}`).
 - `anchor.rs`: `Anchor::parse` (olifant's `<position> <target>` phrases: `Position`, `Target`),
   `Resolution::{At(Place), Missing, Several, Refused}`, `Place::{Lines, InLine}`,

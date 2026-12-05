@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A SQL hole whose instruction holds an apostrophe ("a person's data") no longer breaks the placeholder: templates have a `quote_doubled` filter, and `spellbook fix` no longer cuts a replaced line's hole text at 60 characters.
+
 ## 0.16.2 — 2026-12-05
 
 Tests run from the editor and the command line, and lackey's offer says what it will do.
