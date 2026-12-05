@@ -7,6 +7,7 @@ pub mod config;
 pub mod context_choice;
 pub mod drop_notes;
 pub mod edits;
+pub mod excluded_paths;
 pub mod hole_here;
 pub mod instruction_note;
 pub mod log_text;

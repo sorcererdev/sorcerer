@@ -212,8 +212,9 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>mlt` | `ctrl+m l t` | the task buffer (Neovim) or the task view (VS Code, in the Explorer): the running task (or the last one still marked) with its steps, question, files and journal; save a file, or all of them, from it | lackey |
 
 **A key with nothing to run on the line says why.** In Neovim, `<leader>mn` and `<leader>mcn` on a
-line conjure cannot work on (a `use` line, say) say `conjure: nothing to do on this line ·
-conjure works inside a function, on a hole, or where the code does not parse`, and
+file conjure cannot work on (one of no language, fenced or excluded) say `conjure: nothing to do on
+this line · conjure works inside a function, on a hole, or where the code does not parse` (the
+plugin's wording; the cause is now the file, not the line), and
 `<leader>mct`, `<leader>mcu` and `<leader>mcw` on a line with no change of conjure's say
 `conjure: no change of conjure's on this line`, where the editor would say only "No code actions
 available". Conjure's own no-change message is shown as a warning so it stays on screen.

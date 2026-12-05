@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use sorcerer_core::domain::paths::forward_slashes;
 
 use super::{ChangeDeps, ChangeRefused, ChangedFile};
@@ -11,6 +10,7 @@ use crate::domain::edits::{
     DropReason, Landing, NameCase, first_changed_line, in_base_line_endings,
     keep_unterminated_last_line, lexical_relative, line_edits, lines_changed,
 };
+use crate::domain::excluded_paths::ExcludedPaths;
 use crate::domain::instruction_note::InstructionNotes;
 use crate::domain::reply::ChangeReply;
 
@@ -27,7 +27,7 @@ pub(super) fn checked_files(
     if reply.is_nothing() {
         return Ok((Vec::new(), Vec::new()));
     }
-    let excluded = exclude_globs(deps)?;
+    let excluded = excluded_paths(deps)?;
     let mut files = Vec::new();
     let mut dropped = Vec::new();
     for (written, text) in &one_block_per_file(&reply.files, deps) {
@@ -51,7 +51,7 @@ pub(super) fn checked_files(
 fn file_with_notes_taken_out(
     landed: &[ChangedFile],
     notes: &InstructionNotes,
-    excluded: &GlobSet,
+    excluded: &ExcludedPaths,
     deps: &ChangeDeps,
 ) -> Option<ChangedFile> {
     let nothing_to_take_out = landed.is_empty() || notes.is_empty();
@@ -90,23 +90,13 @@ fn same_name(path: &str, case: NameCase) -> String {
     }
 }
 
-fn exclude_globs(deps: &ChangeDeps) -> Result<GlobSet, ChangeRefused> {
-    let mut builder = GlobSetBuilder::new();
-    for pattern in &deps.config.exclude {
-        let glob = GlobBuilder::new(pattern)
-            .case_insensitive(deps.name_case == NameCase::Ignored)
-            .build()
-            .map_err(|e| ChangeRefused::Failed(e.to_string()))?;
-        builder.add(glob);
-    }
-    builder
-        .build()
-        .map_err(|e| ChangeRefused::Failed(e.to_string()))
+fn excluded_paths(deps: &ChangeDeps) -> Result<ExcludedPaths, ChangeRefused> {
+    ExcludedPaths::from_config(deps.config, deps.name_case).map_err(ChangeRefused::Failed)
 }
 
 /// Whether a written path may land: inside the project after clean-up, past the fences
 /// (symlinks resolved) and outside `.sorcerer/`, and matching no `exclude` glob.
-fn landing_of(written: &str, excluded: &GlobSet, deps: &ChangeDeps) -> Landing {
+fn landing_of(written: &str, excluded: &ExcludedPaths, deps: &ChangeDeps) -> Landing {
     let dropped = |why| Landing::Dropped {
         path: written.to_string(),
         why,
@@ -117,14 +107,7 @@ fn landing_of(written: &str, excluded: &GlobSet, deps: &ChangeDeps) -> Landing {
     if !deps.fences.allows_writing(&relative) {
         return dropped(DropReason::Fenced);
     }
-    // on the path as it resolves, so a link into an excluded folder does not dodge the glob
-    let resolved = deps
-        .fences
-        .relative(&relative)
-        .unwrap_or_else(|| relative.clone());
-    if excluded.is_match(forward_slashes(&relative))
-        || excluded.is_match(forward_slashes(&resolved))
-    {
+    if excluded.excludes(&relative, deps.fences) {
         return dropped(DropReason::Excluded);
     }
     Landing::Lands(relative)

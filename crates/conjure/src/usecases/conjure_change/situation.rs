@@ -11,7 +11,7 @@ use sorcerer_core::domain::unit::{Span, Unit, UnitKind};
 
 use super::{ChangeDeps, ChangeRefused, ChangeRequest, Site};
 use crate::domain::context_choice::closest_first;
-use crate::domain::hole_here::{HOLE_KIND, hole_here_at};
+use crate::domain::hole_here::{HOLE_KIND, LINE_KIND, hole_here_at};
 use crate::domain::scry_notes::{FindingsRead, ScryNote, StoredFinding, note_of, notes_near};
 use crate::domain::situation::{
     CursorIn, GuideNotRead, GuideText, Situation, session_text, situation_text,
@@ -124,6 +124,7 @@ fn cursor_in(unit: &Unit) -> CursorIn {
     match &unit.kind {
         UnitKind::BrokenRegion => CursorIn::BrokenRegion,
         UnitKind::Other(kind) if kind == HOLE_KIND => CursorIn::Hole,
+        UnitKind::Other(kind) if kind == LINE_KIND => CursorIn::Line,
         _ => CursorIn::Definition,
     }
 }

@@ -1,6 +1,6 @@
 //! What the editor offers on a line, and the commands those offers run.
 //!
-//! On a line in a unit: *Conjure here* (`conjure.conjure [uri, line, endLine?]`). On a line
+//! On any line of a file conjure may write: *Conjure here* (`conjure.conjure [uri, line, endLine?]`). On a line
 //! where scry has an open finding: *Conjure for this finding* (`conjure.conjure [uri, line,
 //! endLine, findingId]`). On a mark's line: the mark's actions, `conjure: Undo`
 //! (`conjure.undo [id]`), `conjure: Try harder` (`conjure.tryHarder [id]`), `conjure: Show
@@ -9,7 +9,6 @@
 //!
 //! An editor that cannot apply edits tied to a document's version is offered nothing.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,18 +19,14 @@ use lsp_types::{
     ServerCapabilities, Uri,
 };
 use serde_json::Value;
-use sorcerer_core::adapters::files_view::FilesView;
 use sorcerer_core::domain::project::Project;
-use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_lsp::path_of;
 
 use super::changes::{LandedFile, names_told_apart};
 use super::marks::{Mark, MarkKind};
 use super::{Server, lock, project_file};
-use crate::adapters::editor_view::EditorView;
 use crate::adapters::scry_files::read_findings;
 use crate::domain::config::conjure_config;
-use crate::domain::hole_here::hole_unit_at;
 use crate::domain::scry_notes::{FindingsRead, StoredFinding};
 
 pub(super) const CONJURE: &str = "conjure.conjure";
@@ -80,11 +75,11 @@ impl Server {
         let uri = &params.text_document.uri;
         let (line, end_line) = lines_of(params.range);
         let mut actions = self.mark_actions(&path, &params);
-        // an untrusted project's own grammar is never built or loaded: its files are not parsed,
-        // and Conjure here is offered so that running it says how to trust the project
+        // no grammar is loaded to decide: a project's own grammar is never built before it is
+        // trusted, and Conjure here is offered on every line, so running it in an untrusted
+        // project says how to trust it
         if let Ok(project) = (self.cfg.open)(&self.root)
             && let Some(file) = project_file(&project, &path)
-            && (!self.trusted(&project) || self.in_a_unit(&project, &path, &file, line))
         {
             actions.push(conjure_here(uri, line, end_line));
             actions.extend(
@@ -109,25 +104,6 @@ impl Server {
             other => return Err(invalid(format!("no command {other}"))),
         }
         Ok(Value::Null)
-    }
-
-    /// Whether the line (from 1) is in one of the file's units, in a region the parser lost, or
-    /// on a spellbook hole, as the editor has the file now.
-    fn in_a_unit(&self, project: &Project, path: &Path, file: &Path, line: u32) -> bool {
-        let open: BTreeMap<PathBuf, String> = self
-            .client
-            .text_of(path)
-            .map(|(_, text)| (file.to_path_buf(), text))
-            .into_iter()
-            .collect();
-        let files = FilesView::new(Arc::new(project.clone()), self.cfg.cache.clone());
-        let view = EditorView::new(files, open);
-        view.unit_or_broken_region_at(file, line)
-            .is_ok_and(|found| found.is_some())
-            || (project.languages.for_path(file).is_some()
-                && view
-                    .text(file)
-                    .is_ok_and(|text| hole_unit_at(&text, line).is_some()))
     }
 
     /// The actions of the marks the request is about: those whose change id the editor's
