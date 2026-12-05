@@ -79,13 +79,15 @@ impl Anthropic {
 /// tokens; `None` for a model the table does not know. For a cost seen outside this provider
 /// (Claude Code's stream names the model of every call).
 ///
-/// A model id with a context window (`[1m]`) or a release date (`-20261001`) after it is
-/// priced as the model itself.
+/// A model id with a release date (`-20261001`) after it is priced as the model itself. One
+/// with a context window after it (`[1m]`) has no shipped price: a long context can cost more
+/// than the table says, so its calls are not counted at the table's price.
 ///
 /// Example: `shipped_price("sonnet")`, `shipped_price("claude-sonnet-5-5")` and
-/// `shipped_price("claude-sonnet-5-5[1m]")` are `[2.0, 10.0]`.
+/// `shipped_price("claude-sonnet-5-5-20261101")` are `[2.0, 10.0]`;
+/// `shipped_price("claude-sonnet-5-5[1m]")` is `None`.
 pub fn shipped_price(model: &str) -> Option<[f64; 2]> {
-    let model = model_without_suffixes(model);
+    let model = model_without_release_date(model);
     let id = ALIASES
         .iter()
         .find(|(alias, _)| *alias == model)
@@ -96,15 +98,14 @@ pub fn shipped_price(model: &str) -> Option<[f64; 2]> {
         .map(|(_, price)| *price)
 }
 
-/// A model id without the context window or release date some streams add to it.
+/// A model id without the release date some streams add to it.
 ///
-/// Example: `claude-sonnet-5-5[1m]` and `claude-haiku-5-5-20261001` are `claude-sonnet-5-5` and
-/// `claude-haiku-5-5`; `claude-opus-5-5` is itself.
-fn model_without_suffixes(model: &str) -> &str {
-    let without_context = model.split_once('[').map_or(model, |(id, _)| id);
-    match without_context.rsplit_once('-') {
+/// Example: `claude-haiku-5-5-20261001` is `claude-haiku-5-5`; `claude-opus-5-5` and
+/// `claude-sonnet-5-5[1m]` are themselves.
+fn model_without_release_date(model: &str) -> &str {
+    match model.rsplit_once('-') {
         Some((id, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => id,
-        _ => without_context,
+        _ => model,
     }
 }
 

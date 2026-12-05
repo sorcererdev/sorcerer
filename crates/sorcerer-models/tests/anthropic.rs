@@ -231,12 +231,12 @@ fn the_dearest_shipped_price_is_no_less_than_any_shipped_model() {
 }
 
 #[test]
-fn a_model_id_with_a_context_window_or_a_date_is_priced_as_the_model() {
+fn a_dated_model_id_is_priced_as_the_model_and_a_long_context_one_is_unknown() {
     let sonnet = shipped_price("claude-sonnet-5-5");
     assert!(sonnet.is_some());
-    assert_eq!(shipped_price("claude-sonnet-5-5[1m]"), sonnet);
     assert_eq!(shipped_price("claude-sonnet-5-5-20261101"), sonnet);
-    assert_eq!(shipped_price("claude-sonnet-5-5-20261101[1m]"), sonnet);
+    assert_eq!(shipped_price("claude-sonnet-5-5[1m]"), None);
+    assert_eq!(shipped_price("claude-sonnet-5-5-20261101[1m]"), None);
     assert_eq!(shipped_price("made-up-model-9[1m]"), None);
     assert_eq!(shipped_price("<synthetic>"), None);
 }

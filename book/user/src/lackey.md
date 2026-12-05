@@ -707,7 +707,10 @@ is still passed, at what is left, but it knows nothing of the earlier runs.) The
 the stream's estimate, so a task may end a few cents over $2.00 (the call that was running when
 it stopped is not counted yet); the record keeps Claude's exact figure when one comes.
 
-**A model with no shipped price.** Its calls are counted at the dearest shipped price, and the
+**A model with no shipped price.** A model id with a long context window after it
+(`claude-sonnet-5-5[1m]`) counts as one, since a long context can cost more than the table
+says; a release date after an id (`-20261101`) does not. Its calls are counted at the dearest
+shipped price, and the
 task's line, its done message and its view say `price unknown, counted high`. A run on such a
 model that ends with Claude's report is charged the larger of the report and that count, since
 Claude may not know the model's price either, and an answer resumes it from there. So the cap
