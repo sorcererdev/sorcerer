@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **lackey's marks no longer read `lackey: lackey: …`.** An editor prints a mark's source (`lackey`) before its message, and the message began with `lackey: ` too; the message now leaves it out (`I can do this · ~$0.50 · sonnet`).
+- **Lackey's working mark is on the line you wrote.** `⟳ lackey: researching…` and `working…`
+  go on the question or instruction line you last changed, not on the first line of the comment
+  block or paragraph holding it, which could sit above the window or past its edge.
 
 ## 0.16.0 — 2026-12-04
 

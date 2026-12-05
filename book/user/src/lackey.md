@@ -161,8 +161,9 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   three sentences, the code cited as `path:line`, Read, Grep and Glob only; sonnet, at most $0.25
   a call), and each claim is checked by the claim checker scry uses (haiku, Jev's guards, sonnet
   when they doubt, or when the cited code is larger than Jev can read: then the reply ends
-  saying the strong model checked because Jev could not read the cited code). While a call runs its line says `⟳ lackey: researching…` (a claim:
-  `checking…`) and the status line `researching: <the question>`, so you know something is
+  saying the strong model checked because Jev could not read the cited code). While a call runs the line you wrote says `⟳ lackey: researching…` (a claim:
+  `checking…`): the first line of what you changed last in the comment or paragraph since
+  lackey last looked, not the top of the block holding it, and the status line `researching: <the question>`, so you know something is
   spending (the hint that it is answered at save goes while it runs); saving again meanwhile does not ask the same question twice. A call that fails says
   why on its line, `could not answer: <why> · save to ask again`, and the next save
   asks again.
@@ -208,7 +209,8 @@ A mark lives on its text: it moves when lines are added above it, and goes once 
 words. A checkout or a pull (`.git/HEAD` moved) starts every look over, saying nothing.
 
 **While a task runs**, its line says so from the start (`⟳ lackey: working…`), and the mark stays
-on that line, the line where you asked, until the task ends, even while it writes other files;
+on that line, the line you wrote (the first line of what you changed last in the comment or
+paragraph since lackey last looked, not the top of the block holding it), until the task ends, even while it writes other files;
 lines added or removed above it, by you or by the task, carry it along. It
 says how far along the task is, what it does now, what it has spent and how long it has run:
 
@@ -634,7 +636,7 @@ box, no picker (the picker is only for a command's permission).
 - **An answer written somewhere else.** Text you write away from the question (under the
   instruction while the question is in the note, say) is not the answer by position. While a
   task waits, Jev is asked one more yes-or-no about each new piece of text: is this the answer
-  to the open question? When it says yes, the text's line says `lackey: this reads as your
+  to the open question? When it says yes, the text's line says `this reads as your
   answer to "…" · its action sends it` and offers *lackey: send this as your answer to "…"*
   in place of *do this*, and the do-this key (`<leader>ma`, `ctrl+m a`) runs it. It is never
   sent unasked, and saving sends nothing. Once it is sent, or the question is answered another
