@@ -210,8 +210,9 @@ fn verdict_with_answer(answers: &[Weighed], waiting: Option<&WaitingQuestion>) -
     }
 }
 
-/// The triaged regions, each instruction among them told whether it carries on the task that
-/// finished its turn in this file, when one did: Jev's word when it can be asked, else none.
+/// The triaged regions, each instruction among them told whether it carries on the latest task
+/// asked in this file, when that task finished its turn: Jev's word when it can be asked, else
+/// none.
 fn with_continuing(
     triaged: Vec<(Region, Triaged)>,
     file: &str,

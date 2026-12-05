@@ -4000,6 +4000,49 @@ fn a_continue_on_a_session_that_is_gone_says_so_and_as_a_new_task_stays_on_the_l
     a.s.stop();
 }
 
+/// Only the latest task asked in the file can be continued (R4). The instruction after a task
+/// that failed is offered as a new task, though Jev would say it carries on the finished task
+/// before: that task is not reached back for.
+#[test]
+fn after_a_task_that_failed_an_instruction_is_offered_only_as_a_new_task() {
+    let jev = StubJev::saying("instruction", 0.9, 0.9).continuing(0.8);
+    let a = finished_task(Some(jev), vec![Step::Finish(0.2)], Vec::new());
+    let s = &a.s;
+    s.type_text(ASKED_IN, FOLLOW_UP);
+    s.marks_until(ASKED_IN, |marks| {
+        marks.iter().any(|mark| mark.message.contains("continues"))
+    });
+    s.run_action(ASKED_IN, 4, "lackey: do this as a new task");
+    let ended = s.shown_message("lackey: ");
+    state_holds(&a.project, s, "tasks.jsonl", r#""state":"failed""#);
+    let records = task_records(&a.project);
+    assert_eq!(records[1]["state"], "failed", "{ended} {records:?}");
+
+    s.type_text(
+        ASKED_IN,
+        &format!("{FOLLOW_UP}    save(booking_id)\n    # and email the owner\n"),
+    );
+    let marks = s.marks_until(ASKED_IN, |marks| {
+        marks.iter().any(|mark| mark.range.start.line == 5)
+    });
+    let mark = marks
+        .iter()
+        .find(|mark| mark.range.start.line == 5)
+        .unwrap();
+    assert!(!mark.message.contains("continues"), "{marks:?}");
+    let titles = s.titles(ASKED_IN, 6);
+    let offers: Vec<&String> = titles
+        .iter()
+        .filter(|title| title.starts_with("lackey: do this"))
+        .collect();
+    assert_eq!(offers.len(), 1, "{titles:?}");
+    assert!(
+        offers[0].starts_with("lackey: do this \u{b7} ~$"),
+        "{titles:?}"
+    );
+    a.s.stop();
+}
+
 #[test]
 fn an_instruction_jev_says_is_new_work_is_offered_as_always() {
     let jev = StubJev::saying("instruction", 0.9, 0.9).continuing(0.1);

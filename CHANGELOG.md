@@ -17,6 +17,10 @@
   uncommitted changes and every new file's name (was 300 lines and 20 names); the researcher's
   `glob` lists every match (was 200); conjure keeps every drop it leaves for scry until its change
   is undone (was the newest 20).
+- **Only the latest task in a file can be continued.** When the latest task asked in the file
+  failed, was stopped or was undone, a new instruction there runs as a new task; lackey no longer
+  reaches back to an older finished task, whose session remembers the work you threw away.
+- **VS Code: do this asks which offer.** Where an instruction may continue a finished task, `ctrl+m a` shows a quick pick of the two offers, as Neovim does; one offer still runs directly.
 
 ## 0.15.0 — 2026-12-04
 

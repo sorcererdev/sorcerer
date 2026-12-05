@@ -49,6 +49,10 @@ jobs:
       - if: matrix.os == 'ubuntu-latest'
         run: bash scripts/layers-test
       - if: matrix.os == 'ubuntu-latest'
+        run: scripts/conflict-markers
+      - if: matrix.os == 'ubuntu-latest'
+        run: bash scripts/conflict-markers-test
+      - if: matrix.os == 'ubuntu-latest'
         run: scripts/platform
       - if: matrix.os == 'ubuntu-latest'
         run: bash scripts/platform-test

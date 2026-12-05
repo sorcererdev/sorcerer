@@ -355,7 +355,7 @@ are your code-action key's. The keys:
 
 | key | does |
 |---|---|
-| `<leader>ma`, `<leader>mla` | do this: `lackey: do this` on the line, whatever its price; on an answer you typed under lackey's question, `lackey: send this answer`; on text lackey took for the answer to its open question, `lackey: send this as your answer to "…"`; where an instruction may continue a finished task, Neovim asks which of the two offers, and VS Code's `ctrl+m a` runs the first (`continues "…"`); on a line with none of these it says `lackey: no offer on this line` and why |
+| `<leader>ma`, `<leader>mla` | do this: `lackey: do this` on the line, whatever its price; on an answer you typed under lackey's question, `lackey: send this answer`; on text lackey took for the answer to its open question, `lackey: send this as your answer to "…"`; where an instruction may continue a finished task, Neovim and VS Code ask which of the two offers (VS Code with a quick pick, `What should lackey do?`; a line with one offer runs it directly); on a line with none of these it says `lackey: no offer on this line` and why |
 | `<leader>mq`, `<leader>mlq` | stop the running task (`lackey: Stop this task`) |
 | `<leader>mld` | show the diff of the task in this file (`lackey: Show diff`) |
 | `<leader>mlz` | undo the task (`lackey: Undo this task`) |
@@ -419,7 +419,7 @@ line a finished task changed. The keys, the same letters as Neovim's:
 
 | keys | does |
 |---|---|
-| `ctrl+m a`, `ctrl+m l a` | do this, whatever its price (where an instruction may continue a finished task, the first offer: `continues "…"`); on your answer under lackey's question, or on text lackey took for that answer, send it |
+| `ctrl+m a`, `ctrl+m l a` | do this, whatever its price (where an instruction may continue a finished task, a quick pick asks which of the two offers; one offer runs directly); on your answer under lackey's question, or on text lackey took for that answer, send it |
 | `ctrl+m q`, `ctrl+m l q` | stop the running task |
 | `ctrl+m l d` | show the diff of the task in this file |
 | `ctrl+m l z` | undo the task |
@@ -658,12 +658,16 @@ The first resumes the earlier task's Claude Code session, so the agent remembers
 and why; every permission and fence is passed again, as on any resume. The second starts a
 fresh session, as always. When Jev says the instruction is new work, only the usual *do this*
 is offered. Without Jev nothing decides in its place: only *do this as a new task* is offered,
-and it says `continuing needs Jev`. The task considered is the latest that finished its turn
-in that file; one that failed, was stopped, interrupted or undone is not carried on.
+and it says `continuing needs Jev`. Only the latest task asked in that file can be continued,
+and only when it finished its turn. When that task failed, was stopped, interrupted or undone,
+or waits on its question, nothing is offered to continue and the instruction runs as a new
+task: an older task that finished is not reached back for, since its session remembers the
+work you since threw away.
 
 Continuing is refused, with `lackey: task … cannot be continued · do this as a new task`, when
-the earlier task is no longer `done` or `kept`, when a task that already carried it on still
-waits on its question (answer that one first), and when its session was found gone before.
+the earlier task is no longer `done` or `kept`, when it is not the latest task asked in the
+file you wrote the instruction in, when a task that already carried it on still waits on its
+question (answer that one first), and when its session was found gone before.
 When the session turns out to be gone at the start (Claude Code deletes old sessions), nothing
 runs and nothing is spent: the new task ends `failed` with `lackey: the earlier task could not
 be continued (its session is gone) · nothing was spent · do this as a new task`, and *do this
