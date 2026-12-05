@@ -178,7 +178,10 @@ a new file, `a/` and `b/` paths, built by `file_patch_text` from the same `hunks
    `Site.notes` is the `InstructionNotes` (`domain/instruction_note.rs`) of the unit: its
    `conjure:` comment lines (by `CommentMarks::inside`) in the unit and the comment lines just
    above; `changed_file` in `check.rs` runs `removed_from` over a file that changed, so the
-   landed text never holds a note the change fulfils; a file equal to its base stays no change.
+   landed text never holds a note the change fulfils; `situation_for` also passes the lines
+   (`InstructionNotes::lines`) as `Situation.person_notes`, which `person_notes_lines` in
+   `domain/situation.rs` renders after the finding asked and before the cursor as the request,
+   so the writer does what the note asks and does not fix a bug it sees instead; a file equal to its base stays no change.
 2. **The day.** `spent_since` over the ledger's `conjure` errands, the user's local day;
    `day_allows` refuses a first call at or over `budget_per_day`, and Try harder also when
    its $0.25 would pass it.

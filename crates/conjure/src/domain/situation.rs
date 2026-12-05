@@ -54,6 +54,9 @@ pub struct Situation {
     pub session: String,
     /// The finding the person asked to conjure for, when they did.
     pub finding_asked: Option<ScryNote>,
+    /// The `conjure:` note lines the person left in the unit or just above it, as written
+    /// (`// conjure: write the missing test`). They are the job.
+    pub person_notes: Vec<String>,
     pub notes: Vec<ScryNote>,
     pub rules: String,
     /// Files that belong in the situation but that models may not read (fenced); the text
@@ -83,7 +86,7 @@ pub enum GuideNotRead {
 }
 
 /// The situation as the writer reads it, one line after another: the finding asked for (when
-/// there is one), the language, where the cursor is, the file, its test file (or where it would
+/// there is one), the person's `conjure:` notes (when there are any), the language, where the cursor is, the file, its test file (or where it would
 /// go), the guide of the hole under the cursor (when it names one), the related files, what the person has been doing, scry's findings, the project's rules.
 ///
 /// Example: for `Cancel.handle` at line 40 of `src/cancel.py` it begins
@@ -92,6 +95,7 @@ pub enum GuideNotRead {
 pub fn situation_text(s: &Situation) -> String {
     let lines: Vec<String> = [
         finding_asked_lines(s),
+        person_notes_lines(&s.person_notes),
         head_lines(s),
         file_lines(s),
         test_file_lines(s),
@@ -118,6 +122,24 @@ fn finding_asked_lines(s: &Situation) -> Vec<String> {
             String::new(),
         ],
     }
+}
+
+/// The person's own `conjure:` notes, as the job: what they ask is done, and a bug seen on the
+/// way is at most named in the goal.
+///
+/// Example: for `// conjure: write the missing test` the text says the person left that note,
+/// that doing what it asks is the step, and that another problem may be mentioned in the goal
+/// but is not fixed instead.
+fn person_notes_lines(notes: &[String]) -> Vec<String> {
+    if notes.is_empty() {
+        return vec![];
+    }
+    let heading = "The person left you these notes in the code. They are the request: the step is to do what they ask. If you see another problem on the way, you may mention it in the goal, but do not fix it instead of the asked work:";
+    [heading.to_string()]
+        .into_iter()
+        .chain(notes.iter().map(|note| format!("- {note}")))
+        .chain([String::new()])
+        .collect()
 }
 
 fn head_lines(s: &Situation) -> Vec<String> {

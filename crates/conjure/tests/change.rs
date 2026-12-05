@@ -52,6 +52,7 @@ fn fixed_situation() -> Situation {
         }],
         session: "diff --git a/x b/x\n+changed\n".into(),
         finding_asked: Some(note("handle returns before refunding", false)),
+        person_notes: vec![],
         notes: vec![note("a note", false), note("an old note", true)],
         rules: "A booking app.\n\n- Money is cents.".into(),
         left_out: vec![],
@@ -105,6 +106,7 @@ fn a_situation_with_no_test_file_and_nothing_else_says_so() {
         related: vec![],
         session: "  \n".into(),
         finding_asked: None,
+        person_notes: vec![],
         notes: vec![],
         rules: String::new(),
         ..fixed_situation()
@@ -887,6 +889,57 @@ fn a_finding_asked_leads_the_situation() {
     unknown.finding = Some("nope".into());
     let e = conjure_change(&unknown, &rig.deps()).unwrap_err();
     assert!(e.text().contains("nope"), "{}", e.text());
+}
+
+/// dry-run bug 6: a `conjure:` note in the body is the person's request, shown before the file.
+#[test]
+fn a_conjure_note_in_the_unit_reaches_the_writer_as_the_request() {
+    let d = cart_project();
+    write(
+        d.path(),
+        "src/shop/cart.py",
+        "class Cart:\n    def total(self):\n        # conjure: write the missing test from the doc's two examples\n        pass\n",
+    );
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    conjure_change(&ask("src/shop/cart.py", 2), &rig.deps()).unwrap();
+    let shown = &rig.writer.situations()[0];
+    let note = "- # conjure: write the missing test from the doc's two examples";
+    assert!(
+        shown.contains("They are the request: the step is to do what they ask"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("do not fix it instead of the asked work"),
+        "{shown}"
+    );
+    let at = shown.find(note).expect(shown);
+    assert!(
+        at < shown.find("File src/shop/cart.py:").unwrap(),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_situation_with_no_person_notes_says_nothing_of_them() {
+    let text = situation_text(&fixed_situation());
+    assert!(!text.contains("The person left you"), "{text}");
+}
+
+#[test]
+fn person_notes_come_after_the_finding_asked_and_before_the_cursor() {
+    let s = Situation {
+        person_notes: vec!["// conjure: do the thing".into()],
+        ..fixed_situation()
+    };
+    let text = situation_text(&s);
+    let finding = text
+        .find("The person asked you to conjure for this finding")
+        .unwrap();
+    let notes = text.find("- // conjure: do the thing").unwrap();
+    assert!(
+        finding < notes && notes < text.find("The cursor is in").unwrap(),
+        "{text}"
+    );
 }
 
 #[test]
