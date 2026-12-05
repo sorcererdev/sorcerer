@@ -2954,7 +2954,9 @@ Coloured by what each part is when the output is a terminal (`NO_COLOR` turns it
 when the tests passed (or none ran), 1 when one failed (or the run was stopped), 2 when the run was
 broken (it did not compile: `broken: error[E0425]: …` with the whole output) or nothing could run.
 Nothing is cut: every line of output is kept. Tests run on the files as saved, in the project, so
-the runner's own build cache is used. ctrl-c stops the run and everything it started.
+the runner's own build cache is used. ctrl-c (or the terminal closing, or a termination signal) stops the run and everything it
+started. A test file or a report outside the project (an absolute path, or one with `..`) is
+refused, and so is a test id or a file id that starts with `-`.
 `:cexpr system('spellbook test --quickfix')` fills vim's quickfix list.
 
 The last run is kept whole in `.sorcerer/state/tests/last.json`, with what was asked (the place,
@@ -2971,9 +2973,12 @@ project`.
 ### Tests in the editor
 
 The editor's server runs the same commands, only in a project on your trust list with these very
-commands: `spellbook trust` lists each `[test]` command beside the sequences' checks (an argument
-holding a space, a quote or a control character is shown quoted), and a changed command needs
-`spellbook trust` again. Until then the test actions are not offered. On every line of a file that has a test file (or is one),
+settings: `spellbook trust` lists every key of each language's `[test]` table (and of its
+`[imports]` when your project sets one, since the test ids are made from it) beside the sequences'
+checks, since each changes what runs, where, or what is read and removed (an argument holding
+anything but printable ASCII, letters and digits, or a space between words, is shown quoted). Any
+changed key needs `spellbook trust` again; until then nothing runs and the test actions are not
+offered. On every line of a file that has a test file (or is one),
 the server offers `spellbook: Test here`, `spellbook: Test this file` and `spellbook: Go to tests`
 (in a test file, `spellbook: Go to the code`), so any editor's code-action menu runs them. A run
 shows a progress line, and each failure is an error on its test (source `spellbook test`, with

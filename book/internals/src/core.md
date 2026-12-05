@@ -393,7 +393,10 @@ spellbook installed.
   is `.sorcerer/state/tests/last.json`. Its `command` and `dir` are a record only: the state
   file is the project's (a repository can carry one), so `plan_last` asks the `RunRequest` again of
   the current, trusted table and `plan_failed` runs the failed names through `plan_ids`; a file it
-  names must be a plain path inside the project (`inside_project`).
+  names must be a plain path inside the project (`inside_project`). The same check holds every pair
+file `role_of` gives (a `..` in `tests_for` or `dir_replace` is refused) and `[test] report`
+(`plain_report`); `run_dir` compares canonical paths, so neither a `..` nor a link takes the run
+outside; a filled `{= file_id =}` that starts with `-` is `OptionLikeId` too.
 - `results_view.rs`: `results_view(run, KeysLine, project_file)` and `running_view`/
   `output_line` draw `ViewLine { text, spans: [RoleSpan { start, end, role }], target, fold }`,
   spans in UTF-16 code units, roles a fixed set (`passed failed broken skipped name message

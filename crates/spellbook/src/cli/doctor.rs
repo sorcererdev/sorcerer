@@ -24,7 +24,7 @@ use crate::adapters::jsonl_generation_store::JsonlGenerationStore;
 use crate::adapters::regions_toml::load_regions;
 use crate::adapters::rules_toml::{RULES_FILE, load_rules};
 use crate::adapters::sequence_dir::{
-    checks_trusted, sequence_trust_reasons, test_command_trust_reasons,
+    checks_trusted, sequence_trust_reasons, test_setting_trust_reasons,
 };
 use crate::domain::config::spellbook_config;
 use crate::domain::finding::{REGION_BROKEN, REGION_NOT_SET_UP, REGION_STALE};
@@ -200,12 +200,12 @@ fn conjure_row(env: &dyn Env) -> String {
 fn trust_row(project: &Project, list: Option<&TrustList>) -> String {
     let server_needs_it = !needs_trust(project).is_empty();
     let checks_need_it = !sequence_trust_reasons(&project.root).is_empty()
-        || !test_command_trust_reasons(&project.root).is_empty();
+        || !test_setting_trust_reasons(project).is_empty();
     if !server_needs_it && !checks_need_it {
         return "not needed".into();
     }
     let root_trusted = list.is_some_and(|list| list.is_trusted(&project.root));
-    let checks = checks_trusted(list, &project.root);
+    let checks = checks_trusted(list, project);
     match (root_trusted, checks, server_needs_it, checks_need_it) {
         (true, Trusted::Yes, _, _) | (true, _, _, false) => "trusted".into(),
         (true, Trusted::No, _, true) => {

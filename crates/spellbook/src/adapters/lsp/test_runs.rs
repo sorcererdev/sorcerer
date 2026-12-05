@@ -22,6 +22,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
 
 use lsp_server::ResponseError;
 use lsp_types::{
@@ -61,9 +62,17 @@ const SOURCE: &str = "spellbook test";
 #[derive(Default)]
 pub(super) struct TestRuns {
     next: AtomicU64,
-    going: std::sync::Mutex<Option<(u64, StopFlag)>>,
+    going: std::sync::Mutex<Option<RunGoing>>,
     /// Each failure's diagnostic, by the path the editor names its file with.
     failures: std::sync::Mutex<HashMap<PathBuf, Vec<FailureMark>>>,
+}
+
+/// The run going: its number, the flag that stops it, and what ends when its programs are
+/// gone (the run's thread drops the other end once the runner has stopped its whole group).
+struct RunGoing {
+    id: u64,
+    flag: StopFlag,
+    gone: mpsc::Receiver<()>,
 }
 
 /// A failure's diagnostic, and what tells when it no longer holds: the test's name and its
@@ -76,30 +85,46 @@ pub(super) struct FailureMark {
 }
 
 impl TestRuns {
-    /// Stops the run going, if one is; answers whether one was.
+    /// Stops the run going, if one is; answers whether one was. Does not wait.
     pub(super) fn stop(&self) -> bool {
-        match lock(&self.going).take() {
-            Some((_, flag)) => {
-                flag.raise();
-                true
-            }
-            None => false,
+        self.stopped().is_some()
+    }
+
+    /// Stops the run going and waits until its programs are gone: the server is about to
+    /// exit, and nothing else would stop them. (Waiting is bounded: the runner kills the whole
+    /// group as soon as it sees the flag, then reads what is left of its output.)
+    pub(super) fn stop_and_wait(&self) {
+        if let Some(gone) = self.stopped() {
+            let _ = gone.recv();
         }
     }
 
-    /// Makes a new run the one going, stopping the one before: its number and its flag.
-    fn start(&self) -> (u64, StopFlag) {
+    /// Raises the flag of the run going and forgets it; its `gone` end, when there was one.
+    fn stopped(&self) -> Option<mpsc::Receiver<()>> {
+        let going = lock(&self.going).take()?;
+        going.flag.raise();
+        Some(going.gone)
+    }
+
+    /// Makes a new run the one going, stopping the one before: its number, its flag, and the
+    /// end its thread drops once its programs are gone.
+    fn start(&self) -> (u64, StopFlag, mpsc::Sender<()>) {
         self.stop();
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let flag = StopFlag::default();
-        *lock(&self.going) = Some((id, flag.clone()));
-        (id, flag)
+        let (sender, gone) = mpsc::channel();
+        *lock(&self.going) = Some(RunGoing {
+            id,
+            flag: flag.clone(),
+            gone,
+        });
+        (id, flag, sender)
     }
 
     /// Forgets the run if it is still the one going.
     fn ended(&self, id: u64) {
         let mut going = lock(&self.going);
-        if going.as_ref().is_some_and(|(going_id, _)| *going_id == id) {
+        if going.as_ref().is_some_and(|run| run.id == id) {
             *going = None;
         }
     }
@@ -157,7 +182,7 @@ impl Server {
             Ok(asked) => asked,
             Err(e) => return reply.send(Err(e)),
         };
-        if checks_trusted(self.cfg.trust.as_ref(), &wired.project.root) == Trusted::No {
+        if checks_trusted(self.cfg.trust.as_ref(), &wired.project) == Trusted::No {
             return reply.send(Ok(stop(NOT_TRUSTED)));
         }
         let tests = ProjectTests::new(wired.project.clone(), wired.view.cache().clone());
@@ -168,10 +193,10 @@ impl Server {
             Ok(planned) => self.with_unsaved(wired, planned),
             Err(sentence) => return reply.send(Ok(stop(&sentence))),
         };
-        let (id, flag) = self.test_runs.start();
+        let (id, flag, gone) = self.test_runs.start();
         reply.send(Ok(json!({ "run": id, "title": planned.title })));
         let server = Arc::clone(self);
-        std::thread::spawn(move || server.run_tests(&tests, &planned, id, &flag));
+        std::thread::spawn(move || server.run_tests(&tests, &planned, id, &flag, gone));
     }
 
     /// What the argument asks, with its file from the project's root.
@@ -217,7 +242,14 @@ impl Server {
     /// Story: draw the run starting; run it, appending each line and counting the results on
     /// the progress line; show its failures as diagnostics; draw the results (or, for an
     /// editor that draws none, say how it went).
-    fn run_tests(&self, tests: &ProjectTests, planned: &PlannedRun, id: u64, flag: &StopFlag) {
+    fn run_tests(
+        &self,
+        tests: &ProjectTests,
+        planned: &PlannedRun,
+        id: u64,
+        flag: &StopFlag,
+        gone: mpsc::Sender<()>,
+    ) {
         let project_file = |path: &str| tests.project_file(&planned.dir, path);
         let draws = self.client.handles(TEST_RUN_NOTIFICATION);
         self.notify_run(
@@ -247,6 +279,7 @@ impl Server {
                 }
             },
         );
+        drop(gone);
         self.test_runs.ended(id);
         self.show_failures(tests, &run);
         let view = results_view(&run, ViewFor::Editor, &project_file);
@@ -312,9 +345,14 @@ impl Server {
             .collect();
         let cleared: BTreeSet<PathBuf> = {
             let mut failures = lock(&self.test_runs.failures);
-            // A run of every test covers every test shown, whatever file holds it.
+            // A run of every test covers every test of its language shown, whatever file holds
+            // it (another language's tests are not its run_all's).
             let cleared: BTreeSet<PathBuf> = match run.request {
-                RunRequest::All { .. } => failures.keys().cloned().collect(),
+                RunRequest::All { .. } => failures
+                    .keys()
+                    .filter(|path| self.is_of_language(tests, path, &run.language))
+                    .cloned()
+                    .collect(),
                 _ => covered.clone(),
             };
             for path in &cleared {
@@ -326,6 +364,13 @@ impl Server {
         for path in cleared.union(&covered) {
             self.republish(path);
         }
+    }
+
+    /// Whether the file the editor names belongs to the language.
+    fn is_of_language(&self, tests: &ProjectTests, path: &Path, language: &str) -> bool {
+        project_relative(&tests.project, path)
+            .and_then(|file| tests.project.languages.for_path(&file))
+            .is_some_and(|found| found.name == language)
     }
 
     /// After a save: the failures of tests whose text changed (or that are gone) no longer

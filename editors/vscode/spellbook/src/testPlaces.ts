@@ -8,7 +8,8 @@ export interface Place {
   label: string;
 }
 
-// The answer: places, a path to create when no counterpart exists yet, or `stop`, a sentence.
+// The answer: places, the URI of a file to create when no counterpart exists yet (a `file://`
+// URI, as the server sends every place), or `stop`, a sentence.
 export interface TestsForAnswer {
   places?: Place[];
   missing?: string;
@@ -20,19 +21,19 @@ export type PlacesAction =
   | { kind: 'say'; text: string }
   | { kind: 'nothing' }
   | { kind: 'pick'; places: Place[] }
-  | { kind: 'create'; path: string };
+  | { kind: 'create'; uri: string };
 
 // placesAction is what to do with an answer. With exactly one place the server has already
-// opened it, so nothing is left to do; with several the person picks one; with a `missing` path
+// opened it, so nothing is left to do; with several the person picks one; with a `missing` URI
 // and no place, the file does not exist yet and opens as a new unsaved document.
 //
-// Example: two places (`tests/a.rs`, `tests/b.rs`) give a pick; none and `missing: src/a.rs`
-// give a create.
+// Example: two places (`tests/a.ext`, `tests/b.ext`) give a pick; none and
+// `missing: file:///w/src/a_test.ext` give a create of that URI.
 export function placesAction(answer: TestsForAnswer): PlacesAction {
   if (answer.stop) return { kind: 'say', text: answer.stop };
   const places = answer.places ?? [];
   if (places.length > 1) return { kind: 'pick', places };
   if (places.length === 1) return { kind: 'nothing' };
-  if (answer.missing) return { kind: 'create', path: answer.missing };
+  if (answer.missing) return { kind: 'create', uri: answer.missing };
   return { kind: 'nothing' };
 }

@@ -85,10 +85,10 @@ impl Product for SpellbookServer {
         }
     }
 
-    /// The checks and the test run still going are stopped, with everything they started:
-    /// nothing else would stop them once the server is gone.
+    /// The checks and the test run still going are stopped, with everything they started,
+    /// and waited for: nothing else would stop them once the server is gone.
     fn shutdown(&mut self) {
         self.server.checks.stop_all();
-        self.server.test_runs.stop();
+        self.server.test_runs.stop_and_wait();
     }
 }

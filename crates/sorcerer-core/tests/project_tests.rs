@@ -794,7 +794,7 @@ fn the_last_run_again_runs_the_current_tables_command_never_a_stored_one() {
         file: "../elsewhere.rs".into(),
     });
     let e = tests.plan_asked(&TestsAsked::Last).unwrap_err();
-    assert!(e.contains("not a file in this project"), "{e}");
+    assert!(e.contains("not a path inside this project"), "{e}");
     planted(RunRequest::Ids {
         ids: vec!["--logfile=/tmp/x".into()],
     });
@@ -936,4 +936,28 @@ fn a_workspace_crates_test_ids_name_files_from_the_crate() {
         .unwrap();
     assert_eq!(planned.command.args, ["runner", "a::workout::tests::"]);
     assert!(planned.dir.ends_with("crates/app"), "{:?}", planned.dir);
+}
+
+/// F1: a pair file outside the project (a `..` in `tests_for`) and a file id that would be an
+/// option are refused before anything runs.
+#[test]
+fn a_pair_outside_the_project_and_an_option_like_file_id_are_refused() {
+    let outside = rust_test_table(RUN_KEYS).replace(
+        "tests_for = \"{= dir =}/{= stem =}_test.rs\"",
+        "tests_for = \"../outside/{= stem =}_test.rs\"",
+    );
+    let (_d, tests) = rust_project(&outside, Some(RUST_TESTS_SCM));
+    let e = tests.pair_of(Path::new(CODE)).unwrap_err();
+    assert!(e.contains("not a path inside this project"), "{e}");
+    let option = rust_test_table(RUN_KEYS).replace(
+        "file_id = \"{= code_module =}::tests::\"",
+        "file_id = \"--logfile=/tmp/x\"",
+    );
+    let (_d, tests) = rust_project(&option, Some(RUST_TESTS_SCM));
+    let e = tests
+        .plan_asked(&sorcerer_core::adapters::project_tests::TestsAsked::File {
+            file: TESTS.into(),
+        })
+        .unwrap_err();
+    assert!(e.contains("starts with -"), "{e}");
 }

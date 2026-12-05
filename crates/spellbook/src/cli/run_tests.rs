@@ -217,7 +217,7 @@ fn quickfix_lines(run: &TestRun) -> Vec<String> {
 
 /// The file and line `FILE:LINE` names, or the file alone; the line counted from 1.
 ///
-/// Example: `src/a.rs:4` is `("src/a.rs", Some(4))`; `src/a.rs` is `("src/a.rs", None)`.
+/// Example: `src/a.ext:4` is `("src/a.ext", Some(4))`; `src/a.ext` is `("src/a.ext", None)`.
 pub(super) fn place_in(at: &str) -> (&Path, Option<u32>) {
     match at
         .rsplit_once(':')

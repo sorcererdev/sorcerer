@@ -1647,14 +1647,15 @@ writes `path:line:1: label: message` a failure with a place. `cli/tests_for.rs` 
 describes each language with a `[test]` or a `tests.scm` (`language_tests_text`: the runner's
 program and `Env::which`, `test_patterns_in` counts `@test` captures, the table's origin).
 
-**Trust.** `adapters/sequence_dir.rs::test_command_trust_reasons` reads each
-`.sorcerer/languages/<name>/language.toml`'s `[test] run_tests`, `run_file` and `run_all` loosely
-(`test_commands_declared`, as `DeclaredCheck`s keyed `<file> [test] <key>`; the folders listed and
-read exactly as `grammar.rs::project_layers` loads them, a name that is not UTF-8 included, so the
-digest covers every language the loader runs), and `checks_digest`
-hashes them after the sequences' checks, so a project with no `[test]` command keeps its digest and
-a changed command needs `spellbook trust` again. `cli/trust.rs::test_commands_text` lists them, each command through `shown_command` (an argument
-with a space outside a `{= … =}` slot, a quote or a control character quoted);
+**Trust.** `adapters/sequence_dir.rs::test_setting_trust_reasons(project)` lists every key of
+each project-layer `[test]` (and project-layer `[imports]`) of the loaded `Project`
+(`test_settings_declared`, `settings_of`, nested tables as dotted keys), and `checks_digest(project)`
+hashes them after the sequences' checks; `checks_trusted` and `trust_checks` take the `Project`, so
+the server's answer is about the very value its command is built from (no second read of the disk),
+and a project with no `[test]` keeps its digest.
+`cli/trust.rs::test_commands_text` lists them, each value through `shown_command` (an argument
+with a space outside a `{= … =}` slot, a quote, or any character that is not printable ASCII or a
+letter or digit, quoted);
 `doctor`'s `trust_row` counts them as checks.
 
 **In the server.** `adapters/lsp/test_runs.rs`. `Server::test` (`spellbook.test [{ uri,
@@ -1681,7 +1682,11 @@ mark), and republishes them; a run that did not end `Passed` or `Failed` changes
 editor opens it) answer at once. `code_actions.rs::test_actions` offers `spellbook: Test here`,
 `spellbook: Test this file` and `spellbook: Go to tests` (`Go to the code` when `role_of` says the
 file is a test file) on any line of a paired file while `checks_trusted` is `Yes`, from the tables alone.
-`Product::shutdown` stops the run going.
+`Product::shutdown` stops the run going and waits until its programs are gone
+(`TestRuns::stop_and_wait`: the run's thread drops its end of `RunGoing::gone` once the runner
+has stopped the group). A green run of every test clears the marks of its own language's files
+only (`is_of_language`). The command line's `ctrlc` handler has the `termination` feature, so a
+termination signal or a closed terminal stops the run too.
 
 ## Why a grammars port
 

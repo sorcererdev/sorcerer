@@ -92,7 +92,7 @@ impl Server {
         path: &Path,
     ) -> Vec<CodeActionOrCommand> {
         if !model_action_wanted(params)
-            || checks_trusted(self.cfg.trust.as_ref(), &project.root) == Trusted::No
+            || checks_trusted(self.cfg.trust.as_ref(), project) == Trusted::No
         {
             return Vec::new();
         }

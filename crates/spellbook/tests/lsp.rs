@@ -543,7 +543,7 @@ fn an_untrusted_project_is_refused() {
     ] {
         assert_eq!(s.command(command, arguments), json!({ "stop": sentence }));
     }
-    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
     assert!(s.command("spellbook.generators", json!([])).is_array());
     s.stop();
 }
@@ -3180,7 +3180,7 @@ fn lsp_steps_without_a_root_answers_for_the_first() {
 fn lsp_check_replies_when_done() {
     let dir = stash_checked_by(&passing_check(), 30);
     let s = served(dir.path());
-    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
     let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
     assert_eq!(reply["trusted"], true, "{reply}");
     assert_eq!(reply["steps"][1]["status"], "done", "{reply}");
@@ -3190,7 +3190,7 @@ fn lsp_check_replies_when_done() {
 
     let dir = stash_checked_by(&failing_check(), 30);
     let s = served(dir.path());
-    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
     let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
     assert_eq!(reply["steps"][1]["status"], "partial", "{reply}");
     assert_eq!(reply["steps"][1]["check"]["state"], "failed");
@@ -3210,7 +3210,7 @@ fn lsp_check_replies_when_done() {
 fn an_open_buffer_that_differs_is_named() {
     let dir = stash_checked_by(&passing_check(), 30);
     let s = served(dir.path());
-    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
     s.open(STOW_FILE);
     s.notify(
         "textDocument/didChange",
@@ -3254,7 +3254,7 @@ fn an_open_buffer_that_differs_is_named() {
 fn a_file_changed_on_disk_under_an_old_buffer_is_not_passed() {
     let dir = stash_checked_by(&passing_check(), 30);
     let s = served(dir.path());
-    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
     s.open(STOW_FILE);
     let reply = s.command("spellbook.check", json!(["stash", "Workout", 2]));
     assert_eq!(reply["steps"][1]["status"], "done", "{reply}");
@@ -3278,7 +3278,7 @@ fn a_file_changed_on_disk_under_an_old_buffer_is_not_passed() {
 fn an_old_record_names_the_open_buffer_that_differs() {
     let dir = stash_checked_by(&passing_check(), 30);
     let s = served(dir.path());
-    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
     s.command("spellbook.check", json!(["stash", "Workout", 2]));
     let record = std::fs::read_to_string(dir.path().join(WORKOUT_RECORD)).unwrap();
     let old: String = record
@@ -3467,7 +3467,7 @@ fn served_tests(dir: &Path) -> Served {
         json!({ "window": { "showDocument": { "support": true }, "workDoneProgress": true } }),
         json!({ "handles": ["sorcerer/testRun"] }),
     );
-    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
     s
 }
 
@@ -3615,7 +3615,7 @@ fn a_green_run_of_every_test_clears_the_failures_shown() {
     };
     assert!(has_failure(&s.marks(support::WORKOUT_TEST)));
     support::make_the_runner_pass(dir.path());
-    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
     s.command("spellbook.test", json!([{ "scope": "all" }]));
     test_run_note(&s, "ended");
     assert!(!has_failure(&s.marks(support::WORKOUT_TEST)));
@@ -3628,5 +3628,56 @@ fn a_project_not_trusted_with_its_test_commands_offers_no_test_actions() {
     let dir = support::tests_project();
     let s = served(dir.path());
     assert!(every_code_action(&s, support::WORKOUT, 8).is_empty());
+    s.stop();
+}
+
+/// F1: every key of `[test]` is trusted, not only the commands. A project trusted, then changed
+/// in a key that is no command (a report path outside the project), runs nothing and removes
+/// nothing until `spellbook trust` again.
+#[test]
+fn a_test_key_changed_after_trust_runs_nothing_until_trusted_again() {
+    let dir = support::tests_project();
+    let s = served_tests(dir.path());
+    let victim = dir.path().parent().unwrap().join(format!(
+        "victim-{}.txt",
+        dir.path().file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::write(&victim, "keep me").unwrap();
+    let file = dir.path().join(".sorcerer/languages/rust/language.toml");
+    let table = std::fs::read_to_string(&file).unwrap().replace(
+        "format = \"lines\"",
+        &format!(
+            "format = \"junit-xml\"\nreport = \"../{}\"",
+            victim.file_name().unwrap().to_string_lossy()
+        ),
+    );
+    std::fs::write(&file, table).unwrap();
+    let reply = s.command(
+        "spellbook.test",
+        json!([{ "uri": s.uri(support::WORKOUT_TEST), "scope": "file" }]),
+    );
+    assert!(
+        reply["stop"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not trusted"),
+        "{reply}"
+    );
+    assert!(victim.exists(), "nothing outside the project is removed");
+    // Trusted again, the report path outside the project is refused before anything runs.
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
+    let reply = s.command(
+        "spellbook.test",
+        json!([{ "uri": s.uri(support::WORKOUT_TEST), "scope": "file" }]),
+    );
+    assert!(
+        reply["stop"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("[test] report"),
+        "{reply}"
+    );
+    assert!(victim.exists());
+    std::fs::remove_file(&victim).unwrap();
     s.stop();
 }

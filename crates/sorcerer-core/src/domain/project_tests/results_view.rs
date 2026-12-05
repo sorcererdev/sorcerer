@@ -153,7 +153,7 @@ pub fn running_view(
 /// A line of the runner's output, indented, its first `path:line` that names a project file
 /// made its target.
 ///
-/// Example: `  thread 't' panicked at src/a.rs:4:5:` with `src/a.rs` a project file goes to
+/// Example: `  thread 't' panicked at src/a.ext:4:5:` with `src/a.ext` a project file goes to
 /// line 4 of it.
 pub fn output_line(
     line: &str,

@@ -163,7 +163,7 @@ pub enum NoTests {
 
 /// The tests for a place, by the rules at the top of this file.
 ///
-/// Example: in `workout.rs`, a line inside `Workout::add_set`, with `workout_test.rs` holding
+/// Example: in `workout.ext`, a line inside `Workout::add_set`, with `workout_test.ext` holding
 /// 14 tests of which 2 call `add_set`: those 2, why `CallersOf { unit: "Workout::add_set",
 /// count: 2 }`. Had none called it: `WholeFile`, why `NoCallerOf`.
 pub fn tests_for_place(pair: &PairRead, asked: Asked) -> Result<TestsChosen, NoTests> {
@@ -316,7 +316,7 @@ fn first_line_of(path: &Path) -> JumpPlace {
     }
 }
 
-/// The file's name without its folder: `workout_test.rs`.
+/// The file's name without its folder: `workout_test.ext`.
 pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -343,7 +343,7 @@ pub fn why_chosen_text(chosen: &TestsChosen) -> String {
     }
 }
 
-/// `no tests yet for workout.rs: they would be in src/features/workouts/domain/workout_test.rs`.
+/// `no tests yet for workout.ext: they would be in src/features/workouts/domain/workout_test.ext`.
 pub fn no_tests_text(no_tests: &NoTests) -> String {
     match no_tests {
         NoTests::NotYet { code, would_be } => format!(

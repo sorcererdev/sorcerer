@@ -214,7 +214,7 @@ class Tests {
     if (!answer) return;
     const action = placesAction(answer);
     if (action.kind === 'say') void vscode.window.showInformationMessage(action.text);
-    else if (action.kind === 'create') await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(action.path).with({ scheme: 'untitled' })));
+    else if (action.kind === 'create') await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.parse(action.uri).with({ scheme: 'untitled' })));
     else if (action.kind === 'pick') {
       const picked = await vscode.window.showQuickPick(action.places.map(place => ({ label: place.label, place })), { placeHolder: 'Which one?' });
       if (!picked) return;

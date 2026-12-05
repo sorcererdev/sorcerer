@@ -16,7 +16,7 @@ use sorcerer_core::domain::trust::{TrustReason, needs_trust};
 use sorcerer_core::ports::env::Env;
 
 use crate::adapters::sequence_dir::{
-    CheckToTrust, TestCommandToTrust, sequence_trust_reasons, test_command_trust_reasons,
+    CheckToTrust, TestSettingToTrust, sequence_trust_reasons, test_setting_trust_reasons,
     trust_checks,
 };
 
@@ -37,10 +37,10 @@ pub(super) fn trust(
         let was_there = list.revoke(root)?;
         write!(out, "{}", revoked_text(root, was_there))?;
     } else {
-        trust_checks(&list, root)?;
+        trust_checks(&list, project)?;
         let settings = needs_trust(project);
         let checks = sequence_trust_reasons(root);
-        let tests = test_command_trust_reasons(root);
+        let tests = test_setting_trust_reasons(project);
         write!(out, "{}", trusted_text(root, &settings, &checks, &tests))?;
     }
     Ok(0)
@@ -54,7 +54,7 @@ fn trusted_text(
     root: &Path,
     settings: &[TrustReason],
     checks: &[CheckToTrust],
-    tests: &[TestCommandToTrust],
+    tests: &[TestSettingToTrust],
 ) -> String {
     let details = if settings.is_empty() && checks.is_empty() && tests.is_empty() {
         "(nothing in its config needs trust today)\n".to_string()
@@ -108,9 +108,9 @@ fn checks_text(checks: &[CheckToTrust]) -> String {
     text
 }
 
-/// The `[test]` commands the editor may now run, one line a command under its file; nothing
+/// The test settings the editor may now run tests with, one line a key under its file; nothing
 /// when there are none.
-fn test_commands_text(tests: &[TestCommandToTrust]) -> String {
+fn test_commands_text(tests: &[TestSettingToTrust]) -> String {
     if tests.is_empty() {
         return String::new();
     }
@@ -120,10 +120,10 @@ fn test_commands_text(tests: &[TestCommandToTrust]) -> String {
             true => format!("  {}\n", test.file.escape_debug()),
             false => String::new(),
         };
-        let command = command_with_named_parts(&test.command);
-        format!("{heading}    [test] {:9}  {command}\n", test.key)
+        let value = command_with_named_parts(&test.value);
+        format!("{heading}    {:20}  {value}\n", test.key)
     });
-    std::iter::once("the editor may now run these test commands:\n".to_string())
+    std::iter::once("the editor may now run tests with these settings:\n".to_string())
         .chain(lines)
         .collect()
 }

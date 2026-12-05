@@ -72,8 +72,8 @@ pub enum CommandStop {
         key: &'static str,
         why: String,
     },
-    /// A test id that would reach the runner as an option (it starts with `-`): a test's name
-    /// is the project's text, and no name may become a flag.
+    /// A test id or a file id that would reach the runner as an option (it starts with `-`):
+    /// a test's name and a file's id are the project's text, and neither may become a flag.
     OptionLikeId {
         id: String,
     },
@@ -129,6 +129,9 @@ pub fn test_command(
         .map(|case| tables.expected(&slots, case))
         .collect::<Result<Vec<_>, _>>()?;
     let file_id = tables.file_id(&slots)?;
+    if file_id.starts_with('-') {
+        return Err(CommandStop::OptionLikeId { id: file_id });
+    }
     let file_values = [("file_id", file_id.as_str())];
     let args = match &chosen.chosen {
         Chosen::Cases(_) => {
@@ -302,7 +305,7 @@ fn is_ids_slot(arg: &str) -> bool {
 
 // The commands' text.
 
-/// `[test] run_file is missing for rust: add it to .sorcerer/languages/rust/language.toml`.
+/// `[test] run_file is missing for lang: add it to .sorcerer/languages/lang/language.toml`.
 pub fn command_stop_text(stop: &CommandStop) -> String {
     match stop {
         CommandStop::MissingKey { language, key } => format!(

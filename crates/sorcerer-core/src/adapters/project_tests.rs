@@ -283,12 +283,20 @@ impl ProjectTests {
         let (Some(markers), Some(tests_file)) = (&table.root, tests_file) else {
             return root.clone();
         };
+        // Compared on canonical paths: a `..` or a link must not take the run outside.
+        let Ok(canonical_root) = dunce::canonicalize(root) else {
+            return root.clone();
+        };
         root.join(tests_file)
             .ancestors()
             .skip(1)
-            .take_while(|dir| dir.starts_with(root))
+            .filter_map(|dir| dunce::canonicalize(dir).ok())
+            .take_while(|dir| dir.starts_with(&canonical_root))
             .find(|dir| markers.iter().any(|marker| dir.join(marker).exists()))
-            .map_or_else(|| root.clone(), Path::to_path_buf)
+            .map_or_else(
+                || root.clone(),
+                |dir| root.join(dir.strip_prefix(&canonical_root).unwrap_or(Path::new(""))),
+            )
     }
 
     /// Runs a planned run through the runner, telling `each` every line and every result as
@@ -364,7 +372,7 @@ impl ProjectTests {
     /// folder the run started in, then from the root. `None` when no project file is there.
     ///
     /// Example: a run in the crate `crates/app` that prints `src/a.rs:4` names
-    /// `crates/app/src/a.rs`.
+    /// `crates/app/src/a.ext`.
     pub fn project_file(&self, run_dir: &Path, path: &str) -> Option<String> {
         let root = dunce::canonicalize(&self.project.root).ok()?;
         [run_dir.join(path), self.project.root.join(path)]
@@ -409,16 +417,22 @@ impl ProjectTests {
 
 /// What a file is to its pair: a test file when `tests_for` read backwards names another
 /// file, else a code file (its own pair when `tests_for` names the file itself).
+/// A pair file must be a plain path inside the project: `tests_for` (or `dir_replace`) is the
+/// project's text, and a `..` in it would have the runner read, open or run outside.
 fn role_of(table: &TestTable, language: &Language, file: &Path) -> Result<Role, String> {
     if table.tests_for.is_none() {
         return Err(no_tests_for_text(&language.name));
     }
     if let Some(code) = code_path_of(table, language, file).filter(|code| code != file) {
-        return Ok(Role::Tests { code });
+        return Ok(Role::Tests {
+            code: inside_project(&forward_slashes(&code))?,
+        });
     }
     match tests_path_in(table, language, file).map_err(|e| e.to_string())? {
         Some(tests) if tests == file => Ok(Role::Both),
-        Some(tests) => Ok(Role::Code { tests }),
+        Some(tests) => Ok(Role::Code {
+            tests: inside_project(&forward_slashes(&tests))?,
+        }),
         None => Err(outside_dir_replace_text(file, &language.name)),
     }
 }
@@ -493,16 +507,23 @@ impl Reading {
             }),
             Some(OutputFormat::JunitXml) => Ok(Reading {
                 lines: None,
-                report: Some(PathBuf::from(
+                report: Some(plain_report(
                     table
                         .report
-                        .clone()
+                        .as_deref()
                         .ok_or_else(|| no_report_text(language))?,
-                )),
+                    language,
+                )?),
                 failures,
             }),
         }
     }
+}
+
+/// `[test] report` as a path inside the folder the run starts in: relative, no `..`. It is
+/// removed before each run and read after it, so it must never name a file elsewhere.
+fn plain_report(report: &str, language: &str) -> Result<PathBuf, String> {
+    inside_project(report).map_err(|_| report_outside_text(language, report))
 }
 
 /// What a run tells its watcher as it goes.
@@ -537,8 +558,8 @@ fn tests_file_of(scope: &RunScope) -> Option<&Path> {
     }
 }
 
-/// A file the last run names, when it is a plain path inside the project (relative, no `..`):
-/// the state file is the project's, and may say anything.
+/// A file a run would read or name, when it is a plain path inside the project (relative, no
+/// `..`): the state file and the tables are the project's, and may say anything.
 fn inside_project(file: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(file);
     let plain = path
@@ -588,8 +609,15 @@ fn several_run_all_text(languages: &[&Language]) -> String {
     )
 }
 
+fn report_outside_text(language: &str, report: &str) -> String {
+    format!(
+        "[test] report for {language} is `{report}`: it must be a relative path with no `..`, \
+         inside the folder the run starts in"
+    )
+}
+
 fn outside_the_project_text(file: &str) -> String {
-    format!("the last run names {file}, which is not a file in this project: nothing runs")
+    format!("`{file}` is not a path inside this project (relative, with no `..`): nothing runs")
 }
 
 fn no_language_text(file: &Path) -> String {

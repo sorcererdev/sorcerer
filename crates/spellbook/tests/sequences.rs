@@ -805,7 +805,10 @@ fn a_project_trusted_before_this_reading_stays_trusted() {
     let list = TrustList::at(home.path());
     list.trust_commands(dir.path(), DIGEST_OF_STASH_WITH_TWO_CHECKS)
         .unwrap();
-    assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::Yes);
+    assert_eq!(
+        checks_trusted(Some(&list), &vendored_project(dir.path())),
+        Trusted::Yes
+    );
 }
 
 /// The digest 0.11 wrote for `stash_with_two_checks`; it must not change.
@@ -1047,16 +1050,25 @@ fn a_changed_check_command_needs_trust_again() {
     let dir = stash_checked_by(&["make".to_string(), "test".to_string()], 30);
     let home = tempfile::TempDir::new().unwrap();
     let list = TrustList::at(home.path());
-    assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::No);
-    trust_checks(&list, dir.path()).unwrap();
-    assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::Yes);
+    assert_eq!(
+        checks_trusted(Some(&list), &vendored_project(dir.path())),
+        Trusted::No
+    );
+    trust_checks(&list, &vendored_project(dir.path())).unwrap();
+    assert_eq!(
+        checks_trusted(Some(&list), &vendored_project(dir.path())),
+        Trusted::Yes
+    );
     let stash = std::fs::read_to_string(dir.path().join(STASH_PATH)).unwrap();
     write_file(
         dir.path(),
         STASH_PATH,
         &stash.replace("\"test\"", "\"install\""),
     );
-    assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::No);
+    assert_eq!(
+        checks_trusted(Some(&list), &vendored_project(dir.path())),
+        Trusted::No
+    );
 }
 
 // ---- a step is done when every pick is made or left out ----

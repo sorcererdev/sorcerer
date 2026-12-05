@@ -9,7 +9,7 @@
   (`ctrl+m t`, `ctrl+m shift+t`, `ctrl+m j`, `ctrl+m r`), and failures are diagnostics. Where tests
   live, what a test is and how the runner is called come from the language's `[test]` table and a
   `queries/tests.scm`, which a pack or your project writes (none ships). The editor runs them only
-  after `spellbook trust`, which now lists the `[test]` commands.
+  after `spellbook trust`, which now lists every `[test]` setting.
 - **Dart calls are named by their callee as written.** `call repo.save` and `call save` both find
   `repo.save(a, b)` (was `call save` only), and conjure's rules-retry check names the call
   `repo.save` (was `save`).

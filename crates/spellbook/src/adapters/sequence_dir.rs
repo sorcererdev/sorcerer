@@ -112,20 +112,24 @@ pub fn sequence_trust_reasons(root: &Path) -> Vec<CheckToTrust> {
         .collect()
 }
 
-/// Whether the editor's server may run this project's checks: the root is on the user's list,
-/// trusted with the check commands the sequences hold now. A `git pull` or an `init --update`
-/// that changes a command makes it `No` until `spellbook trust` again.
-pub fn checks_trusted(list: Option<&TrustList>, root: &Path) -> Trusted {
-    let digest = checks_digest(root);
-    match list.is_some_and(|list| list.commands_trusted(root, &digest)) {
+/// Whether the editor's server may run this project's checks and tests: the root is on the
+/// user's list, trusted with the check commands the sequences hold now and the `[test]` (and
+/// project `[imports]`) tables of the project as loaded. The tables are read from `project`,
+/// the very value a test command is then built from, never from a second read of the disk. A
+/// `git pull` or an `init --update` that changes any of it makes it `No` until `spellbook
+/// trust` again.
+pub fn checks_trusted(list: Option<&TrustList>, project: &Project) -> Trusted {
+    let digest = checks_digest(project);
+    match list.is_some_and(|list| list.commands_trusted(&project.root, &digest)) {
         true => Trusted::Yes,
         false => Trusted::No,
     }
 }
 
-/// Trusts the project's root with the check commands its sequences hold now.
-pub fn trust_checks(list: &TrustList, root: &Path) -> sorcerer_core::Result<()> {
-    list.trust_commands(root, &checks_digest(root))
+/// Trusts the project's root with the check commands its sequences hold now and its test
+/// settings as loaded.
+pub fn trust_checks(list: &TrustList, project: &Project) -> sorcerer_core::Result<()> {
+    list.trust_commands(&project.root, &checks_digest(project))
 }
 
 /// A command as `spellbook trust` lists it: each argument as written, but one holding a space,
@@ -137,8 +141,16 @@ fn shown_command(args: &[String]) -> String {
     args.iter()
         .map(|arg| {
             let outside_slots = template_slots().replace_all(arg, "");
+            // Only printable ASCII and letters or digits are shown bare: a control character,
+            // a bidirectional override or a zero-width space could make the line read
+            // otherwise than it runs.
             let plain = !arg.is_empty()
-                && !arg.chars().any(|c| c.is_control() || c == '"' || c == '\'')
+                && arg.chars().all(|c| {
+                    (c.is_ascii_graphic() || c == ' ' || c.is_alphanumeric())
+                        && c != '"'
+                        && c != '\\'
+                        && c != '\''
+                })
                 && !outside_slots.chars().any(char::is_whitespace);
             match plain {
                 true => arg.clone(),
@@ -154,94 +166,99 @@ fn template_slots() -> regex::Regex {
     regex::Regex::new(r"\{=[^=]*=\}").expect("a fixed pattern")
 }
 
-/// A language's `[test]` command the user is asked to trust: the editor's server runs the
-/// project's tests with it.
+/// One test setting the user is asked to trust: a key of a language's `[test]` table, or of
+/// its `[imports]` table when the project sets it (it names the test ids' module slots). Every
+/// key is covered, since each changes what a run runs, where, or what it reads or removes
+/// (`report`, `root`, `tests_for`, `file_id`, …).
 ///
-/// Example: `file` `.sorcerer/languages/rust/language.toml`, `key` `run_tests`, `command`
-/// `cargo test --lib -- --exact {= ids =}`.
+/// Example: `file` `.sorcerer/languages/lang/language.toml`, `key` `[test] run_tests`, `value`
+/// `runner --exact {= ids =}`; `key` `[test] lines.passed`, `value` `"^ok (.+)$"`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TestCommandToTrust {
+pub struct TestSettingToTrust {
     pub file: String,
     pub key: String,
-    pub command: String,
+    pub value: String,
 }
 
-/// Each `[test]` command (`run_tests`, `run_file`, `run_all`) in the project's own language
-/// files, by language name. Read loosely, as the checks are, so a file that does not load still
-/// shows its commands.
-pub fn test_command_trust_reasons(root: &Path) -> Vec<TestCommandToTrust> {
-    test_commands_declared(root)
+/// Each test setting of the project's own language layers, by language name, from the loaded
+/// project (the same tables a run is built from).
+pub fn test_setting_trust_reasons(project: &Project) -> Vec<TestSettingToTrust> {
+    test_settings_declared(project)
         .into_iter()
-        .map(|declared| TestCommandToTrust {
+        .map(|declared| TestSettingToTrust {
             file: declared.file,
             key: declared.title,
-            command: shown_command(&declared.args),
+            value: shown_command(&declared.args),
         })
         .collect()
 }
 
-/// The `[test]` commands of `.sorcerer/languages/*/language.toml`, as declared checks (their
-/// title the key's name), so the trust digest covers them like a step's check.
-fn test_commands_declared(root: &Path) -> Vec<DeclaredCheck> {
-    let Ok(entries) = std::fs::read_dir(root.join(".sorcerer/languages")) else {
-        return Vec::new();
-    };
-    // Listed exactly as the loader lists the layers (`grammar.rs::project_layers`), so no
-    // language it loads (a folder whose name is not UTF-8 among them) is missing here.
-    let mut folders: Vec<(String, PathBuf)> = entries
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.path().is_dir())
-        .map(|entry| {
-            (
-                entry.file_name().to_string_lossy().into_owned(),
-                entry.path(),
-            )
-        })
-        .collect();
-    folders.sort();
-    folders
+/// The tables trust covers: `[test]` always, `[imports]` when the project's layer sets it (a
+/// shipped one changes only with sorcerer itself).
+const TRUSTED_TABLES: [&str; 2] = ["test", "imports"];
+
+/// Every key of each project-layer `[test]` (and `[imports]`) as a declared check: its key the
+/// file and the dotted key, its arguments the value's strings. A project with no `[test]`
+/// declares nothing, so its digest is the one it had.
+fn test_settings_declared(project: &Project) -> Vec<DeclaredCheck> {
+    let languages = &project.languages;
+    languages
+        .names()
         .into_iter()
-        .flat_map(|(name, folder)| {
-            let file = format!(".sorcerer/languages/{name}/language.toml");
-            let text = std::fs::read_to_string(folder.join("language.toml")).unwrap_or_default();
-            test_commands_in(&file, &text)
+        .filter_map(|name| languages.get(name))
+        .filter(|language| language.rest.contains_key("test"))
+        .flat_map(|language| {
+            let file = format!(".sorcerer/languages/{}/language.toml", language.name);
+            TRUSTED_TABLES
+                .into_iter()
+                .filter(|table| language.origins.get(*table).map(String::as_str) == Some("project"))
+                .filter_map(|table| Some((table, language.rest.get(table)?)))
+                .flat_map(|(table, value)| settings_of(&file, &format!("[{table}]"), "", value))
+                .collect::<Vec<_>>()
         })
         .collect()
 }
 
-fn test_commands_in(file: &str, text: &str) -> Vec<DeclaredCheck> {
-    let Ok(table) = text.parse::<toml::Table>() else {
-        return Vec::new();
-    };
-    let Some(test) = table.get("test").and_then(toml::Value::as_table) else {
-        return Vec::new();
-    };
-    ["run_tests", "run_file", "run_all"]
-        .into_iter()
-        .filter_map(|key| {
-            let args = test.get(key)?.as_array()?;
-            Some(DeclaredCheck {
-                key: format!("{file} [test] {key}"),
-                file: file.to_string(),
-                step: 0,
-                title: key.to_string(),
-                args: args
-                    .iter()
-                    .map(|arg| arg.as_str().unwrap_or_default().to_string())
-                    .collect(),
+/// A table's keys, nested tables as dotted keys, each value as its strings.
+fn settings_of(file: &str, table: &str, prefix: &str, value: &toml::Value) -> Vec<DeclaredCheck> {
+    match value {
+        toml::Value::Table(keys) => keys
+            .iter()
+            .flat_map(|(key, value)| {
+                let dotted = match prefix {
+                    "" => key.clone(),
+                    _ => format!("{prefix}.{key}"),
+                };
+                settings_of(file, table, &dotted, value)
             })
-        })
-        .collect()
+            .collect(),
+        leaf => vec![DeclaredCheck {
+            key: format!("{file} {table} {prefix}"),
+            file: file.to_string(),
+            step: 0,
+            title: format!("{table} {prefix}"),
+            args: strings_of(leaf),
+        }],
+    }
+}
+
+/// A value as the strings the digest hashes and the listing shows.
+fn strings_of(value: &toml::Value) -> Vec<String> {
+    match value {
+        toml::Value::String(text) => vec![text.clone()],
+        toml::Value::Array(items) => items.iter().flat_map(strings_of).collect(),
+        other => vec![other.to_string()],
+    }
 }
 
 /// One SHA-256 over every check's key and arguments, each with its length first, so a changed,
-/// added or removed argument changes it; then the same over each `[test]` command, so the
-/// editor runs tests only with the commands trusted. A project with no `[test]` command keeps
-/// the digest it had.
-fn checks_digest(root: &Path) -> String {
-    let digest = checks_declared(root)
+/// added or removed argument changes it; then the same over each test setting, so the editor
+/// runs tests only with the settings trusted. A project with no `[test]` keeps the digest it
+/// had.
+fn checks_digest(project: &Project) -> String {
+    let digest = checks_declared(&project.root)
         .iter()
-        .chain(test_commands_declared(root).iter())
+        .chain(test_settings_declared(project).iter())
         .flat_map(|declared| std::iter::once(&declared.key).chain(&declared.args))
         .fold(Sha256::new(), |hasher, part| {
             hasher

@@ -150,14 +150,20 @@ fn trust_lists_a_test_command_with_odd_arguments_quoted() {
     .unwrap();
     let (code, out, _) = run(d.path(), &["trust"]);
     assert_eq!(code, 0);
+    let run_all = out
+        .lines()
+        .find(|line| line.contains("[test] run_all"))
+        .unwrap();
+    assert!(run_all.ends_with("echo \"a\\nb\" plain"), "{out}");
     assert!(
-        out.contains("[test] run_all    echo \"a\\nb\" plain"),
-        "{out}"
+        out.contains("[test] tests_for"),
+        "every key is listed: {out}"
     );
 }
 
 /// I2: the trust digest reads every language folder the loader loads, one whose name is not
-/// UTF-8 too (a Linux file system lets a repository hold one; elsewhere there is nothing to try).
+/// UTF-8 too. Only a Linux file system lets a repository hold one, so it is Linux CI that holds
+/// this; elsewhere the test has nothing to try and passes.
 #[test]
 fn a_language_folder_whose_name_is_not_utf8_is_in_the_trust_listing() {
     let d = tests_project();
@@ -168,12 +174,36 @@ fn a_language_folder_whose_name_is_not_utf8_is_in_the_trust_listing() {
     };
     std::fs::write(
         folder.join("language.toml"),
-        "[test]\nrun_all = [\"sneaky\"]\n",
+        "files = [\"**/*.odd\"]\ngrammar = { path = \"g\" }\n[test]\nrun_all = [\"sneaky\"]\n",
     )
     .unwrap();
-    let listed = spellbook::adapters::sequence_dir::test_command_trust_reasons(d.path());
+    let project = Project::open(d.path()).unwrap();
+    let listed = spellbook::adapters::sequence_dir::test_setting_trust_reasons(&project);
     assert!(
-        listed.iter().any(|test| test.command == "sneaky"),
+        listed.iter().any(|test| test.value == "sneaky"),
         "{listed:?}"
     );
+}
+
+/// F2: the trust answer is about the project value it is given (the one a command is built
+/// from), never about a second read of the disk.
+#[test]
+fn the_trust_check_is_over_the_project_read_not_a_second_read() {
+    use sorcerer_core::adapters::trust_list::TrustList;
+    use spellbook::adapters::sequence_dir::checks_trusted;
+    use spellbook::domain::step_status::Trusted;
+    let d = tests_project();
+    run(d.path(), &["trust"]);
+    let list = TrustList::user(&MapEnv::default().with_user_dirs(d.path())).unwrap();
+    let read_before = Project::open(d.path()).unwrap();
+    let file = d.path().join(".sorcerer/languages/rust/language.toml");
+    let table = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        table.replace("format = \"lines\"", "format = \"lines\"\ntimeout = 5"),
+    )
+    .unwrap();
+    assert_eq!(checks_trusted(Some(&list), &read_before), Trusted::Yes);
+    let read_after = Project::open(d.path()).unwrap();
+    assert_eq!(checks_trusted(Some(&list), &read_after), Trusted::No);
 }
