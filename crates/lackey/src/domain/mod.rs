@@ -25,6 +25,7 @@ pub mod plan;
 pub mod prompt;
 pub mod region;
 pub mod region_record;
+pub mod rests_on;
 pub mod rules;
 pub mod scry_notes;
 pub mod seen_files;

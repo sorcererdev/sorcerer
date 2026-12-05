@@ -7,10 +7,12 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sorcerer_core::domain::versioned::Versioned;
+use sorcerer_core::ports::view::CodebaseView;
 
 use crate::domain::continuing::{AnswersQuestion, MayContinue, TaskOffer};
 use crate::domain::placement::{Placed, Placement};
 use crate::domain::region::Region;
+use crate::domain::rests_on::RestsOn;
 use crate::domain::triage::{Kind, Triaged};
 
 /// One region and what became of it.
@@ -45,6 +47,12 @@ pub struct Reply {
     /// placement, which waits on its mark.
     #[serde(default)]
     pub placed: Option<Placed>,
+    /// The code a claim's verdict rested on when it was given: the cited lines, or the cited
+    /// files when no line could be pinned down. `None` for a verdict kept by an older version
+    /// and for an answer, which is not checked again; `Some` of none when the checker cited
+    /// nothing it could read.
+    #[serde(default)]
+    pub rests_on: Option<Vec<RestsOn>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +124,33 @@ impl RegionRecord {
             .is_none_or(|reply| reply.verdict == ReplyVerdict::Failed);
         let asks = matches!(self.acting_kind(), Some(Kind::Question | Kind::Claim));
         asks && unanswered && !self.was_taken_for_an_answer()
+    }
+
+    /// Whether a claim's verdict is out of date: the code it rested on reads differently now,
+    /// or it was kept before verdicts remembered that code (checked once more, then it is).
+    /// A verdict that failed waits for a reply instead, and an answer is never out of date.
+    ///
+    /// Example: "does not hold" because `cancel` had no caller, and the caller has since been
+    /// written: the cited lines changed, so the claim is checked again.
+    pub fn verdict_is_out_of_date(&self, view: &dyn CodebaseView) -> bool {
+        self.claim_verdict().is_some_and(|reply| {
+            reply
+                .rests_on
+                .as_ref()
+                .is_none_or(|code| code.iter().any(|piece| !piece.is_unchanged_in(view)))
+        })
+    }
+
+    /// The reply, when the region is a claim (not taken for an answer) that has a verdict.
+    fn claim_verdict(&self) -> Option<&Reply> {
+        let is_a_claim = self.acting_kind() == Some(Kind::Claim) && !self.was_taken_for_an_answer();
+        self.reply.as_ref().filter(|reply| {
+            is_a_claim
+                && matches!(
+                    reply.verdict,
+                    ReplyVerdict::Holds | ReplyVerdict::DoesNotHold | ReplyVerdict::CannotTell
+                )
+        })
     }
 }
 

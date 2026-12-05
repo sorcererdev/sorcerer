@@ -10,6 +10,9 @@
   piece of a file without the whole text (CRLF files included), and is how a long file, or
   one with unsaved edits, is changed. A file that is not UTF-8 text is never written, and a task from the terminal is
   told its write is saved to the disk, not left unsaved in an editor.
+- **lackey checks a claim again when the code it cited changes.** A verdict used to be kept for the claim's words for good, so writing the missing caller left "does not hold" showing at no cost; it now remembers the cited lines (or files) and re-checks on the next save once they differ, replacing the old verdict (a failed re-check keeps it). Claims whose verdict an older version kept are checked once more on the next save.
+- **conjure follows a `conjure:` note.** The writer is now shown the notes in the function as the person's request, so it does what the note asks (a bug seen on the way may be reported, but the step taken is the asked one), and the note comes out of its file even when only a test file changes. Before, the note was only deleted afterwards.
+- A SQL hole whose instruction holds an apostrophe ("a person's data") no longer breaks the placeholder: templates have a `quote_doubled` filter, and `spellbook fix` no longer cuts a replaced line's hole text at 60 characters.
 
 ## 0.16.2 — 2026-12-05
 

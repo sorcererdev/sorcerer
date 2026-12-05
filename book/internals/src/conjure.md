@@ -44,7 +44,7 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   them. Texts that cannot be checked break nothing.
 - `conjure_change/situation.rs`: `situation_for` gathers the test file (`tests_path`), the
   related files (`closest_first` over the unit's text; every file is kept), the session (`session_of`: `changed_since("HEAD")`, each diff, new files), scry's
-  notes and the finding asked for, the rules, and the guide of the hole on the cursor's line
+  notes, the finding asked for, the person's `conjure:` notes (`Site.notes`), the rules, and the guide of the hole on the cursor's line
   (`guide_of_the_hole_at`: `guide_named_for` takes `hole_here_at`'s path on that line, else the
   one guided hole in the unit's span, none when there are several; read through the view only when
   `is_inside_the_project`, unfenced (a spellbook guide under `.sorcerer/spellbook/` is read like
@@ -178,7 +178,12 @@ a new file, `a/` and `b/` paths, built by `file_patch_text` from the same `hunks
    `Site.notes` is the `InstructionNotes` (`domain/instruction_note.rs`) of the unit: its
    `conjure:` comment lines (by `CommentMarks::inside`) in the unit and the comment lines just
    above; `changed_file` in `check.rs` runs `removed_from` over a file that changed, so the
-   landed text never holds a note the change fulfils; a file equal to its base stays no change.
+   landed text never holds a note the change fulfils. When a change lands in other files only,
+   `file_with_notes_taken_out` adds the unit's file with the notes removed, so the next step does
+   not read the same note again. A file equal to its base stays no change. `situation_for` also
+   passes the notes whole as `Situation.person_notes`; `person_notes_lines` in
+   `domain/situation.rs` renders them after the finding asked and before the cursor as the
+   request (`PERSON_NOTES_HEADING`), and `CHANGE_SYSTEM` says a note's ask is the step.
 2. **The day.** `spent_since` over the ledger's `conjure` errands, the user's local day;
    `day_allows` refuses a first call at or over `budget_per_day`, and Try harder also when
    its $0.25 would pass it.

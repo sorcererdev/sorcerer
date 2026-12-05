@@ -263,7 +263,19 @@ connections answered at once; past that a connection is closed unanswered.
   was `placed`, dismissed), `ReplyVerdict`, `RegionRecords` (`regions.json`, `Versioned`),
   `Label` (a line of `labels.jsonl`; an overrule of a placement carries a `PlacementLabel`);
   `offers_a_task` (an instruction, or a claim that does not hold),
-  `waits_for_a_reply`.
+  `waits_for_a_reply`, `verdict_is_out_of_date` (a claim verdict whose `Reply::rests_on` no
+  longer matches the disk, or has none).
+- `rests_on.rs`: `RestsOn` (a file, optionally the lines, and the `Fingerprint` of that text
+  from `sorcerer_core::domain::fingerprint`; `is_unchanged_in` looks for any run of as many lines
+  with that fingerprint, so line numbers moving does not count as a change), kept in `Reply::rests_on` when a claim is checked:
+  the cited spans, or, when no citation could be pinned down, the whole cited files.
+  `Reply::rests_on` is `None` for a verdict an older version kept (`#[serde(default)]`), which
+  counts as out of date once, so the claim is checked again and the new verdict carries it.
+  `answer_saved` takes a record when `needs_a_reply` (waits, or out of date), so a changed
+  citation re-checks the claim and `put` replaces the stored verdict; a call that fails
+  (`replaces_a_verdict_with_a_failure`) leaves the earlier verdict. Code the checker did not
+  cite is not fingerprinted, so absence (a missing caller) cannot trigger a re-check, and a
+  `CannotTell` that cited nothing readable has `Some(vec![])` and is never re-checked.
 - `answer_prompt.rs`: `question_prompt`, `read_answer` (`LONG:`, the `path:line` citations).
 - `placement.rs`: where a reply goes, asked of Jev. `ReplyToPlace` (what was `asked`, the
   `reply`, its `ReplyKind`: answer, report, question; for a question its `QuestionOptions`;

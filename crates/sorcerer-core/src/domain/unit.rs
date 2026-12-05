@@ -49,6 +49,21 @@ impl Span {
         self.start <= other.start && other.end <= self.end
     }
 
+    /// The span of all of a text's lines, counted from 1 (line 1 to line 1 for an empty text).
+    pub fn every_line_of(text: &str) -> Span {
+        Span {
+            start: 1,
+            end: u32::try_from(text.lines().count())
+                .unwrap_or(u32::MAX - 1)
+                .max(1),
+        }
+    }
+
+    /// How many lines the span holds.
+    pub fn line_count(&self) -> u32 {
+        (self.end + 1).saturating_sub(self.start)
+    }
+
     /// Whether the line is in this span.
     pub fn holds(&self, line: u32) -> bool {
         self.start <= line && line <= self.end

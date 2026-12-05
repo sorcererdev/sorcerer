@@ -47,6 +47,21 @@ impl InstructionNotes {
         }
     }
 
+    /// The note lines, trimmed, in file order: what the person asked.
+    pub fn lines(&self) -> &[String] {
+        &self.lines
+    }
+
+    /// Whether there are no notes.
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// The file the notes were found in.
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
     /// The text of `file` with each note's line taken out, as many times as the note stood in
     /// the unit; any other file, and a text that no longer holds the note, stay as they are.
     pub fn removed_from(&self, file: &Path, text: &str) -> String {
