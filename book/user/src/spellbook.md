@@ -2977,7 +2977,9 @@ settings: `spellbook trust` lists every key of each language's `[test]` table (a
 `[imports]` when your project sets one, since the test ids are made from it) beside the sequences'
 checks, since each changes what runs, where, or what is read and removed (an argument holding
 anything but printable ASCII, letters and digits, or a space between words, is shown quoted). Any
-changed key needs `spellbook trust` again; until then nothing runs and the test actions are not
+changed key needs `spellbook trust` again (so does any project with sequence checks once, after
+updating to 0.16.1: what is trusted is now recorded so that no argument can pass for the next
+command, and `spellbook doctor`'s `trust` row says the commands changed until you run it); until then nothing runs and the test actions are not
 offered. Trust covers those two tables only: a language's `files` and `unit_separator` only pick
 which trusted table runs and how a name is joined. A test file or a report reached through a
 link that leads out of the project is refused when it is used. On every line of a file that has a test file (or is one),

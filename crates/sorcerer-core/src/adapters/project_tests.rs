@@ -29,8 +29,8 @@ use crate::domain::project_tests::test_run::{
 };
 use crate::domain::project_tests::test_table::{OutputFormat, TestTable, test_table};
 use crate::domain::project_tests::tests_for_place::{
-    Asked, Jump, PairRead, Role, file_name, jump_places, no_tests_text, tests_for_place,
-    why_chosen_text,
+    Asked, Jump, PairRead, Role, TestsChosen, file_name, jump_places, no_tests_text,
+    tests_for_place, why_chosen_text,
 };
 use crate::domain::versioned::Snapshot;
 use crate::ports::test_runner::{StopFlag, TestRunner};
@@ -92,6 +92,33 @@ impl ProjectTests {
         })
     }
 
+    /// The scope with its files named by their real place in the project (links inside the
+    /// project followed), as the run's folder is: a test file named through a link would not
+    /// lie under the folder the run starts in, and its module slots would not be read from it.
+    fn through_no_links(&self, scope: RunScope) -> RunScope {
+        let RunScope::Chosen(chosen) = scope else {
+            return scope;
+        };
+        RunScope::Chosen(TestsChosen {
+            tests_file: self.real_place(&chosen.tests_file),
+            code_file: self.real_place(&chosen.code_file),
+            ..chosen
+        })
+    }
+
+    /// The file's path from the project's root with links followed; as given when it is not on
+    /// disk or not inside.
+    fn real_place(&self, file: &Path) -> PathBuf {
+        let real = || {
+            let root = dunce::canonicalize(&self.project.root).ok()?;
+            let found = dunce::canonicalize(self.project.root.join(file)).ok()?;
+            Some(PathBuf::from(forward_slashes(
+                found.strip_prefix(&root).ok()?,
+            )))
+        };
+        real().unwrap_or_else(|| file.to_path_buf())
+    }
+
     /// A pair file that is on disk must be inside the project with links followed: a folder
     /// on its way may be a link a commit put there, and the file would be read (and shown)
     /// from elsewhere.
@@ -151,6 +178,7 @@ impl ProjectTests {
     ) -> Result<PlannedRun, String> {
         let table = test_table(language).map_err(|e| e.to_string())?;
         let imports = imports_table(language).map_err(|e| e.to_string())?;
+        let scope = self.through_no_links(scope);
         let dir = self.run_dir(&table, tests_file_of(&scope));
         let run_dir = self.relative_dir(&dir);
         let tables = CommandTables {

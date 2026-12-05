@@ -251,54 +251,48 @@ fn strings_of(value: &toml::Value) -> Vec<String> {
     }
 }
 
-/// One SHA-256 over every check's key and arguments, each with its length first, so a changed,
-/// added or removed argument changes it; then, when the project has test settings, a fixed
-/// separator and the settings as one JSON document (`test_settings_json`), so the editor runs
-/// tests only with the settings trusted. The sequences' part keeps the form it had before test
-/// settings existed, so a project trusted then stays trusted; a project with no `[test]` keeps
-/// its digest.
+/// One SHA-256 over the trust document (`trust_document`): every step check and every test
+/// setting, each a key with its whole argument list. A changed, added, removed or moved argument
+/// changes it, so the editor runs only what was trusted.
 fn checks_digest(project: &Project) -> String {
-    let checks = checks_declared(&project.root)
-        .iter()
-        .flat_map(|declared| std::iter::once(&declared.key).chain(&declared.args))
-        .fold(Sha256::new(), |hasher, part| {
-            hasher
-                .chain_update((part.len() as u64).to_le_bytes())
-                .chain_update(part.as_bytes())
-        });
-    let settings = test_settings_declared(project);
-    let digest = match settings.is_empty() {
-        true => checks,
-        false => checks
-            .chain_update(TEST_SETTINGS_SEPARATOR)
-            .chain_update(test_settings_json(&settings).as_bytes()),
-    }
-    .finalize();
+    let document = trust_document(
+        &checks_declared(&project.root),
+        &test_settings_declared(project),
+    );
+    let digest = Sha256::digest(document.as_bytes());
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("sha256:{hex}")
 }
 
-/// What stands between the checks' part of the digest and the test settings' part. It holds
-/// a byte no check's length prefix can start with in practice and that no key or argument holds
-/// as UTF-8 (`0xff`), so the two parts cannot run into each other.
-const TEST_SETTINGS_SEPARATOR: &[u8] = b"\xff spellbook test settings v1 \xff";
+/// The trust document's version, in it: a project trusted under an earlier form of the digest
+/// (before 0.16.1, a run of length-prefixed words in which an argument could read as the next
+/// check's key) is asked to trust once more.
+const TRUST_DOCUMENT_VERSION: u32 = 2;
 
-/// The test settings as one unambiguous document: a JSON array of `[key, [arguments…]]`, in the
-/// order they are declared. Every string is quoted and escaped and every list closed, so no
-/// argument can read as the next key, and two different tables never give the same text.
+/// What is trusted, as one unambiguous JSON document: `{"version": 2, "checks": [[key,
+/// [arguments…]], …], "test": [[key, [arguments…]], …]}`, in the order they are declared. Every
+/// string is quoted and escaped and every list closed, so no argument can read as the next key
+/// and two different sets of commands and settings never give the same text.
 ///
-/// Example: `run_all = ["a", "b"]` is `[[".../language.toml [test] run_all",["a","b"]]]`; the same
-/// words split as `run_all = ["a"]`, `run_file = ["b"]` give a different document.
-fn test_settings_json(settings: &[DeclaredCheck]) -> String {
-    let document: Vec<(&str, &[String])> = settings
-        .iter()
-        .map(|declared| (declared.key.as_str(), declared.args.as_slice()))
-        .collect();
-    serde_json::to_string(&document).expect("strings always serialize")
+/// Example: `run_all = ["a", "b"]` and `run_all = ["a"]`, `run_file = ["b"]` give two different
+/// documents, as do a check `["make", "x"]` and a check `["make"]` followed by one named `x`.
+fn trust_document(checks: &[DeclaredCheck], settings: &[DeclaredCheck]) -> String {
+    let pairs = |declared: &[DeclaredCheck]| -> Vec<(String, Vec<String>)> {
+        declared
+            .iter()
+            .map(|one| (one.key.clone(), one.args.clone()))
+            .collect()
+    };
+    serde_json::json!({
+        "version": TRUST_DOCUMENT_VERSION,
+        "checks": pairs(checks),
+        "test": pairs(settings),
+    })
+    .to_string()
 }
 
-/// A step's `check` as its file has it: where it is, and its arguments unfilled. The `key`
-/// is what the digest hashes; it stays as it is so that projects already trusted stay trusted.
+/// A step's `check` as its file has it: where it is, and its arguments unfilled. The `key` is
+/// what the trust document names it by.
 struct DeclaredCheck {
     key: String,
     file: String,

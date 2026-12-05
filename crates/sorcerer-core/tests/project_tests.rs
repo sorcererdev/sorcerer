@@ -961,3 +961,36 @@ fn a_pair_outside_the_project_and_an_option_like_file_id_are_refused() {
         .unwrap_err();
     assert!(e.contains("starts with -"), "{e}");
 }
+
+/// R4: a test file named through a link inside the project is read from its real place, as the
+/// run's folder is, so its module slots are named from that folder.
+#[test]
+fn a_test_file_named_through_a_link_inside_the_project_gets_its_crates_ids() {
+    let table = rust_test_table(RUN_KEYS).replace(
+        "format = \"lines\"",
+        "format = \"lines\"\nroot = [\"Cargo.toml\"]",
+    );
+    let d = support::git_project();
+    support::write(d.path(), ".sorcerer/languages/rust/language.toml", &table);
+    support::write(
+        d.path(),
+        ".sorcerer/languages/rust/queries/tests.scm",
+        RUST_TESTS_SCM,
+    );
+    support::write(d.path(), "real/Cargo.toml", "[package]\nname = \"app\"\n");
+    support::write(d.path(), "real/src/a/workout.rs", WORKOUT);
+    support::write(d.path(), "real/src/a/workout_test.rs", WORKOUT_TEST);
+    let link = d.path().join("t");
+    if sorcerer_core::adapters::platform::paths::link_to(&d.path().join("real"), &link).is_err() {
+        return; // a system that refuses links has nothing to try here
+    }
+    let tests = tests_of(d.path());
+    let rust = tests.project.languages.get("rust").unwrap().clone();
+    let code = tests.pair_of(Path::new("t/src/a/workout.rs")).unwrap();
+    let chosen = tests_for_place(&code, Asked::File).unwrap();
+    let planned = tests
+        .plan(&rust, RunScope::Chosen(chosen), any_request())
+        .unwrap();
+    assert_eq!(planned.command.args, ["runner", "a::workout::tests::"]);
+    assert!(planned.dir.ends_with("real"), "{:?}", planned.dir);
+}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Run `spellbook trust` once more in a project whose sequences have checks.** What the editor
+  may run is now recorded in a form where no argument can be read as the next command (before,
+  a check's arguments could be rearranged into another check without the project asking for
+  trust again). Until you run `spellbook trust` in such a project, the editor runs no check and
+  no test there: the status says the check is not trusted, and `spellbook doctor`'s `trust` row
+  says the commands changed since `spellbook trust`. Nothing else changes.
 - **Tests in the editor and on the command line.** `spellbook test FILE:LINE` runs the tests for
   the code there (the tests in its test file that call it), `spellbook test FILE` a file's,
   `--last` and `--failed` again, and `spellbook tests-for` says where they are; the results are

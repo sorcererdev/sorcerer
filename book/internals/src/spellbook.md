@@ -1570,10 +1570,10 @@ a whole; a sequence's checks are spellbook's own reasons, `adapters/sequence_dir
 `sequence_trust_reasons` (read loosely, so a broken sequence still lists its commands, via
 `checks_declared`). It returns `CheckToTrust` values (file, step number, step name, command), which
 `cli/trust.rs`'s `checks_text` prints grouped by file with each template part as `<name>`, and
-`cli/doctor.rs`'s `trust_row` reads. The digest still hashes `DeclaredCheck`'s `key`, which keeps
-its old wording, so a project trusted before the readable text stays trusted.
-`spellbook trust` calls `trust_checks`, which keeps `checks_digest` (a SHA-256 over every check's
-key and arguments) beside the root through core's `TrustList::trust_commands`
+`cli/doctor.rs`'s `trust_row` reads. The trust document names each check by `DeclaredCheck`'s
+`key`.
+`spellbook trust` calls `trust_checks`, which keeps `checks_digest` (a SHA-256 over the trust
+document, below) beside the root through core's `TrustList::trust_commands`
 (`trusted-commands.toml`, a file of its own so `trusted.toml` stays readable by older versions);
 `checks_trusted` is `Yes` only while `TrustList::commands_trusted` finds the same digest, so a
 changed command asks for trust again.
@@ -1650,12 +1650,14 @@ program and `Env::which`, `test_patterns_in` counts `@test` captures, the table'
 **Trust.** `adapters/sequence_dir.rs::test_setting_trust_reasons(project)` lists every key of
 each project-layer `[test]` (and project-layer `[imports]`) of the loaded `Project`
 (`test_settings_declared`, `settings_of`, nested tables as dotted keys), and `checks_digest(project)`
-hashes them after the sequences' checks; `checks_trusted` and `trust_checks` take the `Project`, so
-the server's answer is about the very value its command is built from (no second read of the disk),
-and a project with no `[test]` keeps its digest. The settings go into the digest as one JSON
-document (`test_settings_json`: an array of `[key, [arguments…]]`) after a fixed separator, so no
-argument can read as the next key and two different tables never hash alike; the sequences'
-part keeps the length-prefixed form it had, so projects trusted before stay trusted.
+hashes them with the sequences' checks; `checks_trusted` and `trust_checks` take the `Project`, so
+the server's answer is about the very value its command is built from (no second read of the disk).
+The digest is one SHA-256 over one JSON document
+(`trust_document`: `{"version": 2, "checks": [[key, [arguments…]], …], "test": [[key,
+[arguments…]], …]}`), so no argument can read as the next key and two different sets of
+commands never hash alike. The digest before 0.16.1 (length-prefixed words, in which a check's
+argument could read as the next check's key) matches nothing now, so a project trusted then is
+asked once to run `spellbook trust` again.
 `cli/trust.rs::test_commands_text` lists them, each value through `shown_command` (an argument
 with a space outside a `{= … =}` slot, a quote, or any character that is not printable ASCII or a
 letter or digit, quoted);
