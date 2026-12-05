@@ -10,15 +10,6 @@ use sorcerer_core::domain::unit::Span;
 use crate::domain::context_choice::Closeness;
 use crate::domain::scry_notes::ScryNote;
 
-/// At most 8 related files go into a situation.
-pub const RELATED_FILES: usize = 8;
-/// At most 4 files beside one related file (in its folder, using its names) come with it.
-pub const RELATED_FILES_BESIDE: usize = 4;
-/// A hole's guide is sent only when it is at most 32 KB.
-pub const GUIDE_BYTES: usize = 32 * 1024;
-/// At most 6 files beside related files go into a situation in all.
-pub const RELATED_FILES_BESIDE_IN_ALL: usize = 6;
-
 /// A file related to the one under the cursor, whole: its path, its text, how close it is to
 /// the step and the names it defines (each unit's name up to the unit separator: `Clock` for
 /// `Clock::now`), which tell whether the unit under the cursor uses it.
@@ -60,8 +51,6 @@ pub struct Situation {
     pub test_file: Option<PathBuf>,
     pub test_text: Option<String>,
     pub related: Vec<RelatedFile>,
-    /// Related files and changes that did not fit the step's budget: named, not shown.
-    pub left_for_room: Vec<PathBuf>,
     pub session: String,
     /// The finding the person asked to conjure for, when they did.
     pub finding_asked: Option<ScryNote>,
@@ -89,8 +78,6 @@ pub enum GuideNotRead {
     OutsideTheProject,
     /// No file is there.
     Missing,
-    /// It is over [`GUIDE_BYTES`].
-    TooLong,
     /// Models may not read it.
     Fenced,
 }
@@ -110,7 +97,6 @@ pub fn situation_text(s: &Situation) -> String {
         test_file_lines(s),
         guide_lines(s.guide.as_ref()),
         related_lines(s),
-        left_for_room_lines(&s.left_for_room),
         generated_regions_lines(s),
         session_lines(s),
         notes_lines(&s.notes),
@@ -241,7 +227,6 @@ fn guide_not_read_text(why: GuideNotRead) -> &'static str {
     match why {
         GuideNotRead::OutsideTheProject => "is outside the project",
         GuideNotRead::Missing => "is not there",
-        GuideNotRead::TooLong => "is over 32 KB",
         GuideNotRead::Fenced => "is one models may not read",
     }
 }
@@ -281,22 +266,6 @@ fn generated_regions_lines(s: &Situation) -> Vec<String> {
         Some(line) => vec![String::new(), line.to_string()],
         None => vec![],
     }
-}
-
-/// One line naming the related files and changes left out because the step had no room for
-/// them, so the writer knows they exist and does not guess at them.
-fn left_for_room_lines(left: &[PathBuf]) -> Vec<String> {
-    if left.is_empty() {
-        return vec![];
-    }
-    let names: Vec<String> = left.iter().map(|path| forward_slashes(path)).collect();
-    vec![
-        String::new(),
-        format!(
-            "Also related, but left out for room (not shown, so do not rewrite them): {}.",
-            names.join(", ")
-        ),
-    ]
 }
 
 fn session_lines(s: &Situation) -> Vec<String> {

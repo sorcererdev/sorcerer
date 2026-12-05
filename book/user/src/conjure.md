@@ -250,27 +250,25 @@ For the function at the line, in this order, each part cut as shown:
   and a function with several sends none, so a guide goes with the hole that names it and no
   other. The guides spellbook names live in the generator's
   folder (`.sorcerer/spellbook/generators/<generator>/guidance/<name>.md`), read like any file.
-  A guide outside the project, missing, fenced or over
-  32 KB is named in one line instead (`The guide for this hole, ../notes.md, is outside the
+  A guide outside the project, missing or fenced is named in one line instead (`The guide for this hole, ../notes.md, is outside the
   project: not read.`), and the step still runs;
-- the files it imports, at most 8, each whole (`[imports]` and `imports.scm`);
+- every file it imports, each whole (`[imports]` and `imports.scm`);
 - near each imported file, the files in its folder that use a name it defines, then the file one
-  folder up that names its folder (at most 4 for one import, 6 in all, each whole): a port's
+  folder up that names its folder (every one, each whole): a port's
   adapters and contract test come with the port, and so does the file that declares the ports
   (`ports/mod.rs` with `pub mod clock;`), so a step can extend a port and its adapters, or add a
   port beside it. A fenced file is skipped, not named.
 
-  A related file is never cut. The related files of one step share a budget of about 6,000
-  tokens (some 600 lines): the imports the function uses come first, then the other imports,
-  then the files near them. A file that does not fit in what is left is left out whole, and
-  the situation names it (`Also related, but left out for room …`), so the writer knows it
-  exists and does not rewrite it unseen. A smaller file after it may still fit;
+  A related file is never cut and none is left out for size or count: the imports the function
+  uses come first, then the other imports, then the files near them. A step whose files are
+  more than the writer's model can read is refused by its provider, and conjure then stops with
+  `conjure: the model did not answer: <the provider's message>` and changes nothing;
 - what you have been doing: the uncommitted changes in files of the same language, whole, and
   the names of all the new files;
 - every one of scry's open findings near the function, as context the writer may act on or not
   (conjure reads scry's `.sorcerer/state/scry/findings.json` when it is version 2);
 - your project's rules, from `.sorcerer/scry.toml` (its `context`, its `include`d files and its
-  rules), cut at 3000 characters;
+  rules), whole;
 - with `--finding`, that finding leads;
 - when the file, its test file or a related file holds a spellbook region, one line: *Lines inside a
   spellbook:region are generated from files: to add one, create the file, and saving adds its

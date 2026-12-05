@@ -25,6 +25,13 @@
   definition after a rules retry (was at most 5). Conjure's writer and lackey's agent get every
   open scry finding near the code (was at most 5). A request too large for Jev is said as such,
   naming the file, never cut.
+- **Conjure gives the writer everything, and the researcher says what a page left out.**
+  Conjure's and lackey's rules (were cut at 3,000 characters), a hole's guide (was over 32 KB left out), and
+  every related file (were at most 8 imports, 4 beside one and 6 beside in all, and a 6,000-token
+  budget) now go whole; what is too large for the model is refused by it and the change stops with the provider's message. The researcher's
+  `read`, `grep` and long lines still come in pages (400 lines, 100 hits, 200 characters), and
+  each page now says what it left out and how to get it (`… 1,241 more lines; read again with
+  start_line 401`).
 - **The claim checker still gives a verdict when Jev cannot read its guards.** When the cited
   code is larger than Jev can read, sonnet checks the claim, as it does when a guard doubts, and
   scry's run log and lackey's reply say why (was: the check failed).

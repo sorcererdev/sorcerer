@@ -10,13 +10,12 @@ use sorcerer_core::domain::language::Language;
 use sorcerer_core::domain::unit::{Span, Unit, UnitKind};
 
 use super::{ChangeDeps, ChangeRefused, ChangeRequest, Site};
-use crate::domain::context_choice::{CONTEXT_BUDGET_TOKENS, Chosen, chosen_within, closest_first};
+use crate::domain::context_choice::closest_first;
 use crate::domain::hole_here::{HOLE_KIND, hole_here_at};
 use crate::domain::language_tables::tests_path;
 use crate::domain::scry_notes::{FindingsRead, ScryNote, StoredFinding, note_of, notes_near};
 use crate::domain::situation::{
-    CursorIn, GUIDE_BYTES, GuideNotRead, GuideText, RelatedFile, Situation, session_text,
-    situation_text,
+    CursorIn, GuideNotRead, GuideText, Situation, session_text, situation_text,
 };
 use crate::domain::spellbook_findings::rules_for_the_file_text;
 
@@ -40,7 +39,7 @@ pub(super) fn situation_for(
         .related_files(&site.file, &site.text)
         .map_err(failed)?;
     left_out.extend(related.left_out);
-    let chosen = related_with_room(site, related.files);
+    let related_files = closest_first(related.files, &unit_text(site));
     let findings = scry_findings(deps);
     let notes = notes_near(
         &findings,
@@ -61,12 +60,7 @@ pub(super) fn situation_for(
         module: site.text.clone(),
         test_file,
         test_text,
-        related: chosen.kept,
-        left_for_room: chosen
-            .left_for_room
-            .into_iter()
-            .map(|file| file.path)
-            .collect(),
+        related: related_files,
         session: session_of(deps, language, &mut left_out),
         finding_asked,
         notes,
@@ -78,8 +72,8 @@ pub(super) fn situation_for(
     Ok(format!("{situation}{kept}"))
 }
 
-/// The guide of the hole being filled, read whole when it is inside the project, there, at most
-/// 32 KB and not fenced; otherwise named with why not. The hole is the one on the cursor's line;
+/// The guide of the hole being filled, read whole when it is inside the project, there and not
+/// fenced; otherwise named with why not. The hole is the one on the cursor's line;
 /// with none there, the one guided hole of the unit under the cursor, so asking from a
 /// function's signature sends its hole's guide. A unit with several guided holes sends none, so
 /// a guide reaches only the hole that names it.
@@ -99,7 +93,6 @@ fn guide_of_the_hole_at(site: &Site, line: u32, deps: &ChangeDeps) -> Option<Gui
     }
     match text_if_there(deps, &path) {
         None => not_read(GuideNotRead::Missing),
-        Some(text) if text.len() > GUIDE_BYTES => not_read(GuideNotRead::TooLong),
         Some(text) => Some(GuideText::Read { path, text }),
     }
 }
@@ -132,16 +125,6 @@ fn cursor_in(unit: &Unit) -> CursorIn {
         UnitKind::Other(kind) if kind == HOLE_KIND => CursorIn::Hole,
         _ => CursorIn::Definition,
     }
-}
-
-/// The related files the step has room for, whole: the imports the unit uses first, then the
-/// other imports, then the files near them, each kept while it fits the step's 6,000 tokens and
-/// left out whole (to be named, not shown) when it does not.
-fn related_with_room(site: &Site, files: Vec<RelatedFile>) -> Chosen {
-    chosen_within(
-        closest_first(files, &unit_text(site)),
-        CONTEXT_BUDGET_TOKENS,
-    )
 }
 
 /// The lines of the unit under the cursor, as the file's text has them.

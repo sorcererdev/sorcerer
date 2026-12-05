@@ -4,12 +4,9 @@
 
 use std::path::Path;
 
-/// The rules block is cut at 3000 characters.
-pub const RULES_CAP: usize = 3000;
-
 /// The steering's prose as one text: its `context`, the text of each `include` (the files are
 /// read by `include`; one it cannot read is skipped), then each rule's `text`, separated by
-/// blank lines. Cut at 3000 characters with a last line saying so.
+/// blank lines. Nothing is cut.
 ///
 /// Example: `context = "A booking app."` and one rule `text = "Money is cents."` give
 /// `A booking app.\n\n- Money is cents.`.
@@ -23,7 +20,7 @@ pub fn rules_text(
         .chain(included_texts(&table, &include))
         .chain(rule_texts(&table))
         .collect();
-    Ok(cut_at_cap(&parts.join("\n\n")))
+    Ok(parts.join("\n\n"))
 }
 
 fn context_of(table: &toml::Table) -> Option<String> {
@@ -51,15 +48,4 @@ fn rule_texts(table: &toml::Table) -> Vec<String> {
         .filter_map(|rule| rule.get("text")?.as_str())
         .map(|text| format!("- {}", text.trim()))
         .collect()
-}
-
-fn cut_at_cap(text: &str) -> String {
-    if text.chars().count() <= RULES_CAP {
-        return text.to_string();
-    }
-    let kept: String = text.chars().take(RULES_CAP).collect();
-    format!(
-        "{}\n… (rules cut at {RULES_CAP} characters)",
-        kept.trim_end()
-    )
 }

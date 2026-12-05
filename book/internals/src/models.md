@@ -147,13 +147,16 @@ The three tools run over the `CodebaseView`, under fences:
 
 | tool | gives the model | limits |
 |---|---|---|
-| `read` | the file's lines, numbered, optionally a range | 400 lines |
-| `grep` | `path:line: text` for each hit | 100 hits, 200 characters a line |
+| `read` | the file's lines, numbered, optionally a range (`start_line`, `end_line`) | pages of 400 lines |
+| `grep` | `path:line: text` for each hit | pages of 100 hits, 200 characters a line |
 | `glob` | matching paths | none: every match (too many fails the model call) |
 
 `tools::run` returns a `ToolOutput`: the text the model sees and the file read, if any.
-`first_of` keeps the first lines up to a cap and adds one line saying how many were left
-out. A fenced `read` returns exactly `refused: <path> is fenced (not evidence)` and never opens
+A page is never silent: `page_of_lines` ends a read with `… 1,241 more lines; read again with
+start_line 401` (`log_more_lines`), `first_of` ends a grep with `… 37 more matches; narrow the
+pattern or search a sub-folder …` (`log_more_matches`), and `text_cut_at_width` ends a cut line
+with `… line continues, N more characters; read <file> from line N to see the whole line`, so the model knows what it was not shown and how to
+get it. A fenced `read` returns exactly `refused: <path> is fenced (not evidence)` and never opens
 the file. Fenced `grep` hits and `glob` paths are dropped, and `grep` says how many.
 
 ## The decider

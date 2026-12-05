@@ -320,3 +320,166 @@ fn a_provider_failure_is_recorded_and_returned() {
     assert_eq!(rows.len(), 1);
     assert!(!rows[0].ok);
 }
+
+/// The one tool result the model saw.
+fn result_of(s: &Setup) -> String {
+    results(s).into_iter().next().unwrap()
+}
+
+fn numbered_lines(count: usize) -> String {
+    (1..=count).map(|n| format!("line {n}\n")).collect()
+}
+
+#[test]
+fn a_long_read_says_what_was_left_out_and_the_next_read_gets_it() {
+    let s = setup(vec![
+        tool("read", json!({"path": "big.txt"}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "big.txt", &numbered_lines(1641));
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let first = result_of(&s);
+    assert!(first.contains("\n400\tline 400\n"), "{first}");
+    assert!(!first.contains("401\tline 401"), "{first}");
+    assert!(
+        first.ends_with("… 1,241 more lines; read again with start_line 401"),
+        "{first}"
+    );
+    let s = setup(vec![
+        tool("read", json!({"path": "big.txt", "start_line": 401}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "big.txt", &numbered_lines(1641));
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let second = result_of(&s);
+    assert!(second.starts_with("401\tline 401\n"), "{second}");
+    assert!(
+        second.ends_with("… 841 more lines; read again with start_line 801"),
+        "{second}"
+    );
+}
+
+#[test]
+fn the_last_page_of_a_read_has_no_note() {
+    let s = setup(vec![
+        tool("read", json!({"path": "big.txt", "start_line": 1601}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "big.txt", &numbered_lines(1641));
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let page = result_of(&s);
+    assert!(page.ends_with("1641\tline 1641"), "{page}");
+    assert!(!page.contains("more"), "{page}");
+}
+
+#[test]
+fn a_grep_with_too_many_hits_says_how_many_and_how_to_narrow() {
+    let s = setup(vec![
+        tool(
+            "grep",
+            json!({"pattern": "needle", "glob": "hits/**"}),
+            0.01,
+        ),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "hits/h.txt", &"needle\n".repeat(137));
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let r = result_of(&s);
+    assert_eq!(r.matches("hits/h.txt:").count(), 100, "{r}");
+    assert!(
+        r.contains("… 37 more matches; narrow the pattern or search a sub-folder"),
+        "{r}"
+    );
+}
+
+#[test]
+fn a_grep_line_cut_at_200_characters_says_how_much_continues() {
+    let s = setup(vec![
+        tool(
+            "grep",
+            json!({"pattern": "needle", "glob": "wide/**"}),
+            0.01,
+        ),
+        text("ok"),
+    ]);
+    let line = format!("needle{}", "x".repeat(1_244));
+    support::write(s._dir.path(), "wide/w.txt", &line);
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let r = result_of(&s);
+    assert!(
+        r.ends_with(&format!(
+            "{}… line continues, 1,050 more characters; read wide/w.txt from line 1 to see the whole line",
+            &line[..200]
+        )),
+        "{r}"
+    );
+}
+
+#[test]
+fn a_file_of_exactly_400_lines_has_no_note() {
+    let s = setup(vec![
+        tool("read", json!({"path": "exact.txt"}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "exact.txt", &numbered_lines(400));
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let page = result_of(&s);
+    assert!(page.ends_with("400\tline 400"), "{page}");
+    assert!(!page.contains("more"), "{page}");
+}
+
+#[test]
+fn an_empty_file_reads_as_nothing_and_has_no_note() {
+    let s = setup(vec![
+        tool("read", json!({"path": "empty.txt"}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "empty.txt", "");
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    assert_eq!(result_of(&s), "");
+}
+
+#[test]
+fn one_line_left_over_is_said_in_the_singular() {
+    let s = setup(vec![
+        tool("read", json!({"path": "one_over.txt"}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "one_over.txt", &numbered_lines(401));
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let page = result_of(&s);
+    assert!(
+        page.ends_with("… 1 more line; read again with start_line 401"),
+        "{page}"
+    );
+}
+
+#[test]
+fn one_hit_left_over_is_said_in_the_singular() {
+    let s = setup(vec![
+        tool("grep", json!({"pattern": "needle", "glob": "one/**"}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "one/h.txt", &"needle\n".repeat(101));
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let r = result_of(&s);
+    assert!(r.contains("… 1 more match; narrow the pattern"), "{r}");
+}

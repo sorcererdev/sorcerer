@@ -15,16 +15,13 @@ use tree_sitter::{QueryCursor, StreamingIterator};
 
 use crate::domain::context_choice::{Closeness, mentions_word};
 use crate::domain::language_tables::{ImportsTable, imports_table};
-use crate::domain::situation::{
-    RELATED_FILES, RELATED_FILES_BESIDE, RELATED_FILES_BESIDE_IN_ALL, RelatedFile,
-};
+use crate::domain::situation::RelatedFile;
 use sorcerer_core::domain::templates::fill;
 
-/// The project files `file` imports, at most 8, in the order the imports are written, each
-/// followed by the files beside it that use its names (at most 4 for one import, 6 in all);
-/// then the file one folder up that declares it; each whole, with how close it is and the
-/// names it defines (the step's budget chooses among them later). A language with no
-/// `imports.scm` has none.
+/// Every project file `file` imports, in the order the imports are written, each followed by
+/// the files beside it that use its names, then the files one folder up that declare it; each
+/// whole, with how close it is and the names it defines. Nothing is left out for a count or a
+/// size. A language with no `imports.scm` has none.
 ///
 /// A file beside an import is one in the same folder, of the same language, whose text names
 /// something the import defines (a whole word: the name of one of its units, up to the unit
@@ -62,8 +59,7 @@ pub fn related_files(
     Ok(RelatedFiles { files, left_out })
 }
 
-/// The project files `file`'s imports name, in file order, at most 8; and those a fence
-/// refuses, found before the eighth.
+/// The project files `file`'s imports name, in file order; and those a fence refuses.
 fn imported_project_files(
     view: &dyn CodebaseView,
     lang: &Loaded,
@@ -91,17 +87,14 @@ fn imported_project_files(
         } else {
             left_out.push(found);
         }
-        if related.len() == RELATED_FILES {
-            break;
-        }
     }
     Ok((related, left_out))
 }
 
 /// Each imported file followed by the files near it: those beside it that use its names, then
-/// the file one folder up that names its folder (the one that declares it: `ports/mod.rs`
-/// with `pub mod clock;` for `ports/clock/mod.rs`); none twice and never `file` itself, at
-/// most 4 after one import and 6 in all; each with how close it is.
+/// the files one folder up that name its folder (the ones that declare it: `ports/mod.rs`
+/// with `pub mod clock;` for `ports/clock/mod.rs`); none twice and never `file` itself; each
+/// with how close it is.
 fn with_nearby_files(
     view: &dyn CodebaseView,
     lang: &Loaded,
@@ -117,19 +110,13 @@ fn with_nearby_files(
         allowed,
     };
     let mut listed: Vec<(PathBuf, Closeness)> = Vec::new();
-    let mut nearby_count = 0;
     for import in imported {
         listed.push((import.clone(), Closeness::Imported));
-        let room = RELATED_FILES_BESIDE.min(RELATED_FILES_BESIDE_IN_ALL - nearby_count);
         let names = names_defined_in(view, import, &lang.language.unit_separator)?;
         let paths: Vec<PathBuf> = listed.iter().map(|(path, _)| path.clone()).collect();
-        let beside = search.beside(import, &names, &paths, room)?;
-        let declaring = if beside.len() < room {
-            search.declaring(import, &[paths.as_slice(), beside.as_slice()].concat())?
-        } else {
-            Vec::new()
-        };
-        nearby_count += beside.len() + declaring.len();
+        let beside = search.beside(import, &names, &paths)?;
+        let declaring =
+            search.declaring(import, &[paths.as_slice(), beside.as_slice()].concat())?;
         listed.extend(beside.into_iter().map(|p| (p, Closeness::BesideAnImport)));
         listed.extend(
             declaring
@@ -151,23 +138,17 @@ struct NearbyFiles<'a> {
 }
 
 impl NearbyFiles<'_> {
-    /// The files in the import's folder whose text names one of `names`, at most `room`.
-    fn beside(
-        &self,
-        import: &Path,
-        names: &[String],
-        listed: &[PathBuf],
-        room: usize,
-    ) -> Result<Vec<PathBuf>> {
+    /// The files in the import's folder whose text names one of `names`.
+    fn beside(&self, import: &Path, names: &[String], listed: &[PathBuf]) -> Result<Vec<PathBuf>> {
         let Some(folder) = import.parent() else {
             return Ok(Vec::new());
         };
-        self.in_folder(folder, listed, room, &|text| {
+        self.in_folder(folder, listed, &|text| {
             names.iter().any(|name| mentions_word(text, name))
         })
     }
 
-    /// The first file in the folder above the import's whose text names the import's folder.
+    /// The files in the folder above the import's whose text names the import's folder.
     fn declaring(&self, import: &Path, listed: &[PathBuf]) -> Result<Vec<PathBuf>> {
         let folder = import.parent();
         let (Some(name), Some(above)) = (
@@ -178,16 +159,15 @@ impl NearbyFiles<'_> {
         ) else {
             return Ok(Vec::new());
         };
-        self.in_folder(above, listed, 1, &|text| mentions_word(text, &name))
+        self.in_folder(above, listed, &|text| mentions_word(text, &name))
     }
 
     /// The files directly in `folder` that may be shown, are not listed yet and whose text
-    /// `wanted` accepts, in path order, at most `room`.
+    /// `wanted` accepts, in path order.
     fn in_folder(
         &self,
         folder: &Path,
         listed: &[PathBuf],
-        room: usize,
         wanted: &dyn Fn(&str) -> bool,
     ) -> Result<Vec<PathBuf>> {
         Ok(self
@@ -198,7 +178,6 @@ impl NearbyFiles<'_> {
             .filter(|path| path != self.file && !listed.contains(path))
             .filter(|path| !self.imported.contains(path) && (self.allowed)(path))
             .filter(|path| self.view.text(path).is_ok_and(|text| wanted(&text)))
-            .take(room)
             .collect())
     }
 }
