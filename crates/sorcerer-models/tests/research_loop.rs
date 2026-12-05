@@ -227,6 +227,26 @@ fn glob_lists_allowed_files_only() {
 }
 
 #[test]
+fn glob_lists_every_matching_file_however_many() {
+    let s = setup(vec![
+        tool("glob", json!({"pattern": "gen/*.txt"}), 0.01),
+        text("ok"),
+    ]);
+    for n in 0..250 {
+        support::write(s._dir.path(), &format!("gen/f{n:03}.txt"), "x\n");
+    }
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let r = &results(&s)[0];
+    assert_eq!(r.lines().count(), 250, "{r}");
+    assert!(
+        r.contains("gen/f249.txt") && !r.contains("not shown"),
+        "{r}"
+    );
+}
+
+#[test]
 fn the_turn_cap_stops_the_loop() {
     let s = setup(
         (0..13)

@@ -265,9 +265,9 @@ For the function at the line, in this order, each part cut as shown:
   then the files near them. A file that does not fit in what is left is left out whole, and
   the situation names it (`Also related, but left out for room …`), so the writer knows it
   exists and does not rewrite it unseen. A smaller file after it may still fit;
-- what you have been doing: the uncommitted changes in files of the same language, cut at 300
-  lines, and the names of up to 20 new files;
-- scry's open findings near the function, at most 5, as context the writer may act on or not
+- what you have been doing: the uncommitted changes in files of the same language, whole, and
+  the names of all the new files;
+- every one of scry's open findings near the function, as context the writer may act on or not
   (conjure reads scry's `.sorcerer/state/scry/findings.json` when it is version 2);
 - your project's rules, from `.sorcerer/scry.toml` (its `context`, its `include`d files and its
   rules), cut at 3000 characters;
@@ -386,7 +386,7 @@ between, Jev is unsure. A Jev call costs a fraction of a cent and is counted in 
 total (verb `decide`).
 
 - A drop that looks unintended, an unsure one, and one Jev was not asked about (no key, the call
-  failed, more than 5) are in the step message: `conjure: changed seat_walk_in.rs (1 line) ·
+  failed) are in the step message: `conjure: changed seat_walk_in.rs (1 line) ·
   seat the walk-in · asked again for commands-use-ports · dropped: std::fs::write in
   seat_walk_in.rs (looks unintended)` (`maybe unintended`, `not checked`). Jev reads both answers
   whole; when they are larger than it can read, even with its long context, the drops say `not
@@ -396,7 +396,7 @@ total (verb `decide`).
   record (`retry_drops` in `changes.jsonl`, every drop with its verdict).
 
 The diff and Undo are as for any change. The drops that are said are also left for scry, in
-`.sorcerer/state/conjure/drops.json` (the newest 20; Undo and Try harder take a change's back):
+`.sorcerer/state/conjure/drops.json` (every one, until Undo or Try harder takes its change back):
 scry's next review of that file is told the dropped code, the rule and Jev's verdict, while the
 file still lacks it, so it can raise a finding where behaviour went missing.
 

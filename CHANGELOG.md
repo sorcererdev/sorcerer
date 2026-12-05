@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Jev reads whole code, never a window of lines.** Lackey's triage and placement show Jev the
+  whole file a region is in (was 20 lines above and 10 below), scry's same-problem and nitpick
+  questions the whole unit a finding is in (was 8 lines either side; two findings in one unit
+  share one copy), the claim checker's guards every citation with its whole unit, numbered and
+  each once (was the first 3, 12 lines each), and conjure asks about every dropped call or
+  definition after a rules retry (was at most 5). Conjure's writer and lackey's agent get every
+  open scry finding near the code (was at most 5). A request too large for Jev is said as such,
+  naming the file, never cut.
+- **The claim checker still gives a verdict when Jev cannot read its guards.** When the cited
+  code is larger than Jev can read, sonnet checks the claim, as it does when a guard doubts, and
+  scry's run log and lackey's reply say why (was: the check failed).
+- **Nothing else given to a model is cut to a size.** Conjure's writer reads all your
+  uncommitted changes and every new file's name (was 300 lines and 20 names); the researcher's
+  `glob` lists every match (was 200); conjure keeps every drop it leaves for scry until its change
+  is undone (was the newest 20).
 - **A call's argument list is found wherever it sits in the call.** Kotlin calls take part in conjure's retry check and `call repo.save` anchors match (a trailing lambda no longer hides the list); a call whose text before its arguments is empty is named by its name.
 - Languages: a Kotlin data class, a Scala case class and a Java record are never stubs (a class declared by its parameters alone is not one either), and Lua units are named by the whole name (`Booking.new`, `Booking:close`), not the last word.
 - **Only the latest task in a file can be continued.** When the latest task asked in the file

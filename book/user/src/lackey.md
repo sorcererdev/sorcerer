@@ -130,13 +130,15 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   [Adding a language](adding-a-language.md#what-lackey-reads)) and each new one is asked of
   Jev: is it a question, a claim, an instruction or an aside (the file's own content), and do
   you want it answered, checked or done now? Jev reads the region with its context, not alone:
-  the 20 lines above it and 10 below, for a paragraph the heading it sits under and whether
+  the whole file it is in (the region's lines marked), for a paragraph the heading it sits under and whether
   that section holds anything else, and your session's changes (everything changed since the
   branch split off `origin/HEAD`, else `main` or `master`, your file first, all of it, never
-  cut), then what you typed since the last look. When the branch's changes are larger than Jev can
-  read (over 262,000 tokens, which only a very large branch reaches), nothing Jev would classify
-  is offered for that look, and you are told once a session (`lackey: this branch's changes are
-  larger than Jev can read; no offers until they shrink`); the failed call's row in the
+  cut), then what you typed since the last look. When the file and the branch's changes together
+  are larger than Jev can read (over 262,000 tokens: a very large branch, or a very large file
+  such as a generated one), nothing Jev would classify in that file is offered for that look,
+  and you are told once a session for each file (`lackey: src/schema.rs and this branch's
+  changes are larger than Jev can read together; no offers in src/schema.rs until one of them
+  is smaller`); the failed call's row in the
   project's ledger (`.sorcerer/state/ledger.jsonl`) says why. So `Fill this in` under an empty
   `## Example` heading is offered, and the same words in a finished section, or `TODO(ada):
   later`, are not. A fenced file never goes, as a region or in the session's changes. It acts
@@ -158,7 +160,8 @@ The server is `lackey lsp`, one per project. It works on two clocks:
 - **Save**: each question in the saved file is answered by one read-only research call (one to
   three sentences, the code cited as `path:line`, Read, Grep and Glob only; sonnet, at most $0.25
   a call), and each claim is checked by the claim checker scry uses (haiku, Jev's guards, sonnet
-  when they doubt). While a call runs its line says `⟳ lackey: researching…` (a claim:
+  when they doubt, or when the cited code is larger than Jev can read: then the reply ends
+  saying the strong model checked because Jev could not read the cited code). While a call runs its line says `⟳ lackey: researching…` (a claim:
   `checking…`) and the status line `researching: <the question>`, so you know something is
   spending (the hint that it is answered at save goes while it runs); saving again meanwhile does not ask the same question twice. A call that fails says
   why on its line, `lackey: could not answer: <why> · save to ask again`, and the next save
@@ -168,7 +171,7 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   three sentences) or a note of its own (steps, a list, a table, code, several paragraphs). Jev
   reads what you asked, the answer, its shape as code counts it (lines, sentences, a heading, a
   list, a table, a fenced block, how many `path:line` citations), where you asked (a comment, a
-  docstring, prose, a note, an empty section) and the lines around; lackey writes it inline
+  docstring, prose, a note, an empty section) and the whole file; lackey writes it inline
   when Jev gives inline at least 0.5. Either way it lands by itself, with no keypress: inline
   is real text written under the question in one undoable edit, as a comment in the file's
   language (`<!-- … -->` around it all where comments close; a paragraph in prose or a file

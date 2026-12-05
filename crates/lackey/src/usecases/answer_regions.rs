@@ -13,7 +13,7 @@ use sorcerer_core::domain::language::Languages;
 use sorcerer_core::domain::unit::Span;
 use sorcerer_core::ports::ledger::Ledger;
 use sorcerer_core::ports::view::CodebaseView;
-use sorcerer_models::domain::claim::{Citation, Claim, ClaimKind, Verdict};
+use sorcerer_models::domain::claim::{Checked, Citation, Claim, ClaimKind, Escalation, Verdict};
 use sorcerer_models::domain::research::{Research, Tool};
 use sorcerer_models::ports::decider::Decider;
 use sorcerer_models::ports::researcher::Researcher;
@@ -184,7 +184,7 @@ fn checked(
                 Verdict::Wrong => ReplyVerdict::DoesNotHold,
                 Verdict::CannotTell => ReplyVerdict::CannotTell,
             },
-            text: checked.why,
+            text: checked_text(&checked),
             citations: checked
                 .citations
                 .iter()
@@ -208,6 +208,21 @@ fn checked(
     }
 }
 
+/// The checker's reason, and when Jev could not read its guards' questions (so the strong
+/// model checked), a last paragraph saying so.
+///
+/// Example: `cancel returns None on a missing order (src/orders.py:12).\n\nChecked by the
+/// strong model: the cited code was larger than Jev can read, so Jev did not vouch for the
+/// first check.`
+fn checked_text(checked: &Checked) -> String {
+    match checked.escalation {
+        Escalation::JevCouldNotRead => format!("{}\n\n{JEV_COULD_NOT_READ_TEXT}", checked.why),
+        Escalation::No | Escalation::ToTheStrongModel => checked.why.clone(),
+    }
+}
+
+const JEV_COULD_NOT_READ_TEXT: &str = "Checked by the strong model: the cited code was larger than Jev can read, so Jev did not vouch for the first check.";
+
 fn first_line(lines: Span) -> u32 {
     lines.start
 }
@@ -221,5 +236,33 @@ fn failed(why: String, started: Instant) -> Reply {
         seconds: started.elapsed().as_secs_f64(),
         long: false,
         placed: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checked(escalation: Escalation) -> Checked {
+        Checked {
+            verdict: Verdict::Right,
+            why: "it does".into(),
+            citations: Vec::new(),
+            cited: Vec::new(),
+            escalation,
+            errands: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_reply_says_when_jev_could_not_read_the_guards() {
+        assert_eq!(
+            checked_text(&checked(Escalation::ToTheStrongModel)),
+            "it does"
+        );
+        assert_eq!(
+            checked_text(&checked(Escalation::JevCouldNotRead)),
+            format!("it does\n\n{JEV_COULD_NOT_READ_TEXT}")
+        );
     }
 }

@@ -2212,11 +2212,14 @@ impl sorcerer_models::ports::decider::Decider for TooLargeJev {
 }
 
 #[test]
-fn a_request_larger_than_jev_can_read_skips_the_pass_and_says_so() {
+fn a_request_larger_than_jev_can_read_skips_the_pass_naming_the_file() {
     let f = Fixture::new();
     ran(f.run(&StubReviewer::new(), &StubDecider::new(), false));
     match f.run(&bug_reviewer("cancel() returns None."), &TooLargeJev, true) {
-        ReviewOutcome::Skipped(why) => assert_eq!(why, "the change is larger than Jev can read"),
+        ReviewOutcome::Skipped(why) => assert_eq!(
+            why,
+            "the code of a finding in orders.py (its whole unit, or the whole file) is larger than Jev can read"
+        ),
         ReviewOutcome::Ran(r) => panic!("ran: {r:?}"),
     }
 }

@@ -24,8 +24,8 @@ pub(super) struct TwoAnswers<'a> {
 
 /// The calls and definitions the first answer had that the retry has nowhere in the change,
 /// each with Jev's verdict: legitimate (the rule asked for it, or it moved), looks
-/// unintended, or unsure. Without Jev (no key, a failed call) each is not checked. At most
-/// 5 are asked; the rest are not checked.
+/// unintended, or unsure. Every drop is asked, however many. Without Jev (no key, a failed
+/// call) each is not checked.
 ///
 /// Example: the first answer wrote `std::fs::write(…)` in a command; the retry deleted the
 /// line and added nothing that writes: one drop, which Jev calls unintended.
@@ -116,8 +116,9 @@ fn file_names(path: &Path, text: String, deps: &ChangeDeps) -> Option<FileNames>
     })
 }
 
-/// One verdict per drop, in order: Jev's for the first 5, not checked for the rest and for all
-/// when there is no Jev or its call failed (`TooLargeForJev` when the request was over what Jev can read).
+/// One verdict per drop, in order: Jev's for each, or not checked for all when there is no Jev
+/// or its call failed (`TooLargeForJev` when the request was over what Jev can read). A drop
+/// Jev's reply has no answer for is not checked.
 fn verdicts_of(dropped: &[Dropped], answers: &TwoAnswers, deps: &ChangeDeps) -> Vec<DropVerdict> {
     let not_checked = vec![DropVerdict::NotChecked; dropped.len()];
     let Some(decider) = deps.decider else {

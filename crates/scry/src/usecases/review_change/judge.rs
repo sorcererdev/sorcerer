@@ -20,8 +20,8 @@ use super::verify::citations;
 use super::{Halt, Pass};
 use crate::domain::finding::{Evidence, Finding, FindingId, Place, Scores, Status, status_word};
 use crate::domain::judging::{
-    Match, Placement, SAME_THRESHOLD, asked_on, candidates, cited_code, confidence_of,
-    finding_text, match_stored, nitpick, place, same_problem,
+    FindingAt, Match, Placement, SAME_THRESHOLD, asked_on, candidates, cited_code, confidence_of,
+    finding_text, match_stored, nitpick, place, same_problem, same_problem_code,
 };
 use crate::domain::log_text::{count, section, sub};
 use crate::domain::review_prompt::RawFinding;
@@ -115,8 +115,8 @@ impl Pass<'_, '_> {
             Placement::InReviewedUnit(place) => place,
         };
         self.log(&placed_text(&placed));
-        let code = cited_code(&self.text(&raw.file), raw.lines.start);
-        let same = self.same_problem_as_stored(&raw, &code)?;
+        let code = self.cited_code_at(&raw.file, raw.lines.start);
+        let same = self.same_problem_as_stored(&raw)?;
         match WhatToDo::given(same, placed.unit.as_deref()) {
             WhatToDo::Drop(stored) => {
                 self.log(&dropped_text(&stored));
@@ -154,6 +154,13 @@ impl Pass<'_, '_> {
         }
     }
 
+    /// The code Jev reads for a finding on `line` of `file`, as it is now:
+    /// the whole unit holding the line, or the whole file (`cited_code`).
+    fn cited_code_at(&mut self, file: &Path, line: u32) -> String {
+        let text = self.text(file);
+        cited_code(&text, &self.units_now(file), line)
+    }
+
     /// Stores a finding that is in no reviewed unit as "elsewhere". Jev is
     /// not asked: scry does not show it, it only remembers it.
     fn add_elsewhere(&mut self, raw: &RawFinding, placed: Place) {
@@ -169,7 +176,6 @@ impl Pass<'_, '_> {
     fn same_problem_as_stored(
         &mut self,
         raw: &RawFinding,
-        code: &str,
     ) -> std::result::Result<Option<Finding>, Halt> {
         let stored: Vec<Finding> = candidates(&self.working_copy, raw)
             .into_iter()
@@ -181,23 +187,41 @@ impl Pass<'_, '_> {
         }
         let questions: Vec<Question> = stored
             .iter()
-            .map(|s| {
-                let code_b = cited_code(&self.text(&s.place.file), s.place.lines.start);
-                same_problem(
-                    &raw_finding_text(raw),
-                    &stored_finding_text(s),
-                    code,
-                    &code_b,
-                )
-            })
+            .map(|s| self.same_problem_question(raw, s))
             .collect();
-        let answers = self.ask(&questions)?;
+        let answers = self.ask(&questions, &raw.file)?;
         self.log(&same_problem_text(&stored, &answers));
         Ok(stored
             .into_iter()
             .zip(answers)
             .find(|(_, w)| p_yes(w) >= SAME_THRESHOLD)
             .map(|(s, _)| s))
+    }
+
+    /// Whether the new finding (A) is the same problem as the stored one
+    /// (B), with the code each is in as it is now: one copy when both are in
+    /// the same unit (`same_problem_code`).
+    fn same_problem_question(&mut self, raw: &RawFinding, stored: &Finding) -> Question {
+        let (text_a, units_a) = (self.text(&raw.file), self.units_now(&raw.file));
+        let (text_b, units_b) = (
+            self.text(&stored.place.file),
+            self.units_now(&stored.place.file),
+        );
+        let code = same_problem_code(
+            &FindingAt {
+                file: &raw.file,
+                text: &text_a,
+                units: &units_a,
+                line: raw.lines.start,
+            },
+            &FindingAt {
+                file: &stored.place.file,
+                text: &text_b,
+                units: &units_b,
+                line: stored.place.lines.start,
+            },
+        );
+        same_problem(&raw_finding_text(raw), &stored_finding_text(stored), &code)
     }
 
     /// Asks Jev whether the new finding is a nitpick and stores it:
@@ -234,15 +258,17 @@ impl Pass<'_, '_> {
         Ok(())
     }
 
-    /// Asks Jev a batch of questions. Any question Jev cannot answer (an
-    /// error, or "unsure") stops the pass: scry does not run on a guess.
-    fn ask(&self, qs: &[Question]) -> std::result::Result<Vec<Weighed>, Halt> {
+    /// Asks Jev a batch of questions about a finding in `file`. Any question
+    /// Jev cannot answer (an error, or "unsure") stops the pass: scry does
+    /// not run on a guess. A batch larger than Jev can read stops it naming
+    /// the file.
+    fn ask(&self, qs: &[Question], file: &Path) -> std::result::Result<Vec<Weighed>, Halt> {
         let ws = self
             .deps
             .decider
             .ask(qs, self.deps.cancel)
             .map_err(|e| match e {
-                sorcerer_models::Error::TooLong { .. } => Halt::JevCannotRead,
+                sorcerer_models::Error::TooLong { .. } => Halt::JevCannotRead(file.to_path_buf()),
                 _ => Halt::JevDidNotAnswer,
             })?;
         if ws.len() != qs.len() || ws.iter().any(|w| w.answer == Answer::Unsure) {
@@ -262,7 +288,7 @@ impl Pass<'_, '_> {
         let q = nitpick(self.steering, raw, code);
         let asked_on = asked_on(unit_fingerprint, rule_context(&q));
         let answer = self
-            .ask(std::slice::from_ref(&q))?
+            .ask(std::slice::from_ref(&q), &raw.file)?
             .into_iter()
             .next()
             .expect("one answer for one question");
@@ -379,14 +405,14 @@ impl Pass<'_, '_> {
     /// new confidence reaches the threshold, else still withheld. Not
     /// asked again when nothing changed.
     fn asked_again_if_changed(&mut self, f: Finding) -> std::result::Result<Finding, Halt> {
-        let code = cited_code(&self.text(&f.place.file), f.place.lines.start);
+        let code = self.cited_code_at(&f.place.file, f.place.lines.start);
         let q = nitpick(self.steering, &raw_of(&f), &code);
         let asked_on = asked_on(f.place.fingerprint.as_ref(), rule_context(&q));
         if f.scores.asked_on.as_deref() == Some(asked_on.as_str()) {
             self.log(NOT_ASKED_AGAIN_TEXT);
             return Ok(f);
         }
-        let answer = self.ask(std::slice::from_ref(&q))?;
+        let answer = self.ask(std::slice::from_ref(&q), &f.place.file)?;
         let confidence = confidence_of(&answer[0]);
         let threshold = self.cfg.confidence_threshold;
         let mut f = Finding {

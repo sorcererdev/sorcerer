@@ -9,9 +9,6 @@ use serde::Deserialize;
 use sorcerer_core::domain::unit::{Span, Unit};
 use sorcerer_core::domain::versioned::Versioned;
 
-/// At most 5 notes go into a situation.
-pub const MAX_NOTES: usize = 5;
-
 /// One of scry's findings as lackey reads it. Fields lackey does not need are ignored.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct StoredFinding {
@@ -77,7 +74,7 @@ pub struct ScryNote {
     pub stale: bool,
 }
 
-/// The open findings near a unit, at most 5, those in the unit first.
+/// Every open finding near a unit, those in the unit first.
 ///
 /// A finding counts when its status is `open` or `unverified` (scry's "waiting") and it is
 /// placed in the unit (by its name or its lines), in the unit's test file, or cites the unit's
@@ -108,11 +105,7 @@ pub fn notes_near(
         })
         .collect();
     notes.sort_by_key(|(in_unit, _)| !in_unit);
-    notes
-        .into_iter()
-        .map(|(_, note)| note)
-        .take(MAX_NOTES)
-        .collect()
+    notes.into_iter().map(|(_, note)| note).collect()
 }
 
 fn in_the_unit(finding: &StoredFinding, unit: &Unit, file: &Path) -> bool {

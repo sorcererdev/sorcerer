@@ -122,7 +122,8 @@ and exit code do not change. The log holds, in run order:
 - **Remember**: what was resolved (the reviewer said it no longer holds, or it was not found
   again) or gone.
 - **Verification**: per file and round, the candidates and the room, each finding's citations
-  (holding, or which did not), and each claim check: the models, whether it escalated, the
+  (holding, or which did not), and each claim check: the models, whether it escalated (and why, when Jev could not read the
+  guards' questions: `escalated: yes, the guards were larger than Jev can read`), the
   verdict and reason, every citation the check gave with `confirmed`, `not found` or `unit not
   found, confirmed on line N`, the cost,
   and the status that followed.

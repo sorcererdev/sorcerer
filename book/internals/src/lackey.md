@@ -190,16 +190,17 @@ connections answered at once; past that a connection is closed unanswered.
   read; `of_failure` maps `Error::TooLong` to `Exceeded`. Triage, placement and the final text
   each give it back or act on it, so a request too large for Jev is said, never cut.
 - `triage_context.rs`: what Jev reads beside a region. `TriageContext` (`around`, `section`,
-  `session_changes`), `context_of`, `around_text` (20 lines above and 10 below, the region's
-  marked `> `), `section_text` (for a paragraph: the heading above it, from the marks in
+  `session_changes`), `context_of`, `around_text` (the whole file, the region's lines
+  marked `> `, never cut), `section_text` (for a paragraph: the heading above it, from the marks in
   `library/prose.toml`, and whether the section holds anything else; `section_of` gives it as a
   `Section`, which placement reads to tell an empty section), `session_changes_text`
   (`SessionDiffs` in order, every diff whole, then the whole latest change: nothing is cut or left
   out, and no size constant exists; what does not fit Jev's window fails in `Jev::ask`, see the
   models book), `latest_change` and `added_file_diff` (over `similar`). `triage_change` gives
   back a `Triage { acted_on, jev_window }`; when Jev says `Error::TooLong` it is
-  `JevWindow::Exceeded`, and `Server::triage` shows the warning once with
-  `say_once("jev-too-large")`. The strategy was chosen on the triage corpus
+  `JevWindow::Exceeded`, and `Server::triage` shows the warning once a session for each file
+  with `say_once("jev-too-large:<file>")`, naming the file (`jev_cannot_read_text`): the file
+  and the branch's changes are read whole together, so either can be what is too large. The strategy was chosen on the triage corpus
   (below); its report is in the notes (the triage-context report of 2026-11-27).
 - `region_record.rs`: `RegionRecord` (the region, its triage, its `Reply` with where an answer
   was `placed`, dismissed), `ReplyVerdict`, `RegionRecords` (`regions.json`, `Versioned`),

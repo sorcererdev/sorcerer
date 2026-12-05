@@ -173,7 +173,7 @@ fn all_guards_pass_keeps_the_first_verdict() {
     assert_eq!(kinds, vec!["why-fits", "evidence-fits", "verdict-follows"]);
     let ctx: HashMap<_, _> = asked[0][0].context.iter().cloned().collect();
     assert!(
-        ctx["evidence"].starts_with("src/orders.py:cancel\ndef cancel(repo, id):"),
+        ctx["evidence"].starts_with("src/orders.py:cancel\n   1 def cancel(repo, id):"),
         "{}",
         ctx["evidence"]
     );
@@ -187,6 +187,86 @@ fn all_guards_pass_keeps_the_first_verdict() {
         }]
     );
     assert!(c.citations[0].print.is_some());
+}
+
+/// The guards read every citation with the whole unit it stands on (or, for a line in
+/// no unit, the whole file), however many and however long, each stretch of code once, numbered.
+#[test]
+fn the_guards_see_every_citations_whole_code_once_numbered() {
+    let w = world();
+    let body: String = (1..=30).map(|n| format!("    step_{n} = {n}\n")).collect();
+    support::write(
+        w._d.path(),
+        "src/long.py",
+        &format!("TOP = 1\n\n\ndef long():\n{body}    return step_30\n"),
+    );
+    let cited = [
+        r#"{"path": "src/orders.py", "unit": "cancel", "line": null}"#,
+        r#"{"path": "src/orders.py", "unit": null, "line": 7}"#,
+        r#"{"path": "src/orders.py", "unit": "cancel", "line": 2}"#,
+        r#"{"path": "src/long.py", "unit": "long", "line": 5}"#,
+        r#"{"path": "src/long.py", "unit": null, "line": 1}"#,
+    ]
+    .join(", ");
+    let r = stub(&[("haiku", reply("right", &cited))]);
+    let g = Guards(vec![Some(0.9), Some(0.9), Some(0.9)], Mutex::new(vec![]));
+    check_claim(&claim(), &deps(&w, &r, Some(&g)), &Cancel::default()).unwrap();
+    let asked = g.1.lock().unwrap();
+    let ctx: HashMap<_, _> = asked[0][0].context.iter().cloned().collect();
+    // `cancel` cited twice is shown once, under both labels; the fifth citation is shown;
+    // `long` (lines 4 to 35, longer than any old window) sits inside the whole file a line
+    // in no unit stands on, so the whole file is shown once, under both labels
+    let long_file: String = ["TOP = 1", "", "", "def long():"]
+        .into_iter()
+        .map(String::from)
+        .chain((1..=30).map(|n| format!("    step_{n} = {n}")))
+        .chain(["    return step_30".to_string()])
+        .enumerate()
+        .map(|(index, line)| format!("{:>4} {line}\n", index + 1))
+        .collect();
+    assert_eq!(
+        ctx["evidence"],
+        format!(
+            "src/orders.py:cancel; src/orders.py:cancel line 2\n   1 def cancel(repo, id):\n   2     order = repo.get(id)\n   3     return order\n\n\
+             src/orders.py line 7\n   6 def other():\n   7     pass\n\n\
+             src/long.py:long line 5; src/long.py line 1\n{long_file}"
+        )
+    );
+}
+
+/// Guards that are larger than Jev can read.
+struct TooLongGuards;
+
+impl Decider for TooLongGuards {
+    fn ask(&self, _: &[Question], _: &Cancel) -> sorcerer_models::Result<Vec<Weighed>> {
+        Err(sorcerer_models::Error::TooLong {
+            provider: "jev".into(),
+            why: "the request is larger than Jev can read, even with the long context".into(),
+        })
+    }
+}
+
+/// Guards larger than Jev can read are treated like a doubtful guard: the strong model checks
+/// and its verdict stands, and the check says Jev could not read (nothing is cut).
+#[test]
+fn guards_larger_than_jev_can_read_escalate_and_say_so() {
+    let w = world();
+    let r = stub(&[
+        ("haiku", reply("right", GOOD)),
+        ("sonnet", reply("wrong", GOOD)),
+    ]);
+    let c = check_claim(
+        &claim(),
+        &deps(&w, &r, Some(&TooLongGuards)),
+        &Cancel::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        (c.verdict, c.escalation),
+        (Verdict::Wrong, Escalation::JevCouldNotRead)
+    );
+    assert_eq!(*r.asked.lock().unwrap(), vec!["haiku", "sonnet"]);
+    assert_eq!(c.errands.len(), 2, "both model calls are counted");
 }
 
 #[test]

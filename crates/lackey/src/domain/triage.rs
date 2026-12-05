@@ -1,5 +1,5 @@
 //! Triage: what a region is, asked of Jev. Free rules first (a stub is an instruction); the rest
-//! is four questions in one batch per region, with the region's context (the lines around it,
+//! is four questions in one batch per region, with the region's context (its whole file,
 //! its section, the session's changes: `triage_context`): the kind (question, claim,
 //! instruction, aside) and three yes-or-no, whether the person asks for something now, wants an
 //! answer now, needs a decision. Code decides: when the kinds other than aside together reach
@@ -153,7 +153,7 @@ pub fn questions_for(region: &Region, around: &TriageContext) -> Vec<Question> {
     ]
 }
 
-/// Jev's state for a region: its text, where it is, the lines around it, its section (for a
+/// Jev's state for a region: its text, where it is, its whole file, its section (for a
 /// paragraph under a heading) and the session's changes (when there are any).
 fn state_of(region: &Region, around: &TriageContext) -> Vec<(String, String)> {
     let named = |name: &str, text: &str| (name.to_string(), text.to_string());

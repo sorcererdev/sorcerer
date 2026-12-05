@@ -3,7 +3,9 @@
 # `kind` is the reply's: `answer` (to a question saved in a file), `report` (a task's note or
 # last words), `question` (a task asks the person). A question has `options` (none for an open
 # one) and may name a `default`. `asked_in` is `comment`, `docstring`, `prose`, `note` or
-# `empty-section`. `around` is the lines around the asking line, the asking line marked `> `.
+# `empty-section`. `around` is the whole file the reply was asked
+# in, the asking line marked `> `, as lackey sends it (`around_text`). The files are written for
+# the corpus, so each case's file is just the lines given: there is no larger file to read.
 # `label` is where the reply belongs: `inline` (under what was asked) or `buffer` (a note of
 # its own). `why` says why, for a reader.
 #
