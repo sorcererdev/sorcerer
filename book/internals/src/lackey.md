@@ -273,7 +273,11 @@ editor; its `writes_land` is `OnTheDisk`, which `start_task` turns into the agen
 that takes in its newline ends on its own line, not the next; `comment_lines` makes a comment
 `BesideCode` when text other than whitespace shares its first line before it or its last line
 after it, a leading byte-order mark not counted), units from `units_of`, stubs from `facts_of`'s
-`body_empty`; a file whose grammar does not load or parse is `Shape::default()`, prose throughout), `git_session.rs`
+`body_empty`; a unit's lines are its whole span, so a stub's region takes in the signature and
+doc comment the language joins to it, and a change to that signature is part of the stub, not a
+hunk of its own (`corpus/languages/haskell/cases/regions/stub-signature`). A stub region becomes
+an instruction; the task writes files with `write_file`, so nothing replaces the region's lines
+and a wider region only gives the task more of the stub to read; a file whose grammar does not load or parse is `Shape::default()`, prose throughout), `git_session.rs`
 (`GitSession`: the merge base with `origin/HEAD`, `main` or `master` through core's
 `CodebaseView`, `changed_since` less what the `Fences` refuse, each file's `diff`, a file git
 does not track as `added_file_diff`, all of them), `json_region_store.rs`,

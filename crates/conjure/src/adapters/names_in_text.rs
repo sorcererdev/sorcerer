@@ -41,7 +41,7 @@ pub fn names_in(lang: &Loaded, text: &str) -> Vec<NamedInText> {
         .map(|unit| NamedInText {
             kind: NameKind::Definition,
             name: unit.name,
-            line: unit.span.start,
+            line: unit.definition.start,
             column: 0,
         });
     let mut found: Vec<NamedInText> = calls.chain(definitions).collect();

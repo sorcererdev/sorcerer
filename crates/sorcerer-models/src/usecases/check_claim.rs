@@ -361,7 +361,8 @@ fn words_of(name: &str) -> Vec<&str> {
 /// labelled `path:Unit line N` and followed by 12 lines of its code.
 ///
 /// The 12 lines start 4 before the cited line when the file has it, else
-/// at the named unit's start, else at the top of the file. Example: a
+/// at the line the named unit is defined on (below its doc comment or
+/// decorators), else at the top of the file. Example: a
 /// citation of `orders.py:cancel line 41` shows lines 37 to 48.
 fn guard_evidence(raw: &[RawCitation], view: &dyn CodebaseView, fences: &Fences) -> String {
     raw.iter()
@@ -384,7 +385,7 @@ fn evidence_start(cited: &RawCitation, file: &CitedFile, view: &dyn CodebaseView
         .unit
         .as_deref()
         .and_then(|name| file.unit_named(name, view))
-        .map(|unit| unit.span.start);
+        .map(|unit| unit.definition.start);
     match (cited.line, unit_start) {
         (Some(line), _) if line >= 1 && line <= file.line_count() => line.saturating_sub(4).max(1),
         (_, Some(start)) => start,

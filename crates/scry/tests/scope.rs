@@ -242,6 +242,40 @@ fn the_header_is_found_whatever_the_language_joins_names_with() {
 }
 
 #[test]
+fn the_header_is_the_definition_line_not_a_doc_comment_that_names_the_unit() {
+    use sorcerer_core::domain::fingerprint::Fingerprint;
+    use sorcerer_core::domain::unit::{Span, Unit, UnitKind};
+    let unit = |name: &str, span: (u32, u32), definition: (u32, u32)| Unit {
+        name: name.into(),
+        kind: UnitKind::Other("x".into()),
+        span: Span {
+            start: span.0,
+            end: span.1,
+        },
+        definition: Span {
+            start: definition.0,
+            end: definition.1,
+        },
+        body: None,
+        fingerprint: Fingerprint::parse("0000000").unwrap(),
+    };
+    // the outer unit's span starts at its doc comment, which names it
+    let lines = [
+        "-- | Bookable: anything that holds a table.",
+        "class Bookable a where",
+        "  holds :: a -> Bool",
+    ];
+    let units = [
+        unit("Bookable", (1, 3), (2, 3)),
+        unit("Bookable.holds", (3, 3), (3, 3)),
+    ];
+    assert_eq!(
+        scry::domain::scope::header_of(&lines, &units, &units[1]).as_deref(),
+        Some("class Bookable a where")
+    );
+}
+
+#[test]
 fn a_bad_since_rev_names_it() {
     let d = committed();
     let (p, v) = support::project_with_vendored_grammars(d.path());

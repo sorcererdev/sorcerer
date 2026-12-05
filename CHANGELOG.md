@@ -11,6 +11,9 @@
   - The fingerprints of those units change once, so scry findings and lackey notes stored on a
     Haskell or Elm function before the upgrade read as stale the first time; nothing else is
     needed.
+- **`before function F` lands above the whole function**, in every language: above its
+  decorators, attributes, type signature and doc comment. A Python generator or fix that inserted
+  `before function f` under `@decorator` now inserts above it.
 
 ## 0.15.0 — 2026-12-04
 

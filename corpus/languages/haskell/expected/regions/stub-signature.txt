@@ -1,0 +1,5 @@
+stub 5-8 in closeTable
+  | -- | Closes a table for the night.
+  | closeTable :: [Booking] -> Table -> Maybe [Booking]
+  | closeTable bookings table =
+  |   undefined

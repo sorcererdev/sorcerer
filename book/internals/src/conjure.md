@@ -132,7 +132,8 @@ the `Hanging` double in `tests/rules_check.rs`); `rules_for` runs `spellbook rul
 none on any failure), `project_context.rs` (`FilesContext`,
 the live `ProjectContext`), `names_in_text.rs` (`names_in`: each `@reference.call` named by
 `callee_of`, its text before its own `@arguments` (to its `@name` without one) with inner argument
-lists cut to their brackets, and each unit from `units_of`; no language named),
+lists cut to their brackets, and each unit from `units_of` on the line it is defined on,
+`Unit.definition.start`, not on a decorator or doc comment its span takes in; no language named),
 `drop_notes_file.rs` (`note_drops`, `forget_drops` on `.sorcerer/state/conjure/drops.json`
 through core's `Store`), `jsonl_change_store.rs`, `system_clock.rs`, `wiring.rs` (`Wired`,
 `live`, `writer_for`, `decider_for`: Jev from `JEV_API_KEY`, recorded under `conjure`, verb

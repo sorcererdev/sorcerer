@@ -213,7 +213,8 @@ corpus measured, in the neutral wording (its claim points at no file), with one 
    the prompt said, and takes a bare name that ends exactly one qualified name. Each
    confirmed citation carries the fingerprint of its lines, so a later change to the cited
    code shows. `guard_evidence` (with `evidence_start`, `evidence_label`, `twelve_lines_from`) agrees: it shows the guards the cited line when it is inside
-   the file, else the unit's start.
+   the file, else the line the unit is defined on (`Unit.definition`, below a doc comment or
+   decorators the unit takes in).
 
 `Checked` carries the confirmed `citations` (empty when any failed) and `cited`: every
 `RawCitation` of the reply the verdict came from, each a `Cited` with its `CitationCheck` (`Confirmed`, `ConfirmedOnTheLineOnly` or

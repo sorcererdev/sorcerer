@@ -1,0 +1,4 @@
+# The stub's type signature changed and its body still `undefined`: the stub is one region from its
+# haddock to its equation, and the changed signature is no hunk of its own.
+file  = "src/Booking/CloseTable.hs"
+patch = "stub-signature.patch"
