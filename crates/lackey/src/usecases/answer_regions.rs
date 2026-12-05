@@ -1,7 +1,9 @@
 //! On save: each question in the file answered by one read-only research call, each claim
 //! checked by models' claim checker (haiku first, Jev's guards, sonnet on doubt). Both are kept
 //! on the region, so a region is answered once; a call that failed is asked again at the next
-//! save, and a claim is checked again when the code its verdict rested on has changed. The watch is told when each call begins and ends, so the editor can show it.
+//! save, and a claim is checked again when the code its verdict rested on has changed (a failed
+//! re-check keeps the earlier verdict). The watch is told when each call begins and ends, so
+//! the editor can show it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -91,7 +93,8 @@ pub fn answer_saved(
                 Some(Kind::Claim) => Some(checked(&record, researcher.as_ref(), deps, cancel)),
                 _ => None,
             });
-        let Some(reply) = reply else {
+        let Some(reply) = reply.filter(|reply| !replaces_a_verdict_with_a_failure(&record, reply))
+        else {
             deps.watch.ends(&record);
             continue;
         };
@@ -104,6 +107,16 @@ pub fn answer_saved(
         replied.push(record);
     }
     replied
+}
+
+/// Whether a failed call would overwrite a verdict already kept: it does not, so a model error
+/// or a refused budget on a re-check leaves the earlier verdict (and its task offer) standing.
+fn replaces_a_verdict_with_a_failure(record: &RegionRecord, reply: &Reply) -> bool {
+    reply.verdict == ReplyVerdict::Failed
+        && record
+            .reply
+            .as_ref()
+            .is_some_and(|kept| kept.verdict != ReplyVerdict::Failed)
 }
 
 /// Whether the region waits for a reply, or holds a claim's verdict that the code it rests on

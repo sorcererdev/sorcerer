@@ -176,10 +176,16 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   why on its line, `could not answer: <why> · save to ask again`, and the next save
   asks again.
   A claim's verdict is kept, so the same claim costs nothing on the next save, until the code it
-  rests on changes: when a line or file the verdict cited reads differently on disk at a save
-  (the caller it said was missing is written), the claim is checked again and the new verdict
-  replaces the old one, at the cost of one more check. Editing other code leaves it alone, and
-  so does reformatting the cited lines. A verdict kept by an older version is checked once more.
+  cited changes: when the lines (or, if none could be pinned down, the files) the verdict cited
+  no longer read as they did, the claim is checked again at the next save and the new verdict
+  replaces the old one, at the cost of one more check. The cited code is followed by its text,
+  not its line numbers: lines added above it, other edits to the file and reformatting leave the
+  verdict alone. What lackey cannot notice is code it did not cite: a caller written in another
+  file, or a claim about every caller, does not make it check again. To check a claim again by
+  hand, edit the claim's words. A "cannot tell" that cited nothing it could read is not checked
+  again by itself either, only when you edit the words. If the check again fails (a model error,
+  the day's budget), the earlier verdict stays and the next save tries again. A verdict kept by an
+  older version is checked once more.
 
   **Where an answer goes** is Jev's call, made per answer: inline (a fact, a yes or no, one to
   three sentences) or a note of its own (steps, a list, a table, code, several paragraphs). Jev

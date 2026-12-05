@@ -349,10 +349,7 @@ impl CitedFile {
     }
 
     fn every_line(&self) -> Span {
-        Span {
-            start: 1,
-            end: self.line_count().max(1),
-        }
+        Span::every_line_of(&self.text)
     }
 }
 

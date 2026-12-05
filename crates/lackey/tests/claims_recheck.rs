@@ -4,7 +4,7 @@
 mod support;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,6 +27,7 @@ const POLICY_AFTER: &str = "def too_late(booking_id):\n    return hours_until(bo
 struct CountingResearcher {
     replies: Mutex<VecDeque<String>>,
     asked: AtomicUsize,
+    down: AtomicBool,
 }
 
 impl CountingResearcher {
@@ -34,7 +35,13 @@ impl CountingResearcher {
         Arc::new(CountingResearcher {
             replies: Mutex::new(replies.iter().cloned().collect()),
             asked: AtomicUsize::new(0),
+            down: AtomicBool::new(false),
         })
+    }
+
+    /// Every research from now on fails instead of replying.
+    fn goes_down(&self) {
+        self.down.store(true, Ordering::SeqCst);
     }
 
     fn researches(&self) -> usize {
@@ -45,6 +52,12 @@ impl CountingResearcher {
 impl Researcher for CountingResearcher {
     fn research(&self, research: Research, cancel: &Cancel) -> sorcerer_models::Result<Researched> {
         self.asked.fetch_add(1, Ordering::SeqCst);
+        if self.down.load(Ordering::SeqCst) {
+            return Err(sorcerer_models::Error::Reply {
+                provider: "claude".into(),
+                why: "the model is down".into(),
+            });
+        }
         let reply = self.replies.lock().unwrap().pop_front().unwrap();
         StubResearcher::replying(&reply).research(research, cancel)
     }
@@ -120,6 +133,17 @@ impl Walk {
         );
     }
 
+    fn wait_for_researches(&self, wanted: usize) {
+        let deadline = std::time::Instant::now() + support::WAIT;
+        while self.researcher.researches() < wanted {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "never researched {wanted}"
+            );
+            self.served.settle(Duration::from_millis(50));
+        }
+    }
+
     fn kept_verdicts(&self) -> Vec<String> {
         let file: serde_json::Value =
             serde_json::from_str(&self.project.state("regions.json")).unwrap();
@@ -149,6 +173,38 @@ fn unchanged_code_costs_no_second_check() {
     walk.served.save(FILE);
     walk.served.settle(Duration::from_millis(500));
     assert_eq!(walk.researcher.researches(), 1);
+    walk.served.stop();
+}
+
+#[test]
+fn a_line_added_above_the_cited_code_costs_no_second_check() {
+    let walk = a_claim_checked_once();
+    walk.project
+        .write(POLICY, &format!("# the policy\n\n{POLICY_BEFORE}"));
+    walk.served.save(FILE);
+    walk.served.settle(Duration::from_millis(500));
+    assert_eq!(walk.researcher.researches(), 1);
+    walk.served.stop();
+}
+
+#[test]
+fn a_deleted_cited_file_checks_the_claim_again() {
+    let walk = a_claim_checked_once();
+    std::fs::remove_file(walk.project.root.join(POLICY)).unwrap();
+    walk.served.save(FILE);
+    walk.wait_for_researches(2);
+    walk.served.stop();
+}
+
+#[test]
+fn a_failed_re_check_keeps_the_earlier_verdict() {
+    let walk = a_claim_checked_once();
+    walk.researcher.goes_down();
+    walk.project.write(POLICY, POLICY_AFTER);
+    walk.served.save(FILE);
+    walk.wait_for_researches(2);
+    walk.served.settle(Duration::from_millis(500));
+    assert_eq!(walk.kept_verdicts(), vec!["too_late is not written yet"]);
     walk.served.stop();
 }
 

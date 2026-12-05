@@ -133,19 +133,24 @@ impl RegionRecord {
     /// Example: "does not hold" because `cancel` had no caller, and the caller has since been
     /// written: the cited lines changed, so the claim is checked again.
     pub fn verdict_is_out_of_date(&self, view: &dyn CodebaseView) -> bool {
-        let is_a_claim = self.acting_kind() == Some(Kind::Claim) && !self.was_taken_for_an_answer();
-        let Some(reply) = self.reply.as_ref().filter(|_| is_a_claim) else {
-            return false;
-        };
-        let is_a_verdict = matches!(
-            reply.verdict,
-            ReplyVerdict::Holds | ReplyVerdict::DoesNotHold | ReplyVerdict::CannotTell
-        );
-        is_a_verdict
-            && reply
+        self.claim_verdict().is_some_and(|reply| {
+            reply
                 .rests_on
                 .as_ref()
                 .is_none_or(|code| code.iter().any(|piece| !piece.is_unchanged_in(view)))
+        })
+    }
+
+    /// The reply, when the region is a claim (not taken for an answer) that has a verdict.
+    fn claim_verdict(&self) -> Option<&Reply> {
+        let is_a_claim = self.acting_kind() == Some(Kind::Claim) && !self.was_taken_for_an_answer();
+        self.reply.as_ref().filter(|reply| {
+            is_a_claim
+                && matches!(
+                    reply.verdict,
+                    ReplyVerdict::Holds | ReplyVerdict::DoesNotHold | ReplyVerdict::CannotTell
+                )
+        })
     }
 }
 

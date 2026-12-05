@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **lackey checks a claim again when the code it cited changes.** A verdict used to be kept for the claim's words for good, so writing the missing caller left "does not hold" showing at no cost; it now remembers the cited lines (or files) and re-checks on the next save once they differ, replacing the old verdict.
+- **lackey checks a claim again when the code it cited changes.** A verdict used to be kept for the claim's words for good, so writing the missing caller left "does not hold" showing at no cost; it now remembers the cited lines (or files) and re-checks on the next save once they differ, replacing the old verdict (a failed re-check keeps it). Claims whose verdict an older version kept are checked once more on the next save.
 
 ## 0.16.2 — 2026-12-05
 
