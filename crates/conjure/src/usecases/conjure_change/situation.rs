@@ -63,6 +63,7 @@ pub(super) fn situation_for(
         related: related_files,
         session: session_of(deps, language, &mut left_out),
         finding_asked,
+        person_notes: site.notes.clone(),
         notes,
         rules: deps.context.rules(),
         left_out: without_repeats(left_out),

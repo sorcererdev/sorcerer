@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **conjure follows a `conjure:` note.** The writer is now shown the notes in the function as the person's request, so it does what the note asks (a bug seen on the way may be reported, but the step taken is the asked one), and the note comes out of its file even when only a test file changes. Before, the note was only deleted afterwards.
+
 ## 0.16.2 — 2026-12-05
 
 Tests run from the editor and the command line, and lackey's offer says what it will do.

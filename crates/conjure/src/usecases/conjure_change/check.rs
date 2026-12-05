@@ -40,7 +40,30 @@ pub(super) fn checked_files(
             },
         }
     }
+    files.extend(file_with_notes_taken_out(&files, notes, &excluded, deps));
     Ok((files, dropped))
+}
+
+/// The file the `conjure:` notes stand in, with them taken out, when the change lands in other
+/// files only (a note that asks for a test is fulfilled by the test file alone) and the file
+/// may land. Nothing when no file lands, when that file lands already, or when it holds no
+/// note any more.
+fn file_with_notes_taken_out(
+    landed: &[ChangedFile],
+    notes: &InstructionNotes,
+    excluded: &GlobSet,
+    deps: &ChangeDeps,
+) -> Option<ChangedFile> {
+    let nothing_to_take_out = landed.is_empty() || notes.is_empty();
+    if nothing_to_take_out || landed.iter().any(|file| file.path == notes.file()) {
+        return None;
+    }
+    let Landing::Lands(path) = landing_of(&forward_slashes(notes.file()), excluded, deps) else {
+        return None;
+    };
+    let text = deps.view.text(&path).ok()?;
+    let cleared = notes.removed_from(&path, &text);
+    changed_file(path, &cleared, notes, deps).ok()?
 }
 
 /// A file named twice under different spellings (`src/a.txt`, `./src//a.txt`) is one file: the

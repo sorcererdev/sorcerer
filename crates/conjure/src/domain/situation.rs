@@ -8,6 +8,7 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::unit::Span;
 
 use crate::domain::context_choice::Closeness;
+use crate::domain::instruction_note::InstructionNotes;
 use crate::domain::scry_notes::ScryNote;
 
 /// A file related to the one under the cursor, whole: its path, its text, how close it is to
@@ -54,6 +55,9 @@ pub struct Situation {
     pub session: String,
     /// The finding the person asked to conjure for, when they did.
     pub finding_asked: Option<ScryNote>,
+    /// The `conjure:` notes the person left in the unit or just above it
+    /// (`// conjure: write the missing test`). They are the job.
+    pub person_notes: InstructionNotes,
     pub notes: Vec<ScryNote>,
     pub rules: String,
     /// Files that belong in the situation but that models may not read (fenced); the text
@@ -83,8 +87,10 @@ pub enum GuideNotRead {
 }
 
 /// The situation as the writer reads it, one line after another: the finding asked for (when
-/// there is one), the language, where the cursor is, the file, its test file (or where it would
-/// go), the guide of the hole under the cursor (when it names one), the related files, what the person has been doing, scry's findings, the project's rules.
+/// there is one), the person's `conjure:` notes (when there are any), the language, where the
+/// cursor is, the file, its test file (or where it would go), the guide of the hole under the
+/// cursor (when it names one), the related files, what the person has been doing, scry's
+/// findings, the project's rules.
 ///
 /// Example: for `Cancel.handle` at line 40 of `src/cancel.py` it begins
 /// `Project files are python (a top-level class or function name …).`, a blank line, then
@@ -92,6 +98,7 @@ pub enum GuideNotRead {
 pub fn situation_text(s: &Situation) -> String {
     let lines: Vec<String> = [
         finding_asked_lines(s),
+        person_notes_lines(&s.person_notes),
         head_lines(s),
         file_lines(s),
         test_file_lines(s),
@@ -119,6 +126,29 @@ fn finding_asked_lines(s: &Situation) -> Vec<String> {
         ],
     }
 }
+
+/// The person's own `conjure:` notes, as the job: the step taken is the one they ask for.
+///
+/// Example: for `// conjure: write the missing test` the text says the person left that note
+/// and then lists it, `- // conjure: write the missing test`.
+fn person_notes_lines(notes: &InstructionNotes) -> Vec<String> {
+    if notes.is_empty() {
+        return vec![];
+    }
+    [PERSON_NOTES_HEADING.to_string()]
+        .into_iter()
+        .chain(notes.lines().iter().map(|note| format!("- {note}")))
+        .chain([String::new()])
+        .collect()
+}
+
+/// What the writer is told about the person's notes: they win over anything else it sees.
+const PERSON_NOTES_HEADING: &str = concat!(
+    "The person left you these notes in the code. They are the request: the step you take is ",
+    "the one they ask for, even when you see something else to fix. Another problem you see ",
+    "on the way may be reported in the goal's wording, but do not take its step instead of ",
+    "the asked work:",
+);
 
 fn head_lines(s: &Situation) -> Vec<String> {
     let words = if s.unit_words.is_empty() {
