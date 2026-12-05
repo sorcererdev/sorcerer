@@ -188,15 +188,16 @@ impl Server {
         }
     }
 
-    /// The task a region asks for: its text as the instruction, where it stands now.
+    /// The task a region asks for: its text as the instruction, at the line the person wrote
+    /// it on (`Region::asked_line`), where that stands now.
     fn order_of_region(&self, id: &str) -> Option<TaskOrder> {
         let (_, record) = self.record(id)?;
         let path = self.root.join(&record.region.file);
         let text = self.text_now(&path);
         let line = record
             .region
-            .found_in(&text)
-            .map_or(record.region.lines.start, |span| span.start);
+            .asked_line(&text)
+            .unwrap_or(record.region.lines.start + record.region.asked_at);
         let order = TaskOrder {
             instruction: record.region.text.trim().to_string(),
             file: record.region.file.clone(),

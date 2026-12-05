@@ -1,6 +1,9 @@
 //! A file's marks, published as one list of diagnostics (source `lackey`): the regions'
 //! (an answer, a verdict, an offer), the finished tasks' (`✦` on each changed file), what the
 //! agent said with `mark`, and the questions waiting on a line.
+//!
+//! A mark's message does not start with "lackey: ": editors print the source beside the
+//! message (`lackey: I can do this · ~$0.50`), so saying it twice would read `lackey: lackey: …`.
 
 use std::path::Path;
 
@@ -225,7 +228,7 @@ impl Server {
                 }),
                 code: Some(NumberOrString::String("said".into())),
                 source: Some(SOURCE.into()),
-                message: format!("lackey: {}", said.text),
+                message: said.text.clone(),
                 data: Some(json!({ "task": said.task })),
                 ..Diagnostic::default()
             })
@@ -286,7 +289,7 @@ impl Server {
                     .map(|typed| {
                         mark(
                             line_range(typed.lines.start, typed.lines.end),
-                            format!("lackey: your answer · {} sends it", self.send_key()),
+                            format!("your answer · {} sends it", self.send_key()),
                             DiagnosticSeverity::HINT,
                             "answer",
                         )
@@ -347,11 +350,11 @@ impl Server {
             .collect()
     }
 
-    /// What the instruction's line says of a task's reply, by where it is: a faint `lackey:
-    /// said below`, the note's name, or the reply's first sentence when it waits.
+    /// What the instruction's line says of a task's reply, by where it is: a faint `said
+    /// below`, the note's name, or the reply's first sentence when it waits.
     fn task_reply_mark(&self, place: &ReplyPlace, text: &str) -> (String, DiagnosticSeverity) {
         match place {
-            ReplyPlace::Inline { .. } => ("lackey: said below".into(), DiagnosticSeverity::HINT),
+            ReplyPlace::Inline { .. } => ("said below".into(), DiagnosticSeverity::HINT),
             ReplyPlace::Note { path } => (
                 said_in_text(path, &self.open_answer_hint()),
                 DiagnosticSeverity::INFORMATION,
@@ -361,11 +364,11 @@ impl Server {
     }
 }
 
-/// The mark over a task's reply in the task's note: `lackey: said in
+/// The mark over a task's reply in the task's note: `said in
 /// t3-rename-order-to-purchase.md · <leader>mlo opens it`.
 fn said_in_text(path: &str, open: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
-    format!("lackey: said in {name} \u{b7} {open}")
+    format!("said in {name} \u{b7} {open}")
 }
 
 /// What a task's reply that waits on its line says: its first sentence, and how to see it all.
@@ -378,11 +381,11 @@ fn said_more_text(text: &str) -> String {
     )
 }
 
-/// What a replied region that waits on its mark says: `lackey: holds`, `lackey: does not
-/// hold: <why>`, `lackey: cannot tell: <why>`, or the answer (only its first sentence and how
+/// What a replied region that waits on its mark says: `holds`, `does not
+/// hold: <why>`, `cannot tell: <why>`, or the answer (only its first sentence and how
 /// to see the rest when it is long), then its cost and time.
 ///
-/// Example: a long answer reads `lackey: Tax is added at checkout. · “lackey: Move to a note”
+/// Example: a long answer reads `Tax is added at checkout. · “lackey: Move to a note”
 /// shows the whole answer` and below it `$0.09 · 15s`.
 fn reply_text(verdict: ReplyVerdict, text: &str, long: bool, spent: &str) -> String {
     let said = match (verdict, long) {
@@ -395,19 +398,19 @@ fn reply_text(verdict: ReplyVerdict, text: &str, long: bool, spent: &str) -> Str
         ),
         (ReplyVerdict::Answered, false) | (ReplyVerdict::Failed, _) => text.trim().to_string(),
     };
-    format!("lackey: {said}\n{spent}")
+    format!("{said}\n{spent}")
 }
 
-/// The faint mark over an answer written under its question: `lackey: answered below`.
+/// The faint mark over an answer written under its question: `answered below`.
 fn answered_below_text(spent: &str) -> String {
-    format!("lackey: answered below\n{spent}")
+    format!("answered below\n{spent}")
 }
 
-/// The mark over an answer placed in a note: `lackey: answered in
+/// The mark over an answer placed in a note: `answered in
 /// 2026-12-03-where-is-total-called.md · <leader>mlo opens it`.
 fn answered_in_text(path: &str, open: &str, spent: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
-    format!("lackey: answered in {name} \u{b7} {open}\n{spent}")
+    format!("answered in {name} \u{b7} {open}\n{spent}")
 }
 
 /// What a reply cost and how long it took: `$0.02 · 3s`.
@@ -417,14 +420,14 @@ fn spent_text(cost: f64, seconds: f64) -> String {
 
 /// What a failed answer or check says: why, and that saving asks again.
 ///
-/// Example: `lackey: could not answer: claude: Reached maximum budget ($0.25)
+/// Example: `could not answer: claude: Reached maximum budget ($0.25)
 /// (error_max_budget_usd) · save to ask again`.
 fn failed_text(why: &str) -> String {
     let why = match why.trim() {
         "" => "the call failed and said no more",
         why => why,
     };
-    format!("lackey: could not answer: {why} \u{b7} save to ask again")
+    format!("could not answer: {why} \u{b7} save to ask again")
 }
 
 fn first_sentence(text: &str) -> String {
@@ -464,12 +467,12 @@ fn inside_another_offer(found: &[(RegionRecord, u32, u32)], index: usize) -> boo
             })
 }
 
-/// What an unanswered question says: `lackey: a question · I answer it when you save`.
+/// What an unanswered question says: `a question · I answer it when you save`.
 fn question_at_save_text() -> String {
-    "lackey: a question \u{b7} I answer it when you save".into()
+    "a question \u{b7} I answer it when you save".into()
 }
 
-/// What an unchecked claim says: `lackey: I check this when you save`.
+/// What an unchecked claim says: `I check this when you save`.
 fn claim_at_save_text() -> String {
-    "lackey: I check this when you save".into()
+    "I check this when you save".into()
 }

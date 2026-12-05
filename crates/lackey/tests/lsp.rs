@@ -96,13 +96,11 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
     // 0:08 a save checks it: the verdict in the margin, and the offer
     s.save(FILE);
     let marks = s.marks_until(FILE, |marks| {
-        marks
-            .iter()
-            .any(|m| m.message.starts_with("lackey: does not hold"))
+        marks.iter().any(|m| m.message.starts_with("does not hold"))
     });
     let verdict = marks
         .iter()
-        .find(|m| m.message.starts_with("lackey: does not hold"))
+        .find(|m| m.message.starts_with("does not hold"))
         .unwrap();
     assert_eq!(verdict.range.start.line, 4);
     assert!(
@@ -531,7 +529,7 @@ fn a_question_answered_on_save_with_no_placement_is_put_inline_by_its_action() {
     assert!(
         marks[0]
             .message
-            .starts_with("lackey: Tax is added at checkout (src/tax.py:1).\n$0.02"),
+            .starts_with("Tax is added at checkout (src/tax.py:1).\n$0.02"),
         "{}",
         marks[0].message
     );
@@ -561,7 +559,7 @@ fn an_unanswered_question_says_it_is_answered_at_save() {
     assert_eq!(marks.len(), 1);
     assert_eq!(
         marks[0].message,
-        "lackey: a question \u{b7} I answer it when you save"
+        "a question \u{b7} I answer it when you save"
     );
     assert_eq!(marks[0].severity, Some(lsp_types::DiagnosticSeverity::HINT));
     s.stop();
@@ -579,7 +577,7 @@ fn the_answer_replaces_the_at_save_mark() {
     let marks = s.marks_until("src/cart.py", |marks| {
         marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: Tax is added"))
+            .any(|mark| mark.message.starts_with("Tax is added"))
     });
     assert_eq!(marks.len(), 1, "{marks:?}");
     s.stop();
@@ -600,9 +598,58 @@ fn a_question_whose_answer_is_running_does_not_also_say_at_save() {
     s.save("src/cart.py");
     s.marks_until("src/cart.py", |marks| marks.is_empty());
     let marks = s.marks_until("src/cart.py", answered);
+    assert!(marks[0].message.starts_with("Tax is added"), "{marks:?}");
+    s.stop();
+}
+
+/// 2026-12-04: the person deleted a question and the answer lackey put under it. The answer's
+/// mark seemed to slide onto the code below and stay there, even after `:e`: the next look had
+/// counted the deletion as a change to the untouched line after it, and Jev's verdict on that
+/// line was kept as a region of its own. A deletion leaves nothing to triage, so the file's
+/// marks go and none comes back, on the next look, the save, or when the file is opened again.
+#[test]
+fn deleting_a_question_and_its_answer_leaves_no_mark_on_the_code_after_them() {
+    let diagnostics = "textDocument/publishDiagnostics";
+    let project = TempProject::with(&[("src/cart.py", CART)]);
+    let (s, _) = question_served(&project, StubResearcher::replying("Tax is added."));
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", ASKED);
+    state_holds(&project, &s, "regions.json", "why is the tax");
+    s.save("src/cart.py");
+    s.marks_until("src/cart.py", answered);
+    s.run_action("src/cart.py", 2, "lackey: Put inline");
+    s.settle(Duration::from_millis(300));
+    assert!(s.text("src/cart.py").unwrap().contains("# Tax is added."));
+    s.notifications(diagnostics);
+
+    s.type_text("src/cart.py", CART);
+    s.save("src/cart.py");
+    let published = s.notifications(diagnostics);
     assert!(
-        marks[0].message.starts_with("lackey: Tax is added"),
-        "{marks:?}"
+        !published.is_empty(),
+        "the look after the deletion published nothing"
+    );
+    assert!(
+        published
+            .iter()
+            .all(|marks| marks["diagnostics"].as_array().unwrap().is_empty()),
+        "{published:?}"
+    );
+    assert!(
+        !project.state("regions.json").contains("return sum(cart)"),
+        "{}",
+        project.state("regions.json")
+    );
+
+    s.close("src/cart.py");
+    s.open("src/cart.py");
+    let reopened = s.notifications(diagnostics);
+    assert!(
+        reopened
+            .iter()
+            .all(|marks| marks["diagnostics"].as_array().unwrap().is_empty()),
+        "{reopened:?}"
     );
     s.stop();
 }
@@ -854,13 +901,11 @@ fn a_tasks_reply_jev_placed_is_moved_and_dismissed_like_an_answer() {
     };
     cancel_becomes(&written);
     let marks = s.marks_until("src/cancel.py", |marks| {
-        marks
-            .iter()
-            .any(|mark| mark.message == "lackey: said below")
+        marks.iter().any(|mark| mark.message == "said below")
     });
     let said = marks
         .iter()
-        .find(|mark| mark.message == "lackey: said below")
+        .find(|mark| mark.message == "said below")
         .unwrap();
     assert_eq!(said.range.start.line, 1, "on the instruction's line");
     let titles = s.titles("src/cancel.py", 2);
@@ -886,7 +931,7 @@ fn a_tasks_reply_jev_placed_is_moved_and_dismissed_like_an_answer() {
     s.marks_until("src/cancel.py", |marks| {
         marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: said in t"))
+            .any(|mark| mark.message.starts_with("said in t"))
     });
     s.run_action("src/cancel.py", 2, "lackey: Put inline");
     cancel_becomes(&written);
@@ -894,9 +939,7 @@ fn a_tasks_reply_jev_placed_is_moved_and_dismissed_like_an_answer() {
     s.run_action("src/cancel.py", 2, "lackey: Dismiss what lackey said");
     cancel_becomes(&|text| text == COMMENTED);
     s.marks_until("src/cancel.py", |marks| {
-        marks
-            .iter()
-            .all(|mark| !mark.message.starts_with("lackey: said"))
+        marks.iter().all(|mark| !mark.message.starts_with("said"))
     });
     s.stop();
 }
@@ -1383,7 +1426,7 @@ fn a_question_being_researched_says_so_on_its_line_and_a_long_answer_opens_besid
     let marks = s.marks_until("src/cart.py", answered);
     assert!(
         marks[0].message.starts_with(
-            "lackey: answered in 2026-11-26-why-is-the-tax-not-in-here.md \u{b7} <leader>mo opens it"
+            "answered in 2026-11-26-why-is-the-tax-not-in-here.md \u{b7} <leader>mo opens it"
         ),
         "{}",
         marks[0].message
@@ -1412,6 +1455,37 @@ fn a_question_being_researched_says_so_on_its_line_and_a_long_answer_opens_besid
     s.stop();
 }
 
+/// 2026-12-04: the person added a question as the last line of a function's doc comment, saved,
+/// and saw no `researching…` mark: the mark went on the comment block's first line, six lines
+/// above the question (and, that line being 96 characters long, past the window's edge). The
+/// mark belongs on the line the person wrote.
+#[test]
+fn a_question_at_the_end_of_a_comment_block_says_researching_on_its_own_line() {
+    let documented = "# Adds up the cart.\n# Tax is not counted here.\n# Rounds to cents.\ndef total(cart):\n    return sum(cart)\n";
+    let asked = "# Adds up the cart.\n# Tax is not counted here.\n# Rounds to cents.\n# why is the tax not in here?\ndef total(cart):\n    return sum(cart)\n";
+    let project = TempProject::with(&[("src/cart.py", documented)]);
+    let (s, _) = question_served(
+        &project,
+        StubResearcher::replying("Tax is added at checkout.").taking(Duration::from_millis(200)),
+    );
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", asked);
+    state_holds(&project, &s, "regions.json", "why is the tax");
+    s.save("src/cart.py");
+    s.marks_until("src/cart.py", answered);
+    assert!(working_cleared(&s), "the question's line was never cleared");
+    assert_eq!(
+        working_sent(&s).first(),
+        Some(&vec![(
+            3,
+            "\u{27f3} lackey: researching\u{2026}".to_string()
+        )]),
+        "the mark is on the question's line (3, from 0), not the block's first (0)"
+    );
+    s.stop();
+}
+
 /// 2026-11-27: an answer failed and showed nothing; the region was never asked again. Now the
 /// failure is on the line with why, and the next save asks again.
 #[test]
@@ -1430,7 +1504,7 @@ fn a_failed_answer_says_why_on_its_line_and_the_next_save_asks_again() {
     let marks = s.marks_until("src/cart.py", answered);
     assert!(
         marks[0].message.starts_with(
-            "lackey: could not answer: claude: Reached maximum budget ($0.25) (error_max_budget_usd) · save to ask again"
+            "could not answer: claude: Reached maximum budget ($0.25) (error_max_budget_usd) · save to ask again"
         ),
         "{}",
         marks[0].message
@@ -1439,7 +1513,7 @@ fn a_failed_answer_says_why_on_its_line_and_the_next_save_asks_again() {
     let marks = s.marks_until("src/cart.py", |marks| {
         marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: Tax is added"))
+            .any(|mark| mark.message.starts_with("Tax is added"))
     });
     assert_eq!(marks.len(), 1);
     assert_eq!(researcher.prompts.lock().unwrap().len(), 2);
@@ -1510,6 +1584,38 @@ fn a_tasks_line_shows_working_from_the_start() {
     assert!(
         !working.contains(&vec![]),
         "cleared once, at the end: {working:?}"
+    );
+    s.stop();
+}
+
+/// 2026-12-04: the twin of the question at the end of a comment block. An instruction added as
+/// the last line of a comment block says `working…` on its own line, not on the block's first.
+#[test]
+fn an_instruction_at_the_end_of_a_comment_block_says_working_on_its_own_line() {
+    let documented = "# Adds up the cart.\n# Tax is not counted here.\n# Rounds to cents.\ndef total(cart):\n    return sum(cart)\n";
+    let asked = "# Adds up the cart.\n# Tax is not counted here.\n# Rounds to cents.\n# Add the tax here\ndef total(cart):\n    return sum(cart)\n";
+    let project = TempProject::with(&[("src/cart.py", documented)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::playing(vec![Step::Finish(0.05)])),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    s.type_text("src/cart.py", asked);
+    state_holds(&project, &s, "regions.json", "Add the tax here");
+    s.settle(Duration::from_millis(200));
+    s.run_action("src/cart.py", 4, "lackey: do this");
+    s.shown_message("lackey: done");
+    assert!(working_cleared(&s), "the task's line was never cleared");
+    let working = working_sent(&s);
+    assert_eq!(
+        working.first(),
+        Some(&vec![(3, "\u{27f3} lackey: working\u{2026}".to_string())]),
+        "the mark is on the instruction's line (3, from 0), not the block's first (0): {working:?}"
     );
     s.stop();
 }
@@ -1782,10 +1888,10 @@ fn a_short_answer_is_written_under_its_question_with_an_origin_line() {
     let marks = s.marks_until("src/cart.py", |marks| {
         marks
             .first()
-            .is_some_and(|mark| mark.message.starts_with("lackey: answered below"))
+            .is_some_and(|mark| mark.message.starts_with("answered below"))
     });
     assert!(
-        marks[0].message.starts_with("lackey: answered below"),
+        marks[0].message.starts_with("answered below"),
         "{}",
         marks[0].message
     );
@@ -1840,7 +1946,7 @@ fn an_answer_the_editor_refuses_because_the_person_typed_waits_on_its_mark() {
     s.marks_until("src/cart.py", |marks| {
         marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: Tax is added"))
+            .any(|mark| mark.message.starts_with("Tax is added"))
     });
     assert_eq!(
         s.text("src/cart.py").as_deref(),
@@ -2007,7 +2113,7 @@ fn put_inline_and_move_to_a_note_swap_the_placement_and_record_a_label() {
     s.marks_until("src/cart.py", |marks| {
         marks
             .iter()
-            .any(|mark| mark.message.starts_with("lackey: answered in"))
+            .any(|mark| mark.message.starts_with("answered in"))
     });
     s.run_action("src/cart.py", 2, "lackey: Put inline");
     buffer_becomes(&s, &inline_answer());
@@ -2030,7 +2136,7 @@ fn with_no_jev_the_reply_waits_on_its_mark_with_both_actions() {
     let (s, _) = placing_served(&project, None, StubResearcher::replying("Tax is added."));
     let marks = ask_and_save(&project, &s);
     assert!(
-        marks[0].message.starts_with("lackey: Tax is added."),
+        marks[0].message.starts_with("Tax is added."),
         "{}",
         marks[0].message
     );
@@ -2110,7 +2216,7 @@ fn a_placement_is_a_ledger_row_under_the_triage_cap() {
     s.save("src/cart.py");
     let marks = s.marks_until("src/cart.py", answered);
     assert!(
-        marks[0].message.starts_with("lackey: Tax is added."),
+        marks[0].message.starts_with("Tax is added."),
         "the cap is spent: it waits on its mark: {}",
         marks[0].message
     );
@@ -2926,7 +3032,7 @@ fn a_quick_question_is_written_under_the_instruction_and_the_line_below_is_the_a
     s.type_text(ASKED_IN, &with_answer("keep it, but add a TODO"));
     s.marks_until(ASKED_IN, |marks| {
         marks.iter().any(|mark| {
-            mark.message == "lackey: your answer · lackey: send this answer sends it"
+            mark.message == "your answer · lackey: send this answer sends it"
                 && mark.range.start.line == 3
         })
     });
@@ -4119,17 +4225,13 @@ fn an_answer_typed_elsewhere_is_offered_never_sent() {
     let elsewhere = format!("{COMMENTED}    # keep the table as it is\n");
     s.type_text(ASKED_IN, &elsewhere);
     let marks = s.marks_until(ASKED_IN, |marks| {
-        marks.iter().any(|mark| {
-            mark.message
-                .starts_with("lackey: this reads as your answer")
-        })
+        marks
+            .iter()
+            .any(|mark| mark.message.starts_with("this reads as your answer"))
     });
     let mark = marks
         .iter()
-        .find(|mark| {
-            mark.message
-                .starts_with("lackey: this reads as your answer")
-        })
+        .find(|mark| mark.message.starts_with("this reads as your answer"))
         .unwrap();
     assert_eq!(mark.range.start.line, 3, "{marks:?}");
     let titles = s.titles(ASKED_IN, 4);
@@ -4159,10 +4261,9 @@ fn an_answer_typed_elsewhere_is_offered_never_sent() {
     // Jev also called the answer an instruction: once it is sent and its question is closed,
     // its line carries no offer, so the do-this key cannot start a task with the answer
     let marks = s.marks_until(ASKED_IN, |marks| {
-        !marks.iter().any(|mark| {
-            mark.message
-                .starts_with("lackey: this reads as your answer")
-        })
+        !marks
+            .iter()
+            .any(|mark| mark.message.starts_with("this reads as your answer"))
     });
     assert!(
         !marks

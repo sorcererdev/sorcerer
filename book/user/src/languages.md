@@ -137,7 +137,11 @@ each grammar got there.
   unit is both, with the `///` doc comments and annotations directly above it (a plain `//`
   comment above is not taken in, nor anything above it), and `parameters in F` puts a parameter
   into the signature's list. A class, mixin, extension or enum takes in its `///` doc comments. A
-  method with no body (abstract, external) is not a unit. A relative `import 'x.dart'` is
+  method with no body (abstract, external) is not a unit. The grammar has no node for a call
+  either: a call runs from the head of its chain to its arguments, so `call repo.save` and
+  `call save` both find `repo.save(a, b)` (also written over several lines, with comments
+  between them), and conjure names it `repo.save`. A cascade (`a..b(1)`) is not a call, nor is
+  `new Foo()` or `const Foo()` (`Foo()` is). A relative `import 'x.dart'` is
   followed when it is written in single quotes; one in double quotes, and `package:` and `dart:`
   imports, are not.
 - **Zig** units are top-level functions, containers (`const X = struct {…}`, and `enum`,
