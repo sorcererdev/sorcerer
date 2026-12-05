@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use conjure::adapters::scry_files::read_findings;
 use conjure::domain::change_prompt::CHANGE_SYSTEM;
 use conjure::domain::context_choice::Closeness;
+use conjure::domain::instruction_note::InstructionNotes;
 use conjure::domain::rules::rules_text;
 use conjure::domain::scry_notes::{FindingsRead, ScryNote, StoredFinding, notes_near};
 use conjure::domain::situation::{CursorIn, RelatedFile, Situation, situation_text};
@@ -52,7 +53,7 @@ fn fixed_situation() -> Situation {
         }],
         session: "diff --git a/x b/x\n+changed\n".into(),
         finding_asked: Some(note("handle returns before refunding", false)),
-        person_notes: vec![],
+        person_notes: InstructionNotes::default(),
         notes: vec![note("a note", false), note("an old note", true)],
         rules: "A booking app.\n\n- Money is cents.".into(),
         left_out: vec![],
@@ -106,7 +107,7 @@ fn a_situation_with_no_test_file_and_nothing_else_says_so() {
         related: vec![],
         session: "  \n".into(),
         finding_asked: None,
-        person_notes: vec![],
+        person_notes: InstructionNotes::default(),
         notes: vec![],
         rules: String::new(),
         ..fixed_situation()
@@ -905,16 +906,100 @@ fn a_conjure_note_in_the_unit_reaches_the_writer_as_the_request() {
     let shown = &rig.writer.situations()[0];
     let note = "- # conjure: write the missing test from the doc's two examples";
     assert!(
-        shown.contains("They are the request: the step is to do what they ask"),
+        shown.contains("They are the request: the step you take is"),
         "{shown}"
     );
     assert!(
-        shown.contains("do not fix it instead of the asked work"),
+        shown.contains("do not take its step instead of the asked work"),
         "{shown}"
     );
     let at = shown.find(note).expect(shown);
     assert!(
         at < shown.find("File src/shop/cart.py:").unwrap(),
+        "{shown}"
+    );
+}
+
+const NOTE_IN_BODY_CART: &str =
+    "class Cart:\n    def total(self):\n        # conjure: write the missing test\n        pass\n";
+const TEST_ONLY_REPLY: &str = "<goal>write the test</goal>\n<file path=\"src/shop/cart__test.py\">\nfrom shop.cart import Cart\n\n\ndef test_total():\n    assert Cart().total() == 0\n</file>\n";
+
+#[test]
+fn a_note_asking_for_a_test_leaves_the_source_when_only_the_test_file_changes() {
+    let d = cart_project();
+    write(d.path(), "src/shop/cart.py", NOTE_IN_BODY_CART);
+    let rig = Rig::new(d.path(), TEST_ONLY_REPLY);
+    let change = conjure_change(&ask("src/shop/cart.py", 2), &rig.deps()).unwrap();
+    let source = change
+        .files
+        .iter()
+        .find(|file| file.path == std::path::Path::new("src/shop/cart.py"))
+        .expect("the source file lands with its note taken out");
+    assert_eq!(
+        source.after,
+        "class Cart:\n    def total(self):\n        pass\n"
+    );
+    assert!(
+        change.files.iter().any(|file| file.new),
+        "the test file lands too"
+    );
+}
+
+#[test]
+fn a_note_stays_when_nothing_lands() {
+    let d = cart_project();
+    write(d.path(), "src/shop/cart.py", NOTE_IN_BODY_CART);
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    let change = conjure_change(&ask("src/shop/cart.py", 2), &rig.deps()).unwrap();
+    assert!(change.files.is_empty());
+}
+
+#[test]
+fn a_note_taken_out_once_is_not_taken_out_twice_when_the_source_changes_too() {
+    let d = cart_project();
+    write(d.path(), "src/shop/cart.py", NOTE_IN_BODY_CART);
+    let reply = "<goal>fill total</goal>\n<file path=\"src/shop/cart.py\">\nclass Cart:\n    def total(self):\n        # conjure: write the missing test\n        return 0\n</file>\n";
+    let rig = Rig::new(d.path(), reply);
+    let change = conjure_change(&ask("src/shop/cart.py", 2), &rig.deps()).unwrap();
+    assert_eq!(change.files.len(), 1);
+    assert_eq!(
+        change.files[0].after,
+        "class Cart:\n    def total(self):\n        return 0\n"
+    );
+}
+
+#[test]
+fn try_harder_keeps_the_notes_in_the_situation_it_carries() {
+    let d = cart_project();
+    write(d.path(), "src/shop/cart.py", NOTE_IN_BODY_CART);
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    let first = conjure_change(&ask("src/shop/cart.py", 2), &rig.deps()).unwrap();
+    let mut again = ask("src/shop/cart.py", 2);
+    again.attempt = AttemptKind::TryHarder;
+    again.situation = Some(first.situation.clone());
+    conjure_change(&again, &rig.deps()).unwrap();
+    let shown = rig.writer.situations();
+    assert!(
+        shown[1].contains("- # conjure: write the missing test"),
+        "{}",
+        shown[1]
+    );
+}
+
+#[test]
+fn a_note_above_a_hole_is_the_request_for_that_hole() {
+    let d = git_project();
+    write(
+        d.path(),
+        "src/home.html",
+        "<h1>Home</h1>\n<!-- conjure: say it in French -->\n<!-- hole tagline: one line under the title -->\n",
+    );
+    commit(d.path(), "page");
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    conjure_change(&ask("src/home.html", 3), &rig.deps()).unwrap();
+    let shown = &rig.writer.situations()[0];
+    assert!(
+        shown.contains("- <!-- conjure: say it in French -->"),
         "{shown}"
     );
 }
@@ -928,7 +1013,12 @@ fn a_situation_with_no_person_notes_says_nothing_of_them() {
 #[test]
 fn person_notes_come_after_the_finding_asked_and_before_the_cursor() {
     let s = Situation {
-        person_notes: vec!["// conjure: do the thing".into()],
+        person_notes: InstructionNotes::in_unit(
+            std::path::Path::new("a.rs"),
+            "// conjure: do the thing\nfn f() {}\n",
+            Span { start: 2, end: 2 },
+            Some(&sorcerer_core::domain::language::CommentMarks::line("//")),
+        ),
         ..fixed_situation()
     };
     let text = situation_text(&s);

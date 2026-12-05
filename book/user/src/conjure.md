@@ -60,7 +60,9 @@ language's own comment form) in the function, or in the comment lines just above
 instruction conjure acts on: the writer is shown it as your request, so the step is to do what it
 asks. A bug the writer sees on the way may be named in the goal, but it is not fixed instead of the
 asked work. When a change is made there, conjure takes the note's line out of
-the file itself, whether or not the writer did. A step that changes nothing leaves the note.
+the file itself, whether or not the writer did. When the change lands only in other files (a note that asks for a test is
+fulfilled by the test file alone), the note's line still comes out of the function's file. A
+step that changes nothing leaves the note.
 Only notes in or above the function being changed go; a note elsewhere stays.
 
 **VS Code.** The `Conjure` extension (`editors/vscode/conjure`) starts `conjure lsp` for each
