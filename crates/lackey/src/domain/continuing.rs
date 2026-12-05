@@ -1,7 +1,7 @@
 //! Two more questions triage asks of Jev about a region, beside its kind (design 2.6, R12):
 //!
-//! - `continues`: an instruction written in the file of a task that has finished its turn may
-//!   carry that task on. Jev says whether it does; when it does, the offer resumes the earlier
+//! - `continues`: an instruction written in the file whose latest task has finished its turn
+//!   may carry that task on. Jev says whether it does; when it does, the offer resumes the earlier
 //!   task's session (`lackey: do this · continues "…"`), with *as a new task* beside it. Without
 //!   Jev nothing decides in its place: only *as a new task* is offered, and the offer says
 //!   continuing needs Jev.
@@ -26,19 +26,22 @@ pub const CONTINUES_CUT: f64 = 0.5;
 /// offer itself as the answer.
 pub const ANSWERS_CUT: f64 = 0.5;
 
-/// The task a new instruction in `file` may continue: the latest task asked in that file whose
-/// agent finished its turn (`done`, or `kept` once its files were saved) and whose session can
-/// be resumed. A task that failed, was stopped, interrupted or undone is not carried on, and
-/// neither is one that waits on its question (its answer resumes it).
+/// The task a new instruction in `file` may continue: the latest task asked in that file, and
+/// only when its agent finished its turn (`done`, or `kept` once its files were saved) and its
+/// session can be resumed. When the latest task failed, was stopped, interrupted or undone, or
+/// waits on its question (its answer resumes it), nothing is offered to continue and the
+/// instruction runs as a new task: an older finished task is never reached back for, since its
+/// session remembers work the person has since thrown away (ruling R4).
 ///
-/// Example: tasks asked in `src/booking` that ended `done` at 10:00 and `undone` at 11:00: the
-/// 10:00 one.
+/// Example: tasks asked in `src/booking` that ended `done` at 10:00 and `kept` at 11:00: the
+/// 11:00 one. Had the 11:00 one ended `undone`, none.
 pub fn task_to_continue<'a>(tasks: &'a [TaskRecord], file: &str) -> Option<&'a TaskRecord> {
     tasks
         .iter()
-        .filter(|task| task.file == file && task.session_id.is_some())
-        .filter(|task| matches!(task.state, TaskState::Done | TaskState::Kept))
+        .filter(|task| task.file == file)
         .max_by_key(|task| task.started)
+        .filter(|latest| latest.session_id.is_some())
+        .filter(|latest| matches!(latest.state, TaskState::Done | TaskState::Kept))
 }
 
 /// What Jev said of a new instruction written where a finished task was asked: whether it
@@ -273,24 +276,13 @@ mod tests {
     }
 
     #[test]
-    fn the_task_to_continue_is_the_latest_that_finished_its_turn_in_the_file() {
+    fn the_task_to_continue_is_the_latest_in_the_file_when_it_finished_its_turn() {
         let tasks = vec![
             task("t1", "src/booking", TaskState::Done, "2026-12-04T10:00:00Z"),
-            task(
-                "t2",
-                "src/booking",
-                TaskState::Undone,
-                "2026-12-04T11:00:00Z",
-            ),
-            task("t3", "src/other", TaskState::Kept, "2026-12-04T12:00:00Z"),
-            task(
-                "t4",
-                "src/booking",
-                TaskState::Waiting,
-                "2026-12-04T13:00:00Z",
-            ),
+            task("t2", "src/booking", TaskState::Kept, "2026-12-04T11:00:00Z"),
+            task("t3", "src/other", TaskState::Done, "2026-12-04T12:00:00Z"),
         ];
-        assert_eq!(task_to_continue(&tasks, "src/booking").unwrap().id, "t1");
+        assert_eq!(task_to_continue(&tasks, "src/booking").unwrap().id, "t2");
         assert_eq!(task_to_continue(&tasks, "src/other").unwrap().id, "t3");
         assert!(task_to_continue(&tasks, "src/third").is_none());
         let no_session = TaskRecord {
@@ -298,6 +290,30 @@ mod tests {
             ..tasks[0].clone()
         };
         assert!(task_to_continue(&[no_session], "src/booking").is_none());
+    }
+
+    #[test]
+    fn when_the_latest_task_in_the_file_did_not_finish_its_turn_none_is_continued() {
+        for latest in [
+            TaskState::Undone,
+            TaskState::Failed,
+            TaskState::Stopped,
+            TaskState::Interrupted,
+            TaskState::Asking,
+            TaskState::Waiting,
+            TaskState::Running,
+        ] {
+            let tasks = vec![
+                task("t1", "src/booking", TaskState::Done, "2026-12-04T10:00:00Z"),
+                task("t2", "src/booking", latest, "2026-12-04T11:00:00Z"),
+                task("t3", "src/other", TaskState::Done, "2026-12-04T12:00:00Z"),
+            ];
+            assert!(
+                task_to_continue(&tasks, "src/booking").is_none(),
+                "{:?}",
+                tasks[1].state
+            );
+        }
     }
 
     #[test]
