@@ -8,6 +8,9 @@
 - **A call written over several lines, with comments between them, is found and named as it
   reads on one** (`repo\n    // keep\n    .save(x)` is `repo.save`), in every language: spellbook's
   `call` and conjure's retry check leave the comments and line breaks out of the call's name.
+- **Lackey's working mark is on the line you wrote.** `⟳ lackey: researching…` and `working…`
+  go on the question or instruction line you last changed, not on the first line of the comment
+  block or paragraph holding it, which could sit above the window or past its edge.
 
 ## 0.16.0 — 2026-12-04
 

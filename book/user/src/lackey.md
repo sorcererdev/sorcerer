@@ -161,8 +161,9 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   three sentences, the code cited as `path:line`, Read, Grep and Glob only; sonnet, at most $0.25
   a call), and each claim is checked by the claim checker scry uses (haiku, Jev's guards, sonnet
   when they doubt, or when the cited code is larger than Jev can read: then the reply ends
-  saying the strong model checked because Jev could not read the cited code). While a call runs its line says `⟳ lackey: researching…` (a claim:
-  `checking…`) and the status line `researching: <the question>`, so you know something is
+  saying the strong model checked because Jev could not read the cited code). While a call runs the line you wrote says `⟳ lackey: researching…` (a claim:
+  `checking…`): the first line of what you changed last in the comment or paragraph since
+  lackey last looked, not the top of the block holding it, and the status line `researching: <the question>`, so you know something is
   spending (the hint that it is answered at save goes while it runs); saving again meanwhile does not ask the same question twice. A call that fails says
   why on its line, `lackey: could not answer: <why> · save to ask again`, and the next save
   asks again.
@@ -207,7 +208,8 @@ A mark lives on its text: it moves when lines are added above it, and goes once 
 words. A checkout or a pull (`.git/HEAD` moved) starts every look over, saying nothing.
 
 **While a task runs**, its line says so from the start (`⟳ lackey: working…`), and the mark stays
-on that line, the line where you asked, until the task ends, even while it writes other files;
+on that line, the line you wrote (the first line of what you changed last in the comment or
+paragraph since lackey last looked, not the top of the block holding it), until the task ends, even while it writes other files;
 lines added or removed above it, by you or by the task, carry it along. It
 says how far along the task is, what it does now, what it has spent and how long it has run:
 
