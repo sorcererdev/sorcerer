@@ -1445,6 +1445,43 @@ impl conjure::ports::writer::Writer for SilentWriter {
     }
 }
 
+struct TooLongForTheWriter;
+
+impl conjure::ports::writer::Writer for TooLongForTheWriter {
+    fn write(
+        &self,
+        _: &str,
+        _: &sorcerer_core::Cancel,
+    ) -> sorcerer_models::Result<conjure::ports::writer::Written> {
+        Err(sorcerer_models::Error::Http {
+            provider: "anthropic".into(),
+            status: 400,
+            body: "prompt is too long: 250000 tokens > 200000 maximum".into(),
+        })
+    }
+
+    fn model(&self) -> &str {
+        "haiku"
+    }
+}
+
+/// A step too large for the writer's model: the provider refuses it, and conjure stops with the
+/// provider's own message and changes nothing.
+#[test]
+fn a_step_too_large_for_the_writer_stops_with_the_providers_message() {
+    let d = cart_project();
+    let rig = Rig::new(d.path(), CART_REPLY);
+    let deps = conjure::usecases::conjure_change::ChangeDeps {
+        writer: &TooLongForTheWriter,
+        ..rig.deps()
+    };
+    let refused = conjure_change(&ask("src/shop/cart.py", 3), &deps).unwrap_err();
+    assert_eq!(
+        refused.text(),
+        "conjure: the model did not answer: anthropic: HTTP 400: prompt is too long: 250000 tokens > 200000 maximum"
+    );
+}
+
 #[test]
 fn a_writer_that_does_not_answer_is_told_apart_with_the_unit() {
     let d = cart_project();

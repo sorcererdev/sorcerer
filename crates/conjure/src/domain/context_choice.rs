@@ -1,5 +1,5 @@
 //! Ordering the related files a step is shown: whole files, the closest first. Every one is
-//! sent and none is cut; a step too large for the model fails with the model's too-long error.
+//! sent and none is cut; a step too large for the model is refused by it and the change stops with its message.
 
 use crate::domain::situation::RelatedFile;
 

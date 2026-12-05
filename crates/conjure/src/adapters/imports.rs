@@ -59,8 +59,7 @@ pub fn related_files(
     Ok(RelatedFiles { files, left_out })
 }
 
-/// The project files `file`'s imports name, in file order, at most 8; and those a fence
-/// refuses, found before the eighth.
+/// The project files `file`'s imports name, in file order; and those a fence refuses.
 fn imported_project_files(
     view: &dyn CodebaseView,
     lang: &Loaded,

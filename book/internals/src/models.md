@@ -155,7 +155,7 @@ The three tools run over the `CodebaseView`, under fences:
 A page is never silent: `page_of_lines` ends a read with `… 1,241 more lines; read again with
 start_line 401` (`log_more_lines`), `first_of` ends a grep with `… 37 more matches; narrow the
 pattern or search a sub-folder …` (`log_more_matches`), and `text_cut_at_width` ends a cut line
-with `… line continues, N more characters`, so the model knows what it was not shown and how to
+with `… line continues, N more characters; read <file> from line N to see the whole line`, so the model knows what it was not shown and how to
 get it. A fenced `read` returns exactly `refused: <path> is fenced (not evidence)` and never opens
 the file. Fenced `grep` hits and `glob` paths are dropped, and `grep` says how many.
 

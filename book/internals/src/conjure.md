@@ -68,8 +68,10 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   (`guide_lines` puts the guide after the test file under a fence longer than its own backtick
   runs; `generated_regions_lines` adds core's `GENERATED_REGIONS_LINE`
   when the file, its test file or a related file holds a `spellbook:region`), `session_text` (the session block is whole, every changed line and every new
-  file's name). No count or size cap is left in the situation: what is too large for the model
-  fails the call with `Error::TooLong`.
+  file's name). No count or size cap is left in the situation: what is too large for the writer's
+  model is refused by its provider (an HTTP 400, say), `write_once` turns the error into its
+  message, and `ChangeRefused::NotAnswered` reports it. Only Jev's calls map that refusal to
+  `Error::TooLong`; the writer's does not.
 - `context_choice.rs`: ordering the related files, all of them whole: `Closeness`
   (`UsedByTheUnit`, `Imported`, `BesideAnImport`, `DeclaringAnImport`), `closest_first` (an import
   whose names the unit uses moves up), `mentions_word`. Why a fixed order and not

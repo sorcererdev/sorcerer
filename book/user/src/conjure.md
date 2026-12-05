@@ -261,7 +261,8 @@ For the function at the line, in this order, each part cut as shown:
 
   A related file is never cut and none is left out for size or count: the imports the function
   uses come first, then the other imports, then the files near them. A step whose files are
-  more than the model can read fails with that model's too-long error, and conjure says so;
+  more than the writer's model can read is refused by its provider, and conjure then stops with
+  `conjure: the model did not answer: <the provider's message>` and changes nothing;
 - what you have been doing: the uncommitted changes in files of the same language, whole, and
   the names of all the new files;
 - every one of scry's open findings near the function, as context the writer may act on or not

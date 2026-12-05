@@ -418,9 +418,68 @@ fn a_grep_line_cut_at_200_characters_says_how_much_continues() {
     let r = result_of(&s);
     assert!(
         r.ends_with(&format!(
-            "{}… line continues, 1,050 more characters",
+            "{}… line continues, 1,050 more characters; read wide/w.txt from line 1 to see the whole line",
             &line[..200]
         )),
         "{r}"
     );
+}
+
+#[test]
+fn a_file_of_exactly_400_lines_has_no_note() {
+    let s = setup(vec![
+        tool("read", json!({"path": "exact.txt"}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "exact.txt", &numbered_lines(400));
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let page = result_of(&s);
+    assert!(page.ends_with("400\tline 400"), "{page}");
+    assert!(!page.contains("more"), "{page}");
+}
+
+#[test]
+fn an_empty_file_reads_as_nothing_and_has_no_note() {
+    let s = setup(vec![
+        tool("read", json!({"path": "empty.txt"}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "empty.txt", "");
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    assert_eq!(result_of(&s), "");
+}
+
+#[test]
+fn one_line_left_over_is_said_in_the_singular() {
+    let s = setup(vec![
+        tool("read", json!({"path": "one_over.txt"}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "one_over.txt", &numbered_lines(401));
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let page = result_of(&s);
+    assert!(
+        page.ends_with("… 1 more line; read again with start_line 401"),
+        "{page}"
+    );
+}
+
+#[test]
+fn one_hit_left_over_is_said_in_the_singular() {
+    let s = setup(vec![
+        tool("grep", json!({"pattern": "needle", "glob": "one/**"}), 0.01),
+        text("ok"),
+    ]);
+    support::write(s._dir.path(), "one/h.txt", &"needle\n".repeat(101));
+    s.researcher
+        .research(research(1.0), &Cancel::default())
+        .unwrap();
+    let r = result_of(&s);
+    assert!(r.contains("… 1 more match; narrow the pattern"), "{r}");
 }

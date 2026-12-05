@@ -166,7 +166,8 @@ fn log_more_lines(more: usize, next: usize) -> String {
 /// Example: 3 hits in `app.py` and 1 in `.env` show the three and end with
 /// "(1 hit in fenced paths not shown)". 137 hits show 100 and then
 /// "… 37 more matches; narrow the pattern or search a sub-folder (set glob to src/sub/**)".
-/// A 250-character line shows 200 characters then "… line continues, 50 more characters".
+/// A 250-character line shows 200 characters then "… line continues, 50 more characters; read
+/// src/app.py from line 7 to see the whole line".
 fn grep(pattern: &str, glob: Option<&str>, view: &dyn CodebaseView, fences: &Fences) -> String {
     let hits = match view.grep(pattern, glob) {
         Ok(hits) => hits,
@@ -181,7 +182,7 @@ fn grep(pattern: &str, glob: Option<&str>, view: &dyn CodebaseView, fences: &Fen
                 "{}:{}: {}",
                 forward_slashes(&hit.path),
                 hit.line,
-                text_cut_at_width(&hit.text)
+                text_cut_at_width(&hit.text, &forward_slashes(&hit.path), hit.line)
             )
         })
         .collect();
@@ -204,15 +205,19 @@ fn grep(pattern: &str, glob: Option<&str>, view: &dyn CodebaseView, fences: &Fen
         .join("\n")
 }
 
-/// The text up to 200 characters; a longer one ends with how much of it is not shown.
-fn text_cut_at_width(text: &str) -> String {
+/// The text up to 200 characters; a longer one ends with how much of it is not shown and which
+/// file and line `read` gives whole (read has no width cut).
+///
+/// Example: a 250-character line at `src/app.py:7` ends with
+/// `… line continues, 50 more characters; read src/app.py from line 7 to see the whole line`.
+fn text_cut_at_width(text: &str, path: &str, line: u32) -> String {
     let more = text.chars().count().saturating_sub(GREP_WIDTH);
     if more == 0 {
         return text.to_string();
     }
     let kept: String = text.chars().take(GREP_WIDTH).collect();
     format!(
-        "{kept}… line continues, {} more characters",
+        "{kept}… line continues, {} more characters; read {path} from line {line} to see the whole line",
         thousands(more)
     )
 }
