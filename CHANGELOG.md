@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **conjure follows a `conjure:` note.** The writer is now shown the notes in the function as the person's request, so it does what the note asks (a bug seen on the way may be reported, but the step taken is the asked one), and the note comes out of its file even when only a test file changes. Before, the note was only deleted afterwards.
+- A SQL hole whose instruction holds an apostrophe ("a person's data") no longer breaks the placeholder: templates have a `quote_doubled` filter, and `spellbook fix` no longer cuts a replaced line's hole text at 60 characters.
 
 ## 0.16.2 — 2026-12-05
 

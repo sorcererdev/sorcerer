@@ -98,7 +98,7 @@ pub fn fix_label(
 /// The found node's text as it may sit in a hole's instruction, which a placeholder puts inside
 /// a string or a comment: on one line, without quotes, backslashes, braces, `$` or backticks,
 /// with `*/` and `-->` broken apart (the string may be a format string, as Rust's `todo!("…")`
-/// is), at most 60 characters, the rule a generator's own instructions follow.
+/// is), however long it is.
 ///
 /// Example: `conn = sqlite3.connect(\n    "bistro.db")` becomes `conn = sqlite3.connect( bistro.db)`.
 pub fn finding_for_instruction(text: &str) -> String {
@@ -107,11 +107,7 @@ pub fn finding_for_instruction(text: &str) -> String {
         .filter(|c| !matches!(c, '"' | '\'' | '\\' | '{' | '}' | '$' | '`'))
         .collect();
     // the ends of a C or an HTML comment, which a placeholder may sit in
-    kept.replace("*/", "* /")
-        .replace("-->", "- ->")
-        .chars()
-        .take(60)
-        .collect()
+    kept.replace("*/", "* /").replace("-->", "- ->")
 }
 
 /// A `replace` text ready to render: the values inside each hole's instruction filled now (a
@@ -341,7 +337,12 @@ mod tests {
             finding_for_instruction("write(format!(\"{booking:?}\"))"),
             "write(format!(booking:?))"
         );
-        assert_eq!(finding_for_instruction(&"x".repeat(80)).len(), 60);
+        let long = "let since = time::OffsetDateTime::now_utc().date() - time::Duration::days(7)";
+        assert_eq!(finding_for_instruction(long), long);
+        assert_eq!(
+            finding_for_instruction(&"x ".repeat(80)),
+            "x ".repeat(80).trim_end()
+        );
     }
 
     fn generator_of(id: &str) -> FixGenerator {
