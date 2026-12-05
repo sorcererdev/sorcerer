@@ -2,7 +2,7 @@
 # (in their milestones) and core keeps those for them.
 files = ["**/*.lua"]
 # What a unit is, as prompts say it.
-unit_words = "a function name (name), a module's function (M.name) or a method (M:name): the unit is named by its last word"
+unit_words = "a function name (name), a module's function (M.name) or a method (M:name): the unit is named by its whole name, not its last word. A call is named by its last word (`new`, not `Booking.new`)"
 comment = "--"
 # The grammar: tree-sitter-lua 0.5.0, fetched, compiled once into the user's cache and loaded at
 # run time.
