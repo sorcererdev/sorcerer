@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Dart calls are named by their callee as written.** `call repo.save` and `call save` both find
+  `repo.save(a, b)` (was `call save` only), and conjure's rules-retry check names the call
+  `repo.save` (was `save`).
+- **A call written over several lines, with comments between them, is found and named as it
+  reads on one** (`repo\n    // keep\n    .save(x)` is `repo.save`), in every language: spellbook's
+  `call` and conjure's retry check leave the comments and line breaks out of the call's name.
 - **Deleting lines is never triaged.** Deleting a question and lackey's answer under it was
   triaged as a change to the untouched line that followed, which could show an offer there that
   looked like the old mark had slid onto the code; deleting a line from a comment re-sent the

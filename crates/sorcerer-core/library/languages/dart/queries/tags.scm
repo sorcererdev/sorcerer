@@ -57,16 +57,44 @@
   .
   (function_body) @definition.method)
 
-; a call: the `( … )` of an argument part, named by what comes just before it (`f` in `f(x)`,
-; `isFor` in `b.isFor(x)`)
-((identifier) @name
+; A call. This grammar has no call node: `repo.save(a, b)` is `repo`, then a selector `.save`,
+; then a selector holding the argument part `(a, b)`, side by side. The call capture is written
+; on what is called and on the argument part, so the engine reads one run from the head of the
+; chain to the `( … )`; the name is the identifier just before it (`save`).
+;
+; `g(1)`: an identifier and its argument part.
+((identifier) @reference.call @name
   .
   (selector
-    (argument_part) @reference.call))
+    (argument_part)) @reference.call)
 
-((selector
-  (unconditional_assignable_selector
-    (identifier) @name))
+; `repo.save(a, b)`, `a.b(1).c(2)`, `this.m()`, `super.n()`, `x?.y()`: the chain's head, any
+; selectors, the selector naming the method, its argument part. A match may also start at a
+; selector inside the chain (`.b(1).c(2)`); the engine keeps, of the calls ending at one argument
+; part, the one that starts first, which is the chain's head. A `.` anchor does not skip a
+; comment, so the comments a formatted chain has between its lines are written in; without them a
+; comment in the chain would be the only node before the selectors and so the call's head.
+((_) @reference.call
+  .
+  [
+    (selector)
+    (unconditional_assignable_selector)
+    (comment)
+  ]*
+  .
+  [
+    (selector
+      [
+        (unconditional_assignable_selector
+          (identifier) @name)
+        (conditional_assignable_selector
+          (identifier) @name)
+      ])
+    (unconditional_assignable_selector
+      (identifier) @name)
+  ]
+  .
+  (comment)*
   .
   (selector
-    (argument_part) @reference.call))
+    (argument_part)) @reference.call)
