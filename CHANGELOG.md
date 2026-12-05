@@ -8,6 +8,12 @@
 - **A call written over several lines, with comments between them, is found and named as it
   reads on one** (`repo\n    // keep\n    .save(x)` is `repo.save`), in every language: spellbook's
   `call` and conjure's retry check leave the comments and line breaks out of the call's name.
+- **Deleting lines is never triaged.** Deleting a question and lackey's answer under it was
+  triaged as a change to the untouched line that followed, which could show an offer there that
+  looked like the old mark had slid onto the code; deleting a line from a comment re-sent the
+  rest of it to Jev. A deletion now makes no region (clearing a function's body no longer makes
+  it a stub to fill).
+- **lackey's marks no longer read `lackey: lackey: …`.** An editor prints a mark's source (`lackey`) before its message, and the message began with `lackey: ` too; the message now leaves it out (`I can do this · ~$0.50 · sonnet`).
 - **Lackey's working mark is on the line you wrote.** `⟳ lackey: researching…` and `working…`
   go on the question or instruction line you last changed, not on the first line of the comment
   block or paragraph holding it, which could sit above the window or past its edge.

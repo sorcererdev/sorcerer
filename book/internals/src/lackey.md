@@ -168,8 +168,11 @@ connections answered at once; past that a connection is closed unanswered.
 - `cutting.rs`: `Shape`, `ShapeUnit`, `persons_changed_lines` (over `similar`: the changed
   lines less a line a tool landed, a line already in the file, a change that is the same text
   once `layout_free` takes out whitespace, brackets, commas, semicolons and quote marks, a line
-  of layout only; a deletion is the line after it unless every deleted line is still in the
-  file), `regions_of` (comment blocks touching a change (`comment_blocks`: a comment whose `CommentPlace` is `OwnLines` joins
+  of layout only; a deletion gives no line at all (`Change::persons_lines` reads only the new
+  range), so deleting a question and lackey's answer never makes the code after them a region,
+  and deleting a line from a comment never re-cuts the rest of it, whose text is all old;
+  `tests/deletions.rs` pins this through the real grammars), `regions_of` (comment
+  blocks touching a change (`comment_blocks`: a comment whose `CommentPlace` is `OwnLines` joins
   the one on the line before; one that is `BesideCode`, as in `use a; // why?`, joins nothing
   above it, so a question typed after code is that line alone and never takes in a doc comment
   above it; only a comment on the next line that starts at its `column` carries it on); then `prose_and_code` splits each run into its prose lines
@@ -692,9 +695,9 @@ record's `file` gets the count, the others `other file`), the agent's (`said_mar
 permission choices waiting on a line (`ask_marks`), the agent's questions (`question_marks`:
 `lackey waits for your answer: type it below, or pick one` in the warning colour on the
 question's lines, `waits_text`, the question itself when it waits on its mark; the hint
-`lackey: your answer · <sendAnswer key> sends it` on the typed answer) and a task's replies on their instruction's line, where
-`instruction_lines` finds it now (`task_reply_marks`, `data.reply`: a faint `lackey: said below`,
-`lackey: said in <note> · <key> opens it`, or `lackey said more: …` for one that waits). Ranges end at the end of the last line (`lines_of`, UTF-16).
+`your answer · <sendAnswer key> sends it` on the typed answer) and a task's replies on their instruction's line, where
+`instruction_lines` finds it now (`task_reply_marks`, `data.reply`: a faint `said below`,
+`said in <note> · <key> opens it`, or `lackey said more: …` for one that waits). A mark's message never starts with `lackey: `: the editor prints the source `lackey` before it, so the prefix would show twice (sorcerer.nvim turns the source on for lackey's marks). Ranges end at the end of the last line (`lines_of`, UTF-16).
 
 **The actions** (`commands.rs`): `code_actions` gives, per line, the found regions' actions
 once (`regions_actions`: the offer of the offering region spanning the most lines while no task

@@ -125,7 +125,7 @@ pub fn send_as_answer_title(question: &str) -> String {
 
 /// The mark on such text: it is offered, never sent unasked.
 pub fn reads_as_answer_text(question: &str) -> String {
-    format!("lackey: this reads as your answer to \u{201c}{question}\u{201d} · its action sends it")
+    format!("this reads as your answer to \u{201c}{question}\u{201d} · its action sends it")
 }
 
 /// How many files, said: `1 file`, `3 files`.
