@@ -10,6 +10,7 @@ pub mod cutting;
 pub mod edits_text;
 pub mod estimate;
 pub mod exact_edit;
+pub mod file_now;
 pub mod final_text;
 pub mod jev_window;
 pub mod log_text;

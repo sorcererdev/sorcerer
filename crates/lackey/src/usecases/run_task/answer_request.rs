@@ -7,7 +7,7 @@ use sorcerer_core::domain::paths::forward_slashes;
 use crate::domain::loopback_message::{LoopbackReply, RequestBody};
 use crate::domain::mediums::{PERMISSION_TOOL, TOOL_PREFIX};
 use crate::domain::paths::project_relative;
-use crate::domain::seen_files::{FileRead, Seen};
+use crate::domain::seen_files::{FileRead, ReadCovers};
 
 use super::feed::edits_for_agent;
 use super::permissions::answer_permission;
@@ -42,15 +42,16 @@ pub fn answer_request(live: &LiveTask, body: &RequestBody, deps: &TaskDeps) -> L
     }
 }
 
-/// A `Read` the hook reported: one that showed every line makes the text it showed seen whole,
-/// so a `write_file` over the file lands while the file still holds that text. A read of a part
-/// counts for nothing. The text is the read's, not the editor's: a `Read` shows the disk, and
-/// a buffer with the person's unsaved edits is not what the agent saw.
+/// A `Read` the hook reported: one of the main agent's that showed every line makes the text it
+/// showed seen whole, so a `write_file` over the file lands while the file still holds that
+/// text. A read of a part counts for nothing (and a subagent's never reaches here:
+/// `FileRead::of_hook_input`). The text is the read's, not the editor's: a `Read` shows the
+/// disk, and a buffer with the person's unsaved edits is not what the agent saw.
 ///
 /// Example: `Read` of `/project/src/workout.txt` from line 112, 16 lines of 161, leaves the file
 /// unseen; the same `Read` with no offset, 161 of 161, makes it seen.
 fn saw_read(live: &LiveTask, read: &FileRead, deps: &TaskDeps) {
-    if read.seen() == Seen::NotWhole {
+    if read.covers() == ReadCovers::Part {
         return;
     }
     // claude names the file by its full path; a link in the root's own path can make that
@@ -58,6 +59,6 @@ fn saw_read(live: &LiveTask, read: &FileRead, deps: &TaskDeps) {
     let relative = project_relative(&deps.root, &read.path)
         .or_else(|| deps.fences.relative(Path::new(&read.path)));
     if let Some(relative) = relative {
-        live.saw_whole(&forward_slashes(&relative), &read.text);
+        live.read_whole(&forward_slashes(&relative), &read.text);
     }
 }

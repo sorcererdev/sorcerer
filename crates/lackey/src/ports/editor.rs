@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::domain::edits_text::FileEdit;
+use crate::domain::file_now::FileNow;
 use crate::domain::mediums::MarkSeverity;
 use crate::domain::placement::{QuestionOptions, ReplyKind, ReplyPlace};
 use crate::domain::prompt::WritesLand;
@@ -15,13 +16,36 @@ use crate::domain::task::{OpenQuestion, TaskRecord};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Written {
     /// It landed in the editor as one undoable change. `before` is the file's text before
-    /// (none for a new file), so the task can be undone.
-    Landed { before: Option<String> },
+    /// (none for a new file), so the task can be undone; `after` is the text that landed, which
+    /// an editor may give its own line endings or keep a question of the task's in.
+    Landed {
+        before: Option<String>,
+        after: String,
+    },
     /// The file moved on since the agent last looked (the person edited it, or its unsaved text
     /// is not what the agent read): nothing landed; this is its text now.
     MovedOn { now: String },
     /// It could not land; why, in a sentence for the agent.
     Refused(String),
+}
+
+/// What a write finds when the file is not as the medium found it (`expected`), or is not text:
+/// `None` when it may land. Its text now is moved on; a file gone since, or one that cannot be
+/// read as text, is refused, never written over as if new.
+///
+/// Example: expected `Text("a")`, now `Text("b")` is `MovedOn { now: "b" }`; now
+/// `Unreadable(…)` is refused whatever was expected.
+pub fn not_as_expected(now: &FileNow, expected: &FileNow) -> Option<Written> {
+    match now {
+        FileNow::Unreadable(why) => Some(Written::Refused(format!(
+            "lackey changes only UTF-8 text files, and this one cannot be read as one ({why})"
+        ))),
+        _ if now == expected => None,
+        FileNow::Text(text) => Some(Written::MovedOn { now: text.clone() }),
+        FileNow::Absent => Some(Written::Refused(
+            "the file was deleted since you last looked".into(),
+        )),
+    }
 }
 
 /// The person's answer to a question of the agent's, within the wait.
@@ -84,15 +108,14 @@ pub trait Editor: Send + Sync {
     fn mark(&self, task: &str, file: &Path, line: u32, text: &str, severity: MarkSeverity);
     /// Grey lines under a line, not in the buffer.
     fn ghost(&self, file: &Path, line: u32, lines: &[String]);
-    /// A file's whole new text, landed in the editor; the task's last look at it becomes this
-    /// text.
-    fn write_file(&self, task: &str, file: &Path, text: &str) -> Written;
-    /// A refusal handed the task the file's text now: that is its last look at the file, so a
-    /// write built on it is not refused again as moved on.
-    fn task_handed_text(&self, task: &str, file: &Path, text: &str);
-    /// A file's text now, as the person sees it: the editor's buffer when it holds the file,
-    /// else the disk's; `None` when there is no such file.
-    fn text_now(&self, file: &Path) -> Option<String>;
+    /// A file's whole new text, landed in the editor only while the file is still `expected`,
+    /// as the medium found it when it decided to write (`not_as_expected` says what else
+    /// happens); the task's last look at it becomes this text. A file that is not UTF-8 text is
+    /// never written.
+    fn write_file(&self, task: &str, file: &Path, text: &str, expected: &FileNow) -> Written;
+    /// A file as the person has it now: the editor's buffer when it holds the file, else the
+    /// disk's; absent, or there but not readable as text, told apart.
+    fn file_now(&self, file: &Path) -> FileNow;
     /// A reply for the person, placed where the editor can: under the instruction, or in the
     /// task's note opened beside the code; where it went.
     fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace>;

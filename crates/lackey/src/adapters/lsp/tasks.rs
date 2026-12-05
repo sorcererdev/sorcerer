@@ -325,7 +325,6 @@ impl Server {
         if task.state != TaskState::Waiting {
             lock(&self.task_looks).remove(&task.id);
         }
-        lock(&self.told_unsaved).remove(&task.id);
         let files = lock(&self.writing).remove(&task.id).unwrap_or_default();
         let paths: Vec<PathBuf> = files.iter().map(|file| file.editor_path.clone()).collect();
         lock(&self.shown).push(ShownTask {

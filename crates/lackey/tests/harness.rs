@@ -483,6 +483,30 @@ fn a_write_after_a_partial_read_is_refused_and_after_a_whole_read_lands() {
     );
 }
 
+/// A subagent's whole `Read` puts the file in the subagent's conversation, not the agent's: its
+/// hook input says so (`agent_id`), and the agent's `write_file` is still refused.
+#[test]
+fn a_subagents_whole_read_does_not_let_the_agent_write_the_file() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
+    let fake = Fake::new(json!({
+        "steps": [
+            { "builtin": "Read", "input": { "file_path": "src/cancel.txt" }, "subagent": true },
+            { "tool": "write_file", "arguments": { "path": "src/cancel.txt", "text": "PLACEHOLDER" } },
+        ],
+    }));
+    let editor = Arc::new(RecordingEditor::at(&project.root));
+    let runner =
+        TaskRunner::open(project.deps(editor.clone(), Arc::new(agent(&project, &fake)))).unwrap();
+    runner.run(&order()).unwrap();
+    let written = fake
+        .log()
+        .into_iter()
+        .find(|entry| entry["tool"] == "write_file")
+        .unwrap();
+    assert_eq!(written["result"]["is_error"], true, "{written:?}");
+    assert_eq!(editor.buffer("src/cancel.txt"), None);
+}
+
 #[test]
 fn the_persons_edits_reach_the_fake_through_the_hook() {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);

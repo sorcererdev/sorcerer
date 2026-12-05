@@ -33,13 +33,11 @@ impl EditMissed {
 }
 
 /// The file's new text with `old` replaced by `new`, when `old` is in `text` exactly once
-/// (counting places that overlap, so `aa` is twice in `aaa`); `text` is `None` for a file that
-/// does not exist.
+/// (counting places that overlap, so `aa` is twice in `aaa`).
 ///
-/// Example: `with_one_replaced(Some("a\nb\n"), "b\n", "c\n")` is `Ok("a\nc\n")`;
-/// `with_one_replaced(Some("b\nb\n"), "b", "c")` is `Err(FoundMoreThanOnce(2))`.
-pub fn with_one_replaced(text: Option<&str>, old: &str, new: &str) -> Result<String, EditMissed> {
-    let text = text.ok_or(EditMissed::NoSuchFile)?;
+/// Example: `with_one_replaced("a\nb\n", "b\n", "c\n")` is `Ok("a\nc\n")`;
+/// `with_one_replaced("b\nb\n", "b", "c")` is `Err(FoundMoreThanOnce(2))`.
+pub fn with_one_replaced(text: &str, old: &str, new: &str) -> Result<String, EditMissed> {
     if old.is_empty() {
         return Err(EditMissed::NothingToFind);
     }
@@ -51,12 +49,14 @@ pub fn with_one_replaced(text: Option<&str>, old: &str, new: &str) -> Result<Str
     }
 }
 
-/// Where `old` starts in `text`, each place it does, overlapping ones too.
+/// Where `old` (not empty) starts in `text`, each place it does, overlapping ones too: each
+/// search starts one character after the last place found.
 fn places_of(text: &str, old: &str) -> Vec<usize> {
-    text.char_indices()
-        .map(|(at, _)| at)
-        .filter(|at| text[*at..].starts_with(old))
-        .collect()
+    std::iter::successors(text.find(old), |at| {
+        let next = at + text[*at..].chars().next().map_or(1, char::len_utf8);
+        text[next..].find(old).map(|found| next + found)
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -66,32 +66,22 @@ mod tests {
     #[test]
     fn one_place_is_replaced() {
         assert_eq!(
-            with_one_replaced(Some("a\nb\n"), "b\n", "c\n"),
+            with_one_replaced("a\nb\n", "b\n", "c\n"),
             Ok("a\nc\n".into())
         );
-        assert_eq!(
-            with_one_replaced(Some("ä b ö"), "b", "x"),
-            Ok("ä x ö".into())
-        );
+        assert_eq!(with_one_replaced("ä b ö", "b", "x"), Ok("ä x ö".into()));
     }
 
     #[test]
     fn no_place_or_more_than_one_is_refused() {
+        assert_eq!(with_one_replaced("a", "b", "c"), Err(EditMissed::NotFound));
         assert_eq!(
-            with_one_replaced(Some("a"), "b", "c"),
-            Err(EditMissed::NotFound)
-        );
-        assert_eq!(
-            with_one_replaced(Some("aaa"), "aa", "b"),
+            with_one_replaced("aaa", "aa", "b"),
             Err(EditMissed::FoundMoreThanOnce(2))
         );
         assert_eq!(
-            with_one_replaced(Some("a"), "", "b"),
+            with_one_replaced("a", "", "b"),
             Err(EditMissed::NothingToFind)
-        );
-        assert_eq!(
-            with_one_replaced(None, "a", "b"),
-            Err(EditMissed::NoSuchFile)
         );
     }
 }

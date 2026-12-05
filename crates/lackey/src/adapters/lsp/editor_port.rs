@@ -2,7 +2,7 @@
 //! Every call comes from a task's thread (the follow loop, or a helper's loopback thread) and
 //! may wait there; the main loop never waits.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -18,11 +18,14 @@ use sorcerer_lsp::line_edits::{first_changed_line, in_base_line_endings, line_ed
 use sorcerer_lsp::uri_of;
 
 use crate::domain::edits_text::FileEdit;
+use crate::domain::file_now::FileNow;
 use crate::domain::mediums::MarkSeverity;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::status::{TaskProgress, home_text, status_text};
 use crate::domain::task::{OpenQuestion, TaskRecord, TaskState};
-use crate::ports::editor::{Asked, Editor, JournalEntry, PermissionAsk, TaskReply, Written};
+use crate::ports::editor::{
+    Asked, Editor, JournalEntry, PermissionAsk, TaskReply, Written, not_as_expected,
+};
 
 use super::server_state::{SaidMark, Server, lock};
 use super::tasks::ShownFile;
@@ -83,26 +86,22 @@ impl Editor for LspEditor {
         }
     }
 
-    fn write_file(&self, task: &str, file: &Path, text: &str) -> Written {
+    fn write_file(&self, task: &str, file: &Path, text: &str, expected: &FileNow) -> Written {
         let Some(server) = self.server() else {
             return Written::Refused("the editor's server has stopped".into());
         };
-        let written = server.write_for_task(task, file, text);
+        let written = server.write_for_task(task, file, text, expected);
         if matches!(written, Written::Landed { .. }) {
             server.task_changed(task);
         }
         written
     }
 
-    fn task_handed_text(&self, task: &str, file: &Path, text: &str) {
-        if let Some(server) = self.server() {
-            server.task_handed_text(task, file, text);
+    fn file_now(&self, file: &Path) -> FileNow {
+        match self.server() {
+            Some(server) => server.file_held(&server.editor_path(file)),
+            None => FileNow::Unreadable("the editor's server has stopped".into()),
         }
-    }
-
-    fn text_now(&self, file: &Path) -> Option<String> {
-        let server = self.server()?;
-        server.text_held(&server.editor_path(file))
     }
 
     /// The reply placed by Jev (`Server::place_task_reply`), so it lands with no keypress.
@@ -189,39 +188,35 @@ fn stopped_error() -> sorcerer_core::Error {
 impl Server {
     /// A task's `write_file`, landed through the editor at the buffer's version:
     ///
-    /// 1. the file's text now (the editor's, else the disk's); refused as moved on when it is
-    ///    not what the task last looked at, or when the buffer has unsaved edits and the task
-    ///    has neither written the file nor been sent its editor text yet (the agent's `Read`
-    ///    shows the disk, so its text would undo the person's unsaved work);
+    /// 1. the file now (the editor's text, else the disk's); refused when it is not what the
+    ///    medium found (`expected`, `not_as_expected`: a file that is not UTF-8 text is never
+    ///    written), and as moved on when it is not what the task last looked at. A buffer with
+    ///    unsaved edits the agent has not seen is refused before this, by the use case: it
+    ///    lands a `write_file` only over a text the agent read whole or wrote;
     /// 2. one `workspace/applyEdit` (an edit at the version, or a created file), checked with
     ///    the host's `moved_on` first; waits for the editor's answer, then for it to report the
     ///    text;
     /// 3. the task's look, and the server's own look, move to the new text (so it is never
     ///    triaged as the person's), and the unit being written is drawn.
-    pub(super) fn write_for_task(&self, task: &str, file: &Path, text: &str) -> Written {
+    pub(super) fn write_for_task(
+        &self,
+        task: &str,
+        file: &Path,
+        text: &str,
+        expected: &FileNow,
+    ) -> Written {
         if !self.client.can_apply_edits() {
             return Written::Refused("the editor cannot apply edits from a server".into());
         }
         let path = self.editor_path(file);
         let now = self.client.text_of(&path);
-        let before = now
-            .as_ref()
-            .map(|(_, text)| text.clone())
-            .or_else(|| std::fs::read_to_string(&path).ok());
+        let found = self.file_held(&path);
+        if let Some(refused) = not_as_expected(&found, expected) {
+            return refused;
+        }
+        let before = found.text().map(String::from);
         if let Some(moved) = self.moved_since_task_looked(task, file, before.as_deref()) {
             return Written::MovedOn { now: moved };
-        }
-        if let Some((_, unsaved)) = &now
-            && self.unsaved_and_unseen(task, file, &path, unsaved)
-        {
-            lock(&self.told_unsaved)
-                .entry(task.to_string())
-                .or_default()
-                .insert(file.to_path_buf());
-            self.task_looked_at(task, file, unsaved);
-            return Written::MovedOn {
-                now: unsaved.clone(),
-            };
         }
         if before.is_none() && !self.client.can_create_files() {
             return Written::Refused("the editor cannot create files from a server".into());
@@ -286,7 +281,7 @@ impl Server {
         self.looked_at_own_edit(&path, &after);
         let line = first_changed_line(before.as_deref().unwrap_or(""), &after).unwrap_or(1);
         self.work_writes_at(task, path, line, &after);
-        Written::Landed { before }
+        Written::Landed { before, after }
     }
 
     /// The task's list of files gains the file, or its new text: the text before stays the one
@@ -332,23 +327,6 @@ impl Server {
             .collect()
     }
 
-    /// Whether the buffer's text is not the disk's while the task has neither written the file
-    /// nor been sent the buffer's text: the agent can only have read the disk.
-    ///
-    /// Example: the person renamed `TooLate` to `TooLateToCancel`, unsaved; the agent's `Read`
-    /// still shows `TooLate`, so its first `write_file` of that file is refused with the buffer.
-    fn unsaved_and_unseen(&self, task: &str, file: &Path, path: &Path, editor_text: &str) -> bool {
-        let disk = std::fs::read_to_string(path).unwrap_or_default();
-        let seen = |known: &HashMap<String, HashSet<PathBuf>>| {
-            known.get(task).is_some_and(|files| files.contains(file))
-        };
-        let relative = forward_slashes(file);
-        let written = lock(&self.writing)
-            .get(task)
-            .is_some_and(|files| files.iter().any(|known| known.relative == relative));
-        !same_text(&disk, editor_text) && !written && !seen(&lock(&self.told_unsaved))
-    }
-
     /// Some editors (Neovim) answer an edit before they report it.
     fn wait_until_reported(&self, path: &Path, after: &str) {
         let deadline = Instant::now() + REPORTED_WITHIN;
@@ -384,16 +362,6 @@ impl Server {
         if let Some(looks) = lock(&self.task_looks).get_mut(task) {
             looks.insert(file.to_path_buf(), text.to_string());
         }
-    }
-
-    /// A refusal handed the task the file's text now (the editor's, unsaved edits and all): it
-    /// is the task's look, and the task counts as sent the buffer.
-    pub(super) fn task_handed_text(&self, task: &str, file: &Path, text: &str) {
-        lock(&self.told_unsaved)
-            .entry(task.to_string())
-            .or_default()
-            .insert(file.to_path_buf());
-        self.task_looked_at(task, file, text);
     }
 
     fn task_looked_at(&self, task: &str, file: &Path, text: &str) {

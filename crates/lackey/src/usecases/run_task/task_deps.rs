@@ -14,7 +14,6 @@ use sorcerer_core::ports::ledger::Ledger;
 use sorcerer_models::ports::decider::Decider;
 
 use crate::domain::config::LackeyConfig;
-use crate::domain::edits_text::FileEdit;
 use crate::domain::log_text::title_of;
 use crate::domain::seen_files::{Seen, SeenFiles};
 use crate::domain::status::CommandVerdict;
@@ -158,23 +157,19 @@ impl LiveTask {
         });
     }
 
-    /// The agent has seen all of `text`, the file's text now (`path` relative to the root,
-    /// with `/`).
-    pub fn saw_whole(&self, path: &str, text: &str) {
-        lock(&self.seen).saw_whole(path, text);
+    /// A whole `Read` of the main agent's showed `text` (`path` relative to the root, with `/`).
+    pub fn read_whole(&self, path: &str, text: &str) {
+        lock(&self.seen).read_whole(path, text);
+    }
+
+    /// The agent's own write landed as `text`.
+    pub fn wrote(&self, path: &str, text: &str) {
+        lock(&self.seen).wrote(path, text);
     }
 
     /// Whether the agent has seen all of the file as it holds `now`, in this run.
     pub fn has_seen_whole(&self, path: &str, now: &str) -> Seen {
         lock(&self.seen).seen(path, now)
-    }
-
-    /// The agent was told the person's edits, so a file it had seen whole stays seen whole.
-    pub fn told_edits(&self, edits: &[FileEdit]) {
-        let mut seen = lock(&self.seen);
-        for edit in edits {
-            seen.told(edit);
-        }
     }
 
     /// One call's tokens, as the stream showed them.

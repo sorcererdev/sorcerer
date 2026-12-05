@@ -483,8 +483,9 @@ your own login, in the project root) with everything Claude Code has: subagents,
 reading and searching your files, running commands. What it may not do:
 
 - **Write a file any other way than `write_file` and `edit_file`.** Claude Code's `Edit`,
-  `Write`, `MultiEdit` and `NotebookEdit` are denied. Each write lands in your editor as one
-  undoable change to the buffer, never to the disk: saving is yours. Some paths it never writes
+  `Write`, `MultiEdit` and `NotebookEdit` are denied. From the editor, each write lands as one
+  undoable change to the buffer, never to the disk: saving is yours. A task from the terminal
+  has no buffer, so its writes go straight to the disk. Some paths it never writes
   at all, even through these two: `.sorcerer/` (but its notes, `.sorcerer/notes/`), `.git/`, and the config a tool obeys the next time it
   starts in the project (`.claude/`, `.mcp.json`, `.envrc`, anywhere in the tree), since a
   change there could run code later without anyone asking. The list is
@@ -564,21 +565,28 @@ let it read.
 
 **Your edits win.** After every tool call the agent is handed what you changed in the files
 since it last looked, as diffs, under "their edits are authoritative". A `write_file` to a file
-you changed since it read it is refused with the file's text now, so it rebases instead of
-writing over you. The same holds for edits you had not saved when the task started: the agent
-reads files from the disk, so its first `write_file` to a buffer with unsaved edits is refused
-with the buffer's text (one extra step for it, only then).
+you changed since it read it is refused, so it reads the file again or changes it with
+`edit_file` instead of writing over you. The same holds for edits you have not saved: the agent
+reads files from the disk, so it cannot read your unsaved buffer whole, and it changes that file
+with `edit_file`, which works on the buffer's text.
 
 **It writes over only what it has read.** `write_file` replaces a file's whole text, so it is
-refused for an existing file the agent has not seen whole in this run: it read all of it with
-`Read` (a read of some lines, with an offset or a limit, does not count), it wrote the file
-itself, or lackey handed it the text in an earlier refusal. The refusal hands over the file's
-text, so the next write can build on it. A resumed task (after you answered its question) starts
-having seen nothing, since the files may have changed while it waited. Without this, a task that
-had read 16 lines of a 161-line file once replaced the file with the word `PLACEHOLDER`. For a
-small change the agent uses `edit_file` instead: it names the exact text to replace, which must
-be in the file exactly once (else the edit is refused, saying whether the text was missing or
-found more than once), and needs no read of the whole file. A new file needs no read.
+refused for an existing file the agent has not seen whole in this run, as the file is now. Two
+things count: the agent read all of it with its own `Read` (a read of some lines, with an offset
+or a limit, does not; nor does a subagent's read, `cat` through a command, or the text a refusal
+or a diff of your edits shows it, since Claude Code can shorten a long tool result), or it wrote
+that text itself. A resumed task (after you answered its question) starts having seen nothing,
+since the files may have changed while it waited. Without this, a task that had read 16 lines
+of a 161-line file once replaced the file with the word `PLACEHOLDER`. For a small change, a
+file too long to read whole, or a file with your unsaved edits, the agent uses `edit_file`: it
+names the exact text to replace, which must be in the file exactly once (else the edit is
+refused, saying whether the text was missing or found more than once), and needs no read of the
+whole file. A new file needs no read. A file that is not UTF-8 text (or cannot be read) is
+never written or edited.
+
+**Your instruction stays.** The agent is told to leave the comment or text that asked for the
+task where it is: lackey places its replies and questions under it, and you remove it when you
+are done.
 
 **Spellbook regions.** When the file you asked in holds a spellbook region, the task's first
 message says that lines inside a `spellbook:region` are generated from files (to add one, create

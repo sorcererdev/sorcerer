@@ -21,7 +21,8 @@
 //! {…}}`, `{"bash": "uv run pytest"}`, `{"sleep_ms": 100}`. The sessions are kept as files in
 //! `FAKE_LACKEY_SESSIONS`, a directory (none kept without it). A `Read` step's hook input
 //! carries its `tool_input` and a `tool_response` as claude's: the lines it read of the file
-//! (`offset`, `limit`) and how many the file has.
+//! (`offset`, `limit`) and how many the file has. A `builtin` step with `"subagent": true` is
+//! one a subagent made: its hook input has `agent_id` and `agent_type`, as claude's does.
 //!
 //! Given `--include-partial-messages`, a `builtin` or `tool` step whose input has a path
 //! (`file_path` or `path`) and a text (`content` or `text`) first plays what the real `claude`
@@ -146,9 +147,21 @@ fn play(
         emit(assistant(
             json!({ "type": "tool_use", "id": "u", "name": name, "input": step["input"] }),
         ));
-        let mut done = json!({ "hook_event_name": "PostToolUse", "tool_name": name, "tool_input": step["input"] });
+        let mut done = json!({
+            "session_id": "fake-session",
+            "cwd": std::env::current_dir().unwrap().to_string_lossy(),
+            "hook_event_name": "PostToolUse",
+            "tool_name": name,
+            "tool_input": step["input"],
+            "tool_use_id": "toolu_fake",
+        });
         if name == "Read" {
             done["tool_response"] = read_response(&step["input"]);
+        }
+        // a tool call from within a subagent, as claude's hook input marks one
+        if step["subagent"] == json!(true) {
+            done["agent_id"] = json!("a5e2c9f1");
+            done["agent_type"] = json!("general-purpose");
         }
         return after_tool(hooks, name, done);
     } else if let Some(command) = step["bash"].as_str() {
