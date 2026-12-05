@@ -163,15 +163,13 @@ connections answered at once; past that a connection is closed unanswered.
 - `region.rs`: `Region` (id from the file and the squashed text, `RegionPlace`: comment,
   prose, stub, hunk), `found_in` (where its lines are now, nearest its old place; `None` once
   they changed), `region_id`.
-- `cutting.rs`: `Shape`, `ShapeUnit`, `persons_changes` (over `similar`, giving
-  `PersonsChanges`: `typed`, the changed lines as runs, less a line a tool landed, a line
-  already in the file, a change that is the same text once `layout_free` takes out whitespace,
-  brackets, commas, semicolons and quote marks, a line of layout only; and `deletions`, each a
-  `Deletion { above }` between two lines of the new text, left out when every deleted line is
-  still in the file or a tool's, `Change::persons_deletion`), `regions_of` (a deletion makes a
-  region only through `deleted_from_inside`: the comment block or prose paragraph that holds the
-  lines on both sides of it, never a hunk or a stub, so deleting a question and lackey's answer
-  leaves the code after them alone; comment
+- `cutting.rs`: `Shape`, `ShapeUnit`, `persons_changed_lines` (over `similar`: the changed
+  lines less a line a tool landed, a line already in the file, a change that is the same text
+  once `layout_free` takes out whitespace, brackets, commas, semicolons and quote marks, a line
+  of layout only; a deletion gives no line at all (`Change::persons_lines` reads only the new
+  range), so deleting a question and lackey's answer never makes the code after them a region,
+  and deleting a line from a comment never re-cuts the rest of it, whose text is all old;
+  `tests/deletions.rs` pins this through the real grammars), `regions_of` (comment
   blocks touching a change (`comment_blocks`: a comment whose `CommentPlace` is `OwnLines` joins
   the one on the line before; one that is `BesideCode`, as in `use a; // why?`, joins nothing
   above it, so a question typed after code is that line alone and never takes in a doc comment
@@ -626,8 +624,8 @@ over the disk view and the project's fences, the ledger and the decider) on the 
 `latest_change` from the look's two texts, and asks each region with its `context_of`. A task's own `write_file` moves the look
 (`looked_at_own_edit`), so its edits are never triaged as the person's. Edits the other
 servers land are told apart through the host's `tool_edits` note: `triage` reads
-`lines_tools_landed` for the file into `Look::landed_by_tools`, and `persons_changes`
-leaves those lines out, typed or deleted (with moved lines, reflows and blank lines, which is what
+`lines_tools_landed` for the file into `Look::landed_by_tools`, and `persons_changed_lines`
+leaves those lines out (with moved lines, reflows and blank lines, which is what
 format-on-save makes). `answer_on_save` builds
 `AnswerDeps` (the researcher over core's `FilesView` of the disk, which the save just wrote, and
 a `LineWatch` as its `ReplyWatch` port, `ports/reply_watch.rs`), then `place_answers`

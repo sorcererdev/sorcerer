@@ -127,11 +127,7 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   paragraph of prose; a function whose body does nothing yet; or a bare hunk of code. Prose is
   what the file's language captures as `@prose` and `@heading`, such as Markdown's paragraphs
   and headings, or the whole of a file no language covers or whose grammar would not load: see
-  [Adding a language](adding-a-language.md#what-lackey-reads). Deleting lines makes a region
-  only when it takes lines from inside a comment or a paragraph and leaves some of it on both
-  sides, since what is left reads differently; any other deletion, such as deleting a question
-  and the answer lackey wrote under it, leaves nothing of yours to ask about, and the code after
-  it is never a region. A region's mark goes when its text does, at the next look) and each new one is asked of
+  [Adding a language](adding-a-language.md#what-lackey-reads)) and each new one is asked of
   Jev: is it a question, a claim, an instruction or an aside (the file's own content), and do
   you want it answered, checked or done now? Jev reads the region with its context, not alone:
   the whole file it is in (the region's lines marked), for a paragraph the heading it sits under and whether
@@ -145,7 +141,12 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   is smaller`); the failed call's row in the
   project's ledger (`.sorcerer/state/ledger.jsonl`) says why. So `Fill this in` under an empty
   `## Example` heading is offered, and the same words in a finished section, or `TODO(ada):
-  later`, are not. A fenced file never goes, as a region or in the session's changes. It acts
+  later`, are not. Deleting lines is never a region: it leaves nothing new of yours to ask
+  about. So deleting a question and the answer lackey wrote under it leaves the code after them
+  alone, and deleting a line from a comment does not send the rest of it (an old `TODO`, a doc
+  comment, lackey's answer) to Jev. Deleting a line of a question does not ask it again; change
+  a word in it for that. Emptying a function's body does not offer to fill it either. A region's mark goes when its text does, at the
+  next look. A fenced file never goes, as a region or in the session's changes. It acts
   when Jev gives the kinds other than aside together at least 0.25 and "now" at least 0.12
   (low cuts, set on a labelled corpus where Jev keeps most of its weight on aside even for real
   asks); anything else is nothing and shows nothing. A body that does nothing yet is an

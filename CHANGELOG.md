@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- **Deleting lines no longer makes lackey offer a task on the code after them.** Deleting a
-  question and lackey's answer under it was triaged as a change to the untouched line that
-  followed, which could show an offer there that looked like the old mark had slid onto the
-  code. A deletion now makes a region only when it leaves a comment or paragraph on both sides.
+- **Deleting lines is never triaged.** Deleting a question and lackey's answer under it was
+  triaged as a change to the untouched line that followed, which could show an offer there that
+  looked like the old mark had slid onto the code; deleting a line from a comment re-sent the
+  rest of it to Jev. A deletion now makes no region (clearing a function's body no longer makes
+  it a stub to fill).
 
 ## 0.16.0 — 2026-12-04
 

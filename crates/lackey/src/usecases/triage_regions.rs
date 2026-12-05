@@ -18,7 +18,7 @@ use crate::domain::continuing::{
     AnswersQuestion, MayContinue, WaitingQuestion, answers_question, continues_question,
     task_to_continue,
 };
-use crate::domain::cutting::{persons_changes, regions_of};
+use crate::domain::cutting::{persons_changed_lines, regions_of};
 use crate::domain::jev_window::JevWindow;
 use crate::domain::region::Region;
 use crate::domain::region_record::RegionRecord;
@@ -84,7 +84,7 @@ pub struct Triage {
 /// the request.
 ///
 /// 1. Cut: the lines the person changed (not a tool's, not reflowed or moved:
-///    `persons_changes`) over the file's shape (`regions_of`).
+///    `persons_changed_lines`) over the file's shape (`regions_of`).
 /// 2. A region already kept (same file, same text) is not asked again, and one on an open
 ///    question's lines or the answer typed under it (`Look::talk`) is not asked at all.
 /// 3. A free rule classifies what it can (a stub is an instruction).
@@ -136,8 +136,8 @@ pub fn triage_change(look: &Look, deps: &TriageDeps, cancel: &Cancel) -> Triage 
 /// those a free rule classifies and those for Jev.
 fn regions_to_triage(look: &Look, deps: &TriageDeps) -> (Vec<Region>, Vec<Region>) {
     let shape = deps.syntax.shape(Path::new(look.file), look.after);
-    let changes = persons_changes(look.before, look.after, look.landed_by_tools);
-    regions_of(look.file, look.after, &changes, &shape)
+    let changed = persons_changed_lines(look.before, look.after, look.landed_by_tools);
+    regions_of(look.file, look.after, &changed, &shape)
         .into_iter()
         .filter(|region| deps.regions.get(&region.id).is_none())
         .filter(|region| !is_talk(region, look))

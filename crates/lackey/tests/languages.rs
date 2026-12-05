@@ -9,7 +9,7 @@ mod support;
 use std::path::Path;
 
 use lackey::adapters::grammar_syntax::GrammarSyntax;
-use lackey::domain::cutting::{persons_changes, regions_of};
+use lackey::domain::cutting::{persons_changed_lines, regions_of};
 use lackey::domain::region::Region;
 use lackey::ports::syntax::Syntax;
 use serde::Deserialize;
@@ -74,9 +74,9 @@ fn cut(name: &str, dir: &Path, id: &str) -> Result<String, String> {
             case.file
         ));
     }
-    let changes = persons_changes(&before, &after, &[]);
+    let changed = persons_changed_lines(&before, &after, &[]);
     Ok(regions_text(&regions_of(
-        &case.file, &after, &changes, &shape,
+        &case.file, &after, &changed, &shape,
     )))
 }
 
