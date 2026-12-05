@@ -250,7 +250,7 @@ impl Server {
     }
 
     /// A text written under the lines `asking` finds in an open file, as one undoable edit;
-    /// the text as it went in, and the file's text before and after it.
+    /// the text as it went in, and the file's text after it.
     fn write_under_lines(
         &self,
         project: &Project,
@@ -270,11 +270,7 @@ impl Server {
         let block = inline_block(&text, found.start, answer, marks);
         let after = text_with_block(&text, found.end, &block);
         match self.land_text(project, file, (version, &text), &after) {
-            Landed::Applied => Some(WrittenUnder {
-                block,
-                before: text,
-                after,
-            }),
+            Landed::Applied => Some(WrittenUnder { block, after }),
             Landed::Refused => None,
         }
     }
@@ -625,10 +621,9 @@ impl KeptReply {
 }
 
 /// A text lackey wrote under lines of an open file: the lines as they went in, and the file's
-/// text before and after.
+/// text after.
 pub(super) struct WrittenUnder {
     block: String,
-    before: String,
     after: String,
 }
 
@@ -644,9 +639,7 @@ struct TaskPlaces {
 impl ReplyPlaces for TaskPlaces {
     /// The reply under the instruction. A question goes without its origin line, so the answer
     /// is typed right under it. A running task's look at the file moves to the text with it, so
-    /// lackey's lines are not the person's edit to it; and when the file held the task's own
-    /// last write, the text with lackey's lines counts as it (`LiveTask::changed_by_lackey`),
-    /// so its next `write_file` there may still land.
+    /// lackey's lines are not the person's edit to it.
     fn write_inline(&self, reply: &str, origin: &str) -> Option<String> {
         let marks = self.server.task_marks_of(&self.project, &self.task);
         let asking = |text: &str| instruction_lines(text, &self.task);
@@ -664,12 +657,6 @@ impl ReplyPlaces for TaskPlaces {
         // the text with the block, not the editor's: it may not have reported the edit yet
         self.server
             .task_look_moves(&self.task.id, Path::new(&self.task.file), &written.after);
-        self.server.lackey_wrote_for_task(
-            &self.task.id,
-            &self.task.file,
-            &written.before,
-            &written.after,
-        );
         Some(written.block)
     }
 

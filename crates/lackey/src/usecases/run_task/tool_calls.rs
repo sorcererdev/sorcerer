@@ -114,7 +114,7 @@ fn write_file(live: &LiveTask, path: &str, text: &str, deps: &TaskDeps) -> Loopb
 
 /// Why a `write_file` over the file as it is `now` may not land; `None` when it may: the file
 /// does not exist, or it holds the text the task last wrote there (in this run or before a
-/// resume; lackey's own lines over it count as it). What a read showed the agent never counts:
+/// resume). What a read showed the agent never counts:
 /// claude can cut a long result, a subagent's read never reaches the agent, and claude clears
 /// old results without a word. A file that is not UTF-8 text is never written.
 ///

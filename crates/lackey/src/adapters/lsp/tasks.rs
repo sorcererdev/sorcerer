@@ -307,17 +307,6 @@ impl Server {
         }
     }
 
-    /// lackey wrote lines of its own into a file of a live task's (`file` relative, with `/`):
-    /// the task's own last write follows (`LiveTask::changed_by_lackey`).
-    pub(super) fn lackey_wrote_for_task(&self, id: &str, file: &str, before: &str, after: &str) {
-        let live = lock(&self.runner)
-            .as_ref()
-            .and_then(|runner| runner.live(id));
-        if let Some(live) = live {
-            live.changed_by_lackey(file, before, after);
-        }
-    }
-
     /// The running task's id, if one runs.
     pub(super) fn running_task(&self) -> Option<String> {
         let runner = lock(&self.runner).clone()?;

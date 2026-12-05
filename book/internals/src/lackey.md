@@ -140,8 +140,7 @@ connections answered at once; past that a connection is closed unanswered.
   keeps the last write per path relative to the root as a `TextKey` (SHA-256 of the text with
   CRLF as LF, a leading byte-order mark and one final newline left out, as an editor may show the
   file); `holds(path, now)` is `OwnWrite::Holds`, `ChangedSince` or `None`.
-  `changed_by_lackey` makes lackey's own lines over the last write (a question placed under the
-  instruction) the last write. The record keeps them (`TaskRecord::written_texts`,
+  The record keeps them (`TaskRecord::written_texts`,
   `WrittenTexts`), so a resumed run, whose session still holds the calls, may write over its own
   unsaved files again: the demo's step 7.4. `forget` empties them, the record's too, when claude
   compacts the conversation (`AgentEvent::Compacting`, from a `status` of `compacting` or a
@@ -894,12 +893,10 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 - `reply` → `place_task_reply` (`placed.rs`): the reply placed like an answer, with a
   `TaskPlaces` (`write_inline` under the instruction's lines, found by `instruction_lines`;
   as a comment unless the instruction's region is prose, `task_marks_of`;
-  a question without its origin line; `write_under_lines` gives back the text before and after
-  (`WrittenUnder`), the task's look at the file moves to the text after (`task_look_moves`, not
-  the editor's text, which may not have reported the edit yet), and the live task is told
-  (`Server::lackey_wrote_for_task`, `LiveTask::changed_by_lackey`): when the agent had seen the
-  text before whole, the text with lackey's lines counts as written, so its next `write_file`
-  there may land;
+  a question without its origin line; `write_under_lines` gives back the text after
+  (`WrittenUnder`), and the task's look at the file moves to it (`task_look_moves`; not the
+  editor's text, which may not have reported the edit yet), so lackey's lines are not the
+  person's edit;
   `write_note` → `NotesDir::add_task_reply`, the task's one note (a question under `## lackey
   asks`), or, when the note is open
   with typing not saved (`unsaved_note`), one `land_text` edit adding `task_note_entry` to the

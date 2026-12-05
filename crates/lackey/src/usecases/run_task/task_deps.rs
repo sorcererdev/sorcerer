@@ -163,12 +163,6 @@ impl LiveTask {
         self.own_writes_change(|writes| writes.wrote(path, text));
     }
 
-    /// lackey changed the file from `before` to `after` with lines of its own (a question placed
-    /// under the instruction): still the task's own when `before` was.
-    pub fn changed_by_lackey(&self, path: &str, before: &str, after: &str) {
-        self.own_writes_change(|writes| writes.changed_by_lackey(path, before, after));
-    }
-
     /// claude compacted the conversation: the agent no longer has what it wrote.
     pub fn forget_own_writes(&self) {
         self.own_writes_change(OwnWrites::forget);

@@ -77,15 +77,6 @@ impl OwnWrites {
         self.last.insert(path.to_string(), TextKey::of(text));
     }
 
-    /// lackey changed the file from `before` to `after` with lines of its own (a question placed
-    /// under the instruction): when `before` was the task's last write, the agent knows `after`
-    /// too, and it counts as the last write.
-    pub fn changed_by_lackey(&mut self, path: &str, before: &str, after: &str) {
-        if self.holds(path, before) == OwnWrite::Holds {
-            self.wrote(path, after);
-        }
-    }
-
     /// Whether the file, holding `now`, holds the task's last write.
     pub fn holds(&self, path: &str, now: &str) -> OwnWrite {
         match self.last.get(path) {
@@ -127,22 +118,6 @@ mod tests {
         writes.wrote("src/a.txt", "x\ny");
         assert_eq!(
             writes.holds("src/a.txt", "\u{feff}x\r\ny\r\n"),
-            OwnWrite::Holds
-        );
-    }
-
-    #[test]
-    fn lackeys_lines_over_the_last_write_count_as_it() {
-        let mut writes = OwnWrites::default();
-        writes.changed_by_lackey("src/a.txt", "x", "x\n# lackey asks: y?");
-        assert_eq!(
-            writes.holds("src/a.txt", "x\n# lackey asks: y?"),
-            OwnWrite::None
-        );
-        writes.wrote("src/a.txt", "x");
-        writes.changed_by_lackey("src/a.txt", "x", "x\n# lackey asks: y?");
-        assert_eq!(
-            writes.holds("src/a.txt", "x\n# lackey asks: y?"),
             OwnWrite::Holds
         );
     }
