@@ -328,7 +328,7 @@ node):
 | `arguments_of(call)` | the `@arguments` list the call owns, anywhere inside its run | the lists inside the call that no smaller `@reference.call` run inside it holds (a shorter run ending at the call's last node is the same call); of several, the one no other holds, then the first (`f(g(x))`: `(g(x))` is `f`'s; Kotlin's `k(1) { g(3) }`: `(1)` is `k`'s) |
 | `list_items(list)` | a bracketed list's items | `@parameter.inner` whose parent is the list |
 
-`named_by(capture, name_capture, text)` is `named` with another name capture: the tests'
+`named_by(capture, name_capture, text)` gives each node captured under a name with the text of its match's name capture: the tests'
 `@test`/`@test.name` and `@test.group`/`@test.group.name` (`TEST`, `TEST_NAME`, `TEST_GROUP`,
 `TEST_GROUP_NAME`) are read with it.
 

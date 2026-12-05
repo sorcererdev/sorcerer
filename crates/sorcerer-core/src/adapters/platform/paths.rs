@@ -147,6 +147,27 @@ pub fn ascii_scratch_parent() -> Option<PathBuf> {
         .find(|path| is_ascii_path(path) && path.is_dir())
 }
 
+/// Makes a folder under `parent` whose name is not UTF-8 and answers its path, for tests of
+/// readers that must not skip one; `None` where the file system refuses such a name (macOS,
+/// Windows).
+#[doc(hidden)]
+pub fn folder_named_not_utf8(parent: &Path) -> Option<PathBuf> {
+    folder_named_not_utf8_here(parent)
+}
+
+#[cfg(target_os = "linux")]
+fn folder_named_not_utf8_here(parent: &Path) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let folder = parent.join(std::ffi::OsStr::from_bytes(b"\xff"));
+    std::fs::create_dir_all(&folder).ok()?;
+    Some(folder)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn folder_named_not_utf8_here(_parent: &Path) -> Option<PathBuf> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,25 +236,4 @@ mod tests {
                 .is_symlink()
         );
     }
-}
-
-/// Makes a folder under `parent` whose name is not UTF-8 and answers its path, for tests of
-/// readers that must not skip one; `None` where the file system refuses such a name (macOS,
-/// Windows).
-#[doc(hidden)]
-pub fn folder_named_not_utf8(parent: &Path) -> Option<PathBuf> {
-    folder_named_not_utf8_here(parent)
-}
-
-#[cfg(target_os = "linux")]
-fn folder_named_not_utf8_here(parent: &Path) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    let folder = parent.join(std::ffi::OsStr::from_bytes(b"\xff"));
-    std::fs::create_dir_all(&folder).ok()?;
-    Some(folder)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn folder_named_not_utf8_here(_parent: &Path) -> Option<PathBuf> {
-    None
 }
