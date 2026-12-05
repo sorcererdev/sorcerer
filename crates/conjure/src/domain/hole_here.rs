@@ -74,6 +74,30 @@ pub fn hole_unit_at(text: &str, line: u32) -> Option<Unit> {
     })
 }
 
+/// The kind of the unit a plain line, or the lines selected, stand in for.
+pub const LINE_KIND: &str = "line";
+
+/// The place for a line in no unit and on no hole: the line itself, or the selected lines when
+/// the person selected some. Its name is `line <n>` (`lines <a>-<b>` for a selection).
+///
+/// Example: line 4 of a `README`-like page is the unit `line 4`, lines 4-4; a selection of
+/// lines 4 to 6 is `lines 4-6`, lines 4-6.
+pub fn line_unit_at(text: &str, lines: Span) -> Unit {
+    let name = if lines.start == lines.end {
+        format!("line {}", lines.start)
+    } else {
+        format!("lines {}-{}", lines.start, lines.end)
+    };
+    Unit {
+        name,
+        kind: UnitKind::Other(LINE_KIND.into()),
+        span: lines,
+        definition: lines,
+        body: None,
+        fingerprint: fingerprint(text, lines),
+    }
+}
+
 /// The name in the first `hole <name>:` on the line: the word `hole`, not the end of a longer
 /// word, a name of letters, digits, `_` or `-`, and a colon; with the rest of the line from the
 /// colon on.

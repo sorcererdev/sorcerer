@@ -172,9 +172,15 @@ a new file, `a/` and `b/` paths, built by `file_patch_text` from the same `hunks
    (`Languages::for_path`, so a template or a language without units counts; `unit_at` asks the
    view only for a language with units, `with_units_for_path`, whose grammar is not loaded
    otherwise), with default `Facts`; its situation line says the placeholder is to be filled
-   (`CursorIn::Hole`). No language, or no unit, region or hole, is `ChangeRefused::OutsideAUnit`.
-   The code action (`in_a_unit`) and the working text (`show_writing`) ask the same view method
-   and `hole_unit_at`, and so does `fingerprint_now` for scry's notes (the view method only).
+   (`CursorIn::Hole`). With no unit, region or hole either, `line_unit_at` (same file) makes the
+   line itself the place: a `Unit` of kind `Other("line")` (`LINE_KIND`) named `line 8`, over the
+   selection when there is one (`lines 4-6`), and the situation says so (`CursorIn::Line`: the
+   change is confined by the prompt to those lines and the ones next to them, with the whole file
+   shown). Nothing checks the writer's edits against the span, for a unit or a line alike: the
+   prompt is the bound, and the landing checks (`landing_of` in `check.rs`: fences, `exclude`) are
+   the only hard ones. No language is `ChangeRefused::OutsideAUnit`, the one refusal left.
+   The working text (`show_writing`) asks the same view method and `hole_unit_at`, else the
+   cursor's own line, and so does `fingerprint_now` for scry's notes (the view method only).
    `Site.notes` is the `InstructionNotes` (`domain/instruction_note.rs`) of the unit: its
    `conjure:` comment lines (by `CommentMarks::inside`) in the unit and the comment lines just
    above; `changed_file` in `check.rs` runs `removed_from` over a file that changed, so the
@@ -238,16 +244,17 @@ harder offered), `Undoing(choice)` (an undo waits for the editor; its own edits 
 person's) or `Recorded` (the record is written: no change, landed in part, or kept by a save;
 `LandedChange::note` says why on the marks, and only the Show actions are offered). `settled` lists
 the files whose marks are gone for good. `project_relative` and `project_file` (`project_paths.rs`) map an editor path to the
-project's `/`-separated path on the canonical path, as scry's server does.
+project's `/`-separated path on the canonical path, as scry's server does; `project_file` also
+requires a language and refuses a file the `exclude` globs match (`excludes`).
 
 `commands.rs`: `capabilities` (code actions; the commands `conjure.conjure`, `conjure.undo`,
 `conjure.tryHarder`, `conjure.why`, `conjure.show`). `code_actions` offers nothing when
 `Client::can_apply_edits` is false (`opened` says so once, `say_once`); otherwise the marked
 change's actions (`on_the_line`: by the change id in the editor's `conjure` diagnostics, else by
-line; `offers_for` from the shown state; `actions_for` in the pinned order), *Conjure here* when
-the line is in a unit (`in_a_unit` parses the editor's text through an `EditorView`; in an
-untrusted project nothing is parsed, so a grammar of the project's own is never built or loaded
-before trust, and *Conjure here* is offered on any line of a file with a language), and *Conjure for this finding* per open or
+line; `offers_for` from the shown state; `actions_for` in the pinned order), *Conjure here* on
+any line of a file `project_file` accepts (a language by file name, and no `[conjure] exclude`
+glob matches it: no grammar is parsed to decide, so a project's own grammar is never built or
+loaded before trust, and the line need not be in a unit), and *Conjure for this finding* per open or
 waiting scry finding there (`findings_on`, scry's findings file read afresh). `lines_of` turns
 the request's range into the line and last line, from 1. `execute` runs a command; what the
 person must hear goes through `Client::say`, and an error answers only a malformed command.

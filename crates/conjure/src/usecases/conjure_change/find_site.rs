@@ -7,7 +7,7 @@ use sorcerer_core::domain::language::Language;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::unit::{Span, Unit};
 
-use crate::domain::hole_here::hole_unit_at;
+use crate::domain::hole_here::{hole_unit_at, line_unit_at};
 use crate::domain::instruction_note::InstructionNotes;
 
 use super::request_and_result::{ChangeDeps, ChangeRefused, ChangeRequest};
@@ -30,7 +30,8 @@ pub(super) struct Site {
 /// lost the unit, the broken region around the cursor stands in for it, for the writer to repair.
 /// A line in no unit that holds a spellbook hole (in a template, say, or a language with no
 /// units) is that hole's own line. A file of no language, or a line in no unit, no broken region
-/// and no hole, is `OutsideAUnit`.
+/// and no hole is the line itself (the selected lines, when some are), so a change can be asked
+/// anywhere in a file of a language. Only a file of no language is `OutsideAUnit`.
 pub(super) fn find_site(request: &ChangeRequest, deps: &ChangeDeps) -> Result<Site, ChangeRefused> {
     let failed = |e: sorcerer_core::Error| ChangeRefused::Failed(e.to_string());
     if !deps.fences.allows(&request.file) {
@@ -52,7 +53,9 @@ pub(super) fn find_site(request: &ChangeRequest, deps: &ChangeDeps) -> Result<Si
             (unit, facts)
         }
         None => (
-            hole_unit_at(&text, anchor).ok_or(ChangeRefused::OutsideAUnit)?,
+            hole_unit_at(&text, anchor).unwrap_or_else(|| {
+                line_unit_at(&text, request.selection.unwrap_or(line_span(anchor)))
+            }),
             Facts::default(),
         ),
     };
@@ -71,6 +74,13 @@ pub(super) fn find_site(request: &ChangeRequest, deps: &ChangeDeps) -> Result<Si
         facts,
         notes,
     })
+}
+
+fn line_span(line: u32) -> Span {
+    Span {
+        start: line,
+        end: line,
+    }
 }
 
 /// The unit or broken region at the line, when the file's language has units at all.

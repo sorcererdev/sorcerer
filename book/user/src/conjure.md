@@ -1,6 +1,7 @@
 # Conjure
 
-Conjure writes one small change where you ask. Put the cursor in a function, say what you
+Conjure writes one small change where you ask. Put the cursor where you want it (a function is
+the best place), say what you
 want by leaving a stub, a comment or a failing test, and conjure reads what is around it and
 writes the next small thing: fill a body, continue what you started, make a failing test pass,
 write a missing test. It names its goal in one sentence and never touches your disk: the
@@ -79,18 +80,23 @@ status bar. In the Command Palette they are under **conjure** (**conjure: Next s
 Windows and Linux the chord replaces VS Code's "Toggle Tab Key Moves Focus" (`ctrl+m`); rebind
 any of them in Keyboard Shortcuts (search `conjure.keys`).
 
-**Asking.** Put the cursor in a function, or select lines in one, and open the code-action menu
+**Asking.** Put the cursor on any line of a project file in a language sorcerer knows, or select
+lines, and open the code-action menu
 (`<leader>mn` in Neovim, or `vim.lsp.buf.code_action()`; `ctrl+m n` or `Ctrl+.` in VS Code). *Conjure here* asks for one change
 there. On a line where scry has an open finding, *Conjure for this finding* asks for a change led
-by that finding. Outside a function nothing is offered (`put the cursor in a function to
-conjure` if you ask anyway), except on a spellbook hole (see Holes below).
+by that finding. You can conjure anywhere: in a function the change is about that function; on a
+spellbook hole (see Holes below) it fills the hole; on a line in no function, such as a template,
+a config file or a line between functions, the line itself (or the lines you selected) is the
+place. The writer is shown the whole file for context and told to change that line and the lines
+next to it and leave the rest as it is. Nothing is offered on a file that `[conjure] exclude`
+matches, and a file of no language gets `put the cursor in a function to conjure` if you ask
+anyway.
 
 **When the code does not parse.** A stray line such as `if the party is too big say so` can open a
 block the file never closes, and the parser then loses the whole function. Conjure does not give
 up there: it takes the stretch of code the parser marked as an error around your cursor, tells the
 writer that the code does not parse and is to be repaired, and asks for the change as usual
-(*Conjure here* is offered on those lines too). Only a line that is in no function and in no such
-stretch still gets `put the cursor in a function to conjure`.
+(*Conjure here* is offered on those lines too).
 
 **Waiting.** A progress line, `conjure: conjuring a change`, for the few seconds the writer takes,
 and grey text at the end of the first line of the unit being changed, `⟳ conjure: writing…`
@@ -235,7 +241,7 @@ line go to standard error. So `conjure src/cart.py:12 --patch | git apply` appli
 does. A change with nothing to patch prints nothing on standard output.
 
 The exit code is 0 when a change was conjured (or none was needed) and 2 when conjure could not
-run: the cursor is in no function (`put the cursor in a function to conjure`), the day's
+run: the file is in no language sorcerer knows (`put the cursor in a function to conjure`), the day's
 budget is spent, the model failed, or the arguments are wrong. A change held back by your
 spellbook rules (below) is `no change · held back: …`, exit 0. Each call is recorded in the
 ledger, so `conjure cost` and `scry cost` share one account. The command line keeps no record

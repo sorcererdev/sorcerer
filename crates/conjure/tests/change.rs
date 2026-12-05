@@ -619,21 +619,34 @@ fn a_change_on_a_stub_lands_in_the_file_and_its_new_test_file() {
 }
 
 #[test]
-fn outside_a_unit_is_refused_with_its_sentence() {
+fn a_line_in_no_unit_is_the_place_and_the_change_stays_around_it() {
     let d = cart_project();
     write(d.path(), "src/shop/notes.py", "# only a comment\n\nx = 1\n");
-    let rig = Rig::new(d.path(), CART_REPLY);
-    let refused = conjure_change(&ask("src/shop/notes.py", 1), &rig.deps()).unwrap_err();
+    write(d.path(), "LICENSE", "MIT\n");
+    let rig = Rig::new(d.path(), "<goal>nothing</goal>");
+    let change = conjure_change(&ask("src/shop/notes.py", 3), &rig.deps()).unwrap();
+    assert_eq!(change.unit, "line 3");
+    assert_eq!(change.unit_lines, Span { start: 3, end: 3 });
+    let shown = &rig.writer.situations()[0];
+    assert!(
+        shown.contains(
+            "The cursor is on line 3 of src/shop/notes.py (line 3), which is in no definition"
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("leave the rest of the file as it is"),
+        "{shown}"
+    );
+    assert!(shown.contains("x = 1"), "{shown}");
+    // a file in no language is outside a unit
+    let refused = conjure_change(&ask("LICENSE", 1), &rig.deps()).unwrap_err();
     assert_eq!(refused, ChangeRefused::OutsideAUnit);
     assert_eq!(refused.text(), "put the cursor in a function to conjure");
-    assert!(rig.writer.situations().is_empty());
-    // a file in no language is outside a unit as well
-    let refused = conjure_change(&ask("README.md", 1), &rig.deps()).unwrap_err();
-    assert_eq!(refused, ChangeRefused::OutsideAUnit);
 }
 
 #[test]
-fn a_file_whose_language_has_no_units_is_outside_a_unit_without_loading_its_grammar() {
+fn a_file_whose_language_has_no_units_is_a_line_site_without_loading_its_grammar() {
     let d = cart_project();
     write(
         d.path(),
@@ -642,9 +655,8 @@ fn a_file_whose_language_has_no_units_is_outside_a_unit_without_loading_its_gram
     );
     write(d.path(), "app.settings", "port = 1\n");
     let rig = Rig::new(d.path(), CART_REPLY);
-    let refused = conjure_change(&ask("app.settings", 1), &rig.deps()).unwrap_err();
-    assert_eq!(refused, ChangeRefused::OutsideAUnit);
-    assert!(rig.writer.situations().is_empty());
+    let change = conjure_change(&ask("app.settings", 1), &rig.deps()).unwrap();
+    assert_eq!(change.unit, "line 1");
 }
 
 const BROKEN_RUST: &str = "struct Cart;\n\nimpl Cart {\n    fn before(&self) {}\n\n    pub fn total(&self) -> u32 {\n        look the table up\n        if the party is too big say so\n    }\n}\n\nfn after() {}\n";
@@ -665,13 +677,13 @@ fn a_function_the_parser_lost_is_conjured_as_a_broken_region_to_repair() {
 }
 
 #[test]
-fn a_line_with_no_unit_and_no_broken_region_is_still_refused() {
+fn a_line_with_no_unit_and_no_broken_region_is_conjured_as_a_line() {
     let d = git_project();
     write(d.path(), "src/cart.rs", "use std::fmt;\n\nfn total() {}\n");
     commit(d.path(), "clean");
     let rig = Rig::new(d.path(), "<goal>nothing</goal>");
-    let refused = conjure_change(&ask("src/cart.rs", 1), &rig.deps()).unwrap_err();
-    assert_eq!(refused, ChangeRefused::OutsideAUnit);
+    let change = conjure_change(&ask("src/cart.rs", 1), &rig.deps()).unwrap();
+    assert_eq!(change.unit, "line 1");
 }
 
 const HOME_PAGE: &str =
@@ -682,6 +694,7 @@ fn a_hole_outside_any_function_is_conjured_as_its_own_line() {
     let d = git_project();
     write(d.path(), "src/home.html", HOME_PAGE);
     write(d.path(), "README.md", "# shop\n");
+    write(d.path(), "LICENSE", "MIT\n");
     commit(d.path(), "page");
     let reply = "<goal>write the tagline</goal>\n<file path=\"src/home.html\">\n<h1>Home</h1>\n<p>Lift heavy.</p>\n<p>Welcome</p>\n</file>\n";
     let rig = Rig::new(d.path(), reply);
@@ -696,10 +709,10 @@ fn a_hole_outside_any_function_is_conjured_as_its_own_line() {
         "{shown}"
     );
     assert!(shown.contains("(the placeholder is lines 2-2)"), "{shown}");
-    // a line with no hole in the same file, and a file with no hole at all, are still refused
-    let refused = conjure_change(&ask("src/home.html", 1), &rig.deps()).unwrap_err();
-    assert_eq!(refused, ChangeRefused::OutsideAUnit);
-    let refused = conjure_change(&ask("README.md", 1), &rig.deps()).unwrap_err();
+    // a line with no hole in the same file is its own place; a file of no language is refused
+    let change = conjure_change(&ask("src/home.html", 1), &rig.deps()).unwrap();
+    assert_eq!(change.unit, "line 1");
+    let refused = conjure_change(&ask("LICENSE", 1), &rig.deps()).unwrap_err();
     assert_eq!(refused, ChangeRefused::OutsideAUnit);
 }
 
