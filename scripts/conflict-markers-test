@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Tests scripts/conflict-markers over a throwaway repository.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+check="$here/conflict-markers"
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+cd "$d"
+git init -q -b main
+git config user.name t; git config user.email t@example.com
+
+expect() { # NAME WANTED_EXIT
+  set +e; out=$("$check" "$d" 2>&1); got=$?; set -e
+  if [ "$got" != "$2" ]; then echo "FAIL $1: exit $got, wanted $2 ($out)"; exit 1; fi
+}
+
+printf 'Title\n=======\n\ntext\n' > heading.md
+git add -A
+expect "a heading underline passes" 0
+
+printf 'a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> other\n' > merged.txt
+git add -A
+expect "a conflict block is refused" 1
+grep -q 'merged.txt:2:' <<<"$out" || { echo "FAIL: the file and line are not named: $out"; exit 1; }
+
+printf 'a\n>>>>>>> other\n' > merged.txt
+expect "a closing line alone is refused" 1
+
+printf 'a\n  <<<<<<< indented, not a marker\nx <<<<<<< y\n' > merged.txt
+expect "text that is not at the line start passes" 0
+
+echo "conflict-markers: all cases pass"

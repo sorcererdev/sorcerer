@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { actionsFor, type Key, KEYS } from './keys';
+import { actionsFor, type Key, KEYS, actionToRun } from './keys';
 
 type ServerAction = vscode.Command | vscode.CodeAction;
 
@@ -19,14 +19,14 @@ async function runKey(key: Key): Promise<void> {
   const actions = await vscode.commands.executeCommand<ServerAction[]>(
     'vscode.executeCodeActionProvider', editor.document.uri, editor.selection);
   const matching = actionsFor(actions ?? [], key);
-  const action = key.choose && matching.length > 1 ? await picked(matching) : matching[0];
+  const action = await actionToRun(matching, key, actions => picked(actions, key.pickPrompt));
   if (matching.length === 0) vscode.window.setStatusBarMessage(key.none, 4000);
   if (action) await run(action);
 }
 
-async function picked(actions: ServerAction[]): Promise<ServerAction | undefined> {
+async function picked(actions: readonly ServerAction[], placeHolder: string | undefined): Promise<ServerAction | undefined> {
   const items = actions.map(action => ({ label: action.title, action }));
-  return (await vscode.window.showQuickPick(items, { placeHolder: 'What was this line?' }))?.action;
+  return (await vscode.window.showQuickPick(items, { placeHolder }))?.action;
 }
 
 // the server's actions are code actions that hold a command; a bare command is its own
