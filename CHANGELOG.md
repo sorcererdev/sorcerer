@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Languages: a Kotlin data class, a Scala case class and a Java record are never stubs (a class declared by its parameters alone is not one either), and Lua units are named by the whole name (`Booking.new`, `Booking:close`), not the last word.
+- **VS Code: do this asks which offer.** Where an instruction may continue a finished task, `ctrl+m a` shows a quick pick of the two offers, as Neovim does; one offer still runs directly.
 
 ## 0.15.0 — 2026-12-04
 
