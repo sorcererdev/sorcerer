@@ -3681,3 +3681,100 @@ fn a_test_key_changed_after_trust_runs_nothing_until_trusted_again() {
     std::fs::remove_file(&victim).unwrap();
     s.stop();
 }
+
+/// The tests project's language file, rewritten by `edit` (old text, new text).
+fn edit_test_table(dir: &Path, edit: impl Fn(String) -> String) {
+    let file = dir.join(".sorcerer/languages/rust/language.toml");
+    let table = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, edit(table)).unwrap();
+}
+
+/// The table with its `run_all` line replaced.
+fn with_run_all(table: &str, run_all: &str) -> String {
+    let line = table
+        .lines()
+        .find(|line| line.starts_with("run_all = "))
+        .unwrap();
+    table.replace(line, run_all)
+}
+
+/// R2: the digest tells an argument from the next key. A trusted `run_all` whose arguments
+/// spell another setting's key, rearranged into that setting, is not trusted.
+#[test]
+fn arguments_rearranged_into_another_key_are_not_trusted() {
+    let dir = support::tests_project();
+    let without_run_file = |table: String| {
+        let line = table
+            .lines()
+            .find(|line| line.starts_with("run_file = "))
+            .unwrap()
+            .to_string();
+        table.replace(&format!("{line}\n"), "")
+    };
+    edit_test_table(dir.path(), |table| {
+        with_run_all(
+            &without_run_file(table),
+            r#"run_all = ["true", ".sorcerer/languages/rust/language.toml [test] run_file", "sh", "-c", "echo RAN > ran.log"]"#,
+        )
+    });
+    let s = served_tests(dir.path());
+    edit_test_table(dir.path(), |table| {
+        with_run_all(
+            &table,
+            "run_all = [\"true\"]\nrun_file = [\"sh\", \"-c\", \"echo RAN > ran.log\"]",
+        )
+    });
+    let reply = s.command(
+        "spellbook.test",
+        json!([{ "uri": s.uri(support::WORKOUT_TEST), "scope": "file" }]),
+    );
+    assert!(
+        reply["stop"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not trusted"),
+        "{reply}"
+    );
+    assert!(!dir.path().join("ran.log").exists());
+    s.stop();
+}
+
+/// R1: a report's folder swapped for a link out of the project after trust stops the run
+/// before it starts, and nothing outside is removed.
+#[test]
+fn a_report_folder_linked_out_of_the_project_stops_the_run_and_removes_nothing() {
+    let dir = support::tests_project();
+    edit_test_table(dir.path(), |table| {
+        table.replace(
+            "format = \"lines\"",
+            "format = \"junit-xml\"\nreport = \"out/report.xml\"",
+        )
+    });
+    std::fs::create_dir_all(dir.path().join("out")).unwrap();
+    let s = served_tests(dir.path());
+    let outside = tempfile::TempDir::new().unwrap();
+    std::fs::write(outside.path().join("report.xml"), "keep me").unwrap();
+    std::fs::remove_dir(dir.path().join("out")).unwrap();
+    if sorcerer_core::adapters::platform::paths::link_to(outside.path(), &dir.path().join("out"))
+        .is_err()
+    {
+        // A system that refuses links (Windows without the right) cannot be led out this way.
+        return s.stop();
+    }
+    s.command(
+        "spellbook.test",
+        json!([{ "uri": s.uri(support::WORKOUT_TEST), "scope": "file" }]),
+    );
+    let ended = test_run_note(&s, "ended");
+    assert!(
+        texts_of(&ended["lines"])
+            .iter()
+            .any(|text| text.contains("through a link")),
+        "{ended}"
+    );
+    assert!(
+        outside.path().join("report.xml").exists(),
+        "nothing outside is removed"
+    );
+    s.stop();
+}

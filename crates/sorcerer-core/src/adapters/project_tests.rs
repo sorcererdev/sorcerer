@@ -71,6 +71,8 @@ impl ProjectTests {
             language: language.name.clone(),
             unit_separator: language.unit_separator.clone(),
         };
+        self.on_disk_inside(pair.tests_file())?;
+        self.on_disk_inside(pair.code_file())?;
         let tests_exist = view.exists(pair.tests_file());
         let code_exists = view.exists(pair.code_file());
         let cases = match tests_exist {
@@ -88,6 +90,20 @@ impl ProjectTests {
             units,
             ..pair
         })
+    }
+
+    /// A pair file that is on disk must be inside the project with links followed: a folder
+    /// on its way may be a link a commit put there, and the file would be read (and shown)
+    /// from elsewhere.
+    fn on_disk_inside(&self, file: &Path) -> Result<(), String> {
+        let Ok(found) = dunce::canonicalize(self.project.root.join(file)) else {
+            return Ok(());
+        };
+        let root = dunce::canonicalize(&self.project.root).map_err(|e| e.to_string())?;
+        match found.starts_with(&root) {
+            true => Ok(()),
+            false => Err(outside_the_project_text(&forward_slashes(file))),
+        }
     }
 
     /// What the file is to its pair, from the tables alone (nothing is parsed): cheap enough for
@@ -309,24 +325,26 @@ impl ProjectTests {
         each: &mut dyn FnMut(RunEvent),
     ) -> TestRun {
         let started = Instant::now();
-        self.remove_old_report(planned);
         let mut tally = RunTally::new(
             planned.reading.lines.clone(),
             planned.reading.failures.clone(),
         );
-        let process = runner.run(
-            &planned.command.args,
-            &planned.dir,
-            planned.timeout,
-            stop,
-            &mut |line, stream| {
-                let heard = tally.heard(line, stream);
-                each(RunEvent::Line(line));
-                if let Some(heard) = heard {
-                    each(RunEvent::Result(heard));
-                }
-            },
-        );
+        let process = match self.remove_old_report(planned) {
+            Err(why) => ProcessEnded::CouldNotStart(why),
+            Ok(()) => runner.run(
+                &planned.command.args,
+                &planned.dir,
+                planned.timeout,
+                stop,
+                &mut |line, stream| {
+                    let heard = tally.heard(line, stream);
+                    each(RunEvent::Line(line));
+                    if let Some(heard) = heard {
+                        each(RunEvent::Result(heard));
+                    }
+                },
+            ),
+        };
         let report = self.report_of(planned, &process);
         let project_file = |path: &str| self.project_file(&planned.dir, path);
         let (results, output, ended) =
@@ -350,22 +368,53 @@ impl ProjectTests {
     }
 
     /// Removes the report a run reads, so a report left by an earlier run is never read as
-    /// this run's (a runner that stops before writing one leaves none).
-    fn remove_old_report(&self, planned: &PlannedRun) {
-        if let Some(report) = &planned.reading.report {
-            let _ = std::fs::remove_file(planned.dir.join(report));
+    /// this run's (a runner that stops before writing one leaves none). An error, when the
+    /// report's place leaves the project, stops the run before it starts.
+    fn remove_old_report(&self, planned: &PlannedRun) -> Result<(), String> {
+        if let Some(report) = self.report_path(planned)? {
+            let _ = std::fs::remove_file(report);
         }
+        Ok(())
     }
 
     /// The JUnit report's tests, for a run read that way that ran to its end. A report that
-    /// is missing or unreadable gives no tests, and the run is judged by its exit.
+    /// is missing, unreadable or no longer inside the project gives no tests, and the run is
+    /// judged by its exit.
     fn report_of(&self, planned: &PlannedRun, process: &ProcessEnded) -> Option<Vec<ReportedCase>> {
-        let report = planned.reading.report.as_ref()?;
         if !matches!(process, ProcessEnded::Exited { .. }) {
             return None;
         }
-        let text = std::fs::read_to_string(planned.dir.join(report)).ok()?;
+        let report = self.report_path(planned).ok()??;
+        let text = std::fs::read_to_string(report).ok()?;
         reported_cases(&text).ok()
+    }
+
+    /// Where the report is, checked at the moment it is used: its folder, links followed, must
+    /// be inside the project, and the report itself must not be a link. `[test] report` is
+    /// checked as text when it is read (relative, no `..`), but a folder on its way can be a
+    /// link a commit put there, and removing through it would remove a file elsewhere. A folder
+    /// not there yet holds nothing to remove or read. `None`: the run reads no report.
+    fn report_path(&self, planned: &PlannedRun) -> Result<Option<PathBuf>, String> {
+        let Some(report) = &planned.reading.report else {
+            return Ok(None);
+        };
+        let path = planned.dir.join(report);
+        let outside = || report_through_a_link_text(report);
+        let root = dunce::canonicalize(&self.project.root).map_err(|e| e.to_string())?;
+        if let Some(folder) = path
+            .parent()
+            .and_then(|folder| dunce::canonicalize(folder).ok())
+            && !folder.starts_with(&root)
+        {
+            return Err(outside());
+        }
+        if path
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            return Err(outside());
+        }
+        Ok(Some(path))
     }
 
     /// A path the runner printed, as a project file from the root with `/`: tried from the
@@ -606,6 +655,13 @@ fn several_run_all_text(languages: &[&Language]) -> String {
     format!(
         "{} set [test] run_all: name a file to say which",
         names.join(" and ")
+    )
+}
+
+fn report_through_a_link_text(report: &Path) -> String {
+    format!(
+        "[test] report `{}` leads out of the project through a link: nothing runs",
+        forward_slashes(report)
     )
 }
 

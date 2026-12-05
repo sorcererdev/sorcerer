@@ -395,8 +395,10 @@ spellbook installed.
   the current, trusted table and `plan_failed` runs the failed names through `plan_ids`; a file it
   names must be a plain path inside the project (`inside_project`). The same check holds every pair
 file `role_of` gives (a `..` in `tests_for` or `dir_replace` is refused) and `[test] report`
-(`plain_report`); `run_dir` compares canonical paths, so neither a `..` nor a link takes the run
-outside; a filled `{= file_id =}` that starts with `-` is `OptionLikeId` too.
+(`plain_report`); `run_dir` compares canonical paths, so neither a `..` nor a link takes the run's folder
+outside; at the moment of use, `report_path` (for `remove_old_report` and `report_of`) requires
+the report's folder, links followed, inside the project and the report itself not a link, else
+the run ends broken before it starts; `on_disk_inside` holds each pair file on disk to the same; a filled `{= file_id =}` that starts with `-` is `OptionLikeId` too.
 - `results_view.rs`: `results_view(run, KeysLine, project_file)` and `running_view`/
   `output_line` draw `ViewLine { text, spans: [RoleSpan { start, end, role }], target, fold }`,
   spans in UTF-16 code units, roles a fixed set (`passed failed broken skipped name message

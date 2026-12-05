@@ -1652,7 +1652,10 @@ each project-layer `[test]` (and project-layer `[imports]`) of the loaded `Proje
 (`test_settings_declared`, `settings_of`, nested tables as dotted keys), and `checks_digest(project)`
 hashes them after the sequences' checks; `checks_trusted` and `trust_checks` take the `Project`, so
 the server's answer is about the very value its command is built from (no second read of the disk),
-and a project with no `[test]` keeps its digest.
+and a project with no `[test]` keeps its digest. The settings go into the digest as one JSON
+document (`test_settings_json`: an array of `[key, [arguments…]]`) after a fixed separator, so no
+argument can read as the next key and two different tables never hash alike; the sequences'
+part keeps the length-prefixed form it had, so projects trusted before stay trusted.
 `cli/trust.rs::test_commands_text` lists them, each value through `shown_command` (an argument
 with a space outside a `{= … =}` slot, a quote, or any character that is not printable ASCII or a
 letter or digit, quoted);

@@ -2978,7 +2978,9 @@ settings: `spellbook trust` lists every key of each language's `[test]` table (a
 checks, since each changes what runs, where, or what is read and removed (an argument holding
 anything but printable ASCII, letters and digits, or a space between words, is shown quoted). Any
 changed key needs `spellbook trust` again; until then nothing runs and the test actions are not
-offered. On every line of a file that has a test file (or is one),
+offered. Trust covers those two tables only: a language's `files` and `unit_separator` only pick
+which trusted table runs and how a name is joined. A test file or a report reached through a
+link that leads out of the project is refused when it is used. On every line of a file that has a test file (or is one),
 the server offers `spellbook: Test here`, `spellbook: Test this file` and `spellbook: Go to tests`
 (in a test file, `spellbook: Go to the code`), so any editor's code-action menu runs them. A run
 shows a progress line, and each failure is an error on its test (source `spellbook test`, with

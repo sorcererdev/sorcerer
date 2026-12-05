@@ -252,22 +252,49 @@ fn strings_of(value: &toml::Value) -> Vec<String> {
 }
 
 /// One SHA-256 over every check's key and arguments, each with its length first, so a changed,
-/// added or removed argument changes it; then the same over each test setting, so the editor
-/// runs tests only with the settings trusted. A project with no `[test]` keeps the digest it
-/// had.
+/// added or removed argument changes it; then, when the project has test settings, a fixed
+/// separator and the settings as one JSON document (`test_settings_json`), so the editor runs
+/// tests only with the settings trusted. The sequences' part keeps the form it had before test
+/// settings existed, so a project trusted then stays trusted; a project with no `[test]` keeps
+/// its digest.
 fn checks_digest(project: &Project) -> String {
-    let digest = checks_declared(&project.root)
+    let checks = checks_declared(&project.root)
         .iter()
-        .chain(test_settings_declared(project).iter())
         .flat_map(|declared| std::iter::once(&declared.key).chain(&declared.args))
         .fold(Sha256::new(), |hasher, part| {
             hasher
                 .chain_update((part.len() as u64).to_le_bytes())
                 .chain_update(part.as_bytes())
-        })
-        .finalize();
+        });
+    let settings = test_settings_declared(project);
+    let digest = match settings.is_empty() {
+        true => checks,
+        false => checks
+            .chain_update(TEST_SETTINGS_SEPARATOR)
+            .chain_update(test_settings_json(&settings).as_bytes()),
+    }
+    .finalize();
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("sha256:{hex}")
+}
+
+/// What stands between the checks' part of the digest and the test settings' part. It holds
+/// a byte no check's length prefix can start with in practice and that no key or argument holds
+/// as UTF-8 (`0xff`), so the two parts cannot run into each other.
+const TEST_SETTINGS_SEPARATOR: &[u8] = b"\xff spellbook test settings v1 \xff";
+
+/// The test settings as one unambiguous document: a JSON array of `[key, [arguments…]]`, in the
+/// order they are declared. Every string is quoted and escaped and every list closed, so no
+/// argument can read as the next key, and two different tables never give the same text.
+///
+/// Example: `run_all = ["a", "b"]` is `[[".../language.toml [test] run_all",["a","b"]]]`; the same
+/// words split as `run_all = ["a"]`, `run_file = ["b"]` give a different document.
+fn test_settings_json(settings: &[DeclaredCheck]) -> String {
+    let document: Vec<(&str, &[String])> = settings
+        .iter()
+        .map(|declared| (declared.key.as_str(), declared.args.as_slice()))
+        .collect();
+    serde_json::to_string(&document).expect("strings always serialize")
 }
 
 /// A step's `check` as its file has it: where it is, and its arguments unfilled. The `key`
