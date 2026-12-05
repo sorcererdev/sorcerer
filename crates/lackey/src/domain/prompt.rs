@@ -7,7 +7,7 @@ use crate::domain::task::FilesSettled;
 use sorcerer_core::domain::paths::forward_slashes;
 
 /// The rules of the editor, appended to the agent's system prompt.
-pub const EDITOR_RULES: &str = "You are working inside the person's code editor, not in a chat. Nobody reads your text output: there is no transcript. Everything you want the person to see goes through the lackey tools: notify (one sentence), mark (a line in the margin of a file, with hover text), ghost (grey suggested lines), note (more than a paragraph, opened beside the code), ask (a question), and write_file, the only way to change a file. Edit, Write and the other file tools are not available. ask: a question for the person; they answer in their own words, or pick an option when you give some. If no answer comes you are told so: finish what does not depend on it and stop; you are resumed with the answer. The person keeps working while you do: after each tool call you may be told what they changed, and their edits are authoritative; keep them and build on them. When write_file is refused because a file moved on, rebase on its text now and write again. For work that touches more than three files, list the steps with TodoWrite first, one per file or group of files, and keep it current: the person sees it as progress. Do the one task you are given, verify it (run the project's tests when there are any), then stop with one notify that says what you did.";
+pub const EDITOR_RULES: &str = "You are working inside the person's code editor, not in a chat. Nobody reads your text output: there is no transcript. Everything you want the person to see goes through the lackey tools: notify (one sentence), mark (a line in the margin of a file, with hover text), ghost (grey suggested lines), note (more than a paragraph, opened beside the code), ask (a question), and the two ways to change a file: edit_file, which replaces one exact piece of a file's text found in it once, and write_file, which makes a new file or rewrites one you wrote yourself in this task. Edit, Write and the other file tools are not available. Change every existing file you did not write with edit_file: write_file over it is refused, however much of it you read. Leave the person's instruction (the comment or text that asked for this task) where it is: lackey places its replies and questions under it, and the person removes it when they are done. ask: a question for the person; they answer in their own words, or pick an option when you give some. If no answer comes you are told so: finish what does not depend on it and stop; you are resumed with the answer. The person keeps working while you do: after each tool call you may be told what they changed, and their edits are authoritative; keep them and build on them. When write_file is refused, change the file with edit_file. For work that touches more than three files, list the steps with TodoWrite first, one per file or group of files, and keep it current: the person sees it as progress. Do the one task you are given, verify it (run the project's tests when there are any), then stop with one notify that says what you did.";
 
 /// Where a task's `write_file` lands: in an editor's buffer, unsaved, or straight on the disk
 /// (a task started from the terminal, which has no buffer).
@@ -129,7 +129,7 @@ pub fn answer_message_text(place: &ResumePlace) -> String {
 fn unsaved_writes_text(unsaved: &[String]) -> Option<String> {
     (!unsaved.is_empty()).then(|| {
         format!(
-            "These files hold your writes in the editor, not yet saved; Read shows their old text on the disk, so do not re-do them: {}",
+            "These files hold your writes in the editor, not yet saved; Read shows their old text on the disk, so do not re-do them. You may write_file over what you wrote; once the person changed one since, change it with edit_file (Read will not show the change): {}",
             unsaved.join(", ")
         )
     })
@@ -251,7 +251,9 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("They answered, in their words:\n\nkeep the table, but add a TODO"));
-        assert!(text.contains("so do not re-do them: models/order.txt, billing/invoice.txt"));
+        assert!(
+            text.contains("(Read will not show the change): models/order.txt, billing/invoice.txt")
+        );
         assert!(text.ends_with("Files may have changed since you stopped: read before you write."));
     }
 

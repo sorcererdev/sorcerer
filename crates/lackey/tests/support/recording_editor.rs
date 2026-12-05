@@ -6,12 +6,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use lackey::adapters::disk_editor::file_on_disk;
 use lackey::domain::edits_text::FileEdit;
+use lackey::domain::file_now::FileNow;
 use lackey::domain::mediums::MarkSeverity;
 use lackey::domain::placement::ReplyPlace;
 use lackey::domain::status::{TaskProgress, status_text};
 use lackey::domain::task::{OpenQuestion, TaskRecord};
-use lackey::ports::editor::{Asked, Editor, JournalEntry, PermissionAsk, TaskReply, Written};
+use lackey::ports::editor::{
+    Asked, Editor, JournalEntry, PermissionAsk, TaskReply, Written, not_as_expected,
+};
 use sorcerer_core::domain::paths::forward_slashes;
 
 #[derive(Default)]
@@ -67,15 +71,6 @@ impl RecordingEditor {
     fn show(&self, line: String) {
         self.shown.lock().unwrap().push(line);
     }
-
-    fn text_now(&self, file: &Path) -> Option<String> {
-        self.buffers
-            .lock()
-            .unwrap()
-            .get(file)
-            .cloned()
-            .or_else(|| std::fs::read_to_string(self.root.join(file)).ok())
-    }
 }
 
 impl Editor for RecordingEditor {
@@ -95,8 +90,12 @@ impl Editor for RecordingEditor {
         ));
     }
 
-    fn write_file(&self, task: &str, file: &Path, text: &str) -> Written {
-        let now = self.text_now(file);
+    fn write_file(&self, task: &str, file: &Path, text: &str, expected: &FileNow) -> Written {
+        let now = self.file_now(file);
+        if let Some(refused) = not_as_expected(&now, expected) {
+            return refused;
+        }
+        let now = now.text().map(String::from);
         let key = (task.to_string(), file.to_path_buf());
         let mut looks = self.looks.lock().unwrap();
         if let (Some(looked), Some(now)) = (looks.get(&key), &now)
@@ -109,7 +108,17 @@ impl Editor for RecordingEditor {
             .lock()
             .unwrap()
             .insert(file.to_path_buf(), text.to_string());
-        Written::Landed { before: now }
+        Written::Landed {
+            before: now,
+            after: text.to_string(),
+        }
+    }
+
+    fn file_now(&self, file: &Path) -> FileNow {
+        match self.buffers.lock().unwrap().get(file) {
+            Some(text) => FileNow::Text(text.clone()),
+            None => file_on_disk(&self.root.join(file)),
+        }
     }
 
     fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace> {

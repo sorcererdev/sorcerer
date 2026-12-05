@@ -1,7 +1,7 @@
 //! What the server's threads share: the editor, the project root, the last looks, the marks,
 //! the pending questions, the tasks.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -12,7 +12,9 @@ use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::trust::needs_trust;
 use sorcerer_lsp::{Client, Jobs, WorkDone};
 
+use crate::adapters::disk_editor::file_on_disk;
 use crate::adapters::task_runner::TaskRunner;
+use crate::domain::file_now::FileNow;
 use crate::domain::mediums::MarkSeverity;
 use crate::usecases::run_task::LiveTask;
 
@@ -42,9 +44,6 @@ pub(super) struct Server {
     /// The files each running task has written, in the order it first wrote them: its text
     /// before and after, for its undo, its diff and its view.
     pub writing: Mutex<HashMap<String, Vec<ShownFile>>>,
-    /// The files (relative) each running task was sent the editor's unsaved text of, so its
-    /// next `write_file` there may land.
-    pub told_unsaved: Mutex<HashMap<String, HashSet<PathBuf>>>,
     /// Each running task's progress line.
     pub progress: Mutex<HashMap<String, WorkDone>>,
     /// What is being worked on now (a task, a question, a claim), by its key, drawn on its line.
@@ -96,7 +95,6 @@ impl Server {
             runner: Mutex::default(),
             task_looks: Mutex::default(),
             writing: Mutex::default(),
-            told_unsaved: Mutex::default(),
             progress: Mutex::default(),
             working: Mutex::default(),
             shown: Mutex::default(),
@@ -182,11 +180,16 @@ impl Server {
 
     /// A file's text as the editor has it, else as the disk has it, else empty.
     pub fn text_now(&self, path: &Path) -> String {
-        self.client
-            .text_of(path)
-            .map(|(_, text)| text)
-            .or_else(|| std::fs::read_to_string(path).ok())
-            .unwrap_or_default()
+        self.file_held(path).text().unwrap_or_default().to_string()
+    }
+
+    /// A file as the editor has it, else as the disk has it (`file_on_disk`: absent and
+    /// unreadable told apart).
+    pub fn file_held(&self, path: &Path) -> FileNow {
+        match self.client.text_of(path) {
+            Some((_, text)) => FileNow::Text(text),
+            None => file_on_disk(path),
+        }
     }
 }
 

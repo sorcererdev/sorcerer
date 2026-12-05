@@ -30,7 +30,7 @@ fn doing_of(name: &str, input: &Value, root: &Path) -> String {
     let field = |key: &str| input[key].as_str().unwrap_or_default().to_string();
     let file = |key: &str| file_name_of(&field(key), root);
     match name.strip_prefix(TOOL_PREFIX) {
-        Some("write_file") => format!("writing {}", file("path")),
+        Some("write_file" | "edit_file") => format!("writing {}", file("path")),
         Some("ask") | Some("permission") => "asking you".to_string(),
         Some("note") => "writing a note".to_string(),
         Some(_) => "telling you".to_string(),

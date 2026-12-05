@@ -493,10 +493,11 @@ A task is one instruction you accepted. It runs as one Claude Code session (`cla
 your own login, in the project root) with everything Claude Code has: subagents, web research,
 reading and searching your files, running commands. What it may not do:
 
-- **Write a file any other way than `write_file`.** Claude Code's `Edit`, `Write`, `MultiEdit`
-  and `NotebookEdit` are denied. A `write_file` lands in your editor as one undoable change to
-  the buffer, never to the disk: saving is yours. Some paths it never writes at all, even
-  through `write_file`: `.sorcerer/` (but its notes, `.sorcerer/notes/`), `.git/`, and the config a tool obeys the next time it
+- **Write a file any other way than `write_file` and `edit_file`.** Claude Code's `Edit`,
+  `Write`, `MultiEdit` and `NotebookEdit` are denied. From the editor, each write lands as one
+  undoable change to the buffer, never to the disk: saving is yours. A task from the terminal
+  has no buffer, so its writes go straight to the disk. Some paths it never writes
+  at all, even through these two: `.sorcerer/` (but its notes, `.sorcerer/notes/`), `.git/`, and the config a tool obeys the next time it
   starts in the project (`.claude/`, `.mcp.json`, `.envrc`, anywhere in the tree), since a
   change there could run code later without anyone asking. The list is
   `crates/lackey/library/never-written.toml`.
@@ -545,14 +546,15 @@ reading and searching your files, running commands. What it may not do:
   A `permissions.json` from before (which remembered first words, such as `grep`) is rewritten
   the first time it is read: a remembered program name on its own (`grep`, `ls`) and a tree
   reader (`git show`) are dropped; longer entries (`uv run pytest`) stay, as that exact line.
-- **Chat.** Nobody reads its output. It speaks only through six tools, the *mediums*:
+- **Chat.** Nobody reads its output. It speaks only through seven tools, the *mediums*:
 
 | medium | what you see |
 |---|---|
 | `notify` | a short message, once |
 | `mark` | a line in the margin of a file, with hover text |
 | `ghost` | grey lines under a line, not in the buffer: a line you may want to type |
-| `write_file` | the change in your buffer, undoable |
+| `write_file` | a file's whole new text (or a new file) in your buffer, undoable |
+| `edit_file` | one exact piece of a file's text replaced, in your buffer, undoable |
 | `note` | a reply for you, placed by Jev like an answer: written under your instruction (a short one) or added to the task's note beside your code (see [Notes](#notes)); without Jev it waits on the instruction's line, `lackey said more: …`, with *Put inline* and *Move to a note*. Placed, the instruction's line says where (`said below`, `said in t3-….md · <key> opens it`) and offers the other place, and *Dismiss what lackey said* (text written under the instruction is taken out with it) |
 | `ask` | a question for you, any length, with no options or two to four and a default: placed by Jev like a `note` and answered in your own words under it (see [Questions](#questions)) |
 
@@ -574,10 +576,27 @@ let it read.
 
 **Your edits win.** After every tool call the agent is handed what you changed in the files
 since it last looked, as diffs, under "their edits are authoritative". A `write_file` to a file
-you changed since it read it is refused with the file's text now, so it rebases instead of
-writing over you. The same holds for edits you had not saved when the task started: the agent
-reads files from the disk, so its first `write_file` to a buffer with unsaved edits is refused
-with the buffer's text (one extra step for it, only then).
+you changed since it read it is refused, so it reads the file again or changes it with
+`edit_file` instead of writing over you. `edit_file` works on the editor's text, unsaved edits
+and all.
+
+**It rewrites only its own files.** `write_file` makes a new file, or rewrites one that still
+holds what the task itself wrote there last (in this run, or before you answered its question:
+its session still holds the write). Every other existing file, however much of it the agent
+read, is changed with `edit_file`: it names the exact text to replace, which must be in the file
+exactly once (else the edit is refused, saying whether the text was missing or found more than
+once), so the agent never has to produce a whole file it may not have. A `write_file` over any
+other file is refused with that sentence and nothing more. Without this, a task that had read 16
+lines of a 161-line file once replaced the file with the word `PLACEHOLDER`. A file of yours the
+task wrote and you then changed is changed with `edit_file` too, and when Claude Code compacts a
+long conversation into a summary, every file is changed with `edit_file` from then on. Line
+endings do not get in the way: `edit_file` finds text copied from `Read` (which shows CRLF as
+LF) in a CRLF file and writes in the file's own line endings. A file that is not UTF-8 text (or
+cannot be read) is never written or edited.
+
+**Your instruction stays.** The agent is told to leave the comment or text that asked for the
+task where it is: lackey places its replies and questions under it, and you remove it when you
+are done.
 
 **Spellbook regions.** When the file you asked in holds a spellbook region, the task's first
 message says that lines inside a `spellbook:region` are generated from files (to add one, create

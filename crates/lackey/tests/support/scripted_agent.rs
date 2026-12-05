@@ -24,6 +24,8 @@ pub enum Step {
     Hook,
     /// A permission question about a command.
     Bash(&'static str),
+    /// A request with this body, as a helper process would send it.
+    Request(RequestBody),
     /// Waits for the step's milliseconds.
     Sleep(u64),
     /// Runs this, as a test moves a clock.
@@ -121,6 +123,7 @@ impl Agent for ScriptedAgent {
                         tool: "Bash".into(),
                         input: json!({ "command": command }),
                     }),
+                    Step::Request(body) => call(body),
                     Step::Sleep(ms) => std::thread::sleep(Duration::from_millis(ms)),
                     Step::Do(run) => run(),
                     Step::Finish(cost) => {

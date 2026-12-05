@@ -15,6 +15,7 @@ use sorcerer_models::ports::decider::Decider;
 
 use crate::domain::config::LackeyConfig;
 use crate::domain::log_text::title_of;
+use crate::domain::own_writes::{OwnWrite, OwnWrites};
 use crate::domain::status::CommandVerdict;
 use crate::domain::task::{OpenQuestion, TaskFile, TaskRecord, TaskState};
 use crate::domain::token_cost::{Prices, Spend, TokenUsage, UsageSeen};
@@ -84,6 +85,9 @@ pub struct LiveTask {
     verdicts: Mutex<Verdicts>,
     /// What the task's line says besides the record and the spend.
     pub(super) shown: Mutex<Shown>,
+    /// The text the task last wrote to each file, in any run (kept on the record too,
+    /// `written_texts`): the files `write_file` may replace.
+    own_writes: Mutex<OwnWrites>,
     pub cancel: Cancel,
 }
 
@@ -117,6 +121,7 @@ impl LiveTask {
             shown: Mutex::new(Shown::starting_at(run_started)),
             run_started,
             earlier_seconds: record.seconds_run,
+            own_writes: Mutex::new(OwnWrites::of_the_record(record.written_texts.clone())),
             record: Mutex::new(record),
             spoke: AtomicBool::new(false),
             told: Mutex::new(Vec::new()),
@@ -150,6 +155,31 @@ impl LiveTask {
                 });
             }
         });
+    }
+
+    /// The task's write landed as `text` (`path` relative to the root, with `/`); the record
+    /// keeps it for a resumed run.
+    pub fn wrote(&self, path: &str, text: &str) {
+        self.own_writes_change(|writes| writes.wrote(path, text));
+    }
+
+    /// claude compacted the conversation: the agent no longer has what it wrote.
+    pub fn forget_own_writes(&self) {
+        self.own_writes_change(OwnWrites::forget);
+    }
+
+    /// Whether the file, holding `now`, holds the task's last write to it.
+    pub fn own_write(&self, path: &str, now: &str) -> OwnWrite {
+        lock(&self.own_writes).holds(path, now)
+    }
+
+    /// The own writes changed, and the record's with them.
+    fn own_writes_change(&self, change: impl FnOnce(&mut OwnWrites)) {
+        let mut writes = lock(&self.own_writes);
+        change(&mut writes);
+        let last = writes.last().clone();
+        drop(writes);
+        self.update(|record| record.written_texts = last);
     }
 
     /// One call's tokens, as the stream showed them.

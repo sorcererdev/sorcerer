@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use sorcerer_core::domain::fnv::fnv64;
 
+use crate::domain::own_writes::WrittenTexts;
 use crate::domain::placement::ReplyPlace;
 use crate::domain::session_spend::SessionSpend;
 use crate::domain::token_cost::Pricing;
@@ -153,6 +154,10 @@ pub struct TaskRecord {
     pub seconds_run: u64,
     /// A short remark: why it failed, what the agent said last.
     pub note: Option<String>,
+    /// The texts the agent wrote, by file (keys, not the texts: `TextKey`), so a resumed run
+    /// may write over its own unsaved writes. Emptied when claude compacts the conversation.
+    #[serde(default, skip_serializing_if = "WrittenTexts::is_empty")]
+    pub written_texts: WrittenTexts,
 }
 
 impl TaskRecord {
@@ -179,6 +184,7 @@ impl TaskRecord {
             ended: None,
             seconds_run: 0,
             note: None,
+            written_texts: Default::default(),
         }
     }
 

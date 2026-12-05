@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **lackey rewrites only its own files.** A task's `write_file` makes a new file or rewrites
+  one that still holds the task's own last write (also across a resume; a compaction forgets
+  them); every other existing file is changed with the new `edit_file` tool, which replaces one
+  exact piece of a file (CRLF files included). A task had replaced a 161-line file with
+  `PLACEHOLDER` after reading 16 of its lines. A file that is not UTF-8 text is never written,
+  and a task from the terminal is told its write is saved to the disk, not left unsaved in an
+  editor.
 - **conjure works on any line.** *Conjure here* is now offered on every line of a project file in a known language (an HTML hole in Neovim was missing it), and `conjure FILE:LINE` works outside a function: the line, or the selected lines, is the place, and the writer is told to change only around it. Files matching `[conjure] exclude` are not offered it.
 - **lackey checks a claim again when the code it cited changes.** A verdict used to be kept for the claim's words for good, so writing the missing caller left "does not hold" showing at no cost; it now remembers the cited lines (or files) and re-checks on the next save once they differ, replacing the old verdict (a failed re-check keeps it). Claims whose verdict an older version kept are checked once more on the next save.
 - **conjure follows a `conjure:` note.** The writer is now shown the notes in the function as the person's request, so it does what the note asks (a bug seen on the way may be reported, but the step taken is the asked one), and the note comes out of its file even when only a test file changes. Before, the note was only deleted afterwards.

@@ -246,10 +246,11 @@ impl Server {
             answer,
             marks.as_ref(),
         )
+        .map(|written| written.block)
     }
 
     /// A text written under the lines `asking` finds in an open file, as one undoable edit;
-    /// the text as it went in.
+    /// the text as it went in, and the file's text after it.
     fn write_under_lines(
         &self,
         project: &Project,
@@ -257,7 +258,7 @@ impl Server {
         asking: &dyn Fn(&str) -> Option<Span>,
         answer: &str,
         marks: Option<&CommentMarks>,
-    ) -> Option<String> {
+    ) -> Option<WrittenUnder> {
         let Some((version, text)) = self.client.text_of(&self.root.join(file)) else {
             self.client.say(
                 MessageType::WARNING,
@@ -269,7 +270,7 @@ impl Server {
         let block = inline_block(&text, found.start, answer, marks);
         let after = text_with_block(&text, found.end, &block);
         match self.land_text(project, file, (version, &text), &after) {
-            Landed::Applied => Some(block),
+            Landed::Applied => Some(WrittenUnder { block, after }),
             Landed::Refused => None,
         }
     }
@@ -619,6 +620,13 @@ impl KeptReply {
     }
 }
 
+/// A text lackey wrote under lines of an open file: the lines as they went in, and the file's
+/// text after.
+pub(super) struct WrittenUnder {
+    block: String,
+    after: String,
+}
+
 /// Where one task's reply can be written: under its instruction, or in the task's note.
 struct TaskPlaces {
     server: Arc<Server>,
@@ -630,8 +638,8 @@ struct TaskPlaces {
 
 impl ReplyPlaces for TaskPlaces {
     /// The reply under the instruction. A question goes without its origin line, so the answer
-    /// is typed right under it. A running task's look at the file moves to the text with it,
-    /// so its next `write_file` there is not refused for lackey's own lines.
+    /// is typed right under it. A running task's look at the file moves to the text with it, so
+    /// lackey's lines are not the person's edit to it.
     fn write_inline(&self, reply: &str, origin: &str) -> Option<String> {
         let marks = self.server.task_marks_of(&self.project, &self.task);
         let asking = |text: &str| instruction_lines(text, &self.task);
@@ -646,11 +654,10 @@ impl ReplyPlaces for TaskPlaces {
             &text,
             marks.as_ref(),
         )?;
-        let path = self.server.root.join(&self.task.file);
-        let now = self.server.text_now(&path);
+        // the text with the block, not the editor's: it may not have reported the edit yet
         self.server
-            .task_look_moves(&self.task.id, Path::new(&self.task.file), &now);
-        Some(written)
+            .task_look_moves(&self.task.id, Path::new(&self.task.file), &written.after);
+        Some(written.block)
     }
 
     /// The reply added to the task's note. A question goes under a `## lackey asks` heading,

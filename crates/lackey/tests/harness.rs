@@ -143,7 +143,7 @@ fn a_task_runs_on_the_fake_claude_through_the_real_mcp_server_and_hooks() {
         "session": "s-harness",
         "steps": [
             { "builtin": "Read", "input": { "file_path": "src/cancel.txt" } },
-            { "tool": "write_file", "arguments": { "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" } },
+            { "tool": "edit_file", "arguments": { "path": "src/cancel.txt", "old": BOOKING, "new": "def handle(self):\n    refuse()\n" } },
             { "bash": "make test" },
             { "tool": "notify", "arguments": { "text": "done: late cancellations refused" } },
         ],
@@ -168,7 +168,7 @@ fn a_task_runs_on_the_fake_claude_through_the_real_mcp_server_and_hooks() {
     let log = fake.log();
     let written = log
         .iter()
-        .find(|entry| entry["tool"] == "write_file")
+        .find(|entry| entry["tool"] == "edit_file")
         .unwrap();
     assert_eq!(
         written["result"]["text"],
@@ -447,7 +447,7 @@ fn the_persons_edits_reach_the_fake_through_the_hook() {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
     let fake = Fake::new(json!({
         "steps": [
-            { "tool": "write_file", "arguments": { "path": "src/cancel.txt", "text": "class TooLate: pass\n" } },
+            { "tool": "edit_file", "arguments": { "path": "src/cancel.txt", "old": BOOKING, "new": "class TooLate: pass\n" } },
             { "sleep_ms": 600 },
             { "builtin": "Read", "input": { "file_path": "src/cancel.txt" } },
         ],
@@ -622,7 +622,7 @@ fn a_resumed_task_passes_resume_and_every_fence_again() {
     let new_args = fake.args();
     park(&runner, first.clone());
     fake.rescript(json!({ "cost": 0.25, "steps": [
-        { "tool": "write_file", "arguments": { "path": "src/cancel.txt", "text": "def handle(self):\n    refuse()\n" } },
+        { "tool": "edit_file", "arguments": { "path": "src/cancel.txt", "old": BOOKING, "new": "def handle(self):\n    refuse()\n" } },
     ] }));
     let resumed = runner.answer(&answer(&first.id, "at two hours")).unwrap();
     let resumed_args = fake.args();

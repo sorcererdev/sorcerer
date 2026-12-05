@@ -4,7 +4,7 @@
 //!   `continue_task`, the same on a finished task's session with a cap of its own.
 //! - `follow.rs`: `follow_task` (the status line, the final text, the end).
 //! - `answer_request.rs`: `answer_request`, which routes a helper's request to
-//!   `tool_calls.rs` (`answer_tool_call`, the six mediums), `permissions.rs`
+//!   `tool_calls.rs` (`answer_tool_call`, the seven mediums), `permissions.rs`
 //!   (`answer_permission`, Bash asked once) or `feed.rs` (`edits_for_agent`, the hook).
 //! - `finish.rs`: `finish_task` (the record, the ledger, the done message).
 //! - `resume.rs`: `resume_task` (a waiting task's answer starts its session again).

@@ -48,6 +48,7 @@ lsp-types.workspace = true
 crossbeam-channel.workspace = true
 which.workspace = true
 getrandom.workspace = true
+sha2 = "0.11"
 
 [dev-dependencies]
 tempfile.workspace = true

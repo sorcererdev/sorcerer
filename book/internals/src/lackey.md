@@ -129,8 +129,34 @@ connections answered at once; past that a connection is closed unanswered.
   first, so an `asking` task waits for its answer whatever its line said last), `Place`,
   `FileView`, `QuestionView`, `JournalLine`, `JournalLines` (every entry; `push` gives
   the journal with one more) and `lines_added_and_taken` (over `similar`).
-- `mediums.rs`: the six tools and the permission tool (`tool_definitions`: names, descriptions,
+- `mediums.rs`: the seven tools and the permission tool (`tool_definitions`: names, descriptions,
   JSON schemas), `ToolCall` and `tool_call_of`, `Ask`, `AskWay`, `MarkSeverity`, `is_a_medium`.
+- `own_writes.rs`: the one case where `write_file` may replace an existing file (bug #16):
+  the file still holds the task's own last write to it. Every other existing file is changed
+  with `edit_file`. What a read showed the agent counts for nothing, because nothing lackey can
+  see proves the agent still has it: claude cuts a long tool result (`MAX_MCP_OUTPUT_TOKENS`,
+  25,000 tokens by default in 2.1.332), a subagent's `Read` never reaches the agent, and claude
+  clears old tool results (`[Old tool result content cleared]`) without an event. `OwnWrites`
+  keeps the last write per path relative to the root as a `TextKey` (SHA-256 of the text with
+  CRLF as LF, a leading byte-order mark and one final newline left out, as an editor may show the
+  file); `holds(path, now)` is `OwnWrite::Holds`, `ChangedSince` or `None`.
+  The record keeps them (`TaskRecord::written_texts`,
+  `WrittenTexts`), so a resumed run, whose session still holds the calls, may write over its own
+  unsaved files again: the demo's step 7.4. `forget` empties them, the record's too, when claude
+  compacts the conversation (`AgentEvent::Compacting`, from a `status` of `compacting` or a
+  `compact_boundary`; `follow.rs`).
+- `file_now.rs`: `FileNow::{Absent, Text, Unreadable(why)}`, a file as a medium finds it. Only a
+  file that is not there is `Absent`: one that is not UTF-8, or that cannot be read (a folder,
+  no permission), is `Unreadable`, so it is never written over as a new file (journaled as
+  created, and deleted by undo).
+- `exact_edit.rs`: `with_one_replaced(text, old, new)`, `edit_file`'s change: `old` must be in
+  the text exactly once (overlapping places count; `places_of` searches on from one character
+  past each place found), else an `EditMissed` (`NoSuchFile`, `NothingToFind`, `NotFound`,
+  `FoundMoreThanOnce(n)`) whose `text()` the agent reads. `old` is looked for in the text with
+  CRLF read as LF (`PlainLines`, which maps a place back to the text's bytes), since the agent
+  copies it from `Read`; `new` is written in the file's own line endings
+  (`in_the_files_line_endings`: CRLF when most lines end so), and the rest of the file is left
+  byte for byte.
 - `loopback_message.rs`: `LoopbackRequest { token, task, body }` with `RequestBody::Edits |
   Tool | Permission`, `LoopbackReply`, and the three environment variables of the way back.
 - `edits_text.rs`: `FileEdit`, `diff_text` (unified, two lines of context),
@@ -251,7 +277,13 @@ connections answered at once; past that a connection is closed unanswered.
 `_` after a letter or digit, so an id read back from `tasks.jsonl` can never be read as a flag
 after `--resume`; `Running::error_output`, what the agent wrote on its error output, once it
 ended),
-`editor.rs` (`Editor`: `notify`, `mark`, `ghost`, `write_file -> Written`, `reply(&TaskReply)
+`editor.rs` (`Editor`: `notify`, `mark`, `ghost`, `write_file(task, file, text, expected) ->
+Written` (`Landed { before, after }` with what landed, `MovedOn`, `Refused`; `expected` is the
+`FileNow` the medium decided on, and `not_as_expected` refuses the landing when the file is no
+longer so, or is unreadable, which closes the window between the check and the write),
+`file_now(file) -> FileNow` (the buffer's text, else the disk's, `file_on_disk` in
+`disk_editor.rs`: only "not found" is absent; `FileNow::differs_from` compares as `TextKey`
+does), `reply(&TaskReply)
 -> ReplyPlace` (a task's note, its final text or its question, placed by the editor; a
 question's `TaskReply::options` reach Jev), `ask(task, &OpenQuestion, wait) -> Asked`
 (`Answered`, `NotYet`, `Dismissed`; a wait of zero puts the question up and returns at once),
@@ -371,12 +403,29 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
    one the turn covered with a medium is nothing new, else a `notify` when it is one line of at
    most 200 characters, a report when longer.
 3. **Helpers' requests**, meanwhile, each on a loopback thread (`answer_request.rs`):
+   - `Edits` → `edits_for_agent` (`feed.rs`).
    - `Tool` → `answer_tool_call` (`tool_calls.rs`): the arguments read (`tool_call_of`; a
-     missing one is an error result naming it), paths checked (`project_relative`, the fences,
-     never a path `is_never_written` names), then the editor. `write_file` journals the file's text before
-     once (`Journal::keep_before`), counts the file as the task's, and answers `written: …` (`written_text`, with
-     `generated_regions_line` added when the text holds a spellbook region);
-     `Written::MovedOn` answers an error with the file's text now. `ask` → `ask_the_person`
+     missing one is an error result naming it), paths checked (`Target::writable`:
+     `project_relative`, the fences, never a path `is_never_written` names), then the editor.
+     `write_file` reads `Editor::file_now` and asks `why_a_write_may_not_land`: a new file may
+     be written; an unreadable one never (`unreadable_text`); an existing one only while
+     `LiveTask::own_write` is `Holds`, else it is refused with `not_your_file_text` or
+     `changed_since_your_write_text`, both naming `edit_file`. `refused` hands the agent no
+     file text, and journals why with the file's size and `TextKey::short` (`refused_entry`).
+     Because the rule lives here and not in an editor, the disk editor and the language
+     server's editor both obey it. A resumed run's `LiveTask` starts with the record's
+     `written_texts`. `edit_file` reads `Editor::file_now`
+     (absent: `EditMissed::NoSuchFile`; unreadable: refused as above, never pointed at
+     `write_file`), makes `with_one_replaced` (a miss is refused with `EditMissed::text`), and
+     lands the result the same way. Both land through `land` and `Editor::write_file` with a
+     `Landing` (`whole` for `write_file`, `part` for `edit_file`) that carries the `FileNow`
+     decided on as `expected`: the file's text before is journaled once
+     (`Journal::keep_before`), the file counts as the task's, the answer is `written: …`
+     (`written_text`: `(in the editor, unsaved)`, or `(saved to the disk)` where
+     `Editor::writes_land` says so, with `generated_regions_line` added when the text holds a
+     spellbook region), and what landed (`Written::Landed::after`) is the task's last write
+     when `OwnOnceLanded::Yes`: after a `write_file`, or after an `edit_file` of a file that
+     held the task's last write. `Written::MovedOn` is refused as changed since. `ask` → `ask_the_person`
      (R1, R3): one question waits at a time, so an `ask` while the record still holds an
      unanswered one is not put (`a_question_already_waits_text`, journaled `not put`), and
      `post_final_text` places last words that ask as a report then; else `placed_question` has the question placed like a reply (`Editor::reply`,
@@ -766,11 +815,12 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 (`Server::may_send`). `LspEditor`:
 
 - `write_file` → `write_for_task`: refused when the editor cannot apply edits (or create a
-  file); `MovedOn` when the file is not what the task last looked at
-  (`moved_since_task_looked`), or when the buffer is not the disk and the task has neither
-  written the file nor been sent its buffer (`unsaved_and_unseen`; the agent's `Read` shows the
-  disk; the file goes into `told_unsaved` and the look moves to the buffer, so the next write
-  lands); then one `workspace/applyEdit` built by the host's
+  file); refused or `MovedOn` when the file (`Server::file_held`: the buffer, else
+  `file_on_disk`) is not the `expected` one (`not_as_expected`); `MovedOn` when it is not what
+  the task last looked at (`moved_since_task_looked`). A buffer with unsaved edits the agent
+  never saw needs no check of its own here: the use case lands a `write_file` only over a text
+  the agent read whole or wrote, and an `edit_file` is made from the buffer's text itself.
+  Then one `workspace/applyEdit` built by the host's
   `landing::workspace_edit` at the buffer's version (checked with `moved_on`), waiting up to
   10 s for the answer and 3 s for the editor to report the text (`wait_until_reported`; Neovim
   answers first). Texts are compared with the host's `same_text`, so a final newline the
@@ -843,8 +893,10 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 - `reply` → `place_task_reply` (`placed.rs`): the reply placed like an answer, with a
   `TaskPlaces` (`write_inline` under the instruction's lines, found by `instruction_lines`;
   as a comment unless the instruction's region is prose, `task_marks_of`;
-  a question without its origin line, and the task's look at the file moves to the text with
-  it (`task_look_moves`), so its next `write_file` there is not refused for lackey's lines;
+  a question without its origin line; `write_under_lines` gives back the text after
+  (`WrittenUnder`), and the task's look at the file moves to it (`task_look_moves`; not the
+  editor's text, which may not have reported the edit yet), so lackey's lines are not the
+  person's edit;
   `write_note` → `NotesDir::add_task_reply`, the task's one note (a question under `## lackey
   asks`), or, when the note is open
   with typing not saved (`unsaved_note`), one `land_text` edit adding `task_note_entry` to the
