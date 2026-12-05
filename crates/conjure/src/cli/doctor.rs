@@ -28,11 +28,12 @@ use crate::adapters::jsonl_change_store::JsonlChangeStore;
 use crate::adapters::scry_files::read_findings;
 use crate::adapters::spellbook_checker::SpellbookChecker;
 use crate::domain::config::{ConjureConfig, PRODUCT, conjure_config};
-use crate::domain::language_tables::{imports_table, test_table};
 use crate::domain::log_text::count;
 use crate::domain::scry_notes::FindingsRead;
 use crate::ports::change_store::ChangeStore;
 use crate::ports::rule_checker::RuleChecker;
+use sorcerer_core::domain::imports_table::imports_table;
+use sorcerer_core::domain::project_tests::test_table::test_table;
 
 /// Prints the doctor's rows. The exit code is 2 when any row failed, else 0.
 pub(super) fn doctor(
@@ -213,7 +214,7 @@ fn test_convention_row(project: &Project, cache: &GrammarCache) -> Finding {
 }
 
 /// What to tell the user about one language without a test convention, such as
-/// `python has no test convention; to set one, put this in /work/.sorcerer/languages/python/language.toml: [test] tests_for = "{= dir =}/{= stem =}_test.py"`.
+/// `python has no test convention; to set one, put this in /work/.sorcerer/languages/python/language.toml: [test] tests_for = "{= dir =}/{= stem =}_test.py", and say what a test is in /work/.sorcerer/languages/python/queries/tests.scm (…)`.
 /// The example's extension is the one the language's first `files` glob ends in.
 fn missing_test_convention_text(project: &Project, language: &Language) -> String {
     let file = project
@@ -227,10 +228,12 @@ fn missing_test_convention_text(project: &Project, language: &Language) -> Strin
         .first()
         .and_then(|glob| glob.rsplit_once('.'))
         .map_or("ext", |(_, extension)| extension);
+    let tests_query = file.with_file_name("queries").join("tests.scm");
     format!(
-        "{} has no test convention; to set one, put this in {}: [test] tests_for = \"{{= dir =}}/{{= stem =}}_test.{extension}\"",
+        "{} has no test convention; to set one, put this in {}: [test] tests_for = \"{{= dir =}}/{{= stem =}}_test.{extension}\", and say what a test is in {} (a pattern capturing @test and @test.name)",
         language.name,
-        file.display()
+        file.display(),
+        tests_query.display()
     )
 }
 

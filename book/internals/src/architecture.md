@@ -41,10 +41,16 @@ ships are data in `crates/sorcerer-core/library/languages/<name>/`, embedded wit
   `errand.rs` (one paid call), `cost.rs` (`spent_since`), `fences.rs` (the
   patterns and `allows_relative`), `trust.rs` (`needs_trust`), `fnv.rs`, `paths.rs`
   (`forward_slashes`), `templates.rs` (the `{= … =}` grammar: `pieces`, `fill`) and
-  `name_forms.rs` (`words_of`, `apply_filter`: the filters a template applies).
-- `ports/`: `view.rs` (`CodebaseView`), `ledger.rs` (`Ledger`), `env.rs` (`Env`).
+  `name_forms.rs` (`words_of`, `apply_filter`: the filters a template applies),
+  `imports_table.rs` (`[imports]`, read forwards by conjure and backwards for test ids) and
+  `project_tests/` (a project's tests: the `[test]` table, the pairing, the tests for a place,
+  the command, the output readers, a run and its drawn lines; [The core](core.md#a-projects-tests)).
+- `ports/`: `view.rs` (`CodebaseView`), `ledger.rs` (`Ledger`), `env.rs` (`Env`),
+  `test_runner.rs` (`TestRunner`, `StopFlag`).
 - `adapters/`: `project.rs` (`Project::open`, `state_dir`), `grammar.rs` (grammars downloaded
   prebuilt or fetched and built, then loaded; `Languages::assemble`, `Languages::load`), `files_view.rs` (`FilesView`),
+  `project_tests.rs` (`ProjectTests`: a pair read, a run planned, run and kept),
+  `process_test_runner.rs` (`ProcessTestRunner`),
   `json_store.rs` (`Store`), `jsonl_ledger.rs` (`JsonlLedger`),
   `fences.rs` (`Fences::for_project`, `allows`, `relative`, `fenced_links`, and `link_walk`, the
   walk for links: no `.git`, no root `.sorcerer/state/` (`is_the_state_dir`),
@@ -94,7 +100,7 @@ ships are data in `crates/sorcerer-core/library/languages/<name>/`, embedded wit
 
 **sorcerer-conjure** (library and program `conjure`) has the same five layers:
 `usecases/` (`conjure_change/`, `report_cost.rs`, `show_log.rs`), `domain/` (`config`,
-`language_tables`, `change_prompt`, `situation`, `scry_notes`, `rules`, `spellbook_findings`,
+`change_prompt`, `situation`, `scry_notes`, `rules`, `spellbook_findings`,
 `reply`, `edits`, `record`, `budget`, `log_text`), `ports/` (`writer`, `change_store`, `clock`,
 `project_context`, `rule_checker`), `adapters/` (`provider_writer`, `research_writer`, `imports`,
 `scry_files`, `steering_files`, `spellbook_checker`, `project_context`, `jsonl_change_store`, `system_clock`, `wiring`) and `cli/`.

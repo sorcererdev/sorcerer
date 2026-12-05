@@ -24,6 +24,8 @@
 //! | `@param`, `@param.name`, `@param.type` | `shapes.scm` | a function's parameter, its name, its type |
 //! | `@shape.nested` | `shapes.scm` | a part of the file that is not its top level (a module's body, a function's body) |
 //! | `@annotation`, `@annotated` | `annotations.scm` | an attribute, decorator or annotation, and the item it marks |
+//! | `@test`, `@test.name` | `tests.scm` | a test and its name (no shipped language has this file: a pack or the project adds it) |
+//! | `@test.group`, `@test.group.name` | `tests.scm` | what groups tests (a `describe`, a test class, a module of tests) and its name |
 //!
 //! A definition, an outer or a call capture written on several nodes of one match is one
 //! [`NodeRun`]: from the first of those nodes to the last (see `node_run`). Every other capture
@@ -111,6 +113,14 @@ pub const ANNOTATION: &str = "annotation";
 /// The item an annotation marks (the function, module or class after it), captured in the same
 /// match as its `@annotation`.
 pub const ANNOTATED: &str = "annotated";
+/// A whole test, as a pack's or project's `tests.scm` captures it.
+pub const TEST: &str = "test";
+/// A test's name, in the same match as its `@test`.
+pub const TEST_NAME: &str = "test.name";
+/// What groups tests: a `describe` block, a test class, a module of tests.
+pub const TEST_GROUP: &str = "test.group";
+/// A group's name, in the same match as its `@test.group`.
+pub const TEST_GROUP_NAME: &str = "test.group.name";
 /// The path a file imports (`use crate::features::exercises::domain::exercise::ExerciseId`).
 pub const IMPORT_PATH: &str = "import.path";
 
@@ -197,6 +207,31 @@ impl<'t> Captures<'t> {
             .iter()
             .flatten()
             .any(|(captured, other)| captured == name && other.id() == node.id())
+    }
+
+    /// The nodes captured under `capture`, each with the text of its match's `name_capture`,
+    /// in file order; a node two patterns capture is kept once.
+    ///
+    /// Example: over a `tests.scm`, `named_by("test", "test.name", text)` gives each test with
+    /// its name.
+    pub fn named_by(
+        &self,
+        capture: &str,
+        name_capture: &str,
+        text: &str,
+    ) -> Vec<(Node<'t>, String)> {
+        let mut found: Vec<(Node<'t>, String)> = self
+            .matches
+            .iter()
+            .filter_map(|captures| {
+                let node = captures.iter().find(|(name, _)| name == capture)?.1;
+                let name = captures.iter().find(|(name, _)| name == name_capture)?.1;
+                Some((node, text[name.byte_range()].to_string()))
+            })
+            .collect();
+        found.sort_by_key(|(node, _)| (node.start_byte(), node.id()));
+        found.dedup_by_key(|(node, _)| node.id());
+        found
     }
 
     /// Each call the queries capture (`@reference.call`), with the text of its `@name`, in file

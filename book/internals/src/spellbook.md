@@ -372,7 +372,7 @@ read fresh with `[spellbook.rules]` over them, the baseline, the settings and th
 `adapters/lsp/`: the server, below.
 
 `cli/`: `arguments.rs`, `model.rs` (`spellbook model`: `asked_for` tells a name from a file, `model` calls `find_aggregates` and prints `list_text` or `read_back_with_problems`; exits 1 on `FoundAggregates::name_stop_sentence` / `not_an_aggregate_text`, 2 without `model.toml`), `file_arguments.rs` (`relative_to_root`: `check`/`holes` file arguments made project-relative), `run_cli.rs` (`main`, `main_with(args, cwd, env, wire, out, err)`),
-one file a cli subcommand (`init.rs`, `list.rs`, `show.rs`, `new.rs`, `fix.rs`, `sync.rs`, `holes.rs`, `check.rs`, `doctor.rs`, `trust.rs`, `lsp.rs`;
+one file a cli subcommand (`init.rs`, `list.rs`, `show.rs`, `new.rs`, `fix.rs`, `sync.rs`, `holes.rs`, `check.rs`, `doctor.rs`, `trust.rs`, `lsp.rs`, `run_tests.rs`, `tests_for.rs`;
 `run_before_a_project` serves `lsp` and `init`, which run before a project is opened: `init` takes
 `Project::root_above(cwd)`, else the folder itself),
 `format.rs` (`columns`, `count`, `input_hint_text`, the line under an input's stop: `give it with
@@ -741,7 +741,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 - `server_config.rs`: `ServerConfig { open, cache, trust, clock }` (`live(env)`; tests give the
   vendored grammars and a clock they move; there is no `wire`, spellbook has no writer).
   `server_state.rs`: `Server` (`publish`, `republish`, `closed`, `trusted`) and `NOT_TRUSTED`.
-- `commands.rs`: the ten commands (`spellbook.steps`, `spellbook.check` and `spellbook.status` in `steps.rs`), all through `workspace/executeCommand`, which the product
+- `commands.rs`: the fourteen commands (`spellbook.steps`, `spellbook.check` and `spellbook.status` in `steps.rs`; the four test commands in `test_runs.rs`, see "Tests" below), all through `workspace/executeCommand`, which the product
   takes through `Product::request_later` so an apply can answer once the editor has landed its
   changes (`Server::execute(params, reply)`). Each opens the project
   afresh (config edits need no restart), refuses an untrusted one with a `{ "stop": … }` reply,
@@ -1570,10 +1570,10 @@ a whole; a sequence's checks are spellbook's own reasons, `adapters/sequence_dir
 `sequence_trust_reasons` (read loosely, so a broken sequence still lists its commands, via
 `checks_declared`). It returns `CheckToTrust` values (file, step number, step name, command), which
 `cli/trust.rs`'s `checks_text` prints grouped by file with each template part as `<name>`, and
-`cli/doctor.rs`'s `trust_row` reads. The digest still hashes `DeclaredCheck`'s `key`, which keeps
-its old wording, so a project trusted before the readable text stays trusted.
-`spellbook trust` calls `trust_checks`, which keeps `checks_digest` (a SHA-256 over every check's
-key and arguments) beside the root through core's `TrustList::trust_commands`
+`cli/doctor.rs`'s `trust_row` reads. The trust document names each check by `DeclaredCheck`'s
+`key`.
+`spellbook trust` calls `trust_checks`, which keeps `checks_digest` (a SHA-256 over the trust
+document, below) beside the root through core's `TrustList::trust_commands`
 (`trusted-commands.toml`, a file of its own so `trusted.toml` stays readable by older versions);
 `checks_trusted` is `Yes` only while `TrustList::commands_trusted` finds the same digest, so a
 changed command asks for trust again.
@@ -1627,6 +1627,72 @@ neither drawn nor planned. The path without the window (`ask_inputs` in `spellbo
 `spellbook.choices`) has no picks prompt: a picks input there is given as `name=a,b`. The tests
 are in `tests/spellbook_window_spec.lua`.
 
+## Tests
+
+Everything that decides lives in core (`domain/project_tests/`, `adapters/project_tests.rs`;
+see [The core](core.md#a-projects-tests)); spellbook is how a person reaches it.
+
+**On the command line.** `cli/run_tests.rs` (`spellbook test`): `run_cli.rs::tests_asked` makes
+the arguments a core `TestsAsked` (`Here { file, line }`, `File`, `All`, `Last`, `Failed`), and
+`test_output` picks `TestOutput::{Lines { colour }, Json, Quickfix}` (`Colour::for_stdout`: a
+terminal and no `NO_COLOR`). `test` asks `ProjectTests::plan_asked` (a refusal is its sentence
+and exit 2), prints `running_view`, runs through `ProcessTestRunner` with each `RunEvent::Line`
+printed as `output_line`, then `results_view(run, ViewFor::Terminal, …)` (no keys line and no
+whole output: it was printed as it came), coloured by `coloured`/`ansi_of` (the spans are UTF-16
+code units, counted char by char). `stop_on_ctrl_c` installs one `ctrlc` handler a process that
+raises the current run's `StopFlag`: the run's process group does not get the terminal's ctrl-c.
+`exit_code`: 0 passed or none ran, 1 failed, stopped or timed out, 2 broken. `quickfix_lines`
+writes `path:line:1: label: message` a failure with a place. `cli/tests_for.rs` prints
+`ProjectTests::jump`'s places, `{ places, missing }` with `--json`. `cli/doctor.rs::tests_row`
+describes each language with a `[test]` or a `tests.scm` (`language_tests_text`: the runner's
+program and `Env::which`, `test_patterns_in` counts `@test` captures, the table's origin).
+
+**Trust.** `adapters/sequence_dir.rs::test_setting_trust_reasons(project)` lists every key of
+each project-layer `[test]` (and project-layer `[imports]`) of the loaded `Project`
+(`test_settings_declared`, `settings_of`, nested tables as dotted keys), and `checks_digest(project)`
+hashes them with the sequences' checks; `checks_trusted` and `trust_checks` take the `Project`, so
+the server's answer is about the very value its command is built from (no second read of the disk).
+The digest is one SHA-256 over one JSON document
+(`trust_document`: `{"version": 2, "checks": [[key, [arguments…]], …], "test": [[key,
+[arguments…]], …]}`), so no argument can read as the next key and two different sets of
+commands never hash alike. The digest before 0.16.1 (length-prefixed words, in which a check's
+argument could read as the next check's key) matches nothing now, so a project trusted then is
+asked once to run `spellbook trust` again.
+`cli/trust.rs::test_commands_text` lists them, each value through `shown_command` (an argument
+with a space outside a `{= … =}` slot, a quote, or any character that is not printable ASCII or a
+letter or digit, quoted);
+`doctor`'s `trust_row` counts them as checks.
+
+**In the server.** `adapters/lsp/test_runs.rs`. `Server::test` (`spellbook.test [{ uri,
+position?, scope }]`) refuses unless `checks_trusted` is `Yes`, makes the `TestsAsked`
+(`tests_asked`, the line from 0 made from 1), plans it, marks the covered files whose editor text
+differs from the disk (`with_unsaved`, through `Client::text_of`), makes it the run going
+(`TestRuns::start` raises the flag of the one before), answers `{ run, title }` and runs it on a
+thread (`run_tests`): `sorcerer/testRun` `{ run, started, lines }`, one `{ run, append }` a line
+heard, `{ run, ended, lines }` (`view_json` turns each target into `{ uri, line }` from 0), a
+`work_done` progress line counting results, then `show_failures` and, for an editor that does not
+handle the notification, a `say`. `TestRuns` holds the run going (`going`, its id and `StopFlag`)
+and the failures shown (`failures`, by editor path: `FailureMark { diagnostic, test, fingerprint
+}`); `Server::publish_at` adds `diagnostics_in(path)` to every file's list, so the failures ride
+along with the marks and findings (a publish replaces a file's whole set). `failure_marks` puts a
+failure on its test's line (the expected test whose id is the reported name), with its failure's
+own place as related information when that differs; a run removes the marks of every file it
+covered before adding its own (a run of every test, `RunRequest::All`, every file holding a
+mark), and republishes them; a run that did not end `Passed` or `Failed` changes nothing.
+`FailureMark::of` builds one mark. `forget_changed_failures` (from
+`Server::saved`) keeps a mark only while its test's text has the same fingerprint.
+`test_stop`, `test_results` (the last run's `results_view` again) and `tests_for`
+(`spellbook.testsFor [{ uri, position?, editorPicks? }]`: one place is shown with
+`show_document`; several open the first unless the editor picks; a missing file is said unless the
+editor opens it) answer at once. `code_actions.rs::test_actions` offers `spellbook: Test here`,
+`spellbook: Test this file` and `spellbook: Go to tests` (`Go to the code` when `role_of` says the
+file is a test file) on any line of a paired file while `checks_trusted` is `Yes`, from the tables alone.
+`Product::shutdown` stops the run going and waits until its programs are gone
+(`TestRuns::stop_and_wait`: the run's thread drops its end of `RunGoing::gone` once the runner
+has stopped the group). A green run of every test clears the marks of its own language's files
+only (`is_of_language`). The command line's `ctrlc` handler has the `termination` feature, so a
+termination signal or a closed terminal stops the run too.
+
 ## Why a grammars port
 
 `scripts/layers` refuses `sorcerer_core::adapters` in `usecases/`, and loading a grammar
@@ -1648,6 +1714,10 @@ test sources (core's `tests/support/test_grammars.rs`, included by path: vendore
 `corpus.rs` runs them over `corpus/spellbook/<name>/`, and `languages.rs` over every
 `corpus/languages/<name>/` (check cases; new cases where the language has `[holes]`, and a hole of
 every kind left by its new and fix cases; sync cases where it has `comment`; fix cases).
+`run_tests.rs` drives `spellbook test` and `tests-for` over `support/tests_fixtures.rs`, a Rust
+project whose `[test]` commands are a script standing in for a runner (it prints what a runner
+prints, so no real runner runs); `lsp.rs`'s last tests drive the same project through the
+server (trust, the notifications, the failure's diagnostic, the jump, the code actions).
 `rules.rs` covers the corpora's rules (path patterns on real paths, queries the grammars accept) and
 the loader; `check.rs` the use cases on a copy of each base (a planted break, the allows, the report); `lsp.rs` drives the server over an in-memory connection with a small editor (the handshake, the
 five commands, the marks on open, save and close, trust); `generators.rs` covers `[holes]` and the

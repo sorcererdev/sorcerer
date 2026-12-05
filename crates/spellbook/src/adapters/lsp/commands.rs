@@ -1,5 +1,5 @@
-//! The ten commands the editor's pickers, its generator window, its "what I read" screen and
-//! its step actions run, and the capabilities that announce them.
+//! The fourteen commands the editor's pickers, its generator window, its "what I read" screen,
+//! its step actions and its test keys run, and the capabilities that announce them.
 //!
 //! - `spellbook.generators []`
 //! - `spellbook.choices [generator, inputs, input]`
@@ -31,6 +31,9 @@
 //! - `spellbook.open [generator, inputs, show?]`: the step a code action offers over a root.
 //!   sorcerer.nvim runs it itself (its window on the generator, the inputs given); the server
 //!   answers `{ message }`, the command line to run, and with `show` shows it, for VS Code
+//! - `spellbook.test [{ uri, position?, scope }]`, `spellbook.testStop []`,
+//!   `spellbook.testResults []`, `spellbook.testsFor [{ uri, position?, editorPicks? }]`: tests in
+//!   the editor (`test_runs.rs`)
 //!
 //! A reply is JSON the plugin reads; a refusal the person must hear is `{ "stop": "<sentence>" }`
 //! in the reply. An error answers only a malformed or unknown command.
@@ -94,9 +97,32 @@ pub(super) const CHECK: &str = "spellbook.check";
 /// The status of a root: its steps in every sequence, and every root's progress (`steps.rs`).
 pub(super) const STATUS: &str = "spellbook.status";
 
+/// Runs the tests for a place, a file, every test, the last run or its failures
+/// (`test_runs.rs`).
+pub(super) const TEST: &str = "spellbook.test";
+/// Stops the test run going.
+pub(super) const TEST_STOP: &str = "spellbook.testStop";
+/// The last test run, drawn again.
+pub(super) const TEST_RESULTS: &str = "spellbook.testResults";
+/// Where the tests (or, from a test, the code) are.
+pub(super) const TESTS_FOR: &str = "spellbook.testsFor";
+
 /// Every command the server runs, as the capabilities announce them.
-const COMMANDS: [&str; 10] = [
-    GENERATORS, CHOICES, FORM, PLAN, APPLY, MODEL, OPEN, STEPS, CHECK, STATUS,
+const COMMANDS: [&str; 14] = [
+    GENERATORS,
+    CHOICES,
+    FORM,
+    PLAN,
+    APPLY,
+    MODEL,
+    OPEN,
+    STEPS,
+    CHECK,
+    STATUS,
+    TEST,
+    TEST_STOP,
+    TEST_RESULTS,
+    TESTS_FOR,
 ];
 
 /// What a sync asked to set a region up without naming it is told.
@@ -106,7 +132,7 @@ const INIT_NAMES_NO_REGION: &str =
 /// What an apply of an unknown, expired or already applied plan is told.
 const PLAN_GONE: &str = "that plan is gone (plans last ten minutes); make it again";
 
-/// The ten commands, and code actions (a finding's fixes, and what was read in an aggregate).
+/// The fourteen commands, and code actions (a finding's fixes, and what was read in an aggregate).
 pub(super) fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
@@ -147,6 +173,10 @@ impl Server {
             STEPS => reply.send(self.steps(&wired, arguments)),
             CHECK => self.check(&wired, arguments, reply),
             STATUS => reply.send(self.status(&wired, arguments)),
+            TEST => self.test(&wired, arguments, reply),
+            TEST_STOP => reply.send(Ok(self.test_stop())),
+            TEST_RESULTS => reply.send(Ok(self.test_results(&wired))),
+            TESTS_FOR => reply.send(self.tests_for(&wired, arguments)),
             _ => self.apply(&wired, arguments, reply),
         }
     }

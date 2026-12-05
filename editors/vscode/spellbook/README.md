@@ -33,6 +33,10 @@ extension (`sorcererdev.conjure`) is installed.
 | `ctrl+m b k` | **Check the project's rules** into Problems (an open file is checked as you type) |
 | `ctrl+m b s` | **Sync regions**: refresh the owned regions |
 | `ctrl+m b h` | **List holes**: the holes still open, in a picker |
+| `ctrl+m t`, `ctrl+m b t` | **Test here**: run the test under the cursor (or the code's tests) |
+| `ctrl+m shift+t`, `ctrl+m b shift+t` | **Test this file** |
+| `ctrl+m j`, `ctrl+m b j` | **Go to the tests**, or from a test to the code (a quick pick when there are several; a new unsaved file when the counterpart does not exist yet) |
+| `ctrl+m r`, `ctrl+m b r` | **Show the test results**: open the results document, or close it when it is the active editor |
 | `ctrl+m u` | undo the last change, when spellbook made it (VS Code's undo in each file it changed) |
 | `ctrl+m n` | next step (**Conjure here**), on a hole too (from the Conjure extension) |
 
@@ -54,6 +58,22 @@ put your own in `keybindings.json`:
 { "key": "ctrl+alt+g", "command": "spellbook.new", "when": "editorTextFocus",
   "args": { "generator": "command", "inputs": { "service": "booking" } } }
 ```
+
+## Tests
+
+Spellbook runs the project's tests (the language's test command, or the project's own `[test]`
+config) and draws the run as it goes. Besides the chords above, the Command Palette has
+**spellbook: Test the project**, **Test again** (the last run again), **Test the failed tests
+again** and **Stop the tests**. The lightbulb on a line of a paired file offers the same
+(`spellbook: Test here`, `Test this file`, `Go to tests` / `Go to the code`).
+
+The run is drawn in a read-only document, `spellbook-tests:results`, that opens beside the editor
+(without taking focus) when a run starts: passed, failed and broken tests in the theme's test
+colours, failure messages in bold, and the output of a failure folded under it. A line that has a
+place in the code is a link (`ctrl+click`). Failures are also in Problems.
+
+`spellbook.saveBeforeTest` (on) saves the file you are in before **Test here** or **Test this
+file**, since the tests run on what is on disk.
 
 ## Install
 
@@ -92,6 +112,7 @@ run "spellbook trust" in it`. Run `spellbook trust` in a terminal in the project
 
 - `spellbook.path`: the `spellbook` binary (empty: look it up). Read from your user settings only.
 - `spellbook.holeSession` (on): after New, the opened file's holes as snippet placeholders.
+- `spellbook.saveBeforeTest` (on): save the file before running its tests.
 - `spellbook.conjureHoles` (off): after New, run conjure on the first hole instead (needs the
   Conjure extension).
 

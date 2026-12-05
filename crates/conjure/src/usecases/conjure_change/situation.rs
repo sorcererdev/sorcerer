@@ -12,12 +12,12 @@ use sorcerer_core::domain::unit::{Span, Unit, UnitKind};
 use super::{ChangeDeps, ChangeRefused, ChangeRequest, Site};
 use crate::domain::context_choice::closest_first;
 use crate::domain::hole_here::{HOLE_KIND, hole_here_at};
-use crate::domain::language_tables::tests_path;
 use crate::domain::scry_notes::{FindingsRead, ScryNote, StoredFinding, note_of, notes_near};
 use crate::domain::situation::{
     CursorIn, GuideNotRead, GuideText, Situation, session_text, situation_text,
 };
 use crate::domain::spellbook_findings::rules_for_the_file_text;
+use sorcerer_core::domain::project_tests::paired_file::tests_path;
 
 /// The situation text for a site: everything the writer is shown.
 pub(super) fn situation_for(

@@ -5,7 +5,8 @@ mod support;
 use std::path::Path;
 
 use conjure::adapters::imports::related_files;
-use conjure::domain::language_tables::{test_table, tests_path};
+use sorcerer_core::domain::project_tests::paired_file::tests_path;
+use sorcerer_core::domain::project_tests::test_table::test_table;
 use sorcerer_core::domain::templates::fill;
 use sorcerer_core::ports::view::CodebaseView;
 use support::*;

@@ -207,6 +207,28 @@ impl Language {
     }
 }
 
+impl Language {
+    /// A table core does not read itself (`[test]`, `[imports]`), read strictly into `T`: a key
+    /// `T` does not know is an error naming the language and the table. A language without
+    /// the table gives `T::default()`.
+    ///
+    /// Example: `rust.table::<ImportsTable>("imports")` reads `[imports] resolve` and
+    /// `drop_first`; a `[imports] resolv = …` typo is `language rust: [imports]: unknown field
+    /// `resolv`…`.
+    pub fn table<T: serde::de::DeserializeOwned + Default>(&self, name: &str) -> Result<T> {
+        match self.rest.get(name) {
+            None => Ok(T::default()),
+            Some(value) => value
+                .clone()
+                .try_into()
+                .map_err(|e: toml::de::Error| Error::Language {
+                    name: self.name.clone(),
+                    why: format!("[{name}]: {}", e.message()),
+                }),
+        }
+    }
+}
+
 /// The capture names a query text writes (`@name`, `@definition.function`), comment lines
 /// (`; …`) left out.
 fn captures_written_in(text: &str) -> impl Iterator<Item = &str> {

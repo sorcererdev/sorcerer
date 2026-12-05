@@ -65,8 +65,8 @@ it never keeps them under the project.
 | `[unit] name` | patterns that read a unit's name from its first line, when the queries do not |
 
 Two tables are read by [conjure](conjure.md): `[test]` (which no shipped language sets: your
-project does) and `[imports]`, and one by
-[spellbook](spellbook.md): `[holes]` (below). Other tables belong to individual tools and are
+project does) and `[imports]`; spellbook reads `[test]` too, with the keys that run the tests
+([Tests](spellbook.md#tests)), and `[holes]` (below). Other tables belong to individual tools and are
 described in their chapters.
 
 ## What conjure reads from a language
@@ -214,6 +214,23 @@ also pairs it with the ones in between, which do no harm), and
 `decorated_definition`: each `(decorator) @annotation` with its `definition: (_) @annotated`.
 A language without `annotations.scm` has no annotations: a rule's `except_annotated` skips
 nothing in its files.
+
+### What the test runner reads
+
+Which parts of a file are tests is a query file no shipped language carries:
+`queries/tests.scm`, written by a pack or your project beside its `[test]` table, since what marks
+a test (`#[test]`, `#[tokio::test]`, a `test_` prefix, `it(…)`) is the project's choice of tools.
+See [Tests](spellbook.md#tests) for a whole example.
+
+| capture | what it marks |
+|---|---|
+| `@test`, `@test.name` | a whole test and its name |
+| `@test.group`, `@test.group.name` | what groups tests (a `describe`, a test class, a module of tests) and its name; optional |
+
+The calls a test makes are read from the `@reference.call` captures above: a test that calls
+`add_set` is a test for `Workout::add_set`. `[test] test_id`'s `{= module =}` and
+`{= code_module =}` slots read `[imports] resolve` backwards, so a language whose tests are named
+by import path needs `[imports]` too.
 
 ### What the domain model reads
 

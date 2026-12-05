@@ -142,7 +142,7 @@ impl Server {
     /// Whether the editor may run checks here: the project is on the user's trust list, with
     /// the check commands it holds now.
     fn checks_trusted(&self, wired: &Wired) -> Trusted {
-        checks_trusted(self.cfg.trust.as_ref(), &wired.project.root)
+        checks_trusted(self.cfg.trust.as_ref(), &wired.project)
     }
 }
 

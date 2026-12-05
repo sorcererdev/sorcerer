@@ -59,9 +59,9 @@ Conjure is in five layers (see [Architecture](architecture.md)).
 **Domain** (`src/domain/`), no I/O:
 
 - `config.rs`: `ConjureConfig`, `conjure_config`, `PRODUCT`.
-- `language_tables.rs` (its path templates filled with core's `templates::fill`, `{= name =}`): `TestTable`, `ImportsTable`,
-  `test_table`, `imports_table`, `tests_path`: the language file's `[test]` and `[imports]`,
-  read strictly from `Language.rest`.
+- The language file's `[test]` and `[imports]` are core's (`project_tests::test_table`,
+  `project_tests::paired_file::tests_path`, `imports_table`), read strictly from `Language.rest`
+  with `Language::table`, so spellbook's test runner and conjure read one table.
 - `change_prompt.rs`: `CHANGE_SYSTEM`. `situation.rs`: `Situation`, `RelatedFile` (path, whole
   text, `closeness`, the `names` it defines), `GuideText` (`Read { path, text }` or
   `NotRead { path, why: GuideNotRead }`, the hole's guide, always whole), `situation_text`
@@ -144,7 +144,7 @@ made against what the writer was shown and a disk that moved on meanwhile is see
 `run_command`), `console.rs`, `run.rs`
 (`conjure FILE:LINE`), `doctor.rs` (a `DoctorRow` each with a `Finding`, core's `domain/doctor.rs`: `Ok`, `Warn` or
 `Fail`; `test_convention_row` and `missing_test_convention_text` give a `Warn` naming the used
-languages with units and no `[test] tests_for`), `cost.rs`, `log.rs`, `trust.rs`, `lsp.rs` (`conjure lsp`:
+languages with units and no `[test] tests_for`, with the `tests.scm` to add), `cost.rs`, `log.rs`, `trust.rs`, `lsp.rs` (`conjure lsp`:
 `serve` over stdio with `ServerConfig::live`), `format.rs`.
 
 ## One change, end to end
@@ -328,8 +328,8 @@ of the project root).
 
 ## Related files, the test file and the session
 
-None of them names a language. `tests_path` fills `[test] tests_for` from the file's folder
-(with `dir_replace`'s first `from` made `to`, `tests_folder`; no `from`, no test file) and name.
+None of them names a language. Core's `tests_path` fills `[test] tests_for` from the file's folder
+(with `dir_replace`'s first `from` made `to`; no `from`, no test file) and name.
 No shipped language has a `[test]`: it comes from the project's layer
 (`.sorcerer/languages/<name>/language.toml`, laid over the shipped file key by key), so a test
 that needs a test file writes one (`python_tests_beside_the_code` in `tests/support`, and a

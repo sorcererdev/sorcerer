@@ -15,7 +15,10 @@ use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::trust::{TrustReason, needs_trust};
 use sorcerer_core::ports::env::Env;
 
-use crate::adapters::sequence_dir::{CheckToTrust, sequence_trust_reasons, trust_checks};
+use crate::adapters::sequence_dir::{
+    CheckToTrust, TestSettingToTrust, sequence_trust_reasons, test_setting_trust_reasons,
+    trust_checks,
+};
 
 /// Trusts the project's root (always, also when nothing needs trust today) with its check
 /// commands as they are now, and prints what in its config needed it (a sequence's checks among
@@ -34,10 +37,11 @@ pub(super) fn trust(
         let was_there = list.revoke(root)?;
         write!(out, "{}", revoked_text(root, was_there))?;
     } else {
-        trust_checks(&list, root)?;
+        trust_checks(&list, project)?;
         let settings = needs_trust(project);
         let checks = sequence_trust_reasons(root);
-        write!(out, "{}", trusted_text(root, &settings, &checks))?;
+        let tests = test_setting_trust_reasons(project);
+        write!(out, "{}", trusted_text(root, &settings, &checks, &tests))?;
     }
     Ok(0)
 }
@@ -46,11 +50,16 @@ pub(super) fn trust(
 
 /// `trusted: <root>`, then the settings that run code and the checks the editor may now run,
 /// or a line saying nothing needs trust.
-fn trusted_text(root: &Path, settings: &[TrustReason], checks: &[CheckToTrust]) -> String {
-    let details = if settings.is_empty() && checks.is_empty() {
+fn trusted_text(
+    root: &Path,
+    settings: &[TrustReason],
+    checks: &[CheckToTrust],
+    tests: &[TestSettingToTrust],
+) -> String {
+    let details = if settings.is_empty() && checks.is_empty() && tests.is_empty() {
         "(nothing in its config needs trust today)\n".to_string()
     } else {
-        settings_text(settings) + &checks_text(checks)
+        settings_text(settings) + &checks_text(checks) + &test_commands_text(tests)
     };
     format!("trusted: {}\n{details}", root.display())
 }
@@ -97,6 +106,26 @@ fn checks_text(checks: &[CheckToTrust]) -> String {
         ));
     }
     text
+}
+
+/// The test settings the editor may now run tests with, one line a key under its file; nothing
+/// when there are none.
+fn test_commands_text(tests: &[TestSettingToTrust]) -> String {
+    if tests.is_empty() {
+        return String::new();
+    }
+    let lines = tests.iter().enumerate().map(|(at, test)| {
+        let new_file = at == 0 || tests[at - 1].file != test.file;
+        let heading = match new_file {
+            true => format!("  {}\n", test.file.escape_debug()),
+            false => String::new(),
+        };
+        let value = command_with_named_parts(&test.value);
+        format!("{heading}    {:20}  {value}\n", test.key)
+    });
+    std::iter::once("the editor may now run tests with these settings:\n".to_string())
+        .chain(lines)
+        .collect()
 }
 
 /// `step 2 (Persistence)`, or `step 2` for a step with no name.

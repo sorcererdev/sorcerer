@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::Parser;
+use sorcerer_core::adapters::project_tests::TestsAsked;
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project::Project;
 use sorcerer_core::ports::env::Env;
@@ -13,12 +14,13 @@ use sorcerer_core::ports::env::Env;
 use crate::adapters::wiring::{Wire, live};
 use crate::domain::config::{SPELLBOOK_IS_OFF, spellbook_config};
 
-use super::arguments::{Cli, Cmd};
+use super::arguments::{Cli, Cmd, TestArgs};
 use super::console::print_usage_or_error;
 use super::file_arguments::relative_to_root;
+use super::run_tests::{Colour, TestOutput, place_in};
 use super::{
-    check, doctor, fix, holes, init, list, lsp, model, new, rules, show, status, steps, sync,
-    tables, trust,
+    check, doctor, fix, holes, init, list, lsp, model, new, rules, run_tests, show, status, steps,
+    sync, tables, tests_for, trust,
 };
 
 /// The program's entry: runs the command in the current directory, with the real files,
@@ -159,6 +161,15 @@ fn run_command(
             let asked = model::asked_for(&project, cwd, aggregate)?;
             model::model(&wire(project)?, &asked, json, out, err)
         }
+        Cmd::Test(asked) => {
+            let tests = tests_asked(&project, cwd, &asked)?;
+            run_tests::test(&wire(project)?, &tests, test_output(&asked, env), out, err)
+        }
+        Cmd::TestsFor { at, json } => {
+            let (file, line) = place_in(&at);
+            let file = relative_to_root(&project, cwd, &[file.to_path_buf()])?.remove(0);
+            tests_for::tests_for(&wire(project)?, &file, line, json, out, err)
+        }
         Cmd::Rules { file, json } => {
             let file = relative_to_root(&project, cwd, &[file])?.remove(0);
             rules::rules(&wire(project)?, &file, json, out)
@@ -182,6 +193,36 @@ fn run_command(
             check::check(&wire(project)?, &scope, json, out)
         }
     }
+}
+
+/// How `spellbook test` prints: JSON, quickfix lines, or the lines as they come.
+fn test_output(asked: &TestArgs, env: &dyn Env) -> TestOutput {
+    match (asked.json, asked.quickfix) {
+        (true, _) => TestOutput::Json,
+        (false, true) => TestOutput::Quickfix,
+        (false, false) => TestOutput::Lines {
+            colour: Colour::for_stdout(env),
+        },
+    }
+}
+
+/// What `spellbook test` was asked: a line, a file, everything, the last run or its failures.
+fn tests_asked(project: &Project, cwd: &Path, asked: &TestArgs) -> Result<TestsAsked> {
+    if asked.last {
+        return Ok(TestsAsked::Last);
+    }
+    if asked.failed {
+        return Ok(TestsAsked::Failed);
+    }
+    let Some(at) = &asked.at else {
+        return Ok(TestsAsked::All { file: None });
+    };
+    let (file, line) = place_in(at);
+    let file = relative_to_root(project, cwd, &[file.to_path_buf()])?.remove(0);
+    Ok(match line {
+        Some(line) => TestsAsked::Here { file, line },
+        None => TestsAsked::File { file },
+    })
 }
 
 /// The file (relative to the root, with `/`) and line `spellbook fix FILE:LINE` names; `None`

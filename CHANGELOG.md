@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Run `spellbook trust` once more in a project whose sequences have checks.** What the editor
+  may run is now recorded in a form where no argument can be read as the next command (before,
+  a check's arguments could be rearranged into another check without the project asking for
+  trust again). Until you run `spellbook trust` in such a project, the editor runs no check and
+  no test there: the status says the check is not trusted, and `spellbook doctor`'s `trust` row
+  says the commands changed since `spellbook trust`. Nothing else changes.
+- **Tests in the editor and on the command line.** `spellbook test FILE:LINE` runs the tests for
+  the code there (the tests in its test file that call it), `spellbook test FILE` a file's,
+  `--last` and `--failed` again, and `spellbook tests-for` says where they are; the results are
+  drawn the same way in the terminal, in Neovim (`<leader>mt`, `mT`, `mj`, `mr`) and in VS Code
+  (`ctrl+m t`, `ctrl+m shift+t`, `ctrl+m j`, `ctrl+m r`), and failures are diagnostics. Where tests
+  live, what a test is and how the runner is called come from the language's `[test]` table and a
+  `queries/tests.scm`, which a pack or your project writes (none ships). The editor runs them only
+  after `spellbook trust`, which now lists every `[test]` setting.
 - **lackey's offer says what it will do.** The hint and the *do this* action quote your own words (`I can do this: “refuse cancellations less than two hours before…” · ~$0.50 · sonnet`, and `fill in total_in_cents` for an empty body), from the lines you just wrote rather than the whole comment block; the hover says what you wrote and where, that one Claude Code task would run with those words (model, price, per-task cap, edits unsaved), how Jev read it and the keys. Titles keep starting `lackey: do this`.
 ## 0.16.1 — 2026-12-05
 

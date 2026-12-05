@@ -14,8 +14,8 @@ use sorcerer_core::{Error, Result};
 use tree_sitter::{QueryCursor, StreamingIterator};
 
 use crate::domain::context_choice::{Closeness, mentions_word};
-use crate::domain::language_tables::{ImportsTable, imports_table};
 use crate::domain::situation::RelatedFile;
+use sorcerer_core::domain::imports_table::{ImportsTable, imports_table};
 use sorcerer_core::domain::templates::fill;
 
 /// Every project file `file` imports, in the order the imports are written, each followed by

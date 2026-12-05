@@ -9,7 +9,10 @@ use sorcerer_core::adapters::files_view::FilesView;
 use sorcerer_core::adapters::grammar::GrammarCache;
 use sorcerer_core::adapters::json_store::{Snapshot, Store};
 use sorcerer_core::adapters::trust_list::TrustList;
+use sorcerer_core::domain::language::Language;
 use sorcerer_core::domain::project::Project;
+use sorcerer_core::domain::project_tests::test_cases::{TESTS_QUERY, has_tests_query};
+use sorcerer_core::domain::project_tests::test_table::test_table;
 use sorcerer_core::domain::trust::needs_trust;
 use sorcerer_core::ports::env::Env;
 
@@ -20,7 +23,9 @@ use crate::adapters::json_report::REPORT_FILE;
 use crate::adapters::jsonl_generation_store::JsonlGenerationStore;
 use crate::adapters::regions_toml::load_regions;
 use crate::adapters::rules_toml::{RULES_FILE, load_rules};
-use crate::adapters::sequence_dir::{checks_trusted, sequence_trust_reasons};
+use crate::adapters::sequence_dir::{
+    checks_trusted, sequence_trust_reasons, test_setting_trust_reasons,
+};
 use crate::domain::config::spellbook_config;
 use crate::domain::finding::{REGION_BROKEN, REGION_NOT_SET_UP, REGION_STALE};
 use crate::domain::holes_table::holes_table;
@@ -55,7 +60,7 @@ pub(super) fn doctor(project: &Project, env: &dyn Env, out: &mut dyn Write) -> R
     })
 }
 
-/// The rows, in this order: `config`, `generators`, `rules`, `regions`, `languages`, `conjure`, `trust`,
+/// The rows, in this order: `config`, `generators`, `rules`, `regions`, `owned files`, `languages`, `tests`, `conjure`, `trust`,
 /// `holes`, `report`, `generations`.
 pub fn doctor_rows(project: &Project, env: &dyn Env) -> Vec<DoctorRow> {
     let row = |name, result| DoctorRow { name, result };
@@ -71,6 +76,7 @@ pub fn doctor_rows(project: &Project, env: &dyn Env) -> Vec<DoctorRow> {
         row("regions", regions_row(project, env)),
         row("owned files", owned_files_row(project)),
         row("languages", Ok(languages_row(project))),
+        row("tests", tests_row(project, env)),
         row("conjure", Ok(conjure_row(env))),
         row(
             "trust",
@@ -124,6 +130,65 @@ fn languages_row(project: &Project) -> String {
     described.join("; ")
 }
 
+/// Each language with a `[test]` table: its runner and whether it is on PATH, how many tests
+/// `tests.scm` describes, and where the table comes from. A table that does not read fails the
+/// row; a runner not found does not (the tests just cannot run here yet).
+///
+/// Example: `rust: runner cargo (found) · tests.scm 1 pattern · [test] from the project`.
+fn tests_row(project: &Project, env: &dyn Env) -> Result<String, String> {
+    let languages = &project.languages;
+    let with_tests: Vec<&Language> = languages
+        .names()
+        .into_iter()
+        .filter_map(|name| languages.get(name))
+        .filter(|language| language.rest.contains_key("test") || has_tests_query(language))
+        .collect();
+    if with_tests.is_empty() {
+        return Ok(NO_TEST_TABLE.to_string());
+    }
+    let described: Vec<String> = with_tests
+        .iter()
+        .map(|language| language_tests_text(language, env))
+        .collect::<Result<_, _>>()?;
+    Ok(described.join("; "))
+}
+
+fn language_tests_text(language: &Language, env: &dyn Env) -> Result<String, String> {
+    let table = test_table(language).map_err(|e| e.to_string())?;
+    let runner = [&table.run_tests, &table.run_file, &table.run_all]
+        .into_iter()
+        .flatten()
+        .find_map(|command| command.first());
+    let runner = match runner {
+        Some(program) if env.which(program).is_some() => format!("runner {program} (found)"),
+        Some(program) => format!("runner {program} (not on PATH)"),
+        None => "no run_tests, run_file or run_all".to_string(),
+    };
+    let query = match language.queries.get(TESTS_QUERY) {
+        Some(text) => count(test_patterns_in(text), "pattern", "patterns"),
+        None => "none: add queries/tests.scm to run the tests for a line".to_string(),
+    };
+    let origin = language
+        .origins
+        .get("test")
+        .map_or("nowhere", String::as_str);
+    Ok(format!(
+        "{}: {runner} · tests.scm {query} · [test] from the {origin}",
+        language.name
+    ))
+}
+
+/// How many tests a `tests.scm` describes: its `@test.name` captures, one a pattern (a
+/// pattern may write `@test` on several nodes), comment lines left out.
+fn test_patterns_in(text: &str) -> usize {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with(';'))
+        .map(|line| line.matches("@test.name").count())
+        .sum()
+}
+
+const NO_TEST_TABLE: &str = "no language sets [test]: a pack or .sorcerer/languages/<name>/language.toml does (see Tests in the spellbook chapter)";
+
 fn conjure_row(env: &dyn Env) -> String {
     match env.which("conjure") {
         Some(path) => format!("{}: holes can be conjured in the editor", path.display()),
@@ -134,20 +199,23 @@ fn conjure_row(env: &dyn Env) -> String {
 
 fn trust_row(project: &Project, list: Option<&TrustList>) -> String {
     let server_needs_it = !needs_trust(project).is_empty();
-    let checks_need_it = !sequence_trust_reasons(&project.root).is_empty();
+    let checks_need_it = !sequence_trust_reasons(&project.root).is_empty()
+        || !test_setting_trust_reasons(project).is_empty();
     if !server_needs_it && !checks_need_it {
         return "not needed".into();
     }
     let root_trusted = list.is_some_and(|list| list.is_trusted(&project.root));
-    let checks = checks_trusted(list, &project.root);
+    let checks = checks_trusted(list, project);
     match (root_trusted, checks, server_needs_it, checks_need_it) {
         (true, Trusted::Yes, _, _) | (true, _, _, false) => "trusted".into(),
-        (true, Trusted::No, _, true) => "the check commands changed since \"spellbook trust\": \
-             the editor runs no check until it is run again"
-            .into(),
+        (true, Trusted::No, _, true) => {
+            "the check or test commands changed since \"spellbook trust\": \
+             the editor runs no check and no test until it is run again"
+                .into()
+        }
         (false, _, true, _) => "needed: the editor's server waits for \"spellbook trust\"".into(),
-        (false, _, false, _) => "needed for the checks: the editor runs a sequence's check only \
-             after \"spellbook trust\""
+        (false, _, false, _) => "needed for the checks and tests: the editor runs a sequence's \
+             check or a test only after \"spellbook trust\""
             .into(),
     }
 }

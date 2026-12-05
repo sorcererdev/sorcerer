@@ -34,6 +34,9 @@ tree-sitter.workspace = true
 lsp-server.workspace = true
 lsp-types.workspace = true
 tempfile.workspace = true
+# ctrl-c, and a termination signal or a closed terminal, stop a test run's process group
+# (cli/run_tests.rs).
+ctrlc = { version = "3", features = ["termination"] }
 
 [lints]
 workspace = true

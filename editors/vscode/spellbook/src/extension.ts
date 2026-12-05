@@ -11,6 +11,7 @@ import { messagePlace } from './messages';
 import { type AskerOverrides, registerNew } from './newCommand';
 import { type OfferEnding, remembered } from './offer';
 import { PlanPreviews } from './planPreview';
+import { registerTests, TEST_RUN_NOTIFICATION, type TestSupport } from './testCommands';
 import { LastChange, registerUndoLast } from './undoLast';
 
 // The release's installer line for this platform, like conjure's.
@@ -30,6 +31,8 @@ const clients = new Map<string, LanguageClient>();
 // the last change the server landed (a plan applied), for `ctrl+m u`: VS Code's own undo in each
 // file it changed
 const last = new LastChange({ tool: 'spellbook', gone: "spellbook's last change can no longer be undone" });
+// the test results document and commands, once activated; each client's test notifications go to it
+let tests: TestSupport | undefined;
 // the binary the servers run, once found or downloaded; Spellbook: Check runs it too
 let found: string | undefined;
 
@@ -59,10 +62,12 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder): void {
   const options: LanguageClientOptions = {
     documentSelector: [{ scheme: 'file', pattern: `${folder.uri.fsPath}/**` }],
     workspaceFolder: folder,
+    initializationOptions: { handles: HANDLED },
     middleware: { workspace: { handleApplyEdit: last.handleApplyEdit } },
   };
   const lc = new LanguageClient('spellbook', 'Spellbook', server, options);
   keepOwnCommands(lc);
+  tests?.listen(lc);
   clients.set(key, lc);
   lc.start().then(() => showMessagesInPlace(lc)).catch(err => {
     clients.delete(key);
@@ -88,6 +93,9 @@ function keepOwnCommands(lc: LanguageClient): void {
 interface CommandRegistry {
   register(data: { id: string; registerOptions: { commands: string[] } }): void;
 }
+
+// the notifications the server may send to this editor only when it says so at initialize
+const HANDLED = [TEST_RUN_NOTIFICATION];
 
 // the ids the extension registers that the server also lists
 const OWN_COMMANDS = ['spellbook.check'];
@@ -122,6 +130,7 @@ export function activate(context: vscode.ExtensionContext): SpellbookApi {
   registerCheck(context, binaryFound, installText);
   registerHoles(context, binaryFound, installText);
   registerUndoLast(context, 'spellbook.undoLast', last);
+  tests = registerTests(context, clientFor);
   const version = String(context.extension.packageJSON.version);
   const storage = context.globalStorageUri.fsPath;
   const setting = vscode.workspace.getConfiguration('spellbook').get<string>('path', '');

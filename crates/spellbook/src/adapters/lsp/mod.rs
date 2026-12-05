@@ -33,6 +33,7 @@ mod server_state;
 mod spellbook_server;
 mod steps;
 mod sync_on_save;
+mod test_runs;
 // spellbook:end lsp-modules
 
 pub use server_config::{OpenProject, ServerConfig};

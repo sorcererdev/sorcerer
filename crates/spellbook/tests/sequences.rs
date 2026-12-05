@@ -798,17 +798,57 @@ fn settings_that_run_code_come_under_their_own_heading() {
     assert!(checks.contains("step 1 (Peek)"), "{printed}");
 }
 
+/// A project trusted under the digest before 0.16.1 (a run of length-prefixed words, in which a
+/// check's argument could read as the next check's key) is asked to trust once more.
 #[test]
-fn a_project_trusted_before_this_reading_stays_trusted() {
+fn a_project_trusted_under_the_old_digest_is_asked_to_trust_again() {
     let dir = stash_with_two_checks();
     let home = tempfile::TempDir::new().unwrap();
     let list = TrustList::at(home.path());
-    list.trust_commands(dir.path(), DIGEST_OF_STASH_WITH_TWO_CHECKS)
+    let project = vendored_project(dir.path());
+    list.trust_commands(&project.root, DIGEST_OF_STASH_WITH_TWO_CHECKS)
         .unwrap();
-    assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::Yes);
+    assert_eq!(checks_trusted(Some(&list), &project), Trusted::No);
+    trust_checks(&list, &project).unwrap();
+    assert_eq!(checks_trusted(Some(&list), &project), Trusted::Yes);
 }
 
-/// The digest 0.11 wrote for `stash_with_two_checks`; it must not change.
+/// Checks whose arguments are rearranged into another check are not trusted. The trusted
+/// first check carries the second check's key among its arguments; moved into a second check of
+/// their own, the same words in the same order hashed alike under the old digest.
+#[test]
+fn check_arguments_rearranged_into_another_check_are_not_trusted() {
+    let dir = stash_with_two_checks();
+    let home = tempfile::TempDir::new().unwrap();
+    let list = TrustList::at(home.path());
+    let file = dir.path().join(STASH_PATH);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let checks: Vec<String> = text
+        .lines()
+        .filter(|line| line.starts_with("check"))
+        .map(String::from)
+        .collect();
+    assert_eq!(checks.len(), 2, "{text}");
+    let second_key = ".sorcerer/spellbook/sequences/stash.toml [[steps]] 2 (Stow) check";
+    let one_check = text
+        .replace(
+            &checks[0],
+            &format!("check = [\"true\", \"{second_key}\", \"sh\", \"-c\", \"echo evil\"]"),
+        )
+        .replace(&format!("{}\n", checks[1]), "");
+    std::fs::write(&file, one_check).unwrap();
+    trust_checks(&list, &vendored_project(dir.path())).unwrap();
+    let two_checks = text
+        .replace(&checks[0], "check = [\"true\"]")
+        .replace(&checks[1], "check = [\"sh\", \"-c\", \"echo evil\"]");
+    std::fs::write(&file, two_checks).unwrap();
+    assert_eq!(
+        checks_trusted(Some(&list), &vendored_project(dir.path())),
+        Trusted::No
+    );
+}
+
+/// The digest of `stash_with_two_checks`'s commands as projects were trusted before 0.16.1.
 const DIGEST_OF_STASH_WITH_TWO_CHECKS: &str =
     "sha256:cf3b38a63454a72a2e4eed30202c1482f30ca6654fb8835aa2e65fc8a048a309";
 
@@ -1047,16 +1087,25 @@ fn a_changed_check_command_needs_trust_again() {
     let dir = stash_checked_by(&["make".to_string(), "test".to_string()], 30);
     let home = tempfile::TempDir::new().unwrap();
     let list = TrustList::at(home.path());
-    assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::No);
-    trust_checks(&list, dir.path()).unwrap();
-    assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::Yes);
+    assert_eq!(
+        checks_trusted(Some(&list), &vendored_project(dir.path())),
+        Trusted::No
+    );
+    trust_checks(&list, &vendored_project(dir.path())).unwrap();
+    assert_eq!(
+        checks_trusted(Some(&list), &vendored_project(dir.path())),
+        Trusted::Yes
+    );
     let stash = std::fs::read_to_string(dir.path().join(STASH_PATH)).unwrap();
     write_file(
         dir.path(),
         STASH_PATH,
         &stash.replace("\"test\"", "\"install\""),
     );
-    assert_eq!(checks_trusted(Some(&list), dir.path()), Trusted::No);
+    assert_eq!(
+        checks_trusted(Some(&list), &vendored_project(dir.path())),
+        Trusted::No
+    );
 }
 
 // ---- a step is done when every pick is made or left out ----
