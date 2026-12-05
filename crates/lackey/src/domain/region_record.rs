@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sorcerer_core::domain::versioned::Versioned;
 
-use crate::domain::continuing::AnswersQuestion;
+use crate::domain::continuing::{AnswersQuestion, MayContinue, TaskOffer};
 use crate::domain::placement::{Placed, Placement};
 use crate::domain::region::Region;
 use crate::domain::triage::{Kind, Triaged};
@@ -21,6 +21,12 @@ pub struct RegionRecord {
     pub reply: Option<Reply>,
     pub dismissed: bool,
     pub at: DateTime<Utc>,
+    /// The person's ask in the region, which an offer quotes: the run of lines (up to a blank
+    /// line) holding the change of the look that cut it, whole, without lackey's own lines
+    /// and an older block above (`persons_words_in`). A record written before there was one
+    /// has none (the region's text is quoted).
+    #[serde(default)]
+    pub persons_words: Option<String>,
 }
 
 /// The answer to a question, or the verdict on a claim.
@@ -53,6 +59,19 @@ pub enum ReplyVerdict {
 }
 
 impl RegionRecord {
+    /// What *do this* offers for this instruction.
+    pub fn task_offer(&self) -> TaskOffer {
+        self.triaged
+            .continues
+            .as_ref()
+            .map_or(TaskOffer::New, MayContinue::offer)
+    }
+
+    /// The words an offer quotes: what the person changed in the region, else its whole text.
+    pub fn words_to_quote(&self) -> &str {
+        self.persons_words.as_deref().unwrap_or(&self.region.text)
+    }
+
     /// The kind lackey acts on, unless the person dismissed it.
     pub fn acting_kind(&self) -> Option<Kind> {
         (!self.dismissed).then_some(self.triaged.kind).flatten()

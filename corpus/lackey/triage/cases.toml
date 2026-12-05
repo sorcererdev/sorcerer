@@ -9,6 +9,9 @@
 #   ask                              an ask of any kind counts (a bare `?`)
 #   none                             nothing should show
 # `hard = true` marks a negative built to look like an ask.
+# `says` is, for a case acted on as an instruction, the words its offer quotes (the person's
+# new lines, cut as a task title is: `lackey: do this: "<says>" · ~$0.50 · sonnet`); the eval
+# fails when an offer quotes anything else or a case acted on has none.
 
 # ---------------------------------------------------------------- docs: README and the book
 
@@ -21,6 +24,7 @@ edit = [["## Example in an editor\n\n", "## Example in an editor\n\nFill this in
 region = "Fill this in\n"
 place = "prose"
 label = "instruction"
+says = "fill this in"
 why = "the real miss of 2026-11-27: under an empty heading"
 
 [[case]]
@@ -32,6 +36,7 @@ edit = [["## In an editor\n\n", "## In an editor\n\nexample here\n\n"]]
 region = "example here\n"
 place = "prose"
 label = "instruction"
+says = "example here"
 
 [[case]]
 id = "d03"
@@ -42,6 +47,7 @@ edit = [["## Configuration\n\n", "## Configuration\n\n?\n\n"]]
 region = "?\n"
 place = "prose"
 label = "ask"
+says = "?"
 why = "a bare ? in an empty section"
 
 [[case]]
@@ -52,6 +58,7 @@ edit = [["Builds on `sorcerer-core`, `sorcerer-models` and `sorcerer-lsp`.\n", "
 region = "flesh out\n"
 place = "prose"
 label = "instruction"
+says = "flesh out"
 
 [[case]]
 id = "d05"
@@ -70,6 +77,7 @@ edit = [["## Example\n", "This section should mention the daily cost cap.\n\n## 
 region = "This section should mention the daily cost cap.\n"
 place = "prose"
 label = "instruction"
+says = "this section should mention the daily cost cap"
 
 [[case]]
 id = "d07"
@@ -79,6 +87,7 @@ edit = [["## What a task is\n", "Write the VS Code steps here, the same as the N
 region = "Write the VS Code steps here, the same as the Neovim ones.\n"
 place = "prose"
 label = "instruction"
+says = "write the VS Code steps here, the same as the N…"
 
 [[case]]
 id = "d08"
@@ -107,6 +116,7 @@ edit = [["## Usage and the caps\n", "explain what a fence is before this section
 region = "explain what a fence is before this section uses the word\n"
 place = "prose"
 label = "instruction"
+says = "explain what a fence is before this section use…"
 
 [[case]]
 id = "d11"
@@ -125,6 +135,7 @@ edit = [["- `lackey mcp` and `lackey hook`: started by the agent itself, not by 
 region = "add a table of the editor keys here\n"
 place = "prose"
 label = "instruction"
+says = "add a table of the editor keys here"
 
 [[case]]
 id = "d13"
@@ -135,6 +146,7 @@ edit = [["- **Lackey reads around a region.**\n\n", "- **Lackey reads around a r
 region = "write this entry from the branch's diff\n"
 place = "prose"
 label = "instruction"
+says = "write this entry from the branch's diff"
 
 [[case]]
 id = "dn01"
@@ -261,6 +273,7 @@ region = "        # TODO: handle errors\n"
 place = "comment"
 unit = "CancelBooking.handle"
 label = "instruction"
+says = "TODO: handle errors"
 
 [[case]]
 id = "p02"
@@ -291,6 +304,7 @@ region = "        # flesh out\n"
 place = "comment"
 unit = "CancelBooking.refund"
 label = "instruction"
+says = "flesh out"
 
 [[case]]
 id = "p05"
@@ -310,6 +324,7 @@ region = "        if booking is None:  # ?\n"
 place = "comment"
 unit = "CancelBooking.handle"
 label = "ask"
+says = "if booking is None: #"
 
 [[case]]
 id = "p07"
@@ -319,6 +334,7 @@ edit = [["\"\"\"Cancel a booking by id.\"\"\"\n", "\"\"\"Cancel a booking by id.
 region = "TODO: say what happens to the cancelled booking's slot.\n"
 place = "hunk"
 label = "instruction"
+says = "TODO: say what happens to the cancelled booking…"
 
 [[case]]
 id = "p08"
@@ -338,6 +354,7 @@ edit = [["class CancelBooking:\n", "# make this a query that returns the booking
 region = "# make this a query that returns the booking, and a command that deletes it\n"
 place = "comment"
 label = "instruction"
+says = "make this a query that returns the booking, and…"
 
 [[case]]
 id = "p10"
@@ -357,6 +374,7 @@ edit = [["def test_cancels_a_booking() -> None:\n", "# can you write a test wher
 region = "# can you write a test where the repository is empty\n"
 place = "comment"
 label = "instruction"
+says = "can you write a test where the repository is em…"
 
 [[case]]
 id = "p12"
@@ -505,6 +523,7 @@ region = "        // TODO: handle errors\n"
 place = "comment"
 unit = "CancelBooking.handle"
 label = "instruction"
+says = "TODO: handle errors"
 
 [[case]]
 id = "r02"
@@ -514,6 +533,7 @@ edit = [["        Ok(booking)\n    }\n}\n", "        Ok(booking)\n    }\n\n    /
 region = "    // fill in: refund the deposit when the booking is more than a day away\n"
 place = "comment"
 label = "instruction"
+says = "fill in: refund the deposit when the booking is…"
 
 [[case]]
 id = "r03"
@@ -542,6 +562,7 @@ edit = [["    BookingNotFound { reason: String },\n", "    BookingNotFound { rea
 region = "    // add the failure for a booking already in the past\n"
 place = "comment"
 label = "instruction"
+says = "add the failure for a booking already in the pa…"
 
 [[case]]
 id = "r06"
@@ -552,6 +573,7 @@ region = "        // ?\n"
 place = "comment"
 unit = "CancelBooking.handle"
 label = "ask"
+says = "?"
 
 [[case]]
 id = "r07"
@@ -561,6 +583,7 @@ edit = [["    pub fn handle(&self, input: CreateBookingInput) -> Result<Booking,
 region = "    // split this into finding the table and checking the party\n"
 place = "comment"
 label = "instruction"
+says = "split this into finding the table and checking…"
 
 [[case]]
 id = "r08"
@@ -692,6 +715,7 @@ edit = [["Open questions:\n\n", "Open questions:\n\n- Fill this in from the walk
 region = "- Fill this in from the walk-in tickets.\n"
 place = "prose"
 label = "instruction"
+says = "fill this in from the walk-in tickets"
 
 [[case]]
 id = "t02"
@@ -732,6 +756,7 @@ edit = [["## Troubleshooting\n\n", "## Troubleshooting\n\nwrite this section\n\n
 region = "write this section\n"
 place = "prose"
 label = "instruction"
+says = "write this section"
 
 [[case]]
 id = "h02"
@@ -774,6 +799,7 @@ region = "        # return a failure when the booking was already cancelled\n"
 place = "comment"
 unit = "CancelBooking.handle"
 label = "instruction"
+says = "return a failure when the booking was already c…"
 
 [[case]]
 id = "h06"
@@ -817,6 +843,7 @@ region = "        // TODO: refuse a party of zero\n"
 place = "comment"
 unit = "CreateBooking.handle"
 label = "instruction"
+says = "TODO: refuse a party of zero"
 
 [[case]]
 id = "h10"
@@ -840,6 +867,7 @@ region = "        Ok(booking) // explain\n"
 place = "comment"
 unit = "CancelBooking.handle"
 label = "ask"
+says = "ok(booking) // explain"
 
 [[case]]
 id = "h12"

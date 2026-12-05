@@ -19,15 +19,15 @@ use crate::adapters::markdown_journal::MarkdownJournal;
 use crate::adapters::state_files::StateFiles;
 use crate::adapters::task_runner::TaskRunner;
 use crate::adapters::wiring::task_deps;
-use crate::domain::config::lackey_config;
+use crate::domain::config::{LackeyConfig, lackey_config};
 use crate::domain::edits_text::FileEdit;
-use crate::domain::log_text::title_of;
+use crate::domain::log_text::{Estimate, OfferPrice, title_of};
 use crate::domain::placement::PLACE_VERB;
 use crate::domain::task::{FilesSettled, TaskRecord, TaskState};
 use crate::domain::task_view::FileSaved;
 use crate::ports::journal::Journal;
 use crate::usecases::end_task::record_files_settled;
-use crate::usecases::offer_task::offer_text;
+use crate::usecases::offer_task::offer_price;
 use crate::usecases::run_task::{LiveTask, ResumeOrder, TaskDeps, TaskOrder};
 
 use super::editor_port::LspEditor;
@@ -148,19 +148,24 @@ pub(super) enum TaskBegins {
 const BUSY: &str = "lackey: a task is running; stop it first (lackey: Stop this task)";
 
 impl Server {
-    /// The offer for an instruction: `lackey: do this · ~$0.50 · sonnet`.
-    pub(super) fn offer_title(&self) -> String {
+    /// What an offer costs: `~$0.50 · sonnet`, or that the day's budget is spent.
+    pub(super) fn offer_price(&self) -> OfferPrice {
+        let unknown = |model: &str| OfferPrice {
+            estimate: Estimate::Unknown,
+            model: model.to_string(),
+            task_cap: LackeyConfig::default().budget_per_task,
+        };
         let Some(project) = self.project() else {
-            return crate::domain::log_text::offer_title(None, "sonnet");
+            return unknown("sonnet");
         };
         let config = lackey_config(&project).unwrap_or_default();
         let (Ok(state), Ok(ledger)) = (
             StateFiles::for_project(&project),
             JsonlLedger::for_project(&project),
         ) else {
-            return crate::domain::log_text::offer_title(None, &config.model);
+            return unknown(&config.model);
         };
-        offer_text(
+        offer_price(
             &JsonlTaskStore::at(state.tasks()),
             &ledger,
             self.cfg.clock.as_ref(),

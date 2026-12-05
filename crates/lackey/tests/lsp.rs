@@ -112,7 +112,7 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
     );
     let titles = s.titles(FILE, 5);
     for title in [
-        "lackey: do this · ~$0.50 · sonnet",
+        "lackey: do this: \u{201c}cancelling less than two hours before the slot…\u{201d} · ~$0.50 · sonnet",
         "lackey: Show code",
         "lackey: Dismiss",
         "lackey: this was a claim",
@@ -438,7 +438,7 @@ fn a_stub_is_offered_by_rule_with_no_jev() {
     assert!(
         marks[0]
             .message
-            .starts_with("I can do this · ~$0.50 · sonnet"),
+            .starts_with("I can do this: fill in tax · ~$0.50 · sonnet"),
         "{marks:?}"
     );
     assert_eq!(marks[0].range.start.line, 4);
@@ -469,6 +469,43 @@ fn a_stub_typed_before_the_server_saw_the_file_is_offered() {
 }
 
 #[test]
+fn an_ask_typed_over_two_saves_is_offered_whole() {
+    let before = "def total(cart):\n    return 1\n";
+    let project = TempProject::with(&[("src/cart.py", before)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::default()),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    let first = format!("{before}\n\n# Refuse it.\n");
+    s.type_text("src/cart.py", &first);
+    s.marks_until("src/cart.py", |marks| {
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
+    });
+    s.type_text("src/cart.py", &format!("{first}# Say so in the failure.\n"));
+    let marks = s.marks_until("src/cart.py", |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.contains("Say so in the failure"))
+    });
+    let offer = marks
+        .iter()
+        .find(|m| m.message.starts_with("I can do this"))
+        .unwrap();
+    let first_line = offer.message.lines().next().unwrap();
+    assert!(
+        first_line.starts_with("I can do this: \u{201c}refuse it\u{201d}"),
+        "{first_line}"
+    );
+    s.stop();
+}
+
+#[test]
 fn a_stub_and_its_comment_on_one_line_offer_one_row_of_each() {
     let project = TempProject::with(&[("src/cart.py", "def total(cart):\n    return 1\n")]);
     let jev = Arc::new(StubJev::saying("instruction", 0.9, 0.9));
@@ -495,7 +532,7 @@ fn a_stub_and_its_comment_on_one_line_offer_one_row_of_each() {
     assert_eq!(offers, 1, "{marks:?}");
     let titles = s.titles("src/cart.py", 6);
     for title in [
-        "lackey: do this · ~$0.50 · sonnet",
+        "lackey: do this: fill in tax · ~$0.50 · sonnet",
         "lackey: Dismiss",
         "lackey: this was an instruction",
     ] {
@@ -4016,20 +4053,20 @@ fn an_instruction_jev_says_continues_is_offered_as_a_resume() {
         .find(|mark| mark.range.start.line == 3)
         .unwrap();
     assert_eq!(
-        mark.message,
-        "I can do this \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}"
+        mark.message.lines().next().unwrap(),
+        "I can do this: \u{201c}and log each refusal\u{201d} \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}"
     );
     let titles = s.titles(ASKED_IN, 4);
     assert_eq!(
         titles[0],
-        "lackey: do this \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}",
+        "lackey: do this: \u{201c}and log each refusal\u{201d} \u{b7} continues \u{201c}refuse cancellations under two hours\u{201d}",
         "{titles:?}"
     );
     assert!(
-        titles[1].starts_with("lackey: do this as a new task \u{b7} ~$"),
+        titles[1].starts_with("lackey: do this as a new task: "),
         "{titles:?}"
     );
-    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    s.run_action(ASKED_IN, 4, "lackey: do this: ");
     s.shown_message("lackey: done \u{b7} and log each refusal");
     let requests = a.agent.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 2);
@@ -4062,7 +4099,7 @@ fn a_continue_on_a_session_that_is_gone_says_so_and_as_a_new_task_stays_on_the_l
     s.marks_until(ASKED_IN, |marks| {
         marks.iter().any(|mark| mark.message.contains("continues"))
     });
-    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    s.run_action(ASKED_IN, 4, "lackey: do this: ");
     s.shown_message(
         "lackey: the earlier task could not be continued (its session is gone) \u{b7} nothing was spent \u{b7} do this as a new task",
     );
@@ -4076,7 +4113,7 @@ fn a_continue_on_a_session_that_is_gone_says_so_and_as_a_new_task_stays_on_the_l
             .any(|title| title.starts_with("lackey: do this as a new task")),
         "{titles:?}"
     );
-    s.run_action(ASKED_IN, 4, "lackey: do this \u{b7} continues");
+    s.run_action(ASKED_IN, 4, "lackey: do this: ");
     let refused = s.shown_message("lackey: task ");
     assert!(
         refused.ends_with("cannot be continued \u{b7} do this as a new task"),
@@ -4122,10 +4159,7 @@ fn after_a_task_that_failed_an_instruction_is_offered_only_as_a_new_task() {
         .filter(|title| title.starts_with("lackey: do this"))
         .collect();
     assert_eq!(offers.len(), 1, "{titles:?}");
-    assert!(
-        offers[0].starts_with("lackey: do this \u{b7} ~$"),
-        "{titles:?}"
-    );
+    assert!(offers[0].starts_with("lackey: do this: "), "{titles:?}");
     a.s.stop();
 }
 
@@ -4144,10 +4178,7 @@ fn an_instruction_jev_says_is_new_work_is_offered_as_always() {
         .filter(|title| title.starts_with("lackey: do this"))
         .collect();
     assert_eq!(offers.len(), 1, "{titles:?}");
-    assert!(
-        offers[0].starts_with("lackey: do this \u{b7} ~$"),
-        "{titles:?}"
-    );
+    assert!(offers[0].starts_with("lackey: do this: "), "{titles:?}");
     s.run_action(ASKED_IN, 4, "lackey: do this");
     s.shown_message("lackey: done \u{b7} and log each refusal");
     let requests = a.agent.requests.lock().unwrap().clone();
@@ -4186,7 +4217,11 @@ fn with_no_jev_an_instruction_where_a_task_finished_is_offered_only_as_a_new_tas
         .find(|mark| mark.range.start.line == 8)
         .unwrap();
     assert!(
-        mark.message.ends_with("\u{b7} continuing needs Jev"),
+        mark.message
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with("\u{b7} continuing needs Jev"),
         "{marks:?}"
     );
     let titles = s.titles(CART, 9);
@@ -4196,7 +4231,7 @@ fn with_no_jev_an_instruction_where_a_task_finished_is_offered_only_as_a_new_tas
         .collect();
     assert_eq!(offers.len(), 1, "{titles:?}");
     assert!(
-        offers[0].starts_with("lackey: do this as a new task \u{b7} ")
+        offers[0].starts_with("lackey: do this as a new task: ")
             && offers[0].ends_with("\u{b7} continuing needs Jev"),
         "{titles:?}"
     );

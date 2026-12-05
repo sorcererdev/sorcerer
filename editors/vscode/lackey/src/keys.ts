@@ -9,7 +9,7 @@ export interface TitledAction {
 // One key: the command its chords call, the chords (the same letters as the Neovim plugin's
 // `<leader>m` keys, after `ctrl+m`), the title of the server's action it runs and what to say
 // when the line offers none. `prefix`: any action whose title starts with `title`
-// (an offer carries its price: `lackey: do this · ~$0.50 · sonnet`). `choose`: the matching
+// (an offer carries its price: `lackey: do this: “…” · ~$0.50 · sonnet`). `choose`: the matching
 // actions are listed to pick from (the four labels) instead of the first one run.
 export interface Key {
   command: string;
@@ -57,8 +57,8 @@ export const UNDO_LAST = 'lackey.keys.undoLast';
 // needsPick is whether a key asks which action to run: it chooses and the line has more than
 // one match. One match runs directly.
 //
-// Example: do this on a line offering `lackey: do this · continues "…"` and `lackey: do this
-// as a new task · …` needs a pick; on a line offering only `lackey: do this · ~$0.50` it does not.
+// Example: do this on a line offering `lackey: do this: “…” · continues “…”` and `lackey: do this
+// as a new task: “…” · …` needs a pick; on a line offering only `lackey: do this: “…” · ~$0.50` it does not.
 export function needsPick(matching: readonly unknown[], key: Pick<Key, 'choose'>): boolean {
   return key.choose === true && matching.length > 1;
 }

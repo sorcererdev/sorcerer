@@ -80,7 +80,10 @@ Everything a newcomer needs, in order. The rest of this chapter is reference.
    ```
 
    Stop typing. About two seconds later a faint hint appears on the line:
-   `I can do this · ~$0.50 · sonnet`. Press `<leader>ma` (VS Code: `ctrl+m a`) to run
+   `I can do this: “add a median(prices) function that returns the…” · ~$0.50 · sonnet`: your own
+   words (the first sentence of your ask, cut at 48 characters), then the price. Hover it for the rest: what you wrote and where, that
+   lackey would run one Claude Code task with those words as its instruction (model, price,
+   the per-task cap, edits unsaved), how Jev read it, and the keys. Press `<leader>ma` (VS Code: `ctrl+m a`) to run
    it. The status line says what the task does; if it wants to run a command it asks you first
    (*Allow once* or *Deny*; denying is fine). Its change lands in your buffer, unsaved. When it
    ends, a `✦ lackey changed this line in task "…"` mark sits on the changed line:
@@ -197,7 +200,7 @@ your editor prints the source `lackey:` before it where it shows one):
 |---|---|---|
 | a question | before you save, a faint hint, `a question · I answer it when you save`. Then, by where the answer went: written below, a faint `answered below` with its cost and time; in a note, `answered in 2026-12-03-where-is-total-called.md · <key> opens it`; waiting (no Jev), `<the answer>` (a long one, its first sentence and `“lackey: Move to a note” shows the whole answer`). The cited code on hover | *Show code*; below: *Move to a note*; in a note: *Open the answer*, *Put inline*; waiting: *Put inline*, *Move to a note*. *Dismiss* (an answer written below is taken out with it) |
 | a claim | before you save, a faint hint, `I check this when you save`; then `holds`, `does not hold: <why>` or `cannot tell: <why>` | *Show code*, *Dismiss*; a claim that does not hold also offers the task |
-| an instruction | a faint hint, `I can do this · ~$0.50 · sonnet` | `lackey: do this · ~$0.50 · sonnet`, *Dismiss* |
+| an instruction | a faint hint, `I can do this: “<your words>” · ~$0.50 · sonnet` (for an empty body lackey fills in by rule, `I can do this: fill in total_in_cents · …`); the hover says the rest | `lackey: do this: “<your words>” · ~$0.50 · sonnet`, *Dismiss* |
 
 Nothing runs a task by itself: an instruction is only offered, with its price (the median of
 your finished tasks once there are five, else `estimate_start`). Every classified region also
@@ -661,11 +664,12 @@ decides, with the earlier instruction, its last words and the files it changed b
 Jev says it carries the task on, the offer reads
 
 ```
-lackey: do this · continues "rename Order to Purchase everywhere"
-lackey: do this as a new task · ~$0.50 · sonnet
+lackey: do this: “now the tests too” · continues “rename Order to Purchase everywhere”
+lackey: do this as a new task: “now the tests too” · ~$0.50 · sonnet
 ```
 
-The first resumes the earlier task's Claude Code session, so the agent remembers what it did
+The quoted words are your ask whole (the lines of the comment up to a blank line, so an ask
+you typed over several saves is one), not an older comment above it and not lines lackey wrote. The first resumes the earlier task's Claude Code session, so the agent remembers what it did
 and why; every permission and fence is passed again, as on any resume. The second starts a
 fresh session, as always. When Jev says the instruction is new work, only the usual *do this*
 is offered. Without Jev nothing decides in its place: only *do this as a new task* is offered,
