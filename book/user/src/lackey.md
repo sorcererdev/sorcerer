@@ -80,7 +80,7 @@ Everything a newcomer needs, in order. The rest of this chapter is reference.
    ```
 
    Stop typing. About two seconds later a faint hint appears on the line:
-   `lackey: I can do this · ~$0.50 · sonnet`. Press `<leader>ma` (VS Code: `ctrl+m a`) to run
+   `I can do this · ~$0.50 · sonnet`. Press `<leader>ma` (VS Code: `ctrl+m a`) to run
    it. The status line says what the task does; if it wants to run a command it asks you first
    (*Allow once* or *Deny*; denying is fine). Its change lands in your buffer, unsaved. When it
    ends, a `✦ lackey changed this line in task "…"` mark sits on the changed line:
@@ -141,7 +141,12 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   is smaller`); the failed call's row in the
   project's ledger (`.sorcerer/state/ledger.jsonl`) says why. So `Fill this in` under an empty
   `## Example` heading is offered, and the same words in a finished section, or `TODO(ada):
-  later`, are not. A fenced file never goes, as a region or in the session's changes. It acts
+  later`, are not. Deleting lines is never a region: it leaves nothing new of yours to ask
+  about. So deleting a question and the answer lackey wrote under it leaves the code after them
+  alone, and deleting a line from a comment does not send the rest of it (an old `TODO`, a doc
+  comment, lackey's answer) to Jev. Deleting a line of a question does not ask it again; change
+  a word in it for that. Emptying a function's body does not offer to fill it either. A region's mark goes when its text does, at the
+  next look. A fenced file never goes, as a region or in the session's changes. It acts
   when Jev gives the kinds other than aside together at least 0.25 and "now" at least 0.12
   (low cuts, set on a labelled corpus where Jev keeps most of its weight on aside even for real
   asks); anything else is nothing and shows nothing. A body that does nothing yet is an
@@ -161,10 +166,11 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   three sentences, the code cited as `path:line`, Read, Grep and Glob only; sonnet, at most $0.25
   a call), and each claim is checked by the claim checker scry uses (haiku, Jev's guards, sonnet
   when they doubt, or when the cited code is larger than Jev can read: then the reply ends
-  saying the strong model checked because Jev could not read the cited code). While a call runs its line says `⟳ lackey: researching…` (a claim:
-  `checking…`) and the status line `researching: <the question>`, so you know something is
+  saying the strong model checked because Jev could not read the cited code). While a call runs the line you wrote says `⟳ lackey: researching…` (a claim:
+  `checking…`): the first line of what you changed last in the comment or paragraph since
+  lackey last looked, not the top of the block holding it, and the status line `researching: <the question>`, so you know something is
   spending (the hint that it is answered at save goes while it runs); saving again meanwhile does not ask the same question twice. A call that fails says
-  why on its line, `lackey: could not answer: <why> · save to ask again`, and the next save
+  why on its line, `could not answer: <why> · save to ask again`, and the next save
   asks again.
 
   **Where an answer goes** is Jev's call, made per answer: inline (a fact, a yes or no, one to
@@ -184,13 +190,14 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   on its line, as it did before placement, with both actions below. A placement costs about
   as much as a triage and counts under `triage_per_day`.
 
-What you see, in the margin (diagnostics of source `lackey`):
+What you see, in the margin (diagnostics of source `lackey`; the text below is the message, and
+your editor prints the source `lackey:` before it where it shows one):
 
 | region | the mark | its code actions |
 |---|---|---|
-| a question | before you save, a faint hint, `lackey: a question · I answer it when you save`. Then, by where the answer went: written below, a faint `lackey: answered below` with its cost and time; in a note, `lackey: answered in 2026-12-03-where-is-total-called.md · <key> opens it`; waiting (no Jev), `lackey: <the answer>` (a long one, its first sentence and `“lackey: Move to a note” shows the whole answer`). The cited code on hover | *Show code*; below: *Move to a note*; in a note: *Open the answer*, *Put inline*; waiting: *Put inline*, *Move to a note*. *Dismiss* (an answer written below is taken out with it) |
-| a claim | before you save, a faint hint, `lackey: I check this when you save`; then `lackey: holds`, `does not hold: <why>` or `cannot tell: <why>` | *Show code*, *Dismiss*; a claim that does not hold also offers the task |
-| an instruction | a faint hint, `lackey: I can do this · ~$0.50 · sonnet` | `lackey: do this · ~$0.50 · sonnet`, *Dismiss* |
+| a question | before you save, a faint hint, `a question · I answer it when you save`. Then, by where the answer went: written below, a faint `answered below` with its cost and time; in a note, `answered in 2026-12-03-where-is-total-called.md · <key> opens it`; waiting (no Jev), `<the answer>` (a long one, its first sentence and `“lackey: Move to a note” shows the whole answer`). The cited code on hover | *Show code*; below: *Move to a note*; in a note: *Open the answer*, *Put inline*; waiting: *Put inline*, *Move to a note*. *Dismiss* (an answer written below is taken out with it) |
+| a claim | before you save, a faint hint, `I check this when you save`; then `holds`, `does not hold: <why>` or `cannot tell: <why>` | *Show code*, *Dismiss*; a claim that does not hold also offers the task |
+| an instruction | a faint hint, `I can do this · ~$0.50 · sonnet` | `lackey: do this · ~$0.50 · sonnet`, *Dismiss* |
 
 Nothing runs a task by itself: an instruction is only offered, with its price (the median of
 your finished tasks once there are five, else `estimate_start`). Every classified region also
@@ -207,7 +214,8 @@ A mark lives on its text: it moves when lines are added above it, and goes once 
 words. A checkout or a pull (`.git/HEAD` moved) starts every look over, saying nothing.
 
 **While a task runs**, its line says so from the start (`⟳ lackey: working…`), and the mark stays
-on that line, the line where you asked, until the task ends, even while it writes other files;
+on that line, the line you wrote (the first line of what you changed last in the comment or
+paragraph since lackey last looked, not the top of the block holding it), until the task ends, even while it writes other files;
 lines added or removed above it, by you or by the task, carry it along. It
 says how far along the task is, what it does now, what it has spent and how long it has run:
 
@@ -531,7 +539,7 @@ reading and searching your files, running commands. What it may not do:
 | `mark` | a line in the margin of a file, with hover text |
 | `ghost` | grey lines under a line, not in the buffer: a line you may want to type |
 | `write_file` | the change in your buffer, undoable |
-| `note` | a reply for you, placed by Jev like an answer: written under your instruction (a short one) or added to the task's note beside your code (see [Notes](#notes)); without Jev it waits on the instruction's line, `lackey said more: …`, with *Put inline* and *Move to a note*. Placed, the instruction's line says where (`lackey: said below`, `lackey: said in t3-….md · <key> opens it`) and offers the other place, and *Dismiss what lackey said* (text written under the instruction is taken out with it) |
+| `note` | a reply for you, placed by Jev like an answer: written under your instruction (a short one) or added to the task's note beside your code (see [Notes](#notes)); without Jev it waits on the instruction's line, `lackey said more: …`, with *Put inline* and *Move to a note*. Placed, the instruction's line says where (`said below`, `said in t3-….md · <key> opens it`) and offers the other place, and *Dismiss what lackey said* (text written under the instruction is taken out with it) |
 | `ask` | a question for you, any length, with no options or two to four and a default: placed by Jev like a `note` and answered in your own words under it (see [Questions](#questions)) |
 
 When it ends a turn with text, nothing it says is dropped: Jev sorts the text into a
@@ -593,7 +601,7 @@ box, no picker (the picker is only for a command's permission).
   note, everything after the question up to the next `## lackey asks` or the end, except what
   lackey itself added there since (a report of the task's): only your lines are the answer. The question
   carries the mark `lackey waits for your answer: type it below, or pick one`, and your
-  answer the hint `lackey: your answer · <leader>ma sends it`. *lackey: send this answer*
+  answer the hint `your answer · <leader>ma sends it`. *lackey: send this answer*
   (`<leader>ma`, `ctrl+m a`) sends it; saving never does. When the agent gave options, each is
   an action on the question (*lackey: answer "keep the table"*), and so is its default
   (*answer with its default (keep the table)*). *Dismiss* (`<leader>mlx`) closes the question:
@@ -633,7 +641,7 @@ box, no picker (the picker is only for a command's permission).
 - **An answer written somewhere else.** Text you write away from the question (under the
   instruction while the question is in the note, say) is not the answer by position. While a
   task waits, Jev is asked one more yes-or-no about each new piece of text: is this the answer
-  to the open question? When it says yes, the text's line says `lackey: this reads as your
+  to the open question? When it says yes, the text's line says `this reads as your
   answer to "…" · its action sends it` and offers *lackey: send this as your answer to "…"*
   in place of *do this*, and the do-this key (`<leader>ma`, `ctrl+m a`) runs it. It is never
   sent unasked, and saving sends nothing. Once it is sent, or the question is answered another

@@ -162,12 +162,16 @@ connections answered at once; past that a connection is closed unanswered.
   change unsaved; `TaskPlace`, `task_prompt`).
 - `region.rs`: `Region` (id from the file and the squashed text, `RegionPlace`: comment,
   prose, stub, hunk), `found_in` (where its lines are now, nearest its old place; `None` once
-  they changed), `region_id`.
+  they changed), `asked_at` (the line the person changed last, counted from the region's first;
+  `#[serde(default)]`, so a record kept before it reads as 0, the first line), `asked_on` (sets
+  it), `asked_line` (`found_in`'s start plus `asked_at`: where a working mark goes), `region_id`.
 - `cutting.rs`: `Shape`, `ShapeUnit`, `persons_changed_lines` (over `similar`: the changed
   lines less a line a tool landed, a line already in the file, a change that is the same text
   once `layout_free` takes out whitespace, brackets, commas, semicolons and quote marks, a line
-  of layout only; a deletion is the line after it unless every deleted line is still in the
-  file), `regions_of` (comment
+  of layout only; a deletion gives no line at all (`Change::persons_lines` reads only the new
+  range), so deleting a question and lackey's answer never makes the code after them a region,
+  and deleting a line from a comment never re-cuts the rest of it, whose text is all old;
+  `tests/deletions.rs` pins this through the real grammars), `regions_of` (comment
   blocks touching a change (`comment_blocks`: a comment whose `CommentPlace` is `OwnLines` joins
   the one on the line before; one that is `BesideCode`, as in `use a; // why?`, joins nothing
   above it, so a question typed after code is that line alone and never takes in a doc comment
@@ -178,7 +182,9 @@ connections answered at once; past that a connection is closed unanswered.
   (`without_lone_headings`, with `Shape::is_heading`: a `@heading` line, or
   `triage_context::is_heading` in a file no language read), so a new note's `# Questions` over a
   question is not a second region answered twice; over the code lines, stubs, and the rest as hunks
-  of at most 40 lines with a letter in them). `Shape` holds `comments` (each a `CommentLines`: its
+  of at most 40 lines with a letter in them; each region is `asked_on` its `last_changed_line`:
+  the first line, inside it, of the last changed run touching it, so a question added under a doc
+  comment is asked on its own line and a stub typed whole on its first). `Shape` holds `comments` (each a `CommentLines`: its
   lines, its `CommentPlace` and its `column`), `units`, `prose`, `headings` and `has_language` (a language
   covers the file and its grammar parsed it).
 - `triage.rs`: `Kind`, `Triaged`, `KIND_CUT` (0.25: the kinds other than aside together) and
@@ -665,8 +671,9 @@ answered while a task runs keeps both lines. `send_working` reads the places and
 without letting go of the lock (`send_newest`, `server_state.rs`): the main thread follows an
 edit while the task's thread writes, and a list read before the other thread's change could
 otherwise be sent after it, leaving the editor with a stale list. `LineWatch` draws `⟳ lackey: researching…` (a
-claim: `checking…`) on the region's line; `start_task` draws `⟳ lackey: working…` on the
-instruction's line from the moment the task is live (`TASK_WORKING`, ended again when its agent
+claim: `checking…`) on the region's `asked_line`; `start_task` draws `⟳ lackey: working…` on the
+instruction's line (`order_of_region` sets `TaskOrder::line` to the region's `asked_line`, so a
+task's record names that line too) from the moment the task is live (`TASK_WORKING`, ended again when its agent
 fails to start), `LspEditor::progress` sets the home text to `home_text` (`⟳ lackey: 5 of 16 · reading
 booking.py · $0.61 · 4m12s`; the title is the status line's), `write_for_task` draws `⟳ lackey:
 writing…` at the first changed line as the second place, and `task_finished` ends both.
@@ -688,9 +695,9 @@ record's `file` gets the count, the others `other file`), the agent's (`said_mar
 permission choices waiting on a line (`ask_marks`), the agent's questions (`question_marks`:
 `lackey waits for your answer: type it below, or pick one` in the warning colour on the
 question's lines, `waits_text`, the question itself when it waits on its mark; the hint
-`lackey: your answer · <sendAnswer key> sends it` on the typed answer) and a task's replies on their instruction's line, where
-`instruction_lines` finds it now (`task_reply_marks`, `data.reply`: a faint `lackey: said below`,
-`lackey: said in <note> · <key> opens it`, or `lackey said more: …` for one that waits). Ranges end at the end of the last line (`lines_of`, UTF-16).
+`your answer · <sendAnswer key> sends it` on the typed answer) and a task's replies on their instruction's line, where
+`instruction_lines` finds it now (`task_reply_marks`, `data.reply`: a faint `said below`,
+`said in <note> · <key> opens it`, or `lackey said more: …` for one that waits). A mark's message never starts with `lackey: `: the editor prints the source `lackey` before it, so the prefix would show twice (sorcerer.nvim turns the source on for lackey's marks). Ranges end at the end of the last line (`lines_of`, UTF-16).
 
 **The actions** (`commands.rs`): `code_actions` gives, per line, the found regions' actions
 once (`regions_actions`: the offer of the offering region spanning the most lines while no task
