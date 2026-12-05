@@ -228,19 +228,20 @@ pub fn regions_of(file: &str, text: &str, changed: &[Span], shape: &Shape) -> Ve
             .collect()
     };
     let unit_of = |span: Span| innermost_unit(shape, span).map(|unit| unit.name.clone());
-    let mut regions: Vec<Region> = Vec::new();
-    let mut add = |span: Span, place: RegionPlace| {
-        let region = Region::new(file, span, &line_text(span), place, unit_of(span));
-        if !regions.iter().any(|known| known.id == region.id) {
-            regions.push(region);
-        }
-    };
-    let blocks = comment_blocks(&shape.comments);
     let runs: Vec<Span> = changed
         .iter()
         .filter(|run| run.start as usize <= lines.len())
         .copied()
         .collect();
+    let mut regions: Vec<Region> = Vec::new();
+    let mut add = |span: Span, place: RegionPlace| {
+        let region = Region::new(file, span, &line_text(span), place, unit_of(span))
+            .asked_on(last_changed_line(&runs, span));
+        if !regions.iter().any(|known| known.id == region.id) {
+            regions.push(region);
+        }
+    };
+    let blocks = comment_blocks(&shape.comments);
     for run in &runs {
         for block in blocks.iter().filter(|block| overlaps(block, run)) {
             add(*block, RegionPlace::Comment);
@@ -280,6 +281,19 @@ pub fn regions_of(file: &str, text: &str, changed: &[Span], shape: &Shape) -> Ve
     }
     regions.sort_by_key(|region| region.lines.start);
     regions
+}
+
+/// The last line inside the span that a changed run touches, from 1: where the person wrote
+/// what the region asks. The span's first line when no run touches it.
+///
+/// Example: a comment block at lines 1-4 and one changed run, line 4 (a question added under
+/// three lines of doc comment), give line 4.
+fn last_changed_line(runs: &[Span], span: Span) -> u32 {
+    runs.iter()
+        .filter(|run| overlaps(run, &span))
+        .map(|run| run.end.min(span.end))
+        .max()
+        .unwrap_or(span.start)
 }
 
 /// The comments joined into blocks, in file order. A comment that has its lines to itself joins

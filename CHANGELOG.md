@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Lackey's working mark is on the line you wrote.** `⟳ lackey: researching…` and `working…`
+  go on the question or instruction line you last changed, not on the first line of the comment
+  block or paragraph holding it, which could sit above the window or past its edge.
+
 ## 0.16.0 — 2026-12-04
 
 Nothing given to a model is cut to a size any more, units take in their signatures and doc

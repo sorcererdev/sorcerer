@@ -174,8 +174,9 @@ fn place(path: &Path, line: u32, text: &str) -> WorkingPlace {
     }
 }
 
-/// The server as the answer use case's watch: a question says `researching…` on its line, a
-/// claim `checking…`, and the status line names it.
+/// The server as the answer use case's watch: a question says `researching…` on the line the
+/// person wrote it on (`Region::asked_line`), a claim `checking…`, and the status line names
+/// it.
 pub(super) struct LineWatch {
     pub server: Arc<Server>,
     pub path: PathBuf,
@@ -186,8 +187,8 @@ impl ReplyWatch for LineWatch {
     fn begins(&self, record: &RegionRecord) -> bool {
         let line = record
             .region
-            .found_in(&self.text)
-            .map_or(record.region.lines.start, |found| found.start);
+            .asked_line(&self.text)
+            .unwrap_or(record.region.lines.start);
         let (inline, doing) = match record.acting_kind() {
             Some(Kind::Claim) => (CHECKING, "checking"),
             _ => (RESEARCHING, "researching"),
