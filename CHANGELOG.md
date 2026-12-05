@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Tests in the editor and on the command line.** `spellbook test FILE:LINE` runs the tests for
+  the code there (the tests in its test file that call it), `spellbook test FILE` a file's,
+  `--last` and `--failed` again, and `spellbook tests-for` says where they are; the results are
+  drawn the same way in the terminal, in Neovim (`<leader>mt`, `mT`, `mj`, `mr`) and in VS Code
+  (`ctrl+m t`, `ctrl+m shift+t`, `ctrl+m j`, `ctrl+m r`), and failures are diagnostics. Where tests
+  live, what a test is and how the runner is called come from the language's `[test]` table and a
+  `queries/tests.scm`, which a pack or your project writes (none ships). The editor runs them only
+  after `spellbook trust`, which now lists the `[test]` commands.
+
 ## 0.16.0 — 2026-12-04
 
 Nothing given to a model is cut to a size any more, units take in their signatures and doc

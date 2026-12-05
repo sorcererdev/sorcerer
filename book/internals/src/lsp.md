@@ -225,6 +225,16 @@ what a line offers.
   no code action are `src/reviewKeys.ts`: review this file now sends `scry.review` to the
   folder's client, list findings opens Problems.
 
+**Tests.** `t` (the tests for the code under the cursor), `T` (the file's tests), `j` (go to the
+tests and back) and `r` (show or hide the results) sit right under the prefix, and again in
+spellbook's group (`bt`, `bT`, `bj`, `br`). `t` and `T` run the server's `spellbook: Test here`
+and `spellbook: Test this file` actions; `j` asks `spellbook.testsFor` itself with `editorPicks`
+so it can show a list when there are several places and open a file not there yet; `r` draws
+`spellbook.testResults`. The results are drawn by spellbook's server
+(`sorcerer/testRun`, see [Spellbook](spellbook.md#tests)); the editors only lay the lines out and
+colour each role: sorcerer.nvim's `lua/sorcerer/spellbook_tests.lua` (the `spellbook://tests`
+buffer), VS Code's spellbook extension (a read-only `spellbook-tests:results` document).
+
 **Undo the last change** crosses the tools. Neovim: `lua/sorcerer/last_change.lua` wraps
 Neovim's `workspace/applyEdit` handler once (`M.setup`) and remembers each edit conjure, lackey
 or spellbook lands (`M.record`: the tool, each buffer's first changed row and its `changedtick`
