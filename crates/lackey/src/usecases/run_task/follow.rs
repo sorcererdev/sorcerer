@@ -147,6 +147,11 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
         } => live.used(message_id, model, *usage),
         AgentEvent::Thinking => show_activity(live, "thinking", deps),
         AgentEvent::Trouble { what } => show_activity(live, &trouble_text(what), deps),
+        AgentEvent::Compacting => {
+            // the summary does not hold the files' texts: a write needs a whole read again
+            live.forget_seen_files();
+            show_activity(live, &trouble_text("compacting the conversation"), deps);
+        }
         AgentEvent::Composing { tool, path, lines } => {
             show_composing(live, tool, path, *lines, deps);
         }

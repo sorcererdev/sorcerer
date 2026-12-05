@@ -253,7 +253,8 @@ fn read_response(input: &Value) -> Value {
         "type": "text",
         "file": {
             "filePath": full.to_string_lossy(),
-            "content": shown.concat(),
+            // as claude 2.1.332's `Read` shows a file: CRLF as LF, no byte-order mark
+            "content": shown.concat().replace("\r\n", "\n").trim_start_matches('\u{feff}'),
             "numLines": shown.len(),
             "startLine": start,
             "totalLines": lines.len(),

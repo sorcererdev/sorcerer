@@ -129,7 +129,7 @@ pub fn answer_message_text(place: &ResumePlace) -> String {
 fn unsaved_writes_text(unsaved: &[String]) -> Option<String> {
     (!unsaved.is_empty()).then(|| {
         format!(
-            "These files hold your writes in the editor, not yet saved; Read shows their old text on the disk, so do not re-do them: {}",
+            "These files hold your writes in the editor, not yet saved; Read shows their old text on the disk, so do not re-do them. You may write_file over what you wrote; when the person or lackey changed one since, change it with edit_file (Read will not show the change): {}",
             unsaved.join(", ")
         )
     })
@@ -251,7 +251,9 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("They answered, in their words:\n\nkeep the table, but add a TODO"));
-        assert!(text.contains("so do not re-do them: models/order.txt, billing/invoice.txt"));
+        assert!(
+            text.contains("(Read will not show the change): models/order.txt, billing/invoice.txt")
+        );
         assert!(text.ends_with("Files may have changed since you stopped: read before you write."));
     }
 

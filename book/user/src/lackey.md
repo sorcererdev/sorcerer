@@ -571,18 +571,24 @@ reads files from the disk, so it cannot read your unsaved buffer whole, and it c
 with `edit_file`, which works on the buffer's text.
 
 **It writes over only what it has read.** `write_file` replaces a file's whole text, so it is
-refused for an existing file the agent has not seen whole in this run, as the file is now. Two
-things count: the agent read all of it with its own `Read` (a read of some lines, with an offset
-or a limit, does not; nor does a subagent's read, `cat` through a command, or the text a refusal
-or a diff of your edits shows it, since Claude Code can shorten a long tool result), or it wrote
-that text itself. A resumed task (after you answered its question) starts having seen nothing,
-since the files may have changed while it waited. Without this, a task that had read 16 lines
-of a 161-line file once replaced the file with the word `PLACEHOLDER`. For a small change, a
-file too long to read whole, or a file with your unsaved edits, the agent uses `edit_file`: it
-names the exact text to replace, which must be in the file exactly once (else the edit is
+refused for an existing file unless the file now holds a text the agent has seen whole: one it
+read all of with its own `Read` in this run, one it wrote itself (in this run or before you
+answered its question: its session still holds the write), or one where lackey added its own
+lines (a question under your instruction) to a text it had seen. Nothing else counts: not a
+read of some lines (an offset or a limit), not a subagent's read, not `cat` through a command,
+and not the text a refusal or a diff of your edits shows it, since Claude Code can shorten a
+long tool result. When Claude Code compacts a long conversation into a summary, everything the
+agent had seen is forgotten. Without this, a task that had read 16 lines of a 161-line file
+once replaced the file with the word `PLACEHOLDER`. For a small change, a file too long to read
+whole, or a file your editor holds with changes you have not saved, the agent uses `edit_file`:
+it names the exact text to replace, which must be in the file exactly once (else the edit is
 refused, saying whether the text was missing or found more than once), and needs no read of the
-whole file. A new file needs no read. A file that is not UTF-8 text (or cannot be read) is
-never written or edited.
+whole file. Line endings do not get in its way: it finds text copied from `Read` (which shows
+CRLF as LF) in a CRLF file and writes in the file's own line endings. A new file needs no read.
+A file that is not UTF-8 text (or cannot be read) is never written or edited.
+
+Telling a subagent's `Read` from the agent's needs Claude Code 2.1.309 or later (its hook input
+marks a subagent's call); `lackey doctor` warns on an older one.
 
 **Your instruction stays.** The agent is told to leave the comment or text that asked for the
 task where it is: lackey places its replies and questions under it, and you remove it when you
@@ -776,7 +782,7 @@ local day a row.
 | `lackey answer TASK "text"` | answers a task that waits on its question (`lackey log` shows it `waiting`): its Claude Code session runs again with your answer, under the same cap; changes are written to the disk and what it said is printed, as for a task from the terminal. Refused while another task runs, when the day's cap is spent, or with under $0.05 of the task's cap left. A task left `running` by a lackey that was killed does not count as running: the next answer finds its process gone and records it `interrupted`. If Claude no longer has the session (it deletes old ones), it says `lackey: that session is gone · your answer is offered as a new task`: write the question and your answer as a new instruction. If Claude ends before it takes the answer for any other reason (or says a gone session in words lackey does not know), it says `lackey: claude ended before it took your answer (…) · nothing was spent · the task still waits`, with Claude's own words in the brackets: the task keeps its question and you can answer again. Both exit 1 |
 | `lackey cost [--since YYYY-MM-DD] [--json]` | what it spent, a day a row: triage, answers, checks, tasks |
 | `lackey log [N]` | the last tasks: id, state, files, cost, place, title |
-| `lackey doctor` | whether it can run here: `claude` (tasks need it), the provider (questions and claims), Jev's key, the config, the ledger, the records, trust. Each row is `ok`, `warn` (lackey runs but does less: no provider answers no question, no `JEV_API_KEY` offers only empty bodies; get a free key at typesafe.ai) or `FAIL`; it exits 2 only on a `FAIL` |
+| `lackey doctor` | whether it can run here: `claude` (tasks need it; `warn` below 2.1.309, which cannot mark a subagent's reads), the provider (questions and claims), Jev's key, the config, the ledger, the records, trust. Each row is `ok`, `warn` (lackey runs but does less: no provider answers no question, no `JEV_API_KEY` offers only empty bodies; get a free key at typesafe.ai) or `FAIL`; it exits 2 only on a `FAIL` |
 | `lackey trust [--revoke]` | trusts the project for the editor's server, as `scry trust` does |
 | `lackey mcp`, `lackey hook EVENT` | the helpers a task's agent runs; not for you |
 

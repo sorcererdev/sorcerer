@@ -80,7 +80,13 @@ fn read_on_disk(root: &std::path::Path, path: &str, start: u64, limit: Option<u6
         start_line: start,
         lines_shown: shown.len() as u64,
         total_lines: lines.len() as u64,
-        text: shown.concat(),
+        // as claude 2.1.332's `Read` shows a file: CRLF as LF, no byte-order mark
+        text: shown
+            .concat()
+            .replace("\r\n", "\n")
+            .trim_start_matches('\u{feff}')
+            .to_string(),
+        cut: false,
     }
 }
 

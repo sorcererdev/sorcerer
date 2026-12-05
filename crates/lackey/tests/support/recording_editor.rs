@@ -114,6 +114,16 @@ impl Editor for RecordingEditor {
         }
     }
 
+    /// A buffer the person or a task typed in that is not the disk's text.
+    fn holds_unsaved(&self, file: &Path) -> bool {
+        let disk = std::fs::read_to_string(self.root.join(file)).ok();
+        self.buffers
+            .lock()
+            .unwrap()
+            .get(file)
+            .is_some_and(|buffer| Some(buffer) != disk.as_ref())
+    }
+
     fn file_now(&self, file: &Path) -> FileNow {
         match self.buffers.lock().unwrap().get(file) {
             Some(text) => FileNow::Text(text.clone()),

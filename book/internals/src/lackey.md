@@ -131,8 +131,21 @@ connections answered at once; past that a connection is closed unanswered.
   the journal with one more) and `lines_added_and_taken` (over `similar`).
 - `mediums.rs`: the seven tools and the permission tool (`tool_definitions`: names, descriptions,
   JSON schemas), `ToolCall` and `tool_call_of`, `Ask`, `AskWay`, `MarkSeverity`, `is_a_medium`.
-- `seen_files.rs`: what the agent has seen of each file in a run (bug #16). Two things count,
-  and nothing else: a whole `Read` of the main agent's, and the agent's own landed write.
+- `seen_files.rs`: what the agent has seen of each file (bug #16). Three things count, and
+  nothing else: a whole `Read` of the main agent's (kept for the run), the agent's own landed
+  write, and lackey's own lines over a text the agent had seen whole (`changed_by_lackey`: a
+  question placed under the instruction). Writes are kept on the task's record
+  (`TaskRecord::written_texts`, `WrittenTexts`), so a resumed run, whose session still holds
+  the writes, may write over them again: the demo's resumed task changes the files it wrote,
+  unsaved, before its question. Texts are kept as `TextKey`s (SHA-256 of the text with CRLF as
+  LF, a leading byte-order mark and one final newline left out: claude's `Read` drops the first
+  two, an editor may add the last), so the record stays small. A file is seen while it holds
+  any text seen, so a person's change taken back (an answer sent and taken out) brings the
+  credit back. `SeenFiles::forget` empties all of it, the record's too, when claude compacts
+  the conversation (`AgentEvent::Compacting`, from a `status` of `compacting` or a
+  `compact_boundary`; `follow.rs`): the summary does not hold the texts. claude 2.1.332 also
+  clears old tool results (`[Old tool result content cleared]`) with no event lackey sees; a
+  read whose result was cleared still counts, which is the one gap left.
   `FileRead` is one `Read` as its `PostToolUse` hook reports it (`of_hook_input`: claude's
   `tool_response.file`, `filePath`, `startLine`, `numLines`, `totalLines` and `content`, the
   same object a session file keeps as `toolUseResult`); `covers()` is `ReadCovers::WholeFile`
@@ -140,10 +153,16 @@ connections answered at once; past that a connection is closed unanswered.
   `agent_id` as "present only when the hook fires from within a subagent … absent for the main
   thread", with `agent_type` beside it (alone, `agent_type` marks the main thread of an
   `--agent` session, which lackey never starts), so either field present means no credit.
-  `SeenFiles` keeps, per path relative to the root, the last text read whole and the last text
-  written (both: in the editor a write is unsaved, and a `Read` after it shows the disk's older
-  text); `seen(path, now)` (line endings and a final newline aside, as the editor reports them)
-  is `Seen::Whole`, `WholeBeforeItChanged` or `NotWhole`. What lackey hands over does not count:
+  The oldest claude known to mark a subagent's call is 2.1.309 (`claude_version.rs`,
+  `MIN_CLAUDE_FOR_SUBAGENT_READS`; 2.1.309, 2.1.325, 2.1.331 and 2.1.332 were read); an older
+  one sends neither field and cannot be told apart, so `lackey doctor` warns below it
+  (`claude_version_finding`). `covers()` is also `Part` for a read claude cut at its token cap
+  (`truncatedByTokenCap`). A read answered with claude's "unchanged since last read" stub (not
+  seen in 1,092 local sessions) has no `file`, so it records nothing, and the file is then
+  changed with `edit_file`. The agent's Bash inherits the way back, so `lackey hook
+  post-tool-use` with a made-up `Read` could mark a file seen; every command is asked about, so
+  that needs the person's yes. `seen(path, now)` is `Seen::Whole`, `WholeBeforeItChanged` or
+  `NotWhole`. What lackey hands over does not count:
   claude cuts a long MCP tool result (`MAX_MCP_OUTPUT_TOKENS`, 25,000 tokens by default in
   2.1.332, or a server-side setting), and a hook's `additionalContext` may be shortened too, so
   the agent may not have had the whole text of a refusal or a diff. A file too long to `Read`
@@ -155,7 +174,13 @@ connections answered at once; past that a connection is closed unanswered.
 - `exact_edit.rs`: `with_one_replaced(text, old, new)`, `edit_file`'s change: `old` must be in
   the text exactly once (overlapping places count; `places_of` searches on from one character
   past each place found), else an `EditMissed` (`NoSuchFile`, `NothingToFind`, `NotFound`,
-  `FoundMoreThanOnce(n)`) whose `text()` the agent reads.
+  `FoundMoreThanOnce(n)`) whose `text()` the agent reads. `old` is looked for in the text with
+  CRLF read as LF (`PlainLines`, which maps a place back to the text's bytes), since the agent
+  copies it from `Read`; `new` is written in the file's own line endings
+  (`in_the_files_line_endings`: CRLF when most lines end so), and the rest of the file is left
+  byte for byte.
+- `claude_version.rs`: `ClaudeVersion` (`of_version_output` reads `2.1.332 (Claude Code)`),
+  `MIN_CLAUDE_FOR_SUBAGENT_READS`.
 - `loopback_message.rs`: `LoopbackRequest { token, task, body }` with `RequestBody::Edits |
   Tool | Permission` (`Edits` carries the `FileRead` of the `Read` the hook follows, when there
   was one), `LoopbackReply`, and the three environment variables of the way back.
@@ -270,7 +295,9 @@ Written` (`Landed { before, after }` with what landed, `MovedOn`, `Refused`; `ex
 `FileNow` the medium decided on, and `not_as_expected` refuses the landing when the file is no
 longer so, or is unreadable, which closes the window between the check and the write),
 `file_now(file) -> FileNow` (the buffer's text, else the disk's, `file_on_disk` in
-`disk_editor.rs`: only "not found" is absent), `reply(&TaskReply)
+`disk_editor.rs`: only "not found" is absent; `FileNow::differs_from` compares as `TextKey`
+does), `holds_unsaved(file)` (the editor's buffer is not the disk's text, so a `Read` cannot
+show it; none on the disk editor), `reply(&TaskReply)
 -> ReplyPlace` (a task's note, its final text or its question, placed by the editor; a
 question's `TaskReply::options` reach Jev), `ask(task, &OpenQuestion, wait) -> Asked`
 (`Answered`, `NotYet`, `Dismissed`; a wait of zero puts the question up and returns at once),
@@ -400,12 +427,16 @@ request names and calls `run_task::answer_request`. Then `TaskRunner::run(order)
      `project_relative`, the fences, never a path `is_never_written` names), then the editor.
      `write_file` reads `Editor::file_now` and asks `why_a_write_may_not_land`: a new file may
      be written; an unreadable one never (`unreadable_text`); an existing one only when
-     `LiveTask::has_seen_whole` says the agent read that text whole or wrote it, else it is
-     refused (`not_seen_whole_text`, or `changed_since_seen_text` when it saw an older text),
-     saying to read it whole with `Read` or use `edit_file`, with the file's text now after it
-     (`with_the_text_now`), which does not count as seen. Because the rule lives here and not
-     in an editor, the disk editor and the language server's editor both obey it. A resumed
-     run's `LiveTask` is new, so it has seen nothing. `edit_file` reads `Editor::file_now`
+     `LiveTask::has_seen_whole` says the agent saw that text, else it is refused
+     (`refusal_over`): `unsaved_in_the_editor_text` when `Editor::holds_unsaved` (a `Read`
+     shows the disk, so only `edit_file` is named), else `changed_since_seen_text` when it saw
+     an older text, else `not_seen_whole_text`. `refused` gives the agent the file's text now
+     after why, once per text in a run (`LiveTask::handed_before`; again, it is told the text
+     is the one an earlier refusal showed), and the journal why with the text's size and
+     `TextKey::short` (`refused_entry`), never the text. That text does not count as seen.
+     Because the rule lives here and not in an editor, the disk editor and the language
+     server's editor both obey it. A resumed run's `LiveTask` starts with the record's
+     `written_texts` and no reads. `edit_file` reads `Editor::file_now`
      (absent: `EditMissed::NoSuchFile`; unreadable: refused as above, never pointed at
      `write_file`), makes `with_one_replaced` (a miss is refused with `EditMissed::text`), and
      lands the result the same way. Both land through `land` and `Editor::write_file` with a
@@ -885,8 +916,12 @@ buffer or a journal open in the editor; `triage` and `answer_on_save` skip a fen
 - `reply` → `place_task_reply` (`placed.rs`): the reply placed like an answer, with a
   `TaskPlaces` (`write_inline` under the instruction's lines, found by `instruction_lines`;
   as a comment unless the instruction's region is prose, `task_marks_of`;
-  a question without its origin line, and the task's look at the file moves to the text with
-  it (`task_look_moves`), so its next `write_file` there is not refused for lackey's lines;
+  a question without its origin line; `write_under_lines` gives back the text before and after
+  (`WrittenUnder`), the task's look at the file moves to the text after (`task_look_moves`, not
+  the editor's text, which may not have reported the edit yet), and the live task is told
+  (`Server::lackey_wrote_for_task`, `LiveTask::changed_by_lackey`): when the agent had seen the
+  text before whole, the text with lackey's lines counts as written, so its next `write_file`
+  there may land;
   `write_note` → `NotesDir::add_task_reply`, the task's one note (a question under `## lackey
   asks`), or, when the note is open
   with typing not saved (`unsaved_note`), one `land_text` edit adding `task_note_entry` to the

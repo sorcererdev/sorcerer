@@ -1218,9 +1218,9 @@ fn in_the_editor_a_file_that_is_not_text_is_never_written() {
     for reply in agent.replies() {
         assert!(reply.is_error, "{reply:?}");
         assert!(
-            reply
-                .text
-                .starts_with("refused: src/menu.py: lackey changes only UTF-8 text files"),
+            reply.text.starts_with(
+                "refused: src/menu.py: lackey changes only files it can read as UTF-8 text"
+            ),
             "{}",
             reply.text
         );
@@ -1228,6 +1228,46 @@ fn in_the_editor_a_file_that_is_not_text_is_never_written() {
     assert_eq!(
         std::fs::read(project.root.join("src/menu.py")).unwrap(),
         LATIN1
+    );
+    s.stop();
+}
+
+/// A file of CRLF lines open in the editor: a multi-line `edit_file` copied from `Read` (which
+/// shows LF) is found, and the buffer keeps its CRLF.
+#[test]
+fn in_the_editor_a_crlf_file_is_edited_in_its_own_line_endings() {
+    const OTHER: &str = "src/crlf.py";
+    const OTHER_TEXT: &str = "def a():\r\n    one()\r\n    two()\r\n";
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        Step::Tool(
+            "edit_file",
+            json!({ "path": OTHER, "old": "    one()\n    two()\n", "new": "    one()\n    three()\n    two()\n" }),
+        ),
+        Step::Finish(0.2),
+    ]));
+    let project = TempProject::with(&[(FILE, BEFORE), (OTHER, OTHER_TEXT)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: agent.clone(),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open(FILE);
+    s.open(OTHER);
+    s.settle(Duration::from_millis(100));
+    s.type_text(FILE, &with_claim());
+    s.marks_until(FILE, |marks| !marks.is_empty());
+    s.run_action(FILE, 5, "lackey: do this");
+    s.shown_message("lackey: done");
+    assert_eq!(
+        agent.replies()[0].text,
+        format!("written: {OTHER} (in the editor, unsaved)")
+    );
+    assert_eq!(
+        s.text(OTHER).as_deref(),
+        Some("def a():\r\n    one()\r\n    three()\r\n    two()\r\n")
     );
     s.stop();
 }
@@ -1805,8 +1845,8 @@ fn working_cleared(s: &Served) -> bool {
 #[test]
 fn the_marks_move_with_lines_added_above_them_while_the_task_runs() {
     let written = format!("import clock\n\n{}", with_claim());
-    // the agent read the disk; the claim is unsaved, so the first write is refused with the
-    // buffer and the second lands
+    // the file is saved before the task (below), so the agent's whole read is the buffer: the
+    // first write lands, and the second is over the agent's own write
     let agent = Arc::new(ScriptedAgent::playing(vec![
         read_whole(FILE),
         Step::Tool("write_file", json!({ "path": FILE, "text": written })),
@@ -3587,6 +3627,114 @@ fn a_paused_task_whose_files_are_saved_still_takes_the_answer_typed_under_its_qu
     assert!(requests[1].prompt.contains("keep it"));
     text_becomes(s, ASKED_IN, |text| text == COMMENTED);
     a.s.stop();
+}
+
+/// The demo's step 7.4 in the editor: the task writes two files (unsaved), asks, is answered and
+/// resumed, and writes both again. Its own writes still count as seen, though a `Read` would
+/// show the disk's older text.
+#[test]
+fn a_resumed_task_writes_again_over_its_own_unsaved_writes() {
+    let a = asking(
+        StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+        vec![
+            read_whole("README.md"),
+            Step::Tool(
+                "write_file",
+                json!({ "path": "README.md", "text": "# Bookings\n\nNo late cancellations.\n" }),
+            ),
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/fee.py", "text": "FEE = 3\n" }),
+            ),
+            rename_ask(),
+            Step::Finish(0.2),
+        ],
+        vec![vec![
+            Step::Tool(
+                "write_file",
+                json!({ "path": "README.md", "text": "# Bookings\n\nNo cancellations under two hours.\n" }),
+            ),
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/fee.py", "text": "FEE = 4\n" }),
+            ),
+            Step::Finish(0.3),
+        ]],
+        1,
+    );
+    let s = &a.s;
+    s.shown_message("lackey: paused with a question");
+    question_up(s);
+    s.type_text(ASKED_IN, &with_answer("keep it"));
+    s.settle(Duration::from_millis(100));
+    s.run_action(ASKED_IN, 4, "lackey: send this answer");
+    s.shown_message("lackey: answer sent · resuming…");
+    s.shown_message("lackey: done");
+    let replies = agent_replies(&a.agent);
+    let resumed = &replies[replies.len() - 2..];
+    assert_eq!(
+        resumed,
+        [
+            "written: README.md (in the editor, unsaved)",
+            "written: src/fee.py (in the editor, unsaved)"
+        ],
+        "{replies:?}"
+    );
+    assert_eq!(
+        s.text("README.md").as_deref(),
+        Some("# Bookings\n\nNo cancellations under two hours.\n")
+    );
+    a.s.stop();
+}
+
+/// lackey's own question placed under the instruction is no edit the agent has to read again:
+/// it had read the file whole, so after the question it may still write over it.
+#[test]
+fn after_lackey_places_its_question_the_agent_may_still_write_the_file_it_read() {
+    let written = with_question().replace(
+        "    delete(booking_id)\n",
+        "    refuse_late(booking_id)\n    delete(booking_id)\n",
+    );
+    let agent = Arc::new(ScriptedAgent::playing(vec![
+        read_whole(ASKED_IN),
+        rename_ask(),
+        Step::Tool("write_file", json!({ "path": ASKED_IN, "text": written })),
+        Step::Finish(0.2),
+    ]));
+    let project = TempProject::with(&[
+        (
+            ASKED_IN,
+            "def handle(booking_id):\n    delete(booking_id)\n",
+        ),
+        (
+            ".sorcerer/config.toml",
+            "[lackey]\nask_timeout_seconds = 1\n",
+        ),
+    ]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: agent.clone(),
+            decider: Some(Arc::new(
+                StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
+            )),
+            researcher: None,
+        },
+    );
+    s.open(ASKED_IN);
+    s.settle(Duration::from_millis(100));
+    s.type_text(ASKED_IN, COMMENTED);
+    s.save(ASKED_IN);
+    s.marks_until(ASKED_IN, |marks| !marks.is_empty());
+    s.run_action(ASKED_IN, 2, "lackey: do this");
+    s.shown_message("lackey: paused with a question");
+    let replies = agent_replies(&agent);
+    assert_eq!(
+        replies[2],
+        format!("written: {ASKED_IN} (in the editor, unsaved)"),
+        "{replies:?}"
+    );
+    s.stop();
 }
 
 #[test]

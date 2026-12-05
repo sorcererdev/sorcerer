@@ -4,6 +4,7 @@
 pub mod agent_event;
 pub mod answer_prompt;
 pub mod budget;
+pub mod claude_version;
 pub mod config;
 pub mod continuing;
 pub mod cutting;

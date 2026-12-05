@@ -310,10 +310,10 @@ fn a_write_the_person_moved_on_is_refused_with_the_text_now() {
     typing.join().unwrap();
     let refused = &agent.replies()[2];
     assert!(refused.is_error);
+    // the person's typing is unsaved, so a Read cannot show it: edit_file is the way
     assert!(
-        refused
-            .text
-            .starts_with("refused: src/cancel.txt changed since you last read or wrote it"),
+        refused.text.starts_with("refused: src/cancel.txt: the person's editor holds this file with changes not saved to the disk")
+            && !refused.text.contains("Read it whole"),
         "{}",
         refused.text
     );
@@ -363,6 +363,15 @@ fn run_on_the_disk(project: &TempProject, script: Vec<Step>) -> Vec<LoopbackRepl
 }
 
 fn assert_refused_as_not_read(reply: &LoopbackReply) {
+    assert_refused_as_not_read_with(reply, &format!("Its text now:\n{}", workout()));
+}
+
+/// The same refusal, after one that showed the text: it is not sent again.
+fn assert_refused_again_as_not_read(reply: &LoopbackReply) {
+    assert_refused_as_not_read_with(reply, "Its text is the one an earlier refusal showed you.");
+}
+
+fn assert_refused_as_not_read_with(reply: &LoopbackReply, ending: &str) {
     assert!(reply.is_error, "{reply:?}");
     assert!(
         reply
@@ -376,13 +385,7 @@ fn assert_refused_as_not_read(reply: &LoopbackReply) {
         "{}",
         reply.text
     );
-    assert!(
-        reply
-            .text
-            .ends_with(&format!("Its text now:\n{}", workout())),
-        "{}",
-        reply.text
-    );
+    assert!(reply.text.ends_with(ending), "{}", reply.text);
 }
 
 #[test]
@@ -399,6 +402,9 @@ fn a_write_over_a_file_the_agent_has_not_read_is_refused_with_its_text() {
         journal.contains("## write_file refused\n\nrefused: src/workout.rs"),
         "{journal}"
     );
+    // the journal keeps the refusal, not the file's 161 lines
+    assert!(journal.contains("(its text now: 161 lines, "), "{journal}");
+    assert!(!journal.contains("line 161"), "{journal}");
 }
 
 /// The text a refusal hands over does not count as reading the file: claude can cut a long tool
@@ -417,7 +423,7 @@ fn from_the_terminal_a_refusals_text_does_not_count_and_a_whole_read_does() {
         ],
     );
     assert_refused_as_not_read(&replies[0]);
-    assert_refused_as_not_read(&replies[1]);
+    assert_refused_again_as_not_read(&replies[1]);
     // from the terminal the write is on the disk, and the answer says so
     assert_eq!(
         replies[3].text,
@@ -469,6 +475,7 @@ fn a_whole_read_named_relative_to_the_root_counts_too() {
         lines_shown: 161,
         total_lines: 161,
         text: workout(),
+        cut: false,
     };
     let run = run_over_workout(vec![
         Step::Request(RequestBody::Edits {
@@ -508,9 +515,51 @@ fn a_new_file_needs_no_read_and_a_file_the_task_wrote_needs_no_second_read() {
 }
 
 /// A whole read is of the text then: once the file changes, a write over it is refused with the
-/// text now, and that text does not count either.
+/// text now, and that text does not count either. On the disk a new read can help, and the
+/// refusal says so; in the editor, the person's unsaved change cannot be read, and the refusal
+/// names edit_file alone.
 #[test]
 fn a_whole_read_of_text_that_changed_since_is_refused_with_the_text_now() {
+    let project = with_workout();
+    let root = project.root.clone();
+    let replies = run_on_the_disk(
+        &project,
+        vec![
+            read_whole("src/workout.rs"),
+            Step::Do(Arc::new(move || {
+                std::fs::write(root.join("src/workout.rs"), "mine\n").unwrap();
+            })),
+            write_workout("fn main() {}\n"),
+            write_workout("fn main() {}\n"),
+            read_whole("src/workout.rs"),
+            write_workout("fn main() {}\n"),
+            Step::Finish(0.1),
+        ],
+    );
+    let changed = "refused: src/workout.rs changed since you last read or wrote it";
+    assert!(replies[1].text.starts_with(changed), "{}", replies[1].text);
+    assert!(
+        replies[1].text.contains("Read it whole again"),
+        "{}",
+        replies[1].text
+    );
+    assert!(
+        replies[1].text.ends_with("Its text now:\nmine\n"),
+        "{}",
+        replies[1].text
+    );
+    assert!(
+        replies[2]
+            .text
+            .ends_with("Its text is the one an earlier refusal showed you."),
+        "{}",
+        replies[2].text
+    );
+    assert_eq!(
+        replies[4].text,
+        "written: src/workout.rs (saved to the disk)"
+    );
+
     let project = with_workout();
     let editor = Arc::new(RecordingEditor::at(&project.root));
     let person = editor.clone();
@@ -520,27 +569,17 @@ fn a_whole_read_of_text_that_changed_since_is_refused_with_the_text_now() {
             person.person_edits("src/workout.rs", "mine\n");
         })),
         write_workout("fn main() {}\n"),
-        write_workout("fn main() {}\n"),
         Step::Finish(0.1),
     ]));
     let runner = TaskRunner::open(project.deps(editor.clone(), agent.clone())).unwrap();
     runner.run(&order()).unwrap();
-    let replies = agent.replies();
-    for refused in &replies[1..3] {
-        assert!(refused.is_error);
-        assert!(
-            refused
-                .text
-                .starts_with("refused: src/workout.rs changed since you last read or wrote it"),
-            "{}",
-            refused.text
-        );
-        assert!(
-            refused.text.ends_with("Its text now:\nmine\n"),
-            "{}",
-            refused.text
-        );
-    }
+    let refused = &agent.replies()[1];
+    assert!(
+        refused.text.starts_with("refused: src/workout.rs: the person's editor holds this file with changes not saved to the disk")
+            && !refused.text.contains("Read it whole"),
+        "{}",
+        refused.text
+    );
     assert_eq!(editor.buffer("src/workout.rs").as_deref(), Some("mine\n"));
 }
 
@@ -658,6 +697,7 @@ fn a_reads_hook_input_says_which_lines_it_showed() {
             lines_shown: 16,
             total_lines: 161,
             text: "…".into(),
+            cut: false,
         }
     );
     assert_eq!(read.covers(), ReadCovers::Part);
@@ -677,6 +717,143 @@ fn a_subagents_read_is_not_the_agents() {
     assert_eq!(FileRead::of_hook_input(&typed_only), None);
 }
 
+/// claude compacts a long conversation into a summary that does not hold the files' texts: what
+/// the agent read or wrote before no longer counts, on the record too.
+#[test]
+fn a_compaction_forgets_what_the_agent_read_and_wrote() {
+    let run = run_over_workout(vec![
+        read_whole("src/workout.rs"),
+        write_workout("fn main() {}\n"),
+        Step::Event(AgentEvent::Compacting),
+        Step::Sleep(300),
+        write_workout("fn main() { compacted() }\n"),
+        Step::Finish(0.1),
+    ]);
+    let replies = run.agent.replies();
+    assert_eq!(
+        replies[1].text,
+        "written: src/workout.rs (in the editor, unsaved)"
+    );
+    assert!(replies[2].is_error, "{:?}", replies[2]);
+    assert!(
+        run.record.written_texts.is_empty(),
+        "{:?}",
+        run.record.written_texts
+    );
+    assert_eq!(
+        run.editor.buffer("src/workout.rs").as_deref(),
+        Some("fn main() {}\n")
+    );
+}
+
+/// The demo's step 7.4: a task writes files (unsaved in the editor), asks, waits for the answer,
+/// and is resumed. Its own writes still count as seen, so it may write over them again without
+/// a read (a `Read` would show the disk's older text).
+#[test]
+fn a_resumed_task_may_write_again_over_what_it_wrote() {
+    let parked = parked_in(
+        with_workout(),
+        vec![
+            read_whole("src/workout.rs"),
+            write_workout("fn main() {}\n"),
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/fee.rs", "text": "fn fee() {}\n" }),
+            ),
+            Step::Finish(0.3),
+        ],
+        vec![vec![
+            write_workout("fn main() { fee() }\n"),
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/fee.rs", "text": "fn fee() -> u32 { 3 }\n" }),
+            ),
+            Step::Finish(0.4),
+        ]],
+    );
+    assert_eq!(parked.record().written_texts.len(), 2);
+    parked.answer("keep the table").unwrap();
+    let replies = parked.agent.replies();
+    assert_eq!(
+        replies[3].text,
+        "written: src/workout.rs (in the editor, unsaved)"
+    );
+    assert_eq!(
+        replies[4].text,
+        "written: src/fee.rs (in the editor, unsaved)"
+    );
+    assert_eq!(
+        parked.editor.buffer("src/workout.rs").as_deref(),
+        Some("fn main() { fee() }\n")
+    );
+}
+
+/// A file of CRLF lines, as a Windows checkout has: `Read` shows it with LF, the agent's
+/// `old` and `new` have LF, and the file keeps its CRLF.
+const CRLF_FILE: &str = "fn a() {\r\n    one();\r\n    two();\r\n}\r\n";
+
+#[test]
+fn from_the_terminal_a_crlf_file_is_read_written_and_edited_in_its_own_line_endings() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING), ("src/crlf.rs", CRLF_FILE)]);
+    let replies = run_on_the_disk(
+        &project,
+        vec![
+            Step::Tool(
+                "edit_file",
+                json!({ "path": "src/crlf.rs", "old": "    one();\n    two();\n", "new": "    one();\n    three();\n    two();\n" }),
+            ),
+            read_whole("src/crlf.rs"),
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/crlf.rs", "text": "fn a() {}\r\n" }),
+            ),
+            Step::Finish(0.1),
+        ],
+    );
+    assert_eq!(replies[0].text, "written: src/crlf.rs (saved to the disk)");
+    assert_eq!(replies[2].text, "written: src/crlf.rs (saved to the disk)");
+    assert_eq!(project.read("src/crlf.rs"), "fn a() {}\r\n");
+
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING), ("src/crlf.rs", CRLF_FILE)]);
+    run_on_the_disk(
+        &project,
+        vec![
+            Step::Tool(
+                "edit_file",
+                json!({ "path": "src/crlf.rs", "old": "    one();\n    two();\n", "new": "    one();\n    three();\n    two();\n" }),
+            ),
+            Step::Finish(0.1),
+        ],
+    );
+    assert_eq!(
+        project.read("src/crlf.rs"),
+        "fn a() {\r\n    one();\r\n    three();\r\n    two();\r\n}\r\n"
+    );
+}
+
+/// The same in the editor: a whole read (shown with LF) counts for the CRLF buffer.
+#[test]
+fn in_the_editor_a_crlf_file_read_whole_may_be_written() {
+    let project = TempProject::with(&[("src/cancel.txt", BOOKING), ("src/crlf.rs", CRLF_FILE)]);
+    let run = run_with(
+        project,
+        vec![
+            read_whole("src/crlf.rs"),
+            Step::Tool(
+                "write_file",
+                json!({ "path": "src/crlf.rs", "text": "fn a() {}\r\n" }),
+            ),
+            Step::Finish(0.1),
+        ],
+        &[],
+        |_| {},
+    );
+    assert_eq!(
+        replies_text(&run.agent)[1],
+        "written: src/crlf.rs (in the editor, unsaved)"
+    );
+}
+
 // A file that is not UTF-8 text is not "no such file": a write over it would be journaled as
 // creating it, and undo would delete it.
 
@@ -692,9 +869,9 @@ const LATIN1: &[u8] = b"caf\xe9 = 1\n";
 fn assert_refused_as_not_text(reply: &LoopbackReply) {
     assert!(reply.is_error, "{reply:?}");
     assert!(
-        reply
-            .text
-            .starts_with("refused: src/menu.txt: lackey changes only UTF-8 text files"),
+        reply.text.starts_with(
+            "refused: src/menu.txt: lackey changes only files it can read as UTF-8 text"
+        ),
         "{}",
         reply.text
     );
@@ -765,7 +942,7 @@ fn a_path_that_cannot_be_read_is_not_taken_for_a_new_file() {
     assert!(
         replies[0]
             .text
-            .starts_with("refused: src/menu: lackey changes only UTF-8 text files"),
+            .starts_with("refused: src/menu: lackey changes only files it can read as UTF-8 text"),
         "{}",
         replies[0].text
     );
@@ -945,9 +1122,7 @@ fn an_edit_the_person_moved_on_from_is_refused_as_a_write_is() {
     let refused = &agent.replies()[1];
     assert!(refused.is_error);
     assert!(
-        refused
-            .text
-            .starts_with("refused: src/workout.rs changed since you last read or wrote it"),
+        refused.text.starts_with("refused: src/workout.rs: the person's editor holds this file with changes not saved to the disk"),
         "{}",
         refused.text
     );
@@ -969,9 +1144,7 @@ fn an_edit_counts_as_seeing_the_file_only_when_the_file_was_seen_whole() {
     let refused = &run.agent.replies()[1];
     assert!(refused.is_error, "{refused:?}");
     assert!(
-        refused
-            .text
-            .starts_with("refused: src/workout.rs: write_file replaces the whole file"),
+        refused.text.starts_with("refused: src/workout.rs: the person's editor holds this file with changes not saved to the disk"),
         "{}",
         refused.text
     );
@@ -2683,7 +2856,7 @@ fn the_resume_message_names_the_files_still_unsaved() {
     parked.answer("keep the table").unwrap();
     let prompt = parked.agent.requests.lock().unwrap()[1].prompt.clone();
     assert!(
-        prompt.contains("so do not re-do them: src/cancel.txt"),
+        prompt.contains("(Read will not show the change): src/cancel.txt"),
         "{prompt}"
     );
     assert!(prompt.contains("Files may have changed since you stopped: read before you write."));

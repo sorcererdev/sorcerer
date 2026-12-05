@@ -3,11 +3,12 @@
 ## Unreleased
 
 - **lackey writes over only a file it has read whole.** A task's `write_file` over an existing
-  file is refused until the agent has seen all of its text as it is now in this run: its own
-  whole `Read` (not a subagent's) or its own last write; a task had replaced a 161-line file
-  with `PLACEHOLDER` after reading 16 of its lines. A new `edit_file` tool changes one exact
-  piece of a file without the whole text, and is how a long file, or one with unsaved edits,
-  is changed. A file that is not UTF-8 text is never written, and a task from the terminal is
+  file is refused unless the file holds a text the agent has seen whole: its own whole `Read`
+  in this run (not a subagent's, which needs Claude Code 2.1.309 or later to tell apart), or
+  its own write, also across a resume; a compaction forgets them. A task had replaced a
+  161-line file with `PLACEHOLDER` after reading 16 of its lines. A new `edit_file` tool changes one exact
+  piece of a file without the whole text (CRLF files included), and is how a long file, or
+  one with unsaved edits, is changed. A file that is not UTF-8 text is never written, and a task from the terminal is
   told its write is saved to the disk, not left unsaved in an editor.
 
 ## 0.16.2 — 2026-12-05

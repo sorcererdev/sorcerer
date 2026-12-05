@@ -17,6 +17,7 @@ use sorcerer_lsp::landing::{
 use sorcerer_lsp::line_edits::{first_changed_line, in_base_line_endings, line_edits, same_text};
 use sorcerer_lsp::uri_of;
 
+use crate::adapters::disk_editor::file_on_disk;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::file_now::FileNow;
 use crate::domain::mediums::MarkSeverity;
@@ -95,6 +96,17 @@ impl Editor for LspEditor {
             server.task_changed(task);
         }
         written
+    }
+
+    fn holds_unsaved(&self, file: &Path) -> bool {
+        self.server().is_some_and(|server| {
+            let path = server.editor_path(file);
+            match (server.client.text_of(&path), file_on_disk(&path)) {
+                (Some((_, buffer)), FileNow::Text(disk)) => !same_text(&buffer, &disk),
+                (Some(_), _) => true,
+                (None, _) => false,
+            }
+        })
     }
 
     fn file_now(&self, file: &Path) -> FileNow {

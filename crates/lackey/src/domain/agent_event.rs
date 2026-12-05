@@ -41,6 +41,9 @@ pub enum AgentEvent {
     /// The agent waits on Claude for a reason the person may want to know (a retry, a
     /// compaction): what it waits for, in a few words.
     Trouble { what: String },
+    /// claude is compacting the conversation (a `status` of `compacting`), or has (a
+    /// `compact_boundary`): the agent keeps a summary, not the texts it read or wrote.
+    Compacting,
     /// A file's text is being generated: the tool, the file (told once its path has been
     /// read) and how many whole lines of it so far. Only the partial messages of the stream
     /// tell this; see `PartialStreamReader`.
@@ -117,6 +120,7 @@ fn system_events(message: &Value) -> Vec<AgentEvent> {
         Some("api_retry") => Some(AgentEvent::Trouble {
             what: retry_text(message),
         }),
+        Some("compact_boundary") => Some(AgentEvent::Compacting),
         _ => None,
     };
     event.into_iter().collect()
@@ -125,9 +129,7 @@ fn system_events(message: &Value) -> Vec<AgentEvent> {
 fn status_event(message: &Value) -> Option<AgentEvent> {
     match message["status"].as_str()? {
         "requesting" => Some(AgentEvent::Thinking),
-        "compacting" => Some(AgentEvent::Trouble {
-            what: "compacting the conversation".to_string(),
-        }),
+        "compacting" => Some(AgentEvent::Compacting),
         _ => None,
     }
 }
@@ -394,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn a_retry_or_a_compaction_is_trouble() {
+    fn a_retry_is_trouble_and_a_compaction_is_said() {
         let retry =
             json!({ "type": "system", "subtype": "api_retry", "attempt": 2, "max_retries": 10 });
         let compacting = json!({ "type": "system", "subtype": "status", "status": "compacting" });
@@ -406,9 +408,12 @@ mod tests {
         );
         assert_eq!(
             events_of_line(&compacting.to_string()),
-            [AgentEvent::Trouble {
-                what: "compacting the conversation".into()
-            }]
+            [AgentEvent::Compacting]
+        );
+        let compacted = json!({ "type": "system", "subtype": "compact_boundary", "compact_metadata": { "trigger": "auto", "pre_tokens": 160000 } });
+        assert_eq!(
+            events_of_line(&compacted.to_string()),
+            [AgentEvent::Compacting]
         );
     }
 

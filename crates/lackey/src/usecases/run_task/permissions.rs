@@ -80,7 +80,7 @@ fn say_where_the_command_stands(
 
 fn permission_reply(live: &LiveTask, tool: &str, input: &Value, deps: &TaskDeps) -> Verdict {
     if WRITERS.contains(&tool) {
-        return deny("use write_file: it is the only way to change a file here");
+        return deny("use edit_file or write_file: they are the only ways to change a file here");
     }
     if tool == "AskUserQuestion" {
         return deny("use the ask tool: the person answers in their editor");

@@ -17,10 +17,11 @@ use sorcerer_core::ports::env::Env;
 use sorcerer_core::ports::ledger::Ledger;
 use sorcerer_models::adapters::providers::default_provider_for;
 
-use crate::adapters::claude_agent::runner_found;
+use crate::adapters::claude_agent::{runner_found, runner_version_output};
 use crate::adapters::jsonl_task_store::JsonlTaskStore;
 use crate::adapters::state_files::StateFiles;
 use crate::adapters::wiring::claude_settings;
+use crate::domain::claude_version::{ClaudeVersion, MIN_CLAUDE_FOR_SUBAGENT_READS};
 use crate::domain::config::{PRODUCT, lackey_config};
 use crate::domain::log_text::usd;
 use crate::ports::task_store::TaskStore;
@@ -50,7 +51,7 @@ pub(super) fn doctor(project: &Project, env: &dyn Env, out: &mut dyn Write) -> R
 pub fn doctor_rows(project: &Project, env: &dyn Env) -> Vec<DoctorRow> {
     let row = |name, finding: Finding| DoctorRow { name, finding };
     vec![
-        row("claude", claude_row(project).into()),
+        row("claude", claude_row(project)),
         row("provider", provider_row(project, env)),
         row("jev", jev_row(env)),
         row("config", config_row(project).into()),
@@ -63,21 +64,39 @@ pub fn doctor_rows(project: &Project, env: &dyn Env) -> Vec<DoctorRow> {
     ]
 }
 
-/// Tasks run on Claude Code headless: `claude` must be found.
-fn claude_row(project: &Project) -> Result<String, String> {
+/// Tasks run on Claude Code headless: `claude` must be found, and should be new enough that
+/// its hook input marks a subagent's call (`MIN_CLAUDE_FOR_SUBAGENT_READS`).
+fn claude_row(project: &Project) -> Finding {
     let runner = claude_settings(project)
         .runner
         .unwrap_or_else(|| "claude".into());
-    if runner_found(&runner) {
-        Ok(format!(
-            "{} (tasks run on it, on your own login)",
-            runner.display()
-        ))
-    } else {
-        Err(format!(
+    if !runner_found(&runner) {
+        return Finding::Fail(format!(
             "{} is not found; tasks need Claude Code (https://claude.com/claude-code), questions and claims do not",
             runner.display()
-        ))
+        ));
+    }
+    let version = runner_version_output(&runner)
+        .as_deref()
+        .and_then(ClaudeVersion::of_version_output);
+    claude_version_finding(&runner.display().to_string(), version)
+}
+
+/// The `claude` row for a runner found, by its version.
+///
+/// Example: `claude` at 2.1.332 is `ok claude 2.1.332 (tasks run on it, on your own login)`; at
+/// 2.1.300 it warns that a subagent's reads cannot be told from the agent's.
+fn claude_version_finding(runner: &str, version: Option<ClaudeVersion>) -> Finding {
+    match version {
+        Some(version) if version.tells_subagents_apart() => Finding::Ok(format!(
+            "{runner} {version} (tasks run on it, on your own login)"
+        )),
+        Some(version) => Finding::Warn(format!(
+            "{runner} {version} is older than {MIN_CLAUDE_FOR_SUBAGENT_READS}: lackey cannot tell a subagent's Read from the agent's, so a write may land over a file only a subagent read; update Claude Code (`claude update`)"
+        )),
+        None => Finding::Warn(format!(
+            "{runner} (its version could not be read: lackey needs {MIN_CLAUDE_FOR_SUBAGENT_READS} or later to tell a subagent's Read from the agent's)"
+        )),
     }
 }
 
@@ -161,5 +180,27 @@ fn row_text(row: &DoctorRow) -> String {
         Finding::Ok(found) => format!("{name:<9} ok    {found}\n"),
         Finding::Warn(why) => format!("{name:<9} warn  {why}\n"),
         Finding::Fail(why) => format!("{name:<9} FAIL  {why}\n"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_claude_too_old_to_mark_subagents_is_a_warning() {
+        let at = |text: &str| ClaudeVersion::of_version_output(text);
+        assert!(matches!(
+            claude_version_finding("claude", at("2.1.332 (Claude Code)")),
+            Finding::Ok(found) if found.starts_with("claude 2.1.332 (tasks run on it")
+        ));
+        assert!(matches!(
+            claude_version_finding("claude", at("2.1.300 (Claude Code)")),
+            Finding::Warn(why) if why.contains("older than 2.1.309")
+        ));
+        assert!(matches!(
+            claude_version_finding("claude", None),
+            Finding::Warn(_)
+        ));
     }
 }

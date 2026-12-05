@@ -1,17 +1,27 @@
-//! What the agent has seen of each file in a run, so that `write_file`, which replaces a file's
-//! whole text, lands only over a text the agent has had in full (lackey bug #16: a resumed task
-//! that had read 16 of a file's 161 lines wrote the word `PLACEHOLDER` over all of them).
+//! What the agent has seen of each file, so that `write_file`, which replaces a file's whole
+//! text, lands only over a text the agent has had in full (lackey bug #16: a resumed task that
+//! had read 16 of a file's 161 lines wrote the word `PLACEHOLDER` over all of them).
 //!
-//! Two things count as seeing a file whole, and nothing else: a `Read` of the main agent that
-//! showed every line, and the agent's own write. Text lackey hands over in a tool result (a
-//! refusal) or in a hook's context (the person's diffs) does not count, because claude can cut a
-//! long one and the agent would not know; nor does a subagent's `Read`, whose text the main agent
-//! never had.
+//! What counts as seeing a text whole, and nothing else:
+//! - a `Read` of the main agent's that showed every line (kept for the run);
+//! - the agent's own landed write (kept on the task's record, so it holds across a resume: the
+//!   resumed session still has the call that wrote it);
+//! - lackey's own lines in a file the agent had seen whole (a question placed under the
+//!   instruction): the agent knows the text before and the lines lackey added.
+//!
+//! Text lackey hands over in a tool result (a refusal) or in a hook's context (the person's
+//! diffs) does not count, because claude can cut a long one and the agent would not know; nor
+//! does a subagent's `Read`, whose text the main agent never had. When claude compacts the
+//! conversation, everything is forgotten: the summary no longer holds the texts.
+//!
+//! A file is seen whole while it holds any text the agent saw whole: a person's change that is
+//! taken back (an answer typed under a question and sent) brings the credit back with the text.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 /// Whether the agent has a file's whole text, as the file stands now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,21 +53,27 @@ pub struct FileRead {
     pub start_line: u64,
     pub lines_shown: u64,
     pub total_lines: u64,
-    /// The lines shown, as the agent read them: for a whole read, the file's text then, which a
-    /// session file shows is the file byte for byte.
+    /// The lines shown, as the agent read them: claude shows CRLF as LF and drops a leading
+    /// byte-order mark, so texts are compared without either (`TextKey`).
     pub text: String,
+    /// Whether claude cut the text at its token cap (`truncatedByTokenCap`): a one-line file
+    /// cut that way still says it showed every line.
+    #[serde(default)]
+    pub cut: bool,
 }
 
 impl FileRead {
     /// The `Read` a hook's input reports, when the tool was the main agent's `Read` and its
     /// result names the lines it showed; `None` for any other tool or result (an image, a
-    /// notebook), and for a subagent's `Read`.
+    /// notebook, claude's "unchanged since last read"), and for a subagent's `Read`.
     ///
-    /// claude's hook input names a subagent's call with `agent_id` (its own description: "Present
-    /// only when the hook fires from within a subagent … Absent for the main thread"), and
-    /// `agent_type` beside it; `agent_type` alone marks the main thread of a session started
-    /// with `--agent`, which lackey never starts. Either field present gives `None`, so a call
-    /// that might be a subagent's is never counted.
+    /// claude's hook input names a subagent's call with `agent_id` (its own description, since
+    /// at least 2.1.309: "Present only when the hook fires from within a subagent … Absent for
+    /// the main thread"), and `agent_type` beside it; `agent_type` alone marks the main thread
+    /// of a session started with `--agent`, which lackey never starts. Either field present
+    /// gives `None`, so a call that might be a subagent's is never counted. An older claude
+    /// that sends neither cannot be told apart: `lackey doctor` warns below
+    /// `claude_version::MIN_CLAUDE_FOR_SUBAGENT_READS`.
     ///
     /// Example: `{"tool_name": "Read", "tool_response": {"type": "text", "file": {"filePath":
     /// "/p/a.txt", "content": "…", "startLine": 1, "numLines": 40, "totalLines": 40}}}` is the
@@ -77,12 +93,13 @@ impl FileRead {
             lines_shown: file["numLines"].as_u64()?,
             total_lines: file["totalLines"].as_u64()?,
             text: file["content"].as_str()?.to_string(),
+            cut: file["truncatedByTokenCap"] == true,
         })
     }
 
-    /// Whether the read showed every line of the file: from its first, and all of them.
+    /// Whether the read showed every line of the file, from its first, uncut.
     pub fn covers(&self) -> ReadCovers {
-        if self.start_line <= 1 && self.lines_shown >= self.total_lines {
+        if self.start_line <= 1 && self.lines_shown >= self.total_lines && !self.cut {
             ReadCovers::WholeFile
         } else {
             ReadCovers::Part
@@ -90,68 +107,106 @@ impl FileRead {
     }
 }
 
-/// The texts of each file the agent has seen whole in this run, by its path relative to the
-/// project root with `/`: the last it read whole and the last it wrote. The file is seen whole
-/// while it holds one of them.
+/// A text as lackey keeps it to compare: the SHA-256 of the text with CRLF read as LF, a
+/// leading byte-order mark and one final newline left out, as an editor or claude's `Read` may
+/// show the same file. Kept as a key, not the text, so a task's record stays small.
 ///
-/// Example: the agent reads `src/a.txt` whole while it holds `x`; the person types, and it holds
-/// `y`; `seen("src/a.txt", "y")` is `WholeBeforeItChanged` until the agent reads it whole again.
-/// Texts that differ only in their line endings or a final newline are the same text
-/// (`same_text`).
-#[derive(Debug, Default)]
-pub struct SeenFiles {
-    files: HashMap<String, SeenTexts>,
-}
+/// Example: `"a\r\nb\r\n"` and `"a\nb"` have the same key; `"a\n"` and `"b\n"` do not.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TextKey(String);
 
-/// What the agent has had of one file: the text its last whole `Read` showed, and the text it
-/// last wrote. Both are kept: in the editor a write stays unsaved, so a `Read` after it shows
-/// the disk's older text, and the agent still knows the buffer's.
-#[derive(Debug, Default)]
-struct SeenTexts {
-    read: Option<String>,
-    written: Option<String>,
-}
+impl TextKey {
+    /// Its first 12 hex digits: enough to tell texts apart in a journal.
+    ///
+    /// Example: `3a7bd3e2360a`.
+    pub fn short(&self) -> &str {
+        &self.0[..12]
+    }
 
-impl SeenTexts {
-    fn holds(&self, now: &str) -> bool {
-        [&self.read, &self.written]
-            .into_iter()
-            .flatten()
-            .any(|text| same_text(text, now))
+    pub fn of(text: &str) -> TextKey {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let text = text.replace("\r\n", "\n");
+        let text = text.strip_suffix('\n').unwrap_or(&text);
+        let digest = Sha256::digest(text.as_bytes());
+        TextKey(digest.iter().map(|byte| format!("{byte:02x}")).collect())
     }
 }
 
+/// The texts the agent wrote (or lackey wrote over what it had seen), by file: what a task's
+/// record keeps, so a resumed run still has them.
+pub type WrittenTexts = BTreeMap<String, BTreeSet<TextKey>>;
+
+/// The texts of each file the agent has seen whole, by its path relative to the project root
+/// with `/`.
+///
+/// Example: the agent reads `src/a.txt` whole while it holds `x`; the person types, and it holds
+/// `y`; `seen("src/a.txt", "y")` is `WholeBeforeItChanged` until the agent reads it whole again,
+/// and `Whole` again once the person takes the change back.
+#[derive(Debug, Default)]
+pub struct SeenFiles {
+    read: HashMap<String, HashSet<TextKey>>,
+    written: WrittenTexts,
+}
+
 impl SeenFiles {
+    /// What a run starts with: the texts its task wrote in earlier runs, none read.
+    pub fn with_written(written: WrittenTexts) -> SeenFiles {
+        SeenFiles {
+            read: HashMap::new(),
+            written,
+        }
+    }
+
     /// A whole `Read` of the main agent's showed `text`.
     pub fn read_whole(&mut self, path: &str, text: &str) {
-        self.files.entry(path.to_string()).or_default().read = Some(text.to_string());
+        self.read
+            .entry(path.to_string())
+            .or_default()
+            .insert(TextKey::of(text));
     }
 
     /// The agent's own write landed as `text`.
     pub fn wrote(&mut self, path: &str, text: &str) {
-        self.files.entry(path.to_string()).or_default().written = Some(text.to_string());
+        self.written
+            .entry(path.to_string())
+            .or_default()
+            .insert(TextKey::of(text));
+    }
+
+    /// lackey changed the file from `before` to `after` with lines of its own: when the agent
+    /// had seen `before` whole, it has seen `after` whole too, and that counts as written.
+    pub fn changed_by_lackey(&mut self, path: &str, before: &str, after: &str) {
+        if self.seen(path, before) == Seen::Whole {
+            self.wrote(path, after);
+        }
     }
 
     /// Whether the agent has seen all of the file as it holds `now`.
     pub fn seen(&self, path: &str, now: &str) -> Seen {
-        match self.files.get(path) {
-            Some(texts) if texts.holds(now) => Seen::Whole,
-            Some(_) => Seen::WholeBeforeItChanged,
-            None => Seen::NotWhole,
+        let key = TextKey::of(now);
+        let read = self.read.get(path);
+        let written = self.written.get(path);
+        if read.is_some_and(|keys| keys.contains(&key))
+            || written.is_some_and(|keys| keys.contains(&key))
+        {
+            Seen::Whole
+        } else if read.is_some() || written.is_some() {
+            Seen::WholeBeforeItChanged
+        } else {
+            Seen::NotWhole
         }
     }
-}
 
-/// Whether two texts of a file are the same to the agent: an editor reports a file with its own
-/// final newline (Neovim's `eol`) and may turn CRLF into LF, which is no change to its text.
-///
-/// Example: `"a\r\nb"` and `"a\nb\n"` are the same text; `"a\n"` and `"b\n"` are not.
-fn same_text(one: &str, other: &str) -> bool {
-    let plain = |text: &str| {
-        let text = text.replace("\r\n", "\n");
-        text.strip_suffix('\n').map(String::from).unwrap_or(text)
-    };
-    one == other || plain(one) == plain(other)
+    /// The texts written, for the task's record.
+    pub fn written(&self) -> &WrittenTexts {
+        &self.written
+    }
+
+    /// claude compacted the conversation: the agent no longer has any of the texts.
+    pub fn forget(&mut self) {
+        *self = SeenFiles::default();
+    }
 }
 
 #[cfg(test)]
@@ -159,7 +214,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_is_seen_whole_at_the_text_read() {
+    fn a_file_is_seen_whole_at_the_texts_seen() {
         let mut seen = SeenFiles::default();
         assert_eq!(seen.seen("src/a.txt", "x"), Seen::NotWhole);
         seen.read_whole("src/a.txt", "x");
@@ -178,9 +233,31 @@ mod tests {
     }
 
     #[test]
-    fn line_endings_and_a_final_newline_are_no_change() {
+    fn line_endings_a_byte_order_mark_and_a_final_newline_are_no_change() {
         let mut seen = SeenFiles::default();
-        seen.read_whole("src/a.txt", "x\r\ny\r\n");
-        assert_eq!(seen.seen("src/a.txt", "x\ny"), Seen::Whole);
+        seen.read_whole("src/a.txt", "x\ny");
+        assert_eq!(seen.seen("src/a.txt", "\u{feff}x\r\ny\r\n"), Seen::Whole);
+    }
+
+    #[test]
+    fn lackeys_lines_over_a_text_seen_whole_are_seen_and_written() {
+        let mut seen = SeenFiles::default();
+        seen.changed_by_lackey("src/a.txt", "x", "x\n# lackey asks: y?");
+        assert_eq!(
+            seen.seen("src/a.txt", "x\n# lackey asks: y?"),
+            Seen::NotWhole
+        );
+        seen.read_whole("src/a.txt", "x");
+        seen.changed_by_lackey("src/a.txt", "x", "x\n# lackey asks: y?");
+        assert!(seen.written()["src/a.txt"].contains(&TextKey::of("x\n# lackey asks: y?")));
+    }
+
+    #[test]
+    fn a_compaction_forgets_everything() {
+        let mut seen = SeenFiles::with_written(WrittenTexts::new());
+        seen.wrote("src/a.txt", "x");
+        seen.forget();
+        assert_eq!(seen.seen("src/a.txt", "x"), Seen::NotWhole);
+        assert!(seen.written().is_empty());
     }
 }

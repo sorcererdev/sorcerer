@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::domain::edits_text::FileEdit;
-use crate::domain::file_now::FileNow;
+use crate::domain::file_now::{Difference, FileNow};
 use crate::domain::mediums::MarkSeverity;
 use crate::domain::placement::{QuestionOptions, ReplyKind, ReplyPlace};
 use crate::domain::prompt::WritesLand;
@@ -29,23 +29,17 @@ pub enum Written {
     Refused(String),
 }
 
-/// What a write finds when the file is not as the medium found it (`expected`), or is not text:
-/// `None` when it may land. Its text now is moved on; a file gone since, or one that cannot be
-/// read as text, is refused, never written over as if new.
-///
-/// Example: expected `Text("a")`, now `Text("b")` is `MovedOn { now: "b" }`; now
-/// `Unreadable(…)` is refused whatever was expected.
+/// What a write finds when the file is not as the medium found it (`expected`), or is not text
+/// (`FileNow::differs_from`): `None` when it may land. A changed text is moved on; a file gone
+/// since, or one that cannot be read as text, is refused, never written over as if new.
 pub fn not_as_expected(now: &FileNow, expected: &FileNow) -> Option<Written> {
-    match now {
-        FileNow::Unreadable(why) => Some(Written::Refused(format!(
-            "lackey changes only UTF-8 text files, and this one cannot be read as one ({why})"
-        ))),
-        _ if now == expected => None,
-        FileNow::Text(text) => Some(Written::MovedOn { now: text.clone() }),
-        FileNow::Absent => Some(Written::Refused(
-            "the file was deleted since you last looked".into(),
+    now.differs_from(expected).map(|difference| match difference {
+        Difference::Changed(now) => Written::MovedOn { now },
+        Difference::Gone => Written::Refused("the file was deleted since you last looked".into()),
+        Difference::NotText(why) => Written::Refused(format!(
+            "lackey changes only files it can read as UTF-8 text, and it cannot read this one ({why})"
         )),
-    }
+    })
 }
 
 /// The person's answer to a question of the agent's, within the wait.
@@ -116,6 +110,12 @@ pub trait Editor: Send + Sync {
     /// A file as the person has it now: the editor's buffer when it holds the file, else the
     /// disk's; absent, or there but not readable as text, told apart.
     fn file_now(&self, file: &Path) -> FileNow;
+    /// Whether the editor holds the file with changes not saved to the disk, so a `Read` (which
+    /// shows the disk) cannot show the agent its text. An editor that writes to the disk has
+    /// none.
+    fn holds_unsaved(&self, _file: &Path) -> bool {
+        false
+    }
     /// A reply for the person, placed where the editor can: under the instruction, or in the
     /// task's note opened beside the code; where it went.
     fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace>;

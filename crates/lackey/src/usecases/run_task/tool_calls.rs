@@ -15,7 +15,7 @@ use crate::domain::mediums::{Ask, ToolCall, tool_call_of};
 use crate::domain::paths::{is_never_written, project_relative};
 use crate::domain::placement::{QuestionOptions, ReplyKind, ReplyPlace, question_reply_text};
 use crate::domain::prompt::WritesLand;
-use crate::domain::seen_files::Seen;
+use crate::domain::seen_files::{Seen, TextKey};
 use crate::domain::task::{OpenQuestion, TaskState};
 use crate::ports::editor::{Asked, TaskReply, Written};
 
@@ -95,7 +95,7 @@ pub fn answer_tool_call(
 /// A `write_file`, which replaces a file's whole text:
 ///
 /// 1. the path checked (`Target::writable`);
-/// 2. refused when the file exists and the agent has not seen all of its text now in this run
+/// 2. refused when the file exists and the agent has not seen all of its text now
 ///    (`why_a_write_may_not_land`): bug #16, a task that had read 16 of 161 lines wrote
 ///    `PLACEHOLDER` over them;
 /// 3. landed through the editor (`land`), which refuses it if the file changed since step 2;
@@ -106,41 +106,58 @@ fn write_file(live: &LiveTask, path: &str, text: &str, deps: &TaskDeps) -> Loopb
         Err(why) => return LoopbackReply::error(why),
     };
     let now = deps.editor.file_now(&target.relative);
-    if let Some(why) = why_a_write_may_not_land(live, &target, &now) {
-        return refused(live, deps, "write_file refused", why);
+    if let Some(refusal) = why_a_write_may_not_land(live, deps, &target, &now) {
+        return refused(live, deps, Medium::WriteFile, &target, refusal);
     }
     land(live, deps, &target, Landing::whole(text, &now))
 }
 
-/// Why a `write_file` over the file as it is `now` may not land, as the agent is told it; `None`
-/// when it may. A new file may always be written. An existing one may be only when the agent
-/// has seen all of its text now in this run: by a whole `Read` of its own, or by writing that
-/// text itself. Nothing else counts, not even the text a refusal hands over: claude can cut a
-/// long tool result, so the agent may not have had all of it. A file that is not UTF-8 text is
-/// never written.
+/// Why a `write_file` over the file as it is `now` may not land; `None` when it may. A new file
+/// may always be written. An existing one may be only when the agent has seen all of its text
+/// now: by a whole `Read` of its own in this run, by writing that text itself, or by lackey's
+/// own lines over a text it had seen (`SeenFiles`). Nothing else counts, not even the text a
+/// refusal hands over: claude can cut a long tool result, so the agent may not have had all of
+/// it. A file that is not UTF-8 text is never written.
 ///
-/// Example: a 161-line file the agent read 16 lines of answers `not_seen_whole_text` with its
-/// text now.
-fn why_a_write_may_not_land(live: &LiveTask, target: &Target, now: &FileNow) -> Option<String> {
-    let shown = &target.shown;
-    let current = match now {
-        FileNow::Absent => return None,
-        FileNow::Unreadable(why) => return Some(unreadable_text(shown, why)),
-        FileNow::Text(current) => current,
-    };
-    match live.has_seen_whole(shown, current) {
-        Seen::Whole => None,
-        Seen::WholeBeforeItChanged => {
-            Some(with_the_text_now(&changed_since_seen_text(shown), current))
+/// Example: a 161-line file the agent read 16 lines of answers `not_seen_whole_text`.
+fn why_a_write_may_not_land(
+    live: &LiveTask,
+    deps: &TaskDeps,
+    target: &Target,
+    now: &FileNow,
+) -> Option<Refusal> {
+    match now {
+        FileNow::Absent => None,
+        FileNow::Unreadable(why) => {
+            Some(Refusal::without_text(unreadable_text(&target.shown, why)))
         }
-        Seen::NotWhole => Some(with_the_text_now(&not_seen_whole_text(shown), current)),
+        FileNow::Text(current) => match live.has_seen_whole(&target.shown, current) {
+            Seen::Whole => None,
+            seen => Some(refusal_over(deps, target, current, seen)),
+        },
     }
+}
+
+/// The refusal of a write over a text the agent has not seen whole: what it can do instead. When
+/// the person's editor holds the file with changes not saved, `Read` shows the disk and cannot
+/// help, so only `edit_file` is named.
+fn refusal_over(deps: &TaskDeps, target: &Target, now: &str, seen: Seen) -> Refusal {
+    let shown = &target.shown;
+    let why = if deps.editor.holds_unsaved(&target.relative) {
+        unsaved_in_the_editor_text(shown)
+    } else if seen == Seen::WholeBeforeItChanged {
+        changed_since_seen_text(shown)
+    } else {
+        not_seen_whole_text(shown)
+    };
+    Refusal::with_text(why, now)
 }
 
 /// An `edit_file`: `old`, found exactly once in the file's text now, replaced by `new`, and the
 /// result landed as a `write_file` lands (undo, the text before, "moved on" and the journal
 /// alike). It needs no read of the whole file, so it is the way to change a file too long to
-/// `Read` whole; a file the agent had seen whole stays seen whole.
+/// `Read` whole, or one with changes not saved in the editor; a file the agent had seen whole
+/// stays seen whole.
 ///
 /// Example: `old` that is in the file 3 times answers `refused: src/a.txt: the text to replace is
 /// in the file 3 times; give enough of it to be found once`.
@@ -155,7 +172,13 @@ fn edit_file(live: &LiveTask, path: &str, old: &str, new: &str, deps: &TaskDeps)
             let seen = seen_once_edited(live, &target, &now);
             land(live, deps, &target, Landing::part(&text, &now, seen))
         }
-        Err(why) => refused(live, deps, "edit_file refused", why),
+        Err(why) => refused(
+            live,
+            deps,
+            Medium::EditFile,
+            &target,
+            Refusal::without_text(why),
+        ),
     }
 }
 
@@ -205,6 +228,31 @@ impl Target {
     }
 }
 
+/// The two mediums that change a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Medium {
+    WriteFile,
+    EditFile,
+}
+
+impl Medium {
+    /// The journal's heading for a landing.
+    fn name(self) -> &'static str {
+        match self {
+            Medium::WriteFile => "write_file",
+            Medium::EditFile => "edit_file",
+        }
+    }
+
+    /// The journal's heading for a refusal.
+    fn refused_heading(self) -> &'static str {
+        match self {
+            Medium::WriteFile => "write_file refused",
+            Medium::EditFile => "edit_file refused",
+        }
+    }
+}
+
 /// Whether the agent has seen all of a file's text once a new text lands in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SeenOnceLanded {
@@ -216,7 +264,7 @@ enum SeenOnceLanded {
 /// found it (the editor refuses the landing when it is no longer so), and whether the agent will
 /// have seen all of the file once it lands.
 struct Landing<'a> {
-    medium: &'static str,
+    medium: Medium,
     text: &'a str,
     expected: &'a FileNow,
     seen_once_landed: SeenOnceLanded,
@@ -226,7 +274,7 @@ impl<'a> Landing<'a> {
     /// A `write_file`'s text: the agent wrote all of it.
     fn whole(text: &'a str, expected: &'a FileNow) -> Landing<'a> {
         Landing {
-            medium: "write_file",
+            medium: Medium::WriteFile,
             text,
             expected,
             seen_once_landed: SeenOnceLanded::All,
@@ -236,7 +284,7 @@ impl<'a> Landing<'a> {
     /// An `edit_file`'s text.
     fn part(text: &'a str, expected: &'a FileNow, seen_once_landed: SeenOnceLanded) -> Landing<'a> {
         Landing {
-            medium: "edit_file",
+            medium: Medium::EditFile,
             text,
             expected,
             seen_once_landed,
@@ -249,7 +297,6 @@ impl<'a> Landing<'a> {
 /// the task's) counts as seen when the agent had all of it.
 fn land(live: &LiveTask, deps: &TaskDeps, target: &Target, landing: Landing) -> LoopbackReply {
     let shown = &target.shown;
-    let refused_heading = format!("{} refused", landing.medium);
     let written =
         deps.editor
             .write_file(&live.id, &target.relative, landing.text, landing.expected);
@@ -261,38 +308,89 @@ fn land(live: &LiveTask, deps: &TaskDeps, target: &Target, landing: Landing) -> 
             if landing.seen_once_landed == SeenOnceLanded::All {
                 live.wrote(shown, &after);
             }
-            let reply =
-                LoopbackReply::text(written_text(shown, landing.text, deps.editor.writes_land()));
-            journaled(live, deps, landing.medium, shown, reply)
+            let lands = deps.editor.writes_land();
+            let reply = LoopbackReply::text(written_text(shown, landing.text, lands));
+            journaled(live, deps, landing.medium.name(), shown, reply)
         }
         Written::MovedOn { now } => {
-            let why = with_the_text_now(&changed_since_seen_text(shown), &now);
-            journaled(
-                live,
-                deps,
-                &refused_heading,
-                shown,
-                LoopbackReply::error(why),
-            )
+            let refusal = refusal_over(deps, target, &now, Seen::WholeBeforeItChanged);
+            refused(live, deps, landing.medium, target, refusal)
         }
-        Written::Refused(why) => refused(
-            live,
-            deps,
-            &refused_heading,
-            format!("refused: {shown}: {why}"),
-        ),
+        Written::Refused(why) => {
+            let refusal = Refusal::without_text(format!("refused: {shown}: {why}"));
+            refused(live, deps, landing.medium, target, refusal)
+        }
     }
 }
 
-/// A medium's call refused: journaled under `heading` with why, and answered as an error.
-fn refused(live: &LiveTask, deps: &TaskDeps, heading: &str, why: String) -> LoopbackReply {
-    journaled(live, deps, heading, &why, LoopbackReply::error(why.clone()))
+/// Why a medium's call was refused, and the file's text now when the agent should see what is
+/// there.
+struct Refusal {
+    why: String,
+    text_now: Option<String>,
 }
 
-/// A refusal with the file's text now after it, so the agent sees what is there (it does not
-/// count as reading the file: claude can cut a long tool result).
-fn with_the_text_now(why: &str, now: &str) -> String {
-    format!("{why} Its text now:\n{now}")
+impl Refusal {
+    fn with_text(why: String, now: &str) -> Refusal {
+        Refusal {
+            why,
+            text_now: Some(now.to_string()),
+        }
+    }
+
+    fn without_text(why: String) -> Refusal {
+        Refusal {
+            why,
+            text_now: None,
+        }
+    }
+}
+
+/// A medium's call refused: the journal gets why alone (a file's text would fill it), the agent
+/// why and the file's text now, unless a refusal in this run already showed it that text. That
+/// text does not count as reading the file: claude can cut a long tool result.
+fn refused(
+    live: &LiveTask,
+    deps: &TaskDeps,
+    medium: Medium,
+    target: &Target,
+    refusal: Refusal,
+) -> LoopbackReply {
+    let told = match &refusal.text_now {
+        None => refusal.why.clone(),
+        Some(now) if live.handed_before(&target.shown, now) => {
+            format!("{} {}", refusal.why, text_shown_before_text())
+        }
+        Some(now) => format!("{} Its text now:\n{now}", refusal.why),
+    };
+    journaled(
+        live,
+        deps,
+        medium.refused_heading(),
+        &refused_entry(&refusal),
+        LoopbackReply::error(told),
+    )
+}
+
+/// A refusal as the journal keeps it: why, and the text the agent was shown by its size and key
+/// (`TextKey::short`), not whole.
+///
+/// Example: `refused: src/a.txt: … (its text now: 161 lines, 3a7bd3e2360a)`.
+fn refused_entry(refusal: &Refusal) -> String {
+    match &refusal.text_now {
+        Some(now) => format!(
+            "{} (its text now: {} lines, {})",
+            refusal.why,
+            now.lines().count(),
+            TextKey::of(now).short()
+        ),
+        None => refusal.why.clone(),
+    }
+}
+
+/// What the agent is told in place of a text an earlier refusal showed it.
+fn text_shown_before_text() -> &'static str {
+    "Its text is the one an earlier refusal showed you."
 }
 
 /// Why a write over a file that changed since the agent last read or wrote it is refused.
@@ -307,21 +405,32 @@ fn changed_since_seen_text(shown: &str) -> String {
 
 /// Why a `write_file` over a file the agent has not read whole is refused.
 ///
-/// Example: `refused: src/workout.rs: write_file replaces the whole file, and in this run you
-/// have not read all of it with Read. …`.
+/// Example: `refused: src/workout.rs: write_file replaces the whole file, and you have not read
+/// all of it with Read. …`.
 fn not_seen_whole_text(shown: &str) -> String {
     format!(
-        "refused: {shown}: write_file replaces the whole file, and in this run you have not read all of it with Read. Read it whole with Read and write again, or change it with edit_file. A file too long to Read whole, or one the person's editor holds with unsaved edits (Read shows the disk), is changed with edit_file."
+        "refused: {shown}: write_file replaces the whole file, and you have not read all of it with Read in this run. Read it whole with Read and write again, or change it with edit_file. A file too long to Read whole is changed with edit_file."
     )
 }
 
-/// Why a medium does not touch a file that is not UTF-8 text.
+/// Why a `write_file` over a file the person's editor holds with changes not saved is refused:
+/// `Read` shows the disk, so reading again cannot help.
 ///
-/// Example: `refused: assets/logo.bin: lackey changes only UTF-8 text files, and this one cannot
-/// be read as one (stream did not contain valid UTF-8); leave it as it is.`
+/// Example: `refused: src/cancel.py: the person's editor holds this file with changes not saved
+/// to the disk …`.
+fn unsaved_in_the_editor_text(shown: &str) -> String {
+    format!(
+        "refused: {shown}: the person's editor holds this file with changes not saved to the disk (the person's, or lines lackey placed), and Read shows the disk, so reading it again will not help: change it with edit_file."
+    )
+}
+
+/// Why a medium does not touch a file it cannot read as text.
+///
+/// Example: `refused: assets/logo.bin: lackey changes only files it can read as UTF-8 text, and
+/// it cannot read this one (invalid utf-8 sequence of 1 bytes from index 3); leave it as it is.`
 fn unreadable_text(shown: &str, why: &str) -> String {
     format!(
-        "refused: {shown}: lackey changes only UTF-8 text files, and this one cannot be read as one ({why}); leave it as it is."
+        "refused: {shown}: lackey changes only files it can read as UTF-8 text, and it cannot read this one ({why}); leave it as it is."
     )
 }
 
