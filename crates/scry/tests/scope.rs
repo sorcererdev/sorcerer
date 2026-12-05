@@ -219,6 +219,7 @@ fn the_header_is_found_whatever_the_language_joins_names_with() {
         name: name.into(),
         kind: UnitKind::Other("x".into()),
         span: Span { start, end },
+        definition: Span { start, end },
         body: None,
         fingerprint: Fingerprint::parse("0000000").unwrap(),
     };

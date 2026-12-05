@@ -57,6 +57,7 @@ fn broken_region(text: &str, span: Span) -> Unit {
         name: BROKEN_REGION_NAME.to_string(),
         kind: UnitKind::BrokenRegion,
         span,
+        definition: span,
         body: None,
         fingerprint: fingerprint(text, span),
     }

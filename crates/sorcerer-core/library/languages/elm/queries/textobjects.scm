@@ -1,16 +1,24 @@
 ; Functions
 ; top level function with type annotation and doc comment
+; sorcerer: only a doc comment (`{-| … -}`) joins the function, and line comments may sit between
+; the annotation and the declaration. Several `@function.outer` in one match are one run, so the
+; unit's span starts at the doc comment.
 ((module_declaration)
-  (block_comment) @function.outer
+  (block_comment) @function.outer @_doc
   .
   (type_annotation)
   .
+  (line_comment)*
+  .
   (value_declaration
-    body: (_)? @function.inner) @function.outer)
+    body: (_)? @function.inner) @function.outer
+  (#match? @_doc "^\\{-\\|"))
 
 ; top level function with type annotation
 ((module_declaration)
   (type_annotation) @function.outer
+  .
+  (line_comment)*
   .
   (value_declaration
     body: (_)? @function.inner) @function.outer)
@@ -70,6 +78,15 @@
   expr: (_) @parameter.inner @parameter.outer
   .
   ","? @parameter.outer)
+
+; sorcerer: a type's doc comment is part of it, as a function's is
+((block_comment) @class.outer @_doc
+  .
+  [
+    (type_declaration)
+    (type_alias_declaration)
+  ] @class.outer
+  (#match? @_doc "^\\{-\\|"))
 
 ; sorcerer: every unit kind has a body capture, or it would read as an empty stub.
 (type_declaration

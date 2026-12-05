@@ -14,8 +14,15 @@ imports.scm      sorcerer's own (not vendored): `@import.path`, an import's modu
 #   pattern `"where"? . _ @class.inner` captured the instance's name when there was no `where`; it
 #   and the class one now capture the `declarations` field. Added: `@statement.outer` for the
 #   statements of a `do` block, and `@class.inner` for `data`, `newtype` and type synonyms (a unit
-#   with no body capture reads as an empty stub).
-# Not units: the module header (it is the `@preamble`), signatures (a signature stays outside its
-# equation's lines), and `where` or `let` bindings.
+#   with no body capture reads as an empty stub). Upstream's signature-then-function
+#   `@function.outer` pattern is replaced by sorcerer's: the signature, any comments or pragmas
+#   between, and the first equation of the same name are one run (the engine reads several
+#   `@function.outer` of one match as one span), with the signature's haddock in front when there
+#   is one; a file's first haddock sits outside `declarations` (beside it, or the last child of the
+#   imports), so that case has a pattern of its own. Added the same for a type's or a class's
+#   haddock (`@class.outer`). So a function's unit runs from its haddock to its first equation;
+#   a later equation is a unit of its own, not widened.
+# Not units: the module header (it is the `@preamble`), a signature alone (it joins the equation
+# after it), and `where` or `let` bindings.
 # No `lists.scm`: Haskell's functions are curried, so there is no parameter or argument list for
 # an anchor to put an item into. No `[test]`: where tests live is the project's choice.

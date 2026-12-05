@@ -169,6 +169,7 @@ fn handle_unit() -> sorcerer_core::domain::unit::Unit {
         name: "Cancel.handle".into(),
         kind: UnitKind::Method,
         span: Span { start: 38, end: 52 },
+        definition: Span { start: 38, end: 52 },
         body: None,
         fingerprint: Fingerprint::parse("aaaaaaa").unwrap(),
     }

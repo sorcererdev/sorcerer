@@ -30,3 +30,9 @@ instance Bookable Booking where
 -- | Says whether the booking holds the table.
 isFor :: Booking -> Table -> Bool
 isFor booking table = holds booking table
+
+-- | How many seats a table has.
+seats :: Table -> Int
+-- a table's number says its size
+seats (Table 0) = 2
+seats (Table n) = n + 2

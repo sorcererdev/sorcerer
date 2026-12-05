@@ -68,6 +68,7 @@ pub fn hole_unit_at(text: &str, line: u32) -> Option<Unit> {
         name: format!("{HOLE_WORD}{}", hole.name),
         kind: UnitKind::Other(HOLE_KIND.into()),
         span,
+        definition: span,
         body: None,
         fingerprint: fingerprint(text, span),
     })

@@ -1,8 +1,9 @@
-src/Booking/CloseTable.elm:9-10 function closeTable stub
-src/Booking/Models.elm:9-10 type Guests
-src/Booking/Models.elm:15-17 type Table
-src/Booking/Models.elm:22-25 type Booking
-src/Booking/Models.elm:31-32 function isFor
+src/Booking/CloseTable.elm:6-10 function closeTable stub
+src/Booking/Models.elm:7-10 type Guests
+src/Booking/Models.elm:13-17 type Table
+src/Booking/Models.elm:20-25 type Booking
+src/Booking/Models.elm:28-32 function isFor
+src/Booking/Models.elm:35-45 function seats
 src/Booking/Modules.elm:4-4 function module_CloseTable
 src/Booking/Modules.elm:5-5 function module_Models
-tests/Booking/CloseTableTest.elm:10-16 function suite
+tests/Booking/CloseTableTest.elm:9-16 function suite

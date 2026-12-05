@@ -77,6 +77,18 @@ fn a_body_with_a_statement_is_not() {
 }
 
 #[test]
+fn a_unit_widened_over_its_signature_is_still_read_as_a_stub_or_not() {
+    let stub = "module A where\n\n-- | Closes. TODO: say what\ncloseTable :: Int -> Int\ncloseTable n = undefined\n";
+    let facts_of_stub = facts("haskell", stub, "closeTable");
+    assert!(facts_of_stub.body_empty);
+    // a TODO in the haddock is the unit's now
+    assert_eq!(facts_of_stub.todo_lines, vec![3]);
+    let written =
+        "module A where\n\n-- | Closes.\ncloseTable :: Int -> Int\ncloseTable n = n + 1\n";
+    assert!(!facts("haskell", written, "closeTable").body_empty);
+}
+
+#[test]
 fn parse_errors_of_lists_every_error_line_in_the_file() {
     let l = support::languages_with_vendored_grammars()
         .load("python", &support::test_cache())

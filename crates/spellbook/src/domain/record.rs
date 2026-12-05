@@ -417,6 +417,7 @@ mod tests {
             name: name.into(),
             kind: UnitKind::Function,
             span,
+            definition: span,
             body: None,
             fingerprint: fingerprint(text, span),
         }

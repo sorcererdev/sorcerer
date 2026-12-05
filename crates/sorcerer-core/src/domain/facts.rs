@@ -7,7 +7,7 @@ use tree_sitter::{Node, Tree};
 use crate::Result;
 use crate::domain::captures::{COMMENT, Captures, PLACEHOLDER};
 use crate::domain::language::Loaded;
-use crate::domain::unit::{Span, Unit, is_unit_capture, lines_of};
+use crate::domain::unit::{Span, Unit, definitions_of, lines_of};
 
 /// What the code alone says about one unit, without asking a model.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -38,7 +38,7 @@ pub fn facts_of(lang: &Loaded, text: &str, unit: &Unit) -> Result<Facts> {
     Ok(Facts {
         parse_errors: parse_error_lines(&nodes, unit.span),
         todo_lines: todo_comment_lines(&captures, unit.span, text),
-        body_empty: body_is_empty(&captures, unit),
+        body_empty: body_is_empty(&captures, unit, text),
     })
 }
 
@@ -127,39 +127,17 @@ fn first_line(node: &Node) -> u32 {
 /// Whether the unit's body is missing or does nothing yet: every item of it, comments aside,
 /// is a `@placeholder`. The definition is the one the queries captured inside the unit's lines
 /// whose body has exactly the unit's body lines.
-fn body_is_empty(captures: &Captures, unit: &Unit) -> bool {
+fn body_is_empty(captures: &Captures, unit: &Unit, text: &str) -> bool {
     let Some(body) = unit.body else {
         return true;
     };
-    let definition = unit_definitions(captures).into_iter().find(|node| {
-        unit.span.contains(&lines_of(node)) && body_lines(captures, *node) == Some(body)
+    let definition = definitions_of(captures, text).into_iter().find(|found| {
+        unit.span.contains(&found.definition.lines()) && found.body_lines() == Some(body)
     });
-    definition.is_some_and(|node| {
+    definition.is_some_and(|found| {
         captures
-            .body_items(node)
+            .body_items(&found.definition)
             .iter()
             .all(|item| captures.is(PLACEHOLDER, *item))
     })
-}
-
-/// Every node captured as a unit (`@definition.<kind>`, `@unit.<…>`).
-fn unit_definitions<'t>(captures: &Captures<'t>) -> Vec<Node<'t>> {
-    let mut nodes: Vec<Node<'t>> = captures
-        .matches()
-        .iter()
-        .flatten()
-        .filter(|(capture, _)| is_unit_capture(capture))
-        .map(|(_, node)| *node)
-        .collect();
-    nodes.sort_by_key(|node| (node.start_byte(), node.id()));
-    nodes.dedup_by_key(|node| node.id());
-    nodes
-}
-
-/// The lines of what the queries capture as the definition's body.
-fn body_lines(captures: &Captures, definition: Node) -> Option<Span> {
-    let body = captures.body_of(definition);
-    let start = body.iter().map(|node| lines_of(node).start).min()?;
-    let end = body.iter().map(|node| lines_of(node).end).max()?;
-    Some(Span { start, end })
 }

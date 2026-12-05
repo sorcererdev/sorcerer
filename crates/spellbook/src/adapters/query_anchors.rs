@@ -12,6 +12,7 @@ use sorcerer_core::domain::captures::{
     ARGUMENTS, COMMENT, Captures, DOCSTRING, PARAMETERS, PREAMBLE,
 };
 use sorcerer_core::domain::language::Loaded;
+use sorcerer_core::domain::node_run::NodeRun;
 use tree_sitter::{Node, Tree};
 
 use crate::domain::anchor::{
@@ -227,7 +228,7 @@ impl<'a> Parsed<'a> {
                 String::new(),
             ),
             Position::Start | Position::End => {
-                let items = self.captures.body_items(definition);
+                let items = self.captures.body_items(&NodeRun::from(definition));
                 let item = if position == Position::Start {
                     items.first()
                 } else {
@@ -255,7 +256,7 @@ impl<'a> Parsed<'a> {
             Ok(function) => function,
             Err(miss) => return miss,
         };
-        match self.captures.own(PARAMETERS, function) {
+        match self.captures.own(PARAMETERS, &NodeRun::from(function)) {
             Some(list) => self.in_list(list, position),
             None => refused(&format!("function `{name}` has no parameter list")),
         }

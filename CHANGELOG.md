@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Haskell and Elm units take in their signature and doc comment.** A Haskell function's unit
+  runs from its haddock and type signature to its first equation; an Elm function's from its
+  `{-| … -}` doc comment and type annotation to its body; types take in their doc comments too.
+  Scry sends the signature with the function, and a change to the signature alone is a change to
+  the unit. A language's queries say this by writing `@function.outer` (or the unit's own
+  capture) on several sibling nodes of one match: the user book's *Adding a language* has the rule.
+  - The fingerprints of those units change once, so scry findings and lackey notes stored on a
+    Haskell or Elm function before the upgrade read as stale the first time; nothing else is
+    needed.
+
 ## 0.15.0 — 2026-12-04
 
 Fifteen more languages (thirty-one in all), lackey tells you how a long task is going, and Jev reads

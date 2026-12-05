@@ -180,3 +180,102 @@ fn a_clean_file_has_no_broken_region_and_keeps_unit_at() {
             .is_none()
     );
 }
+
+/// Each unit as (name, span, definition lines).
+fn spans(us: &[Unit]) -> Vec<(String, Span, Span)> {
+    us.iter()
+        .map(|u| (u.name.clone(), u.span, u.definition))
+        .collect()
+}
+
+fn lines(start: u32, end: u32) -> Span {
+    Span { start, end }
+}
+
+const HS: &str = "module A where\n\nimport B\n\n-- | Closes a table.\ncloseTable :: Int -> Int\n-- a stray comment\ncloseTable 0 = 0\ncloseTable n = n + 1\n\nlone :: Int\n\n-- | Opens one.\nopenTable :: Int -> Int\n{-# INLINE openTable #-}\nopenTable n = n\n";
+
+#[test]
+fn a_haskell_function_takes_in_its_signature_and_haddock_on_its_first_equation() {
+    let us = units_of(&loaded("haskell"), HS).unwrap();
+    assert_eq!(
+        spans(&us),
+        vec![
+            // the haddock is the last child of the imports, the signature the first declaration
+            ("closeTable".into(), lines(5, 8), lines(8, 8)),
+            // a second equation is a unit of its own, not widened
+            ("closeTable".into(), lines(9, 9), lines(9, 9)),
+            // a pragma between the signature and the equation is part of the whole; the
+            // signature with no equation (`lone`) is no unit
+            ("openTable".into(), lines(13, 16), lines(16, 16)),
+        ]
+    );
+}
+
+#[test]
+fn an_elm_function_takes_in_its_doc_comment_and_annotation() {
+    let elm = "module A exposing (..)\n\n\n{-| Closes a table.\n-}\ncloseTable : Int -> Int\n-- why\ncloseTable n =\n    n + 1\n\n\n{- not a doc -}\nopenTable : Int -> Int\nopenTable n =\n    n\n";
+    let us = units_of(&loaded("elm"), elm).unwrap();
+    assert_eq!(
+        spans(&us),
+        vec![
+            ("closeTable".into(), lines(4, 9), lines(8, 9)),
+            // an ordinary block comment is not a doc comment: the whole starts at the annotation
+            ("openTable".into(), lines(13, 15), lines(14, 15)),
+        ]
+    );
+}
+
+#[test]
+fn a_decorated_python_unit_is_defined_on_its_def_line() {
+    let us = units_of(&loaded("python"), PY).unwrap();
+    let ok = us.iter().find(|u| u.name == "Order.ok").unwrap();
+    assert_eq!((ok.span, ok.definition), (lines(10, 12), lines(11, 12)));
+    let order = us.iter().find(|u| u.name == "Order").unwrap();
+    assert_eq!((order.span, order.definition), (lines(3, 12), lines(4, 12)));
+}
+
+/// Python, with the project's own `textobjects.scm` in place of the shipped one.
+fn python_with_textobjects(textobjects: &str) -> Arc<Loaded> {
+    let d = support::git_project();
+    support::write(
+        d.path(),
+        ".sorcerer/languages/python/queries/textobjects.scm",
+        textobjects,
+    );
+    let mut ls = sorcerer_core::domain::project::Project::open(d.path())
+        .unwrap()
+        .languages;
+    ls.override_grammar(
+        "python",
+        sorcerer_core::domain::language::GrammarSource::Local(support::vendored("python")),
+    );
+    ls.load("python", &support::test_cache()).unwrap()
+}
+
+#[test]
+fn an_outer_run_that_would_take_in_the_unit_before_is_not_chosen() {
+    // two functions side by side, captured as one outer run: it holds `b` and ends where `b`
+    // ends, but it also holds `a`, which `b` does not, so neither unit widens over the other
+    let python = python_with_textobjects(
+        "((function_definition) @function.outer . (function_definition) @function.outer)\n",
+    );
+    let text = "def a():\n    pass\n\ndef b():\n    pass\n";
+    let us = units_of(&python, text).unwrap();
+    assert_eq!(
+        spans(&us),
+        vec![
+            ("a".into(), lines(1, 2), lines(1, 2)),
+            ("b".into(), lines(4, 5), lines(4, 5)),
+        ]
+    );
+}
+
+#[test]
+fn an_outer_run_of_a_comment_and_a_definition_widens_the_unit_over_the_comment() {
+    let python = python_with_textobjects(
+        "((comment) @function.outer . (function_definition) @function.outer)\n",
+    );
+    let text = "x = 1\n# Says hello.\ndef hello():\n    pass\n";
+    let us = units_of(&python, text).unwrap();
+    assert_eq!(spans(&us), vec![("hello".into(), lines(2, 4), lines(3, 4))]);
+}

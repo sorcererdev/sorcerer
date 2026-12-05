@@ -528,6 +528,7 @@ mod tests {
                 name: name.into(),
                 kind: UnitKind::Function,
                 span: Span { start: 1, end: 3 },
+                definition: Span { start: 1, end: 3 },
                 body: None,
                 fingerprint: Fingerprint::parse("0123abc").unwrap(),
             },
