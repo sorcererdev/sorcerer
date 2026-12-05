@@ -111,3 +111,24 @@ fn a_dart_call_owns_its_own_argument_list() {
         ]
     );
 }
+
+#[test]
+fn a_comment_inside_a_dart_chain_does_not_become_the_calls_head() {
+    let text = "void f() {\n  builder\n      // set name\n      .name('x')\n      .build();\n  a.b(1)\n    // c\n    .d(2);\n}\n";
+    let calls = dart_calls(text);
+    assert_eq!(
+        calls,
+        vec![
+            (
+                "builder\n      // set name\n      .name('x')\n      .build()".to_string(),
+                "build".to_string()
+            ),
+            (
+                "builder\n      // set name\n      .name('x')".to_string(),
+                "name".to_string()
+            ),
+            ("a.b(1)\n    // c\n    .d(2)".to_string(), "d".to_string()),
+            ("a.b(1)".to_string(), "b".to_string()),
+        ]
+    );
+}

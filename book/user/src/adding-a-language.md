@@ -318,19 +318,24 @@ above; without it the pattern does not match and the unit is not widened. The sa
 `@definition.<kind>` written twice: the unit itself is then the run (a signature and a body side
 by side). Take in doc comments only, not every comment above a unit. A `@reference.call` written
 twice is a call that is a run: in a grammar with no node for a call, the call is what is called
-and the argument part after it. Dart's
+and the argument part after it. Dart's (shortened: the shipped pattern also takes `super.n()`,
+whose `.n` is a bare `unconditional_assignable_selector`, and `x?.y()`, a
+`conditional_assignable_selector`)
 
 ```scheme
-; `repo.save(a, b)`: the chain's head, any selectors, `.save`, then `(a, b)`
+; `repo.save(a, b)`: the chain's head, any selectors and comments, `.save`, then `(a, b)`
 ((_) @reference.call
-  . [(selector) (unconditional_assignable_selector)]*
+  . [(selector) (unconditional_assignable_selector) (comment)]*
   . (selector (unconditional_assignable_selector (identifier) @name))
+  . (comment)*
   . (selector (argument_part)) @reference.call)
 ```
 
 makes `repo.save(a, b)` one call named `save`, so `call repo.save` and `call save` both find it.
 Such a pattern also matches from a selector inside the chain (`.save(a, b)`); calls whose runs end
-at the same node are one call, the run that starts first. Every other capture written twice is
+at the same node are one call, the run that starts first. The comments a chain may have between its
+lines are written in: a `.` anchor does not skip them, and a comment left out would be taken as
+the call's head. Every other capture written twice is
 two captures.
 
 Predicates `#eq?`, `#not-eq?`, `#match?`, `#not-match?`, `#any-of?`

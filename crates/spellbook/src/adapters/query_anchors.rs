@@ -287,7 +287,7 @@ impl<'a> Parsed<'a> {
             .captures
             .calls(self.text)
             .into_iter()
-            .filter(|call| call.name == name || self.callee_text(call) == name)
+            .filter(|call| call.name == name || self.callee_text(call) == squeezed(name))
             .filter(|call| around.is_none_or(|function| function.contains(call.run.bytes())))
             .collect();
         let what = format!("call `{name}`");
@@ -430,19 +430,45 @@ impl<'a> Parsed<'a> {
         })
     }
 
-    /// A call's text up to its arguments: `repo.save` in `repo.save(x)`.
-    fn callee_text(&self, call: &Call<'a>) -> &'a str {
+    /// A call's text up to its arguments, its comments and its spaces and line breaks left out,
+    /// so a chain written over several lines is found as it reads on one: `repo.save` in
+    /// `repo.save(x)` and in `repo\n    // keep\n    .save(x)`.
+    fn callee_text(&self, call: &Call<'a>) -> String {
         let bytes = call.run.bytes();
         let end = self
             .captures
             .arguments_of(call)
             .map_or(bytes.end, |arguments| arguments.start_byte());
-        self.text[bytes.start..end].trim()
+        let comments: Vec<Node<'a>> = self
+            .captures
+            .nodes(&[COMMENT])
+            .into_iter()
+            .filter(|comment| comment.start_byte() >= bytes.start && comment.end_byte() <= end)
+            .collect();
+        let (mut callee, at) =
+            comments
+                .iter()
+                .fold((String::new(), bytes.start), |(callee, at), comment| {
+                    if comment.start_byte() < at {
+                        return (callee, at);
+                    }
+                    (
+                        callee + &self.text[at..comment.start_byte()],
+                        comment.end_byte(),
+                    )
+                });
+        callee.push_str(&self.text[at..end]);
+        squeezed(&callee)
     }
 
     fn line(&self, row: usize) -> &'a str {
         self.text.lines().nth(row).unwrap_or("")
     }
+}
+
+/// The text with every space and line break taken out.
+fn squeezed(text: &str) -> String {
+    text.split_whitespace().collect()
 }
 
 /// The row after a node's last line. A node that ends at the start of a line (a comment that

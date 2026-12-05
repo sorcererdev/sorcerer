@@ -308,8 +308,7 @@ skipped by both: checking them would refuse every one-letter test dummy (`"c"`, 
 That is an accepted risk: an engine branch on `"c"` or `"r"` is not caught, and review is the
 only guard. Everything it needs from a tree is a capture the
 language's queries write. `Captures::of(loaded, tree, text)` runs every query file once and keeps
-each match; `nodes(names)`, `is(name, node)`, `named(capture, text)` (with the match's `@name`)
-read them, `runs(names)` (one `NodeRun` per match and name: the nodes a name marks in one match,
+each match; `nodes(names)` and `is(name, node)` read them, `runs(names)` (one `NodeRun` per match and name: the nodes a name marks in one match,
 first to last), `calls(text)` (each `@reference.call` as a `Call`: its `NodeRun` and its `@name`;
 calls whose runs end at the same node are one, the run that starts first, which is how Dart's
 patterns that match `a.b(2)` and `.b(2)` give one call) and four helpers answer the

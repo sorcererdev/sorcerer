@@ -199,26 +199,6 @@ impl<'t> Captures<'t> {
             .any(|(captured, other)| captured == name && other.id() == node.id())
     }
 
-    /// The nodes captured under `capture`, each with the text of its match's `@name`, in file
-    /// order. A node two patterns capture is kept once.
-    ///
-    /// Example: over `tags.scm`, `named("definition.class", text)` gives each class with its
-    /// name, `(node of class Order, "Order")`.
-    pub fn named(&self, capture: &str, text: &str) -> Vec<(Node<'t>, String)> {
-        let mut found: Vec<(Node<'t>, String)> = self
-            .matches
-            .iter()
-            .filter_map(|captures| {
-                let node = captures.iter().find(|(name, _)| name == capture)?.1;
-                let name = captures.iter().find(|(name, _)| name == "name")?.1;
-                Some((node, text[name.byte_range()].to_string()))
-            })
-            .collect();
-        found.sort_by_key(|(node, _)| (node.start_byte(), node.id()));
-        found.dedup_by_key(|(node, _)| node.id());
-        found
-    }
-
     /// Each call the queries capture (`@reference.call`), with the text of its `@name`, in file
     /// order. A call is the run its match captures: one node in most languages, or a head and
     /// the selectors after it where the grammar has no node for a call. Calls whose runs end at
@@ -230,14 +210,7 @@ impl<'t> Captures<'t> {
         let found: Vec<Call<'t>> = self
             .matches
             .iter()
-            .filter_map(|captures| {
-                let run = run_in(captures, REFERENCE_CALL)?;
-                let name = captures.iter().find(|(name, _)| name == "name")?.1;
-                Some(Call {
-                    run,
-                    name: text[name.byte_range()].to_string(),
-                })
-            })
+            .filter_map(|captures| call_in(captures, text))
             .collect();
         longest_per_last_node(found)
     }
@@ -407,6 +380,17 @@ fn run_in<'t>(captures: &CapturedMatch<'t>, name: &str) -> Option<NodeRun<'t>> {
             .map(|(_, node)| *node)
             .collect(),
     )
+}
+
+/// The call one match captures: its `@reference.call` run and the text of its `@name`; `None`
+/// when the match has either missing.
+fn call_in<'t>(captures: &CapturedMatch<'t>, text: &str) -> Option<Call<'t>> {
+    let run = run_in(captures, REFERENCE_CALL)?;
+    let name = captures.iter().find(|(name, _)| name == "name")?.1;
+    Some(Call {
+        run,
+        name: text[name.byte_range()].to_string(),
+    })
 }
 
 /// One call for each last node, the one whose run starts first, in file order (an outer call

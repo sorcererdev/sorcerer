@@ -363,7 +363,7 @@ fn a_dart_call_is_named_by_its_callee_as_written() {
     use conjure::ports::project_context::ProjectContext;
     let d = cart_project();
     let rig = Rig::new(d.path(), CART_REPLY);
-    let text = "void seat() {\n  g(1);\n  repo.save(a, b);\n  a.b(c).d(e);\n}\n";
+    let text = "void seat() {\n  g(1);\n  repo.save(a, b);\n  a.b(c).d(e);\n  builder\n      // set name\n      .name('x');\n}\n";
     let names = rig
         .context
         .names_in(std::path::Path::new("lib/seat.dart"), text)
@@ -380,6 +380,7 @@ fn a_dart_call_is_named_by_its_callee_as_written() {
             ("repo.save", 3, 2),
             ("a.b().d", 4, 2),
             ("a.b", 4, 2),
+            ("builder.name", 5, 2),
         ]
     );
 }

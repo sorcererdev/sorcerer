@@ -2,7 +2,7 @@
 //! compared on. No language is named here; a language whose queries capture no
 //! `@reference.call` simply has no calls.
 
-use sorcerer_core::domain::captures::{ARGUMENTS, Call, Captures};
+use sorcerer_core::domain::captures::{ARGUMENTS, COMMENT, Call, Captures};
 use sorcerer_core::domain::language::Loaded;
 use sorcerer_core::domain::unit::units_of;
 use tree_sitter::Node;
@@ -20,12 +20,12 @@ pub fn names_in(lang: &Loaded, text: &str) -> Vec<NamedInText> {
         return Vec::new();
     };
     let captures = Captures::of(lang, &tree, text);
-    let argument_lists = captures.nodes(&[ARGUMENTS]);
+    let lists_and_comments = captures.nodes(&[ARGUMENTS, COMMENT]);
     let calls = captures.calls(text).into_iter().filter_map(|call| {
         let start = call.run.first().start_position();
         Some(NamedInText {
             kind: NameKind::Call,
-            name: callee_of(&call, &captures, &argument_lists, text)?,
+            name: callee_of(&call, &captures, &lists_and_comments, text)?,
             line: start.row as u32 + 1,
             column: start.column as u32,
         })
@@ -45,12 +45,13 @@ pub fn names_in(lang: &Loaded, text: &str) -> Vec<NamedInText> {
 }
 
 /// The call's text before its own argument list (or up to its name, when it has none), with
-/// every argument list inside it cut to its brackets and its spaces squeezed. A call whose
+/// every argument list inside it cut to its brackets, its comments left out and its spaces
+/// squeezed (`repo\n  // keep\n  .save(x)` is `repo.save`). A call whose
 /// text before its list is empty (the list is where the call starts) is named by its `@name`.
 fn callee_of(
     call: &Call,
     captures: &Captures,
-    argument_lists: &[Node],
+    lists_and_comments: &[Node],
     text: &str,
 ) -> Option<String> {
     let (start, name) = (call.run.bytes().start, call.name.as_str());
@@ -61,19 +62,21 @@ fn callee_of(
         Some(list) => list.start_byte(),
         None => start + text[start..call.run.bytes().end].find(name)? + name.len(),
     };
-    let inner_lists: Vec<&Node> = argument_lists
+    let inside: Vec<&Node> = lists_and_comments
         .iter()
-        .filter(|list| list.start_byte() >= start && list.end_byte() <= end)
+        .filter(|node| node.start_byte() >= start && node.end_byte() <= end)
         .collect();
     let mut callee = String::new();
     let mut at = start;
-    for list in inner_lists {
-        if list.start_byte() < at {
+    for node in inside {
+        if node.start_byte() < at {
             continue;
         }
-        callee.push_str(&text[at..list.start_byte()]);
-        callee.push_str(&brackets_of(&text[list.byte_range()]));
-        at = list.end_byte();
+        callee.push_str(&text[at..node.start_byte()]);
+        if !captures.is(COMMENT, *node) {
+            callee.push_str(&brackets_of(&text[node.byte_range()]));
+        }
+        at = node.end_byte();
     }
     callee.push_str(&text[at..end]);
     let squeezed: String = callee.split_whitespace().collect();

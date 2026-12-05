@@ -71,12 +71,15 @@
 ; `repo.save(a, b)`, `a.b(1).c(2)`, `this.m()`, `super.n()`, `x?.y()`: the chain's head, any
 ; selectors, the selector naming the method, its argument part. A match may also start at a
 ; selector inside the chain (`.b(1).c(2)`); the engine keeps, of the calls ending at one argument
-; part, the one that starts first, which is the chain's head.
+; part, the one that starts first, which is the chain's head. A `.` anchor does not skip a
+; comment, so the comments a formatted chain has between its lines are written in; without them a
+; comment in the chain would be the only node before the selectors and so the call's head.
 ((_) @reference.call
   .
   [
     (selector)
     (unconditional_assignable_selector)
+    (comment)
   ]*
   .
   [
@@ -90,6 +93,8 @@
     (unconditional_assignable_selector
       (identifier) @name)
   ]
+  .
+  (comment)*
   .
   (selector
     (argument_part)) @reference.call)

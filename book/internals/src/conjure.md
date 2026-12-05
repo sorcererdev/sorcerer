@@ -129,7 +129,7 @@ sets `RulesOutcome::NotChecked`, and the answer is used unchecked (fail open; `t
 the `Hanging` double in `tests/rules_check.rs`); `rules_for` runs `spellbook rules --json FILE` and reads `RuleNote`s,
 none on any failure), `project_context.rs` (`FilesContext`,
 the live `ProjectContext`), `names_in_text.rs` (`names_in`: each `@reference.call` (`Captures::calls`) named by
-`callee_of`, its text from the start of its run (`Call.run`) to its own `@arguments` (`Captures::arguments_of`; to its `@name` without one, or when that text is empty) with inner argument
+`callee_of`, its text from the start of its run (`Call.run`) to its own `@arguments`, its `@comment.outer`s left out (`Captures::arguments_of`; to its `@name` without one, or when that text is empty) with inner argument
 lists cut to their brackets, and each unit from `units_of` on the line it is defined on,
 `Unit.definition.start`, not on a decorator or doc comment its span takes in; no language named),
 `drop_notes_file.rs` (`note_drops`, `forget_drops` on `.sorcerer/state/conjure/drops.json`

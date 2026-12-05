@@ -251,6 +251,13 @@ fn a_dart_call_is_found_by_its_callee_as_written_or_its_name() {
 }
 
 #[test]
+fn a_dart_call_over_several_lines_is_found_by_its_callee_on_one() {
+    let dart = "void f() {\n  repo\n      // keep it\n      .save(a, b);\n}\n";
+    let at = |phrase: &str| resolve_in("lib/calls.dart", dart, phrase);
+    assert_eq!(at("end of call repo.save"), in_line(3, 16, ", "));
+}
+
+#[test]
 fn a_comment_in_a_body_or_a_list_is_not_an_item() {
     let text = "class A:\n    def f(self, a):\n        x = 1\n        # the end\n";
     assert_eq!(
