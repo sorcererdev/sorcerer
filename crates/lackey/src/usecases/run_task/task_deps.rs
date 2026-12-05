@@ -1,7 +1,7 @@
 //! What a task runs with, and a running task's shared state: the follow loop and the helper
 //! processes' requests (each on a thread of its own) meet here.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -15,7 +15,7 @@ use sorcerer_models::ports::decider::Decider;
 
 use crate::domain::config::LackeyConfig;
 use crate::domain::log_text::title_of;
-use crate::domain::seen_files::{Seen, SeenFiles, TextKey};
+use crate::domain::own_writes::{OwnWrite, OwnWrites};
 use crate::domain::status::CommandVerdict;
 use crate::domain::task::{OpenQuestion, TaskFile, TaskRecord, TaskState};
 use crate::domain::token_cost::{Prices, Spend, TokenUsage, UsageSeen};
@@ -85,12 +85,9 @@ pub struct LiveTask {
     verdicts: Mutex<Verdicts>,
     /// What the task's line says besides the record and the spend.
     pub(super) shown: Mutex<Shown>,
-    /// The texts of each file the agent has seen whole: what it read whole in this run, and what
-    /// it wrote in any run (kept on the record too, `written_texts`).
-    seen: Mutex<SeenFiles>,
-    /// The texts a refusal has handed over in this run, so the same text is not sent again with
-    /// every refusal.
-    texts_handed: Mutex<HashSet<(String, TextKey)>>,
+    /// The text the task last wrote to each file, in any run (kept on the record too,
+    /// `written_texts`): the files `write_file` may replace.
+    own_writes: Mutex<OwnWrites>,
     pub cancel: Cancel,
 }
 
@@ -124,13 +121,12 @@ impl LiveTask {
             shown: Mutex::new(Shown::starting_at(run_started)),
             run_started,
             earlier_seconds: record.seconds_run,
-            seen: Mutex::new(SeenFiles::with_written(record.written_texts.clone())),
+            own_writes: Mutex::new(OwnWrites::of_the_record(record.written_texts.clone())),
             record: Mutex::new(record),
             spoke: AtomicBool::new(false),
             told: Mutex::new(Vec::new()),
             used: Mutex::new(UsageSeen::default()),
             verdicts: Mutex::new(Verdicts::default()),
-            texts_handed: Mutex::new(HashSet::new()),
             cancel: Cancel::default(),
         }
     }
@@ -161,45 +157,35 @@ impl LiveTask {
         });
     }
 
-    /// A whole `Read` of the main agent's showed `text` (`path` relative to the root, with `/`).
-    pub fn read_whole(&self, path: &str, text: &str) {
-        lock(&self.seen).read_whole(path, text);
-    }
-
-    /// The agent's own write landed as `text`; the record keeps it for a resumed run.
+    /// The task's write landed as `text` (`path` relative to the root, with `/`); the record
+    /// keeps it for a resumed run.
     pub fn wrote(&self, path: &str, text: &str) {
-        self.seen_changes(|seen| seen.wrote(path, text));
+        self.own_writes_change(|writes| writes.wrote(path, text));
     }
 
     /// lackey changed the file from `before` to `after` with lines of its own (a question placed
-    /// under the instruction): seen whole when `before` was.
+    /// under the instruction): still the task's own when `before` was.
     pub fn changed_by_lackey(&self, path: &str, before: &str, after: &str) {
-        self.seen_changes(|seen| seen.changed_by_lackey(path, before, after));
+        self.own_writes_change(|writes| writes.changed_by_lackey(path, before, after));
     }
 
-    /// claude compacted the conversation: nothing the agent read or wrote counts any more.
-    pub fn forget_seen_files(&self) {
-        self.seen_changes(SeenFiles::forget);
+    /// claude compacted the conversation: the agent no longer has what it wrote.
+    pub fn forget_own_writes(&self) {
+        self.own_writes_change(OwnWrites::forget);
     }
 
-    /// Whether the agent has seen all of the file as it holds `now`.
-    pub fn has_seen_whole(&self, path: &str, now: &str) -> Seen {
-        lock(&self.seen).seen(path, now)
+    /// Whether the file, holding `now`, holds the task's last write to it.
+    pub fn own_write(&self, path: &str, now: &str) -> OwnWrite {
+        lock(&self.own_writes).holds(path, now)
     }
 
-    /// Whether a refusal in this run has already handed over this text of the file; the first
-    /// call for a text says no and remembers it.
-    pub fn handed_before(&self, path: &str, text: &str) -> bool {
-        !lock(&self.texts_handed).insert((path.to_string(), TextKey::of(text)))
-    }
-
-    /// The seen texts changed, and the record's written ones with them.
-    fn seen_changes(&self, change: impl FnOnce(&mut SeenFiles)) {
-        let mut seen = lock(&self.seen);
-        change(&mut seen);
-        let written = seen.written().clone();
-        drop(seen);
-        self.update(|record| record.written_texts = written);
+    /// The own writes changed, and the record's with them.
+    fn own_writes_change(&self, change: impl FnOnce(&mut OwnWrites)) {
+        let mut writes = lock(&self.own_writes);
+        change(&mut writes);
+        let last = writes.last().clone();
+        drop(writes);
+        self.update(|record| record.written_texts = last);
     }
 
     /// One call's tokens, as the stream showed them.

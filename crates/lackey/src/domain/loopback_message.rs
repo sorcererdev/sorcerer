@@ -6,8 +6,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::domain::seen_files::FileRead;
-
 /// One request to the server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LoopbackRequest {
@@ -22,13 +20,8 @@ pub struct LoopbackRequest {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum RequestBody {
     /// The person's edits since the task last looked (a hook, after each tool call or at the
-    /// end of the turn); `event` is the hook's. `read` is the `Read` the hook follows, when the
-    /// tool was one, so the server knows which files the agent has seen whole.
-    Edits {
-        event: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        read: Option<FileRead>,
-    },
+    /// end of the turn); `event` is the hook's.
+    Edits { event: String },
     /// A medium tool's call.
     Tool { name: String, arguments: Value },
     /// May the agent run this tool with this input?

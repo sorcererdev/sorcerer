@@ -2,7 +2,7 @@
 //! text. The last two must never be confused with the first: a write over "no such file" is a
 //! new file, journaled as created, and undo deletes it.
 
-use crate::domain::seen_files::TextKey;
+use crate::domain::own_writes::TextKey;
 
 /// A file as it is now: in the person's editor when it holds the file, else on the disk.
 ///

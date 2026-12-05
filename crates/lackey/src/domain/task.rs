@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use sorcerer_core::domain::fnv::fnv64;
 
+use crate::domain::own_writes::WrittenTexts;
 use crate::domain::placement::ReplyPlace;
-use crate::domain::seen_files::WrittenTexts;
 use crate::domain::session_spend::SessionSpend;
 use crate::domain::token_cost::Pricing;
 

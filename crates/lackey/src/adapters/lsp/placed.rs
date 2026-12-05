@@ -644,8 +644,8 @@ struct TaskPlaces {
 impl ReplyPlaces for TaskPlaces {
     /// The reply under the instruction. A question goes without its origin line, so the answer
     /// is typed right under it. A running task's look at the file moves to the text with it, so
-    /// lackey's lines are not the person's edit to it; and when the agent had seen the text
-    /// before them whole, it has seen the text with them whole (`LiveTask::changed_by_lackey`),
+    /// lackey's lines are not the person's edit to it; and when the file held the task's own
+    /// last write, the text with lackey's lines counts as it (`LiveTask::changed_by_lackey`),
     /// so its next `write_file` there may still land.
     fn write_inline(&self, reply: &str, origin: &str) -> Option<String> {
         let marks = self.server.task_marks_of(&self.project, &self.task);

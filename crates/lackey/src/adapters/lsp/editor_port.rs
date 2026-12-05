@@ -17,7 +17,6 @@ use sorcerer_lsp::landing::{
 use sorcerer_lsp::line_edits::{first_changed_line, in_base_line_endings, line_edits, same_text};
 use sorcerer_lsp::uri_of;
 
-use crate::adapters::disk_editor::file_on_disk;
 use crate::domain::edits_text::FileEdit;
 use crate::domain::file_now::FileNow;
 use crate::domain::mediums::MarkSeverity;
@@ -96,17 +95,6 @@ impl Editor for LspEditor {
             server.task_changed(task);
         }
         written
-    }
-
-    fn holds_unsaved(&self, file: &Path) -> bool {
-        self.server().is_some_and(|server| {
-            let path = server.editor_path(file);
-            match (server.client.text_of(&path), file_on_disk(&path)) {
-                (Some((_, buffer)), FileNow::Text(disk)) => !same_text(&buffer, &disk),
-                (Some(_), _) => true,
-                (None, _) => false,
-            }
-        })
     }
 
     fn file_now(&self, file: &Path) -> FileNow {
@@ -203,8 +191,9 @@ impl Server {
     /// 1. the file now (the editor's text, else the disk's); refused when it is not what the
     ///    medium found (`expected`, `not_as_expected`: a file that is not UTF-8 text is never
     ///    written), and as moved on when it is not what the task last looked at. A buffer with
-    ///    unsaved edits the agent has not seen is refused before this, by the use case: it
-    ///    lands a `write_file` only over a text the agent read whole or wrote;
+    ///    the person's unsaved edits is refused before this, by the use case: a `write_file`
+    ///    lands only over the task's own last write, and an `edit_file` is made from the
+    ///    buffer's text itself;
     /// 2. one `workspace/applyEdit` (an edit at the version, or a created file), checked with
     ///    the host's `moved_on` first; waits for the editor's answer, then for it to report the
     ///    text;

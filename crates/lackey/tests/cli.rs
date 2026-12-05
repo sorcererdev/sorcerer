@@ -8,7 +8,7 @@ use std::sync::Arc;
 use lackey::cli::{Wiring, main_with};
 use serde_json::json;
 use sorcerer_core::adapters::env::MapEnv;
-use support::{FixedClock, ScriptedAgent, Step, TempProject, read_whole};
+use support::{FixedClock, ScriptedAgent, Step, TempProject};
 
 const BOOKING: &str = "def handle(self):\n    delete(booking)\n";
 
@@ -73,10 +73,9 @@ fn a_question_from_the_terminal_goes_to_the_note_and_parks_the_task_for_lackey_a
 fn a_task_from_the_terminal_writes_to_disk_and_prints_what_it_said() {
     let project = TempProject::with(&[("src/cancel.txt", BOOKING)]);
     let wiring = wiring(vec![
-        read_whole("src/cancel.txt"),
         Step::Tool(
-            "write_file",
-            json!({ "path": "src/cancel.txt", "text": "refuse()\n" }),
+            "edit_file",
+            json!({ "path": "src/cancel.txt", "old": BOOKING, "new": "refuse()\n" }),
         ),
         Step::Bash("make test"),
         Step::Tool("notify", json!({ "text": "refused" })),
@@ -229,10 +228,9 @@ fn lackey_answer_resumes_a_waiting_task_from_the_terminal() {
     };
     store.append(&waiting).unwrap();
     let agent = Arc::new(ScriptedAgent::playing(vec![
-        read_whole("src/cancel.txt"),
         Step::Tool(
-            "write_file",
-            json!({ "path": "src/cancel.txt", "text": "refuse_within(hours=2)\n" }),
+            "edit_file",
+            json!({ "path": "src/cancel.txt", "old": BOOKING, "new": "refuse_within(hours=2)\n" }),
         ),
         Step::Tool("notify", json!({ "text": "refused within two hours" })),
         Step::Finish(0.8),

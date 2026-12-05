@@ -19,10 +19,7 @@
 //! "s1", "result": "done", "is_error": false, "hang": false}`, each step one of
 //! `{"text": "…"}`, `{"tool": "write_file", "arguments": {…}}`, `{"builtin": "Read", "input":
 //! {…}}`, `{"bash": "uv run pytest"}`, `{"sleep_ms": 100}`. The sessions are kept as files in
-//! `FAKE_LACKEY_SESSIONS`, a directory (none kept without it). A `Read` step's hook input
-//! carries its `tool_input` and a `tool_response` as claude's: the lines it read of the file
-//! (`offset`, `limit`) and how many the file has. A `builtin` step with `"subagent": true` is
-//! one a subagent made: its hook input has `agent_id` and `agent_type`, as claude's does.
+//! `FAKE_LACKEY_SESSIONS`, a directory (none kept without it).
 //!
 //! Given `--include-partial-messages`, a `builtin` or `tool` step whose input has a path
 //! (`file_path` or `path`) and a text (`content` or `text`) first plays what the real `claude`
@@ -135,11 +132,7 @@ fn play(
         }
         let result = mcp.map(|mcp| mcp.call(name, step["arguments"].clone()));
         log(json!({ "tool": name, "result": result }));
-        return after_tool(
-            hooks,
-            &full,
-            json!({ "hook_event_name": "PostToolUse", "tool_name": full }),
-        );
+        return after_tool(hooks, &full);
     } else if let Some(name) = step["builtin"].as_str() {
         if partial {
             stream_partial(name, &step["input"], step["pause_ms"].as_u64());
@@ -147,23 +140,7 @@ fn play(
         emit(assistant(
             json!({ "type": "tool_use", "id": "u", "name": name, "input": step["input"] }),
         ));
-        let mut done = json!({
-            "session_id": "fake-session",
-            "cwd": std::env::current_dir().unwrap().to_string_lossy(),
-            "hook_event_name": "PostToolUse",
-            "tool_name": name,
-            "tool_input": step["input"],
-            "tool_use_id": "toolu_fake",
-        });
-        if name == "Read" {
-            done["tool_response"] = read_response(&step["input"]);
-        }
-        // a tool call from within a subagent, as claude's hook input marks one
-        if step["subagent"] == json!(true) {
-            done["agent_id"] = json!("a5e2c9f1");
-            done["agent_type"] = json!("general-purpose");
-        }
-        return after_tool(hooks, name, done);
+        return after_tool(hooks, name);
     } else if let Some(command) = step["bash"].as_str() {
         let input = json!({ "command": command });
         if asks_every_time(hooks, "Bash") || !counted_read_only(command) {
@@ -176,11 +153,7 @@ fn play(
         emit(assistant(
             json!({ "type": "tool_use", "id": "u", "name": "Bash", "input": input }),
         ));
-        return after_tool(
-            hooks,
-            "Bash",
-            json!({ "hook_event_name": "PostToolUse", "tool_name": "Bash" }),
-        );
+        return after_tool(hooks, "Bash");
     } else if let Some(ms) = step["sleep_ms"].as_u64() {
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
@@ -236,36 +209,13 @@ fn counted_read_only(command: &str) -> bool {
     ["cat", "head", "tail", "grep", "ls", "find", "git", "wc"].contains(&program)
 }
 
-/// What the real `Read` reports to its `PostToolUse` hook as `tool_response` (measured from a
-/// claude session's `toolUseResult`): the file's lines from `offset` (from 1), at most `limit`
-/// of them, and how many it has. The path is made absolute, as the real one reports it.
-fn read_response(input: &Value) -> Value {
-    let path = input["file_path"].as_str().unwrap_or_default();
-    let full = std::env::current_dir().unwrap().join(path);
-    let text = std::fs::read_to_string(&full).unwrap_or_default();
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let start = input["offset"].as_u64().unwrap_or(1).max(1) as usize;
-    let limit = input["limit"]
-        .as_u64()
-        .map_or(lines.len(), |limit| limit as usize);
-    let shown: Vec<&str> = lines.iter().skip(start - 1).take(limit).copied().collect();
-    json!({
-        "type": "text",
-        "file": {
-            "filePath": full.to_string_lossy(),
-            // as claude 2.1.332's `Read` shows a file: CRLF as LF, no byte-order mark
-            "content": shown.concat().replace("\r\n", "\n").trim_start_matches('\u{feff}'),
-            "numLines": shown.len(),
-            "startLine": start,
-            "totalLines": lines.len(),
-        }
-    })
-}
-
-/// Runs the `PostToolUse` hook with what the tool did on its input; a hook that answers
-/// `continue: false` stops the steps.
-fn after_tool(hooks: &Value, tool: &str, done: Value) -> Go {
-    let output = run_hook(hooks, "PostToolUse", done);
+/// Runs the `PostToolUse` hook; a hook that answers `continue: false` stops the steps.
+fn after_tool(hooks: &Value, tool: &str) -> Go {
+    let output = run_hook(
+        hooks,
+        "PostToolUse",
+        json!({ "hook_event_name": "PostToolUse", "tool_name": tool }),
+    );
     log(json!({ "hook": "PostToolUse", "after": tool, "output": output }));
     let stops = serde_json::from_str::<Value>(&output)
         .is_ok_and(|output| output["continue"] == json!(false));

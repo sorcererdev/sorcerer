@@ -40,12 +40,12 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "write_file",
-            description: "Change a file by giving its whole new text, or make a new file. It lands in the person's editor as one undoable change. Read the whole file with Read first: a write over a file you have not read in full in this run, or that changed since you read or wrote it, is refused (the refusal shows its text now, but that does not count as reading it). To change a part of a file, or a file too long to Read whole, use edit_file.",
+            description: "Make a new file, or rewrite a file you wrote yourself in this task, with its whole new text. It lands in the person's editor as one undoable change. Any other existing file (one you only read, or one changed since you wrote it) is changed with edit_file: write_file over it is refused.",
             schema: write_file_schema,
         },
         ToolDefinition {
             name: "edit_file",
-            description: "Change one part of an existing file: old is its exact current text, which must be in the file exactly once (give enough lines around it to make it so), and new replaces it. It needs no read of the whole file, and lands in the person's editor as one undoable change, as write_file does.",
+            description: "Change one part of an existing file: old is its exact current text, which must be in the file exactly once (give enough lines around it to make it so), and new replaces it. It is how you change every existing file you did not write. It lands in the person's editor as one undoable change, as write_file does.",
             schema: edit_file_schema,
         },
         ToolDefinition {

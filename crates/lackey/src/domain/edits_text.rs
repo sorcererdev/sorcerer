@@ -46,7 +46,7 @@ pub fn unsaved_edits_text(edits: &[FileEdit]) -> Option<String> {
     }
     let diffs: String = changed.iter().map(|edit| diff_text(edit)).collect();
     Some(format!(
-        "These files have edits in the person's editor that are not saved yet (Read shows the disk; the editor's text is the disk with these diffs applied, and it is what write_file must build on):\n\n{diffs}"
+        "These files have edits in the person's editor that are not saved yet (Read shows the disk; the editor's text is the disk with these diffs applied, and it is what edit_file must build on):\n\n{diffs}"
     ))
 }
 

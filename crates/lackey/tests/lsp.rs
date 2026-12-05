@@ -16,7 +16,7 @@ use lackey::domain::plan::{Step as PlanStep, StepState};
 use serde_json::json;
 use support::{
     Doubles, ScriptedAgent, Served, Step, StubJev, StubResearcher, TempProject, WAIT, path_of,
-    read_whole, served, served_handling, served_paced, tool_use,
+    served, served_handling, served_paced, tool_use,
 };
 
 const FILE: &str = "src/cancel_booking.py";
@@ -72,8 +72,7 @@ fn edit_to_after_ending(end: &str) -> Step {
 fn walk_agent() -> Arc<ScriptedAgent> {
     Arc::new(ScriptedAgent::playing(vec![
         tool_use("Read", json!({ "file_path": FILE })),
-        read_whole(FILE),
-        Step::Tool("write_file", json!({ "path": FILE, "text": AFTER })),
+        edit_to_after(),
         Step::Hook,
         Step::Tool(
             "ask",
@@ -173,14 +172,14 @@ fn a_claim_checked_on_save_is_offered_done_as_a_task_shown_diffed_and_undone() {
         .map(|reply| reply.text)
         .collect();
     assert_eq!(
-        replies[1],
+        replies[0],
         format!("written: {FILE} (in the editor, unsaved)")
     );
-    assert_eq!(replies[3], "the person answered: inject a clock port");
+    assert_eq!(replies[2], "the person answered: inject a clock port");
     assert!(
-        replies[4].contains(r#""behavior":"allow""#),
+        replies[3].contains(r#""behavior":"allow""#),
         "{}",
-        replies[4]
+        replies[3]
     );
     assert_eq!(
         s.picked_questions.borrow()[0],
@@ -281,10 +280,9 @@ fn on_a_two_file_task_the_asked_file_counts_the_files_and_the_other_says_other_f
         "def test_nothing():\n    pass\n\n\ndef test_too_late():\n    assert True\n";
     let project = TempProject::with(&[(FILE, BEFORE), (TEST_FILE, TEST_BEFORE)]);
     let agent = Arc::new(ScriptedAgent::playing(vec![
-        read_whole(TEST_FILE),
         Step::Tool(
-            "write_file",
-            json!({ "path": TEST_FILE, "text": TEST_AFTER }),
+            "edit_file",
+            json!({ "path": TEST_FILE, "old": TEST_BEFORE, "new": TEST_AFTER }),
         ),
         edit_to_after(),
         Step::Finish(0.1),
@@ -1138,7 +1136,6 @@ fn a_write_over_unsaved_edits_the_agent_has_not_seen_is_refused_and_an_edit_of_t
     let from_disk = AFTER.to_string();
     let rebased = AFTER.replace("booking_id", "booking_ref");
     let agent = Arc::new(ScriptedAgent::playing(vec![
-        read_whole(FILE),
         Step::Tool("write_file", json!({ "path": FILE, "text": from_disk })),
         Step::Tool(
             "edit_file",
@@ -1167,16 +1164,16 @@ fn a_write_over_unsaved_edits_the_agent_has_not_seen_is_refused_and_an_edit_of_t
     s.run_action(FILE, 5, "lackey: do this");
     s.shown_message("lackey: done");
     let replies = agent.replies();
-    assert!(replies[1].is_error, "{}", replies[1].text);
+    assert!(replies[0].is_error, "{}", replies[0].text);
     assert!(
-        replies[1]
+        replies[0]
             .text
-            .ends_with(&format!("Its text now:\n{renamed}")),
+            .ends_with("change an existing file with edit_file."),
         "{}",
-        replies[1].text
+        replies[0].text
     );
     assert_eq!(
-        replies[2].text,
+        replies[1].text,
         format!("written: {FILE} (in the editor, unsaved)")
     );
     assert_eq!(s.text(FILE).as_deref(), Some(rebased.as_str()));
@@ -1311,7 +1308,7 @@ fn in_the_editor_a_write_over_an_unread_file_is_refused_and_an_edit_lands() {
     assert!(
         replies[0]
             .text
-            .ends_with(&format!("Its text now:\n{OTHER_TEXT}")),
+            .ends_with("change an existing file with edit_file."),
         "{}",
         replies[0].text
     );
@@ -1422,10 +1419,9 @@ fn the_done_message_counts_the_files_not_saved() {
         "def test_nothing():\n    pass\n\n\ndef test_too_late():\n    assert True\n";
     let project = TempProject::with(&[(FILE, BEFORE), (TEST_FILE, TEST_BEFORE)]);
     let agent = Arc::new(ScriptedAgent::playing(vec![
-        read_whole(TEST_FILE),
         Step::Tool(
-            "write_file",
-            json!({ "path": TEST_FILE, "text": TEST_AFTER }),
+            "edit_file",
+            json!({ "path": TEST_FILE, "old": TEST_BEFORE, "new": TEST_AFTER }),
         ),
         edit_to_after(),
         Step::Finish(0.1),
@@ -1478,11 +1474,10 @@ fn a_sixteen_file_task_counts_its_files_on_the_instruction_line() {
     let project = TempProject::with(&files);
     let mut script = vec![rename_plan(0)];
     for (i, path) in modules.iter().enumerate() {
-        script.push(read_whole(path));
-        script.push(tool_use("mcp__lackey__write_file", json!({ "path": path })));
+        script.push(tool_use("mcp__lackey__edit_file", json!({ "path": path })));
         script.push(Step::Tool(
-            "write_file",
-            json!({ "path": path, "text": "purchase = 1\n" }),
+            "edit_file",
+            json!({ "path": path, "old": "order = 1\n", "new": "purchase = 1\n" }),
         ));
         script.push(rename_plan(i + 1));
     }
@@ -1844,13 +1839,11 @@ fn working_cleared(s: &Served) -> bool {
 /// Both marks follow every change the editor reports.
 #[test]
 fn the_marks_move_with_lines_added_above_them_while_the_task_runs() {
-    let written = format!("import clock\n\n{}", with_claim());
-    // the file is saved before the task (below), so the agent's whole read is the buffer: the
-    // first write lands, and the second is over the agent's own write
     let agent = Arc::new(ScriptedAgent::playing(vec![
-        read_whole(FILE),
-        Step::Tool("write_file", json!({ "path": FILE, "text": written })),
-        Step::Tool("write_file", json!({ "path": FILE, "text": written })),
+        Step::Tool(
+            "edit_file",
+            json!({ "path": FILE, "old": "class CancelBooking:\n", "new": "import clock\n\nclass CancelBooking:\n" }),
+        ),
         Step::Hang,
     ]));
     let project = TempProject::with(&[(FILE, BEFORE)]);
@@ -1910,10 +1903,9 @@ fn the_instruction_line_keeps_its_mark_while_another_file_is_written() {
         "def test_nothing():\n    pass\n\n\ndef test_too_late():\n    assert True\n";
     let project = TempProject::with(&[(FILE, BEFORE), (TEST_FILE, TEST_BEFORE)]);
     let agent = Arc::new(ScriptedAgent::playing(vec![
-        read_whole(TEST_FILE),
         Step::Tool(
-            "write_file",
-            json!({ "path": TEST_FILE, "text": TEST_AFTER }),
+            "edit_file",
+            json!({ "path": TEST_FILE, "old": TEST_BEFORE, "new": TEST_AFTER }),
         ),
         tool_use("Read", json!({ "file_path": FILE })),
         Step::Sleep(300),
@@ -2842,10 +2834,9 @@ const TEST_AFTER: &str =
 fn two_files_changed(handles: &[&str]) -> (TempProject, Served) {
     let project = TempProject::with(&[(FILE, BEFORE), (TEST_FILE, TEST_BEFORE)]);
     let agent = Arc::new(ScriptedAgent::playing(vec![
-        read_whole(TEST_FILE),
         Step::Tool(
-            "write_file",
-            json!({ "path": TEST_FILE, "text": TEST_AFTER }),
+            "edit_file",
+            json!({ "path": TEST_FILE, "old": TEST_BEFORE, "new": TEST_AFTER }),
         ),
         edit_to_after(),
         Step::Finish(0.1),
@@ -3598,10 +3589,9 @@ fn a_paused_task_whose_files_are_saved_still_takes_the_answer_typed_under_its_qu
         StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
         vec![
             rename_ask(),
-            read_whole("README.md"),
             Step::Tool(
-                "write_file",
-                json!({ "path": "README.md", "text": "# Bookings\n\nNo late cancellations.\n" }),
+                "edit_file",
+                json!({ "path": "README.md", "old": "# Bookings\n", "new": "# Bookings\n\nNo late cancellations.\n" }),
             ),
             Step::Finish(0.2),
         ],
@@ -3611,7 +3601,7 @@ fn a_paused_task_whose_files_are_saved_still_takes_the_answer_typed_under_its_qu
     let s = &a.s;
     s.open("README.md");
     s.shown_message("lackey: paused with a question");
-    assert!(agent_replies(&a.agent)[2].starts_with("written: README.md"));
+    assert!(agent_replies(&a.agent)[1].starts_with("written: README.md"));
     // every file the task wrote is saved while it is paused: it waits on
     s.save("README.md");
     s.settle(Duration::from_millis(200));
@@ -3629,18 +3619,17 @@ fn a_paused_task_whose_files_are_saved_still_takes_the_answer_typed_under_its_qu
     a.s.stop();
 }
 
-/// The demo's step 7.4 in the editor: the task writes two files (unsaved), asks, is answered and
-/// resumed, and writes both again. Its own writes still count as seen, though a `Read` would
-/// show the disk's older text.
+/// The demo's step 7.4 in the editor: the task makes two files (unsaved), asks, is answered and
+/// resumed, and writes both again: they still hold its own last writes, though a `Read` would
+/// show nothing of them on the disk.
 #[test]
 fn a_resumed_task_writes_again_over_its_own_unsaved_writes() {
     let a = asking(
         StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
         vec![
-            read_whole("README.md"),
             Step::Tool(
                 "write_file",
-                json!({ "path": "README.md", "text": "# Bookings\n\nNo late cancellations.\n" }),
+                json!({ "path": "docs/cancelling.md", "text": "# Cancelling\n\nNo late cancellations.\n" }),
             ),
             Step::Tool(
                 "write_file",
@@ -3652,7 +3641,7 @@ fn a_resumed_task_writes_again_over_its_own_unsaved_writes() {
         vec![vec![
             Step::Tool(
                 "write_file",
-                json!({ "path": "README.md", "text": "# Bookings\n\nNo cancellations under two hours.\n" }),
+                json!({ "path": "docs/cancelling.md", "text": "# Cancelling\n\nNo cancellations under two hours.\n" }),
             ),
             Step::Tool(
                 "write_file",
@@ -3675,66 +3664,16 @@ fn a_resumed_task_writes_again_over_its_own_unsaved_writes() {
     assert_eq!(
         resumed,
         [
-            "written: README.md (in the editor, unsaved)",
+            "written: docs/cancelling.md (in the editor, unsaved)",
             "written: src/fee.py (in the editor, unsaved)"
         ],
         "{replies:?}"
     );
     assert_eq!(
-        s.text("README.md").as_deref(),
-        Some("# Bookings\n\nNo cancellations under two hours.\n")
+        s.text("docs/cancelling.md").as_deref(),
+        Some("# Cancelling\n\nNo cancellations under two hours.\n")
     );
     a.s.stop();
-}
-
-/// lackey's own question placed under the instruction is no edit the agent has to read again:
-/// it had read the file whole, so after the question it may still write over it.
-#[test]
-fn after_lackey_places_its_question_the_agent_may_still_write_the_file_it_read() {
-    let written = with_question().replace(
-        "    delete(booking_id)\n",
-        "    refuse_late(booking_id)\n    delete(booking_id)\n",
-    );
-    let agent = Arc::new(ScriptedAgent::playing(vec![
-        read_whole(ASKED_IN),
-        rename_ask(),
-        Step::Tool("write_file", json!({ "path": ASKED_IN, "text": written })),
-        Step::Finish(0.2),
-    ]));
-    let project = TempProject::with(&[
-        (
-            ASKED_IN,
-            "def handle(booking_id):\n    delete(booking_id)\n",
-        ),
-        (
-            ".sorcerer/config.toml",
-            "[lackey]\nask_timeout_seconds = 1\n",
-        ),
-    ]);
-    let s = served(
-        &project.root,
-        Doubles {
-            agent: agent.clone(),
-            decider: Some(Arc::new(
-                StubJev::saying("instruction", 0.9, 0.9).placing(0.9),
-            )),
-            researcher: None,
-        },
-    );
-    s.open(ASKED_IN);
-    s.settle(Duration::from_millis(100));
-    s.type_text(ASKED_IN, COMMENTED);
-    s.save(ASKED_IN);
-    s.marks_until(ASKED_IN, |marks| !marks.is_empty());
-    s.run_action(ASKED_IN, 2, "lackey: do this");
-    s.shown_message("lackey: paused with a question");
-    let replies = agent_replies(&agent);
-    assert_eq!(
-        replies[2],
-        format!("written: {ASKED_IN} (in the editor, unsaved)"),
-        "{replies:?}"
-    );
-    s.stop();
 }
 
 #[test]

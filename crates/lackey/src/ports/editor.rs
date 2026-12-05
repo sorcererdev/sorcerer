@@ -110,12 +110,6 @@ pub trait Editor: Send + Sync {
     /// A file as the person has it now: the editor's buffer when it holds the file, else the
     /// disk's; absent, or there but not readable as text, told apart.
     fn file_now(&self, file: &Path) -> FileNow;
-    /// Whether the editor holds the file with changes not saved to the disk, so a `Read` (which
-    /// shows the disk) cannot show the agent its text. An editor that writes to the disk has
-    /// none.
-    fn holds_unsaved(&self, _file: &Path) -> bool {
-        false
-    }
     /// A reply for the person, placed where the editor can: under the instruction, or in the
     /// task's note opened beside the code; where it went.
     fn reply(&self, reply: &TaskReply) -> sorcerer_core::Result<ReplyPlace>;

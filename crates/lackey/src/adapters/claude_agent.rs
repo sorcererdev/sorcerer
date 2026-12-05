@@ -391,18 +391,6 @@ pub fn runner_found(runner: &Path) -> bool {
     runner.is_absolute() && runner.exists() || which::which(runner).is_ok()
 }
 
-/// What `<runner> --version` prints, when it runs (it calls no model).
-pub fn runner_version_output(runner: &Path) -> Option<String> {
-    let output = std::process::Command::new(runner)
-        .arg("--version")
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

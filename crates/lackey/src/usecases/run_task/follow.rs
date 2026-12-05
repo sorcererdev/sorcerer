@@ -148,8 +148,8 @@ fn saw(live: &LiveTask, event: &AgentEvent, deps: &TaskDeps) {
         AgentEvent::Thinking => show_activity(live, "thinking", deps),
         AgentEvent::Trouble { what } => show_activity(live, &trouble_text(what), deps),
         AgentEvent::Compacting => {
-            // the summary does not hold the files' texts: a write needs a whole read again
-            live.forget_seen_files();
+            // the summary does not hold the texts the agent wrote: only edit_file is left
+            live.forget_own_writes();
             show_activity(live, &trouble_text("compacting the conversation"), deps);
         }
         AgentEvent::Composing { tool, path, lines } => {
