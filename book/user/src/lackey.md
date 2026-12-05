@@ -81,7 +81,7 @@ Everything a newcomer needs, in order. The rest of this chapter is reference.
 
    Stop typing. About two seconds later a faint hint appears on the line:
    `I can do this: “add a median(prices) function that returns the…” · ~$0.50 · sonnet`: your own
-   words, as many as fit, then the price. Hover it for the rest: what you wrote and where, that
+   words (the first sentence of your ask, cut at 48 characters), then the price. Hover it for the rest: what you wrote and where, that
    lackey would run one Claude Code task with those words as its instruction (model, price,
    the per-task cap, edits unsaved), how Jev read it, and the keys. Press `<leader>ma` (VS Code: `ctrl+m a`) to run
    it. The status line says what the task does; if it wants to run a command it asks you first
@@ -668,8 +668,8 @@ lackey: do this: “now the tests too” · continues “rename Order to Purchas
 lackey: do this as a new task: “now the tests too” · ~$0.50 · sonnet
 ```
 
-The quoted words are the ones you just wrote, not the whole comment block: a line added at the
-end of a doc comment is quoted, not its first sentence. The first resumes the earlier task's Claude Code session, so the agent remembers what it did
+The quoted words are your ask whole (the lines of the comment up to a blank line, so an ask
+you typed over several saves is one), not an older comment above it and not lines lackey wrote. The first resumes the earlier task's Claude Code session, so the agent remembers what it did
 and why; every permission and fence is passed again, as on any resume. The second starts a
 fresh session, as always. When Jev says the instruction is new work, only the usual *do this*
 is offered. Without Jev nothing decides in its place: only *do this as a new task* is offered,

@@ -1,7 +1,7 @@
 //! The sentences lackey says about tasks: the offer, the done message, the mark on a
 //! changed file, a task's line in `lackey log`, and the small formats they share.
 
-use crate::domain::continuing::{MayContinue, TaskOffer};
+use crate::domain::continuing::TaskOffer;
 use crate::domain::region_record::RegionRecord;
 use crate::domain::task::{TaskRecord, TaskState};
 use crate::domain::token_cost::Pricing;
@@ -33,8 +33,8 @@ pub fn seconds_text(seconds: f64) -> String {
 /// `# Make average return 0.0 for an empty list.` is
 /// `make average return 0.0 for an empty list`.
 pub fn title_of(instruction: &str) -> String {
-    let squashed = instruction.split_whitespace().collect::<Vec<_>>().join(" ");
-    let first_sentence = first_sentence(without_comment_marks(&squashed));
+    let squashed = asked_text(instruction);
+    let first_sentence = first_sentence(&squashed);
     let lowered = lowered_first_letter(first_sentence);
     if lowered.chars().count() <= TITLE_CHARACTERS {
         return lowered;
@@ -97,20 +97,30 @@ fn lowered_first_letter(text: &str) -> String {
 /// budget is spent. `task_cap` is the most one task may spend.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OfferPrice {
-    /// `None` when the day's budget is spent.
-    pub estimate: Option<f64>,
+    pub estimate: Estimate,
     pub model: String,
     pub task_cap: f64,
 }
 
 impl OfferPrice {
-    /// `~$0.50 · sonnet`, or `budget spent`.
+    /// `~$0.50 · sonnet`, `budget spent`, or `price unknown`.
     pub fn text(&self) -> String {
         match self.estimate {
-            Some(dollars) => format!("~{} · {}", usd(dollars), self.model),
-            None => "budget spent".to_string(),
+            Estimate::About(dollars) => format!("~{} · {}", usd(dollars), self.model),
+            Estimate::BudgetSpent => "budget spent".to_string(),
+            Estimate::Unknown => "price unknown".to_string(),
         }
     }
+}
+
+/// What lackey can say of an offer's price.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Estimate {
+    About(f64),
+    /// The day's budget is spent.
+    BudgetSpent,
+    /// The project's state could not be read, so there is no estimate.
+    Unknown,
 }
 
 /// What the offer names the task by: the person's own words in quotes
@@ -123,11 +133,16 @@ pub fn offer_subject(record: &RegionRecord) -> String {
     }
 }
 
-/// The title of the words, or, for words that are only marks (`?`), the words themselves.
+/// The title of the words, or, for words that are only marks (`// ?`), the words without their
+/// comment marks (`?`).
 fn quoted_words(words: &str) -> String {
-    match title_of(words) {
-        title if title.is_empty() => words.trim().to_string(),
-        title => title,
+    let title = title_of(words);
+    if !title.is_empty() {
+        return title;
+    }
+    match asked_text(words) {
+        asked if asked.is_empty() => words.trim().to_string(),
+        asked => asked,
     }
 }
 
@@ -174,12 +189,12 @@ fn continues_text(title: &str) -> String {
 /// `… · ~$0.50 · sonnet · continuing needs Jev`.
 pub fn offer_mark_first_line(record: &RegionRecord, price: &OfferPrice) -> String {
     let subject = offer_subject(record);
-    match record.triaged.continues.as_ref().map(MayContinue::offer) {
-        None | Some(TaskOffer::New) => format!("I can do this: {subject} · {}", price.text()),
-        Some(TaskOffer::Continues { title, .. }) => {
+    match record.task_offer() {
+        TaskOffer::New => format!("I can do this: {subject} · {}", price.text()),
+        TaskOffer::Continues { title, .. } => {
             format!("I can do this: {subject} · {}", continues_text(&title))
         }
-        Some(TaskOffer::NewSinceContinuingNeedsJev) => format!(
+        TaskOffer::NewSinceContinuingNeedsJev => format!(
             "I can do this: {subject} · {} · continuing needs Jev",
             price.text()
         ),
@@ -208,12 +223,22 @@ pub fn offer_mark_text(
     [
         offer_mark_first_line(record, price),
         offer_wrote_text(record, first_line),
-        format!("  {}", asked_text(&record.region.text)),
+        indented(&record.region.text),
         offer_would_run_text(record, price),
         offer_read_text(&record.triaged),
         keys_hint.to_string(),
     ]
     .join("\n")
+}
+
+/// The text as written, each line indented two spaces, so code with `<`, `>` or closing
+/// lines survives.
+fn indented(text: &str) -> String {
+    text.trim_end()
+        .lines()
+        .map(|line| format!("  {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn offer_wrote_text(record: &RegionRecord, first_line: u32) -> String {
@@ -225,22 +250,25 @@ fn offer_wrote_text(record: &RegionRecord, first_line: u32) -> String {
 }
 
 fn offer_would_run_text(record: &RegionRecord, price: &OfferPrice) -> String {
-    let what = match record.triaged.continues.as_ref().map(MayContinue::offer) {
-        Some(TaskOffer::Continues { title, .. }) => format!(
+    let what = match record.task_offer() {
+        TaskOffer::Continues { title, .. } => format!(
             "carry on the finished task \u{201c}{title}\u{201d} in its own session with those words as its next instruction"
         ),
-        _ => "run one Claude Code task with those words as its instruction".to_string(),
+        TaskOffer::New | TaskOffer::NewSinceContinuingNeedsJev => {
+            "run one Claude Code task with those words as its instruction".to_string()
+        }
     };
     match price.estimate {
-        Some(dollars) => format!(
+        Estimate::About(dollars) => format!(
             "I would {what}: {}, about {}, stopped at {}. Its edits land in your buffers, unsaved.",
             price.model,
             usd(dollars),
             usd(price.task_cap)
         ),
-        None => {
+        Estimate::BudgetSpent => {
             format!("I would {what}, but today's budget is spent, so nothing runs until it resets.")
         }
+        Estimate::Unknown => format!("I would {what}. Its edits land in your buffers, unsaved."),
     }
 }
 
@@ -510,7 +538,7 @@ mod tests {
 
     fn price() -> OfferPrice {
         OfferPrice {
-            estimate: Some(0.5),
+            estimate: Estimate::About(0.5),
             model: "sonnet".into(),
             task_cap: 2.0,
         }
@@ -557,7 +585,7 @@ mod tests {
             "lackey: do this: \u{201c}refuse cancellations less than two hours before…\u{201d} · ~$0.50 · sonnet"
         );
         let spent = OfferPrice {
-            estimate: None,
+            estimate: Estimate::BudgetSpent,
             ..price()
         };
         assert_eq!(
@@ -596,6 +624,37 @@ mod tests {
         );
         assert!(
             offer_mark_text(&record, &price(), 31, "keys").contains("because the body is empty")
+        );
+    }
+
+    #[test]
+    fn comment_marks_inside_a_quote_are_left_out() {
+        assert_eq!(
+            title_of("# add a refund\n# for late ones"),
+            "add a refund for late ones"
+        );
+        assert_eq!(
+            offer_mark_first_line(&offered("// ?", None, false), &price()),
+            "I can do this: \u{201c}?\u{201d} · ~$0.50 · sonnet"
+        );
+    }
+
+    #[test]
+    fn the_float_shows_code_as_written_and_an_unknown_price_is_not_a_spent_budget() {
+        let record = offered("fn f() -> Vec<u8> {\n    vec![]\n}", None, false);
+        let unknown = OfferPrice {
+            estimate: Estimate::Unknown,
+            ..price()
+        };
+        let text = offer_mark_text(&record, &unknown, 1, "keys");
+        assert!(
+            text.contains("  fn f() -> Vec<u8> {\n      vec![]\n  }\n"),
+            "{text}"
+        );
+        assert!(!text.contains("budget is spent"), "{text}");
+        assert!(
+            text.starts_with("I can do this: \u{201c}fn f() -> Vec<u8> {"),
+            "{text}"
         );
     }
 

@@ -6,7 +6,7 @@ use sorcerer_core::ports::ledger::Ledger;
 use crate::domain::budget::{day_allows, spent_today};
 use crate::domain::config::LackeyConfig;
 use crate::domain::estimate::estimate_usd;
-use crate::domain::log_text::OfferPrice;
+use crate::domain::log_text::{Estimate, OfferPrice};
 use crate::domain::task::TaskState;
 use crate::ports::clock::Clock;
 use crate::ports::task_store::TaskStore;
@@ -18,13 +18,13 @@ pub fn offer_price(
     clock: &dyn Clock,
     config: &LackeyConfig,
 ) -> OfferPrice {
-    let price = |estimate| OfferPrice {
+    let price = |estimate: Estimate| OfferPrice {
         estimate,
         model: config.model.clone(),
         task_cap: config.budget_per_task,
     };
     if !has_budget_to_offer(ledger, clock, config) {
-        return price(None);
+        return price(Estimate::BudgetSpent);
     }
     let finished: Vec<f64> = tasks
         .read()
@@ -34,7 +34,10 @@ pub fn offer_price(
         .filter(|task| matches!(task.state, TaskState::Done | TaskState::Kept))
         .map(|task| task.cost_usd)
         .collect();
-    price(Some(estimate_usd(&finished, config.estimate_start)))
+    price(Estimate::About(estimate_usd(
+        &finished,
+        config.estimate_start,
+    )))
 }
 
 fn has_budget_to_offer(ledger: &dyn Ledger, clock: &dyn Clock, config: &LackeyConfig) -> bool {

@@ -203,12 +203,12 @@ fn triaged(
     }
 }
 
-/// The cases acted on as an instruction whose offer does not quote what the case says it
-/// must (`says`), or that say nothing.
+/// The cases whose offer does not quote what the case says it must (`says`): an instruction
+/// with none, or one with `says` that is no longer acted on as an instruction.
 fn offers_that_do_not_say_what_they_should(outcomes: &[Outcome]) -> Vec<String> {
     outcomes
         .iter()
-        .filter(|outcome| outcome.offer_says.is_some())
+        .filter(|outcome| outcome.offer_says.is_some() || outcome.case.says.is_some())
         .filter(|outcome| outcome.case.says != outcome.offer_says)
         .map(|outcome| {
             format!(

@@ -573,7 +573,7 @@ region = "        // ?\n"
 place = "comment"
 unit = "CancelBooking.handle"
 label = "ask"
-says = "// ?"
+says = "?"
 
 [[case]]
 id = "r07"

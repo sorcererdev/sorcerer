@@ -16,7 +16,7 @@ use lsp_types::{
 use serde_json::{Value, json};
 use sorcerer_lsp::path_of;
 
-use crate::domain::continuing::{MayContinue, TaskOffer};
+use crate::domain::continuing::TaskOffer;
 use crate::domain::log_text::{
     ContinuingNeedsJev, continues_offer_title, new_task_offer_title, offer_subject, offer_title,
     send_as_answer_title,
@@ -215,15 +215,15 @@ impl Server {
             let title = new_task_offer_title(&subject, &price, needs_jev);
             action(&title, "lackey.do", json!([id]))
         };
-        match record.triaged.continues.as_ref().map(MayContinue::offer) {
-            None | Some(TaskOffer::New) => {
+        match record.task_offer() {
+            TaskOffer::New => {
                 vec![action(
                     &offer_title(&subject, &price),
                     "lackey.do",
                     json!([id]),
                 )]
             }
-            Some(TaskOffer::Continues { task, title }) => vec![
+            TaskOffer::Continues { task, title } => vec![
                 action(
                     &continues_offer_title(&subject, &title),
                     "lackey.continue",
@@ -231,7 +231,7 @@ impl Server {
                 ),
                 as_new(ContinuingNeedsJev::No),
             ],
-            Some(TaskOffer::NewSinceContinuingNeedsJev) => vec![as_new(ContinuingNeedsJev::Yes)],
+            TaskOffer::NewSinceContinuingNeedsJev => vec![as_new(ContinuingNeedsJev::Yes)],
         }
     }
 

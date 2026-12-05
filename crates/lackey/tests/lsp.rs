@@ -469,6 +469,43 @@ fn a_stub_typed_before_the_server_saw_the_file_is_offered() {
 }
 
 #[test]
+fn an_ask_typed_over_two_saves_is_offered_whole() {
+    let before = "def total(cart):\n    return 1\n";
+    let project = TempProject::with(&[("src/cart.py", before)]);
+    let s = served(
+        &project.root,
+        Doubles {
+            agent: Arc::new(ScriptedAgent::default()),
+            decider: Some(Arc::new(StubJev::saying("instruction", 0.9, 0.9))),
+            researcher: None,
+        },
+    );
+    s.open("src/cart.py");
+    s.settle(Duration::from_millis(100));
+    let first = format!("{before}\n\n# Refuse it.\n");
+    s.type_text("src/cart.py", &first);
+    s.marks_until("src/cart.py", |marks| {
+        marks.iter().any(|m| m.message.starts_with("I can do this"))
+    });
+    s.type_text("src/cart.py", &format!("{first}# Say so in the failure.\n"));
+    let marks = s.marks_until("src/cart.py", |marks| {
+        marks
+            .iter()
+            .any(|m| m.message.contains("Say so in the failure"))
+    });
+    let offer = marks
+        .iter()
+        .find(|m| m.message.starts_with("I can do this"))
+        .unwrap();
+    let first_line = offer.message.lines().next().unwrap();
+    assert!(
+        first_line.starts_with("I can do this: \u{201c}refuse it\u{201d}"),
+        "{first_line}"
+    );
+    s.stop();
+}
+
+#[test]
 fn a_stub_and_its_comment_on_one_line_offer_one_row_of_each() {
     let project = TempProject::with(&[("src/cart.py", "def total(cart):\n    return 1\n")]);
     let jev = Arc::new(StubJev::saying("instruction", 0.9, 0.9));

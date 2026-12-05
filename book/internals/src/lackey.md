@@ -156,7 +156,7 @@ connections answered at once; past that a connection is closed unanswered.
   `estimate.rs` (`estimate_usd`: the median after five tasks), `log_text.rs` (`usd`, `asked_text`
 (the person's words without comment marks: a reply note's heading),
   `title_of`: the first sentence, ended only by `.`, `?` or `!` before a space or the end,
-  without the comment marks in front (`without_comment_marks`); `OfferPrice`, `offer_subject` (the person's words, `RegionRecord::words_to_quote`, or `fill in <unit>` for a rule's stub), `offer_title`, `offer_mark_text` (the float: what you wrote, what would run, how Jev read it, the keys), `done_text`,
+  without the comment marks in front (`without_comment_marks`); `OfferPrice`, `offer_subject` (the person's words, `RegionRecord::words_to_quote`, set by `cutting::persons_words_in` as `RegionRecord::persons_words`: the run of lines holding the latest change; `Estimate`; the first word keeps its case when it has an inner capital, `lowered_first_letter`; or `fill in <unit>` for a rule's stub), `offer_title`, `offer_mark_text` (the float: what you wrote, what would run, how Jev read it, the keys), `done_text`,
   `task_mark_text`, `task_line`), `prompt.rs` (`EDITOR_RULES`; `WritesLand` and `agent_rules`,
   which adds `ON_THE_DISK` for a task from the terminal so its closing notify does not call the
   change unsaved; `TaskPlace`, `task_prompt`).

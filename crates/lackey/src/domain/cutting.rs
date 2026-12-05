@@ -117,24 +117,47 @@ pub fn persons_changed_lines(before: &str, after: &str, landed_by_tools: &[Strin
     runs_of(&lines)
 }
 
-/// The lines of the region that the person wrote or changed in this look: what an offer
-/// quotes. `None` when none of them is (the region was cut for another reason).
+/// The ask the person wrote, which an offer quotes: the run of the region's lines that holds
+/// the latest change (a run ends at a blank line, and a line a tool landed is in none), so an
+/// ask typed over several saves is whole, and neither lackey's own lines nor an older block
+/// above are in it. `None` when no such run has words.
 ///
-/// Example: a doc comment cut at lines 4-6, of which the person added line 6, gives line 6
-/// only; a comment written whole gives all of it.
-pub fn persons_words_in(region: &Region, changed: &[Span], after: &str) -> Option<String> {
+/// Example: a comment of three lines at 4-6, the last one just added, gives the three; an
+/// older comment above it, after a blank line, is left out.
+pub fn persons_words_in(
+    region: &Region,
+    changed: &[Span],
+    after: &str,
+    landed_by_tools: &[String],
+) -> Option<String> {
+    let landed: Vec<String> = landed_by_tools.iter().map(|l| layout_free(l)).collect();
     let in_region = |line: u32| region.lines.start <= line && line <= region.lines.end;
     let changed_now = |line: u32| {
         changed
             .iter()
             .any(|run| run.start <= line && line <= run.end)
     };
-    let words: Vec<&str> = (1u32..)
+    let breaks_a_run = |text: &str| text.trim().is_empty() || landed.contains(&layout_free(text));
+    let mut runs: Vec<Vec<(u32, &str)>> = vec![Vec::new()];
+    for (line, text) in (1u32..)
         .zip(after.lines())
-        .filter(|(line, _)| in_region(*line) && changed_now(*line))
-        .map(|(_, text)| text)
-        .collect();
-    (!words.is_empty()).then(|| words.join("\n"))
+        .filter(|(line, _)| in_region(*line))
+    {
+        if breaks_a_run(text) {
+            runs.push(Vec::new());
+        } else if let Some(run) = runs.last_mut() {
+            run.push((line, text));
+        }
+    }
+    let words = runs
+        .iter()
+        .rev()
+        .find(|run| run.iter().any(|(line, _)| changed_now(*line)))?
+        .iter()
+        .map(|(_, text)| *text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!words.trim().is_empty()).then_some(words)
 }
 
 /// The two texts of a change, their lines, and what is known about them, by layout-free text:
@@ -813,20 +836,27 @@ mod tests {
     }
 
     #[test]
-    fn a_line_added_to_a_block_is_the_words_to_quote() {
-        let after = "# Old sentence.\n# More of it.\n# Now add the refund.\n";
+    fn an_ask_typed_over_two_saves_is_quoted_whole_and_not_the_block_above() {
+        let after = "# An older note.\n\n# Refuse it.\n# Say so in the failure.\n";
         let region = Region::new(
             "a.txt",
-            Span { start: 1, end: 3 },
+            Span { start: 1, end: 4 },
             after,
             RegionPlace::Comment,
             None,
         );
-        let changed = [Span { start: 3, end: 3 }];
+        let changed = [Span { start: 4, end: 4 }];
         assert_eq!(
-            persons_words_in(&region, &changed, after).as_deref(),
-            Some("# Now add the refund.")
+            persons_words_in(&region, &changed, after, &[]).as_deref(),
+            Some("# Refuse it.\n# Say so in the failure.")
         );
-        assert_eq!(persons_words_in(&region, &[], after), None);
+        assert_eq!(persons_words_in(&region, &[], after, &[]), None);
+        let landed = ["# Say so in the failure.".to_string()];
+        assert_eq!(
+            persons_words_in(&region, &[Span { start: 3, end: 4 }], after, &landed).as_deref(),
+            Some("# Refuse it.")
+        );
+        let blank = [Span { start: 2, end: 2 }];
+        assert_eq!(persons_words_in(&region, &blank, after, &[]), None);
     }
 }

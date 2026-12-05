@@ -21,7 +21,7 @@ use crate::adapters::task_runner::TaskRunner;
 use crate::adapters::wiring::task_deps;
 use crate::domain::config::{LackeyConfig, lackey_config};
 use crate::domain::edits_text::FileEdit;
-use crate::domain::log_text::{OfferPrice, title_of};
+use crate::domain::log_text::{Estimate, OfferPrice, title_of};
 use crate::domain::placement::PLACE_VERB;
 use crate::domain::task::{FilesSettled, TaskRecord, TaskState};
 use crate::domain::task_view::FileSaved;
@@ -151,7 +151,7 @@ impl Server {
     /// What an offer costs: `~$0.50 · sonnet`, or that the day's budget is spent.
     pub(super) fn offer_price(&self) -> OfferPrice {
         let unknown = |model: &str| OfferPrice {
-            estimate: None,
+            estimate: Estimate::Unknown,
             model: model.to_string(),
             task_cap: LackeyConfig::default().budget_per_task,
         };

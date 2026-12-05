@@ -119,7 +119,7 @@ pub fn triage_change(look: &Look, deps: &TriageDeps, cancel: &Cancel) -> Triage 
     let records: Vec<RegionRecord> = with_continuing(triaged.collect(), look.file, deps, cancel)
         .into_iter()
         .map(|(region, triaged)| RegionRecord {
-            persons_words: persons_words_in(&region, &changed, look.after),
+            persons_words: persons_words_in(&region, &changed, look.after, look.landed_by_tools),
             region,
             triaged,
             reply: None,
