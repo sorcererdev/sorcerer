@@ -10,10 +10,12 @@
       (argument_part)))
   (#eq? @_error "UnimplementedError")) @placeholder
 
+; the `=>` body's expression is the body's one item, so it is the placeholder (the
+; `function_body` around it is not an item)
 (function_body
   (throw_expression
     .
     (identifier) @_error
     (selector
-      (argument_part)))
-  (#eq? @_error "UnimplementedError")) @placeholder
+      (argument_part))) @placeholder
+  (#eq? @_error "UnimplementedError"))

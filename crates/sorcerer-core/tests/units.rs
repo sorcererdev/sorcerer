@@ -279,3 +279,23 @@ fn an_outer_run_of_a_comment_and_a_definition_widens_the_unit_over_the_comment()
     let us = units_of(&python, text).unwrap();
     assert_eq!(spans(&us), vec![("hello".into(), lines(2, 4), lines(3, 4))]);
 }
+
+const DART: &str = "/// Closes a table.\n@deprecated\nFuture<int> closeTable(\n  int n,\n) async {\n  void local() {}\n  return n;\n}\n\nclass Order {\n  int abstractOne();\n\n  /// The total.\n  int get total => 1;\n}\n";
+
+#[test]
+fn a_dart_function_is_its_signature_and_body_widened_over_its_doc_and_annotation() {
+    let us = units_of(&loaded("dart"), DART).unwrap();
+    assert_eq!(
+        spans(&us),
+        vec![
+            // the definition is the signature (lines 3-5) and the body (5-8) side by side
+            ("closeTable".into(), lines(1, 8), lines(3, 8)),
+            ("Order".into(), lines(10, 15), lines(10, 15)),
+            // a method with no body is no unit; a getter keeps its class's name
+            ("Order.total".into(), lines(13, 14), lines(14, 14)),
+        ]
+    );
+    // the local function's body is a smaller definition, not the unit's own body
+    let close_table = &us[0];
+    assert_eq!(close_table.body, Some(lines(6, 7)));
+}

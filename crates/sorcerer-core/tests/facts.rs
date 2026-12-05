@@ -89,6 +89,16 @@ fn a_unit_widened_over_its_signature_is_still_read_as_a_stub_or_not() {
 }
 
 #[test]
+fn a_dart_unit_of_a_signature_and_a_body_is_read_as_a_stub_or_not() {
+    let stubs = "/// Closes.\nint closeTable(int n) {\n  throw UnimplementedError();\n}\n\nint openTable(int n) => throw UnimplementedError();\n";
+    assert!(facts("dart", stubs, "closeTable").body_empty);
+    assert!(facts("dart", stubs, "openTable").body_empty);
+    // a local function's body is not the unit's: its `throw` does not make the unit a stub
+    let written = "int closeTable(int n) {\n  void local() {\n    throw UnimplementedError();\n  }\n  return n;\n}\n";
+    assert!(!facts("dart", written, "closeTable").body_empty);
+}
+
+#[test]
 fn parse_errors_of_lists_every_error_line_in_the_file() {
     let l = support::languages_with_vendored_grammars()
         .load("python", &support::test_cache())

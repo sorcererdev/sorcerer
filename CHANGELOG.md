@@ -2,15 +2,18 @@
 
 ## Unreleased
 
-- **Haskell and Elm units take in their signature and doc comment.** A Haskell function's unit
-  runs from its haddock and type signature to its first equation; an Elm function's from its
-  `{-| … -}` doc comment and type annotation to its body; types take in their doc comments too.
-  Scry sends the signature with the function, and a change to the signature alone is a change to
-  the unit. A language's queries say this by writing `@function.outer` (or the unit's own
-  capture) on several sibling nodes of one match: the user book's *Adding a language* has the rule.
+- **Haskell, Elm and Dart units take in their signature and doc comment.** A Haskell function's
+  unit runs from its haddock and type signature to its first equation; an Elm function's from its
+  `{-| … -}` doc comment and type annotation to its body; a Dart function's or method's from its
+  `///` doc comment and annotations through its signature to the end of its body (it was the body
+  alone). Types take in their doc comments too. Scry sends the signature with the function, a
+  change to the signature alone is a change to the unit, and Dart has `parameters in F`. A
+  language's queries say this by writing `@function.outer` (or the unit's own capture) on several
+  sibling nodes of one match: the user book's *Adding a language* has the rule.
   - The fingerprints of those units change once, so scry findings and lackey notes stored on a
-    Haskell or Elm function before the upgrade read as stale the first time; nothing else is
+    Haskell, Elm or Dart unit before the upgrade read as stale the first time; nothing else is
     needed.
+  - A Dart `=> throw UnimplementedError();` body now reads as a stub, as the block form did.
 - **`before function F` lands above the whole function**, in every language: above its
   decorators, attributes, type signature and doc comment. A Python generator or fix that inserted
   `before function f` under `@decorator` now inserts above it.

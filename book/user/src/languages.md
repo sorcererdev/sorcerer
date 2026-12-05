@@ -24,7 +24,7 @@ format has no units, so it gets the rest: comments, rules, generators and owned 
 | Kotlin | `.kt`, `.kts` | reviewed | imports under `src/main/kotlin` | rules, holes, regions `//`, anchors, fixes | comments, stubs (`TODO(…)`) |
 | Scala | `.scala`, `.sc` | reviewed | imports not followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`???`) |
 | Swift | `.swift` | reviewed | imports not followed | rules, holes, regions `//`, anchors (no `parameters in`), fixes | comments, stubs (`fatalError("not implemented")`) |
-| Dart | `.dart` | reviewed (a function is its body) | relative `import 'x.dart'` followed | rules, holes, regions `//`, anchors (no `parameters in`), fixes | comments, stubs (`throw UnimplementedError()`) |
+| Dart | `.dart` | reviewed | relative `import 'x.dart'` followed | rules, holes, regions `//`, anchors, fixes | comments, stubs (`throw UnimplementedError()`) |
 | Zig | `.zig` | reviewed | relative `@import("x.zig")` followed | rules, holes, regions `//`, anchors (no `call`), fixes | comments, stubs (`@panic("not implemented")`, `unreachable`) |
 | Ruby | `.rb`, `.rake`, `.gemspec`, `Rakefile`, `Gemfile` | reviewed (classes, modules, methods) | `require_relative` and `require` followed (beside the file, under `lib/`) | rules, holes (no `type`), regions `#`, anchors, fixes | comments, stubs (`raise NotImplementedError`) |
 | PHP | `.php` | reviewed (classes, interfaces, traits, enums, functions, methods) | `require` and `include` of a path followed; `use` (a namespace) not | rules, holes, regions `//`, anchors, fixes | comments, stubs (`throw new LogicException`) |
@@ -130,9 +130,10 @@ each grammar got there.
   function's parameters have no list of their own in this grammar, so there is no
   `parameters in` anchor.
 - **Dart** pins a commit of the grammar's master branch: the grammar has no release. It writes a
-  function's signature and its body as two pieces with nothing around both, so a function or
-  method unit is its body, from the line its `{` or `=>` is on: a signature written over several
-  lines, a doc comment or an annotation is outside it, and there is no `parameters in` anchor. A
+  function's signature and its body as two pieces with nothing around both; a function or method
+  unit is both, with the `///` doc comments and annotations directly above it (a plain `//`
+  comment above is not taken in, nor anything above it), and `parameters in F` puts a parameter
+  into the signature's list. A class, mixin, extension or enum takes in its `///` doc comments. A
   method with no body (abstract, external) is not a unit. A relative `import 'x.dart'` is
   followed when it is written in single quotes; one in double quotes, and `package:` and `dart:`
   imports, are not.
