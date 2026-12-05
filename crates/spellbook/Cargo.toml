@@ -34,6 +34,8 @@ tree-sitter.workspace = true
 lsp-server.workspace = true
 lsp-types.workspace = true
 tempfile.workspace = true
+# ctrl-c stops a test run's process group (cli/run_tests.rs).
+ctrlc = "3"
 
 [lints]
 workspace = true

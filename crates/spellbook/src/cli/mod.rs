@@ -18,11 +18,13 @@ mod model;
 mod new;
 mod rules;
 mod run_cli;
+mod run_tests;
 mod show;
 mod status;
 mod steps;
 mod sync;
 mod tables;
+mod tests_for;
 mod trust;
 // spellbook:end cli-modules
 

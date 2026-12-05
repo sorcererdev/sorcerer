@@ -19,6 +19,7 @@ use super::diagnostics::{FileDiagnostics, file_diagnostics, file_diagnostics_ove
 use super::plans::PlanCache;
 use super::project_paths::project_relative;
 use super::server_config::ServerConfig;
+use super::test_runs::TestRuns;
 
 /// A file a fix lands in: its path in the plan (relative to the root, with `/`) and the text
 /// the plan leaves in it.
@@ -53,6 +54,8 @@ pub(super) struct Server {
     /// The roots a check is running for: a second check of the same root waits until the first
     /// ends, so the two never write the root's record over each other.
     pub(super) checking: Mutex<BTreeSet<String>>,
+    /// The test run going, and the failures shown as diagnostics (`test_runs.rs`).
+    pub(super) test_runs: TestRuns,
 }
 
 impl Server {
@@ -66,7 +69,9 @@ impl Server {
     /// The same, for a path as the editor names it.
     fn publish_at(&self, path: &Path, diagnostics: FileDiagnostics) {
         lock(&self.published).insert(path.to_path_buf(), diagnostics.findings.clone());
-        self.client.publish(path, diagnostics.all());
+        let mut all = diagnostics.all();
+        all.extend(self.test_runs.diagnostics_in(path));
+        self.client.publish(path, all);
     }
 
     /// The findings published for a file, by the path the editor names it with.
@@ -139,6 +144,7 @@ impl Server {
     /// may have made its block stale or fresh.
     pub(super) fn saved(self: &Arc<Self>, path: &Path) {
         self.forget_landing(path);
+        self.forget_changed_failures(path);
         self.sync_on_save(path);
         self.republish(path);
         self.republish_region_files(path);

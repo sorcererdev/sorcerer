@@ -14,6 +14,7 @@ mod plan_rig;
 mod project_fixtures;
 #[path = "../../../sorcerer-core/tests/support/test_grammars.rs"]
 mod test_grammars;
+mod tests_fixtures;
 
 #[allow(unused_imports)]
 pub use bistro_fixtures::*;
@@ -35,3 +36,5 @@ pub use plan_rig::*;
 pub use project_fixtures::*;
 #[allow(unused_imports)]
 pub use test_grammars::*;
+#[allow(unused_imports)]
+pub use tests_fixtures::*;

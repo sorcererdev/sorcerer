@@ -131,6 +131,20 @@ pub(super) enum Cmd {
     /// Where a root stands: its steps in every sequence, the holes under each, and every other
     /// root's progress; with no root named, the one worked on last
     Status(StatusArgs),
+    /// Run the tests for a line (FILE:LINE), a file's tests (FILE), or every test (no FILE),
+    /// with the commands the language's [test] table names
+    Test(TestArgs),
+    /// Where a file's tests are (FILE:LINE: the tests for the unit there); from a test, the
+    /// code it tests
+    #[command(name = "tests-for")]
+    TestsFor {
+        /// The place, FILE or FILE:LINE
+        #[arg(value_name = "FILE[:LINE]")]
+        at: String,
+        /// Print the places as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Whether spellbook can run here: generators, languages and their holes, conjure, trust,
     /// the records
     Doctor,
@@ -142,6 +156,27 @@ pub(super) enum Cmd {
         #[arg(long)]
         revoke: bool,
     },
+}
+
+/// `spellbook test [FILE[:LINE]] [--last | --failed] [--json | --quickfix]`.
+#[derive(Args, Debug)]
+pub struct TestArgs {
+    /// The place: FILE:LINE runs the tests for the line, FILE the file's tests; none runs every
+    /// test
+    #[arg(value_name = "FILE[:LINE]", conflicts_with_all = ["last", "failed"])]
+    pub at: Option<String>,
+    /// Run the last run again
+    #[arg(long, conflicts_with = "failed")]
+    pub last: bool,
+    /// Run again the tests that failed in the last run
+    #[arg(long)]
+    pub failed: bool,
+    /// Print the run as JSON when it ends (nothing while it runs)
+    #[arg(long, conflicts_with = "quickfix")]
+    pub json: bool,
+    /// Print each failure as `path:line:1: test: message`, for an editor's quickfix list
+    #[arg(long)]
+    pub quickfix: bool,
 }
 
 /// `spellbook sync [--init NAME | --own GENERATOR --set INPUT=VALUE…] [--check] [--plan]

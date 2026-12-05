@@ -128,11 +128,85 @@ pub fn trust_checks(list: &TrustList, root: &Path) -> sorcerer_core::Result<()> 
     list.trust_commands(root, &checks_digest(root))
 }
 
+/// A language's `[test]` command the user is asked to trust: the editor's server runs the
+/// project's tests with it.
+///
+/// Example: `file` `.sorcerer/languages/rust/language.toml`, `key` `run_tests`, `command`
+/// `cargo test --lib -- --exact {= ids =}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestCommandToTrust {
+    pub file: String,
+    pub key: String,
+    pub command: String,
+}
+
+/// Each `[test]` command (`run_tests`, `run_file`, `run_all`) in the project's own language
+/// files, by language name. Read loosely, as the checks are, so a file that does not load still
+/// shows its commands.
+pub fn test_command_trust_reasons(root: &Path) -> Vec<TestCommandToTrust> {
+    test_commands_declared(root)
+        .into_iter()
+        .map(|declared| TestCommandToTrust {
+            file: declared.file,
+            key: declared.title,
+            command: declared.args.join(" "),
+        })
+        .collect()
+}
+
+/// The `[test]` commands of `.sorcerer/languages/*/language.toml`, as declared checks (their
+/// title the key's name), so the trust digest covers them like a step's check.
+fn test_commands_declared(root: &Path) -> Vec<DeclaredCheck> {
+    let Ok(entries) = std::fs::read_dir(root.join(".sorcerer/languages")) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .flat_map(|name| {
+            let file = format!(".sorcerer/languages/{name}/language.toml");
+            let text = std::fs::read_to_string(root.join(&file)).unwrap_or_default();
+            test_commands_in(&file, &text)
+        })
+        .collect()
+}
+
+fn test_commands_in(file: &str, text: &str) -> Vec<DeclaredCheck> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let Some(test) = table.get("test").and_then(toml::Value::as_table) else {
+        return Vec::new();
+    };
+    ["run_tests", "run_file", "run_all"]
+        .into_iter()
+        .filter_map(|key| {
+            let args = test.get(key)?.as_array()?;
+            Some(DeclaredCheck {
+                key: format!("{file} [test] {key}"),
+                file: file.to_string(),
+                step: 0,
+                title: key.to_string(),
+                args: args
+                    .iter()
+                    .map(|arg| arg.as_str().unwrap_or_default().to_string())
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
 /// One SHA-256 over every check's key and arguments, each with its length first, so a changed,
-/// added or removed argument changes it.
+/// added or removed argument changes it; then the same over each `[test]` command, so the
+/// editor runs tests only with the commands trusted. A project with no `[test]` command keeps
+/// the digest it had.
 fn checks_digest(root: &Path) -> String {
     let digest = checks_declared(root)
         .iter()
+        .chain(test_commands_declared(root).iter())
         .flat_map(|declared| std::iter::once(&declared.key).chain(&declared.args))
         .fold(Sha256::new(), |hasher, part| {
             hasher

@@ -19,12 +19,16 @@ use serde_json::{Value, json};
 use sorcerer_lsp::path_of;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use sorcerer_core::adapters::project_tests::ProjectTests;
+use sorcerer_core::domain::project_tests::tests_for_place::Role;
 
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project::Project;
 
 use super::Server;
-use super::commands::{MODEL, OPEN, invalid};
+use super::commands::{MODEL, OPEN, TEST, TESTS_FOR, invalid};
 use super::findings::finding_mark;
 use super::project_paths::project_relative;
 use crate::adapters::checking::Checking;
@@ -60,10 +64,11 @@ impl Server {
             return Ok(json!([]));
         };
         let model_file = model_file_to_read(&project, &params, &path);
+        let tests = self.test_actions(&project, &params, &path);
         // Editors ask on every cursor move: the whole wiring is built only when there is
         // something to offer.
         if findings.is_empty() && model_file.is_none() {
-            return Ok(json!([]));
+            return Ok(json!(tests));
         }
         let Ok(wired) = self.wired_from(project) else {
             return Ok(json!([]));
@@ -72,7 +77,48 @@ impl Server {
         let reading = model_file
             .map(|(file, conventions)| self.model_actions_of(&wired, &file, &conventions))
             .unwrap_or_default();
-        Ok(json!([fixes, reading].concat()))
+        Ok(json!([fixes, reading, tests].concat()))
+    }
+
+    /// In a file whose language pairs it with tests: test here, test this file, and go to the
+    /// tests (from a test file, go to the code). Read from the tables alone, nothing parsed;
+    /// none in a project not trusted.
+    fn test_actions(
+        &self,
+        project: &Project,
+        params: &CodeActionParams,
+        path: &Path,
+    ) -> Vec<CodeActionOrCommand> {
+        if !model_action_wanted(params) || !self.trusted(project) {
+            return Vec::new();
+        }
+        let Some(file) = project_relative(project, path) else {
+            return Vec::new();
+        };
+        let tests = ProjectTests::new(Arc::new(project.clone()), self.cfg.cache.clone());
+        let Ok(role) = tests.role_of(&file) else {
+            return Vec::new();
+        };
+        let at = json!({
+            "uri": params.text_document.uri.as_str(),
+            "position": params.range.start,
+        });
+        let with = |extra: Value| {
+            let mut argument = at.clone();
+            if let (Some(argument), Value::Object(extra)) = (argument.as_object_mut(), extra) {
+                argument.extend(extra);
+            }
+            argument
+        };
+        let go_to = match role {
+            Role::Tests { .. } => GO_TO_THE_CODE,
+            Role::Code { .. } | Role::Both => GO_TO_TESTS,
+        };
+        vec![
+            command_action(TEST_HERE, TEST, with(json!({ "scope": "here" }))),
+            command_action(TEST_THIS_FILE, TEST, with(json!({ "scope": "file" }))),
+            command_action(go_to, TESTS_FOR, at.clone()),
+        ]
     }
 
     /// The findings published on the range's lines; none when the editor asked only for other
@@ -186,6 +232,26 @@ fn step_action(generator: &Generator, input: &str, root: &str) -> CodeActionOrCo
         ..CodeAction::default()
     })
 }
+
+/// An action that runs one of the server's commands with one argument.
+fn command_action(title: &str, command: &str, argument: Value) -> CodeActionOrCommand {
+    CodeActionOrCommand::CodeAction(CodeAction {
+        title: title.to_string(),
+        kind: Some(CodeActionKind::EMPTY),
+        command: Some(Command {
+            title: title.to_string(),
+            command: command.into(),
+            arguments: Some(vec![argument]),
+        }),
+        ..CodeAction::default()
+    })
+}
+
+/// The test actions' titles: the editors' keys run them by these.
+pub(super) const TEST_HERE: &str = "spellbook: Test here";
+pub(super) const TEST_THIS_FILE: &str = "spellbook: Test this file";
+pub(super) const GO_TO_TESTS: &str = "spellbook: Go to tests";
+pub(super) const GO_TO_THE_CODE: &str = "spellbook: Go to the code";
 
 fn step_title(generator: &str, root: &str) -> String {
     format!("Spellbook: {generator} for {root}")

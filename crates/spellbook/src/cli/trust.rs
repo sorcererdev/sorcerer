@@ -15,7 +15,10 @@ use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::trust::{TrustReason, needs_trust};
 use sorcerer_core::ports::env::Env;
 
-use crate::adapters::sequence_dir::{CheckToTrust, sequence_trust_reasons, trust_checks};
+use crate::adapters::sequence_dir::{
+    CheckToTrust, TestCommandToTrust, sequence_trust_reasons, test_command_trust_reasons,
+    trust_checks,
+};
 
 /// Trusts the project's root (always, also when nothing needs trust today) with its check
 /// commands as they are now, and prints what in its config needed it (a sequence's checks among
@@ -37,7 +40,8 @@ pub(super) fn trust(
         trust_checks(&list, root)?;
         let settings = needs_trust(project);
         let checks = sequence_trust_reasons(root);
-        write!(out, "{}", trusted_text(root, &settings, &checks))?;
+        let tests = test_command_trust_reasons(root);
+        write!(out, "{}", trusted_text(root, &settings, &checks, &tests))?;
     }
     Ok(0)
 }
@@ -46,11 +50,16 @@ pub(super) fn trust(
 
 /// `trusted: <root>`, then the settings that run code and the checks the editor may now run,
 /// or a line saying nothing needs trust.
-fn trusted_text(root: &Path, settings: &[TrustReason], checks: &[CheckToTrust]) -> String {
-    let details = if settings.is_empty() && checks.is_empty() {
+fn trusted_text(
+    root: &Path,
+    settings: &[TrustReason],
+    checks: &[CheckToTrust],
+    tests: &[TestCommandToTrust],
+) -> String {
+    let details = if settings.is_empty() && checks.is_empty() && tests.is_empty() {
         "(nothing in its config needs trust today)\n".to_string()
     } else {
-        settings_text(settings) + &checks_text(checks)
+        settings_text(settings) + &checks_text(checks) + &test_commands_text(tests)
     };
     format!("trusted: {}\n{details}", root.display())
 }
@@ -94,6 +103,28 @@ fn checks_text(checks: &[CheckToTrust]) -> String {
             "    {:width$}  {}\n",
             step_label(check),
             command_with_named_parts(&check.command)
+        ));
+    }
+    text
+}
+
+/// The `[test]` commands the editor may now run, one line a command under its file; nothing
+/// when there are none.
+fn test_commands_text(tests: &[TestCommandToTrust]) -> String {
+    if tests.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("the editor may now run these test commands:\n");
+    let mut file = "";
+    for test in tests {
+        if test.file != file {
+            file = &test.file;
+            text.push_str(&format!("  {file}\n"));
+        }
+        text.push_str(&format!(
+            "    [test] {:9}  {}\n",
+            test.key,
+            command_with_named_parts(&test.command)
         ));
     }
     text

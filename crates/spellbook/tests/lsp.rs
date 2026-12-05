@@ -78,6 +78,12 @@ fn served_editing(dir: &Path) -> Served {
 }
 
 fn served_with(dir: &Path, capabilities: Value) -> Served {
+    served_with_options(dir, capabilities, Value::Null)
+}
+
+/// A server for an editor that sent these `initializationOptions` (the notifications it
+/// handles).
+fn served_with_options(dir: &Path, capabilities: Value, options: Value) -> Served {
     let trust_home = TempDir::new().unwrap();
     let trust = TrustList::at(trust_home.path());
     let clock = Arc::new(TestClock(Mutex::new(
@@ -105,7 +111,8 @@ fn served_with(dir: &Path, capabilities: Value) -> Served {
     };
     let id = s.request(
         "initialize",
-        json!({ "capabilities": capabilities, "rootUri": uri_of(&root).as_str() }),
+        json!({ "capabilities": capabilities, "rootUri": uri_of(&root).as_str(),
+                "initializationOptions": options }),
     );
     *s.handshake.borrow_mut() = s.response(id).response_result.unwrap();
     s.notify("initialized", json!({}));
@@ -300,7 +307,7 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 10] = [
+const COMMANDS: [&str; 14] = [
     "spellbook.generators",
     "spellbook.choices",
     "spellbook.form",
@@ -311,10 +318,14 @@ const COMMANDS: [&str; 10] = [
     "spellbook.steps",
     "spellbook.check",
     "spellbook.status",
+    "spellbook.test",
+    "spellbook.testStop",
+    "spellbook.testResults",
+    "spellbook.testsFor",
 ];
 
 #[test]
-fn the_handshake_announces_the_ten_commands_code_actions_and_full_text_sync() {
+fn the_handshake_announces_the_commands_code_actions_and_full_text_sync() {
     let dir = bistro_project();
     let s = served(dir.path());
     let caps = s.handshake.borrow()["capabilities"].clone();
@@ -1021,7 +1032,22 @@ fn a_broken_rules_file_is_said_once_and_findings_are_left_out() {
 // ---- M2a Part B1: a finding's fixes as code actions ----
 
 /// The code actions the server offers on one line (from 0) of a file.
+/// The code actions on a row, the test actions every paired file offers left out (bistro's
+/// Python files pair with their tests).
 fn code_actions(s: &Served, relative: &str, row: u32) -> Vec<Value> {
+    every_code_action(s, relative, row)
+        .into_iter()
+        .filter(|action| !is_test_action(action))
+        .collect()
+}
+
+fn is_test_action(action: &Value) -> bool {
+    let title = action["title"].as_str().unwrap_or_default();
+    title.starts_with("spellbook: Test ") || title.starts_with("spellbook: Go to ")
+}
+
+/// Every code action on a row.
+fn every_code_action(s: &Served, relative: &str, row: u32) -> Vec<Value> {
     let id = s.request(
         "textDocument/codeAction",
         json!({
@@ -3429,5 +3455,142 @@ fn an_owned_buffer_with_unsaved_changes_is_left_and_said() {
         ]
     );
     assert_eq!(on_disk(dir.path(), ROWS_PATH), written);
+    s.stop();
+}
+
+// ---- Tests in the editor ----
+
+/// The tests project served to an editor that draws the results, trusted with its commands.
+fn served_tests(dir: &Path) -> Served {
+    let s = served_with_options(
+        dir,
+        json!({ "window": { "showDocument": { "support": true }, "workDoneProgress": true } }),
+        json!({ "handles": ["sorcerer/testRun"] }),
+    );
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &s.root).unwrap();
+    s
+}
+
+/// The next `sorcerer/testRun` notification holding `key`.
+fn test_run_note(s: &Served, key: &str) -> Value {
+    let message = s
+        .wait_for(WAIT, |m| {
+            matches!(m, Message::Notification(n) if n.method == "sorcerer/testRun" && n.params.get(key).is_some())
+        })
+        .unwrap_or_else(|| panic!("no sorcerer/testRun with {key}"));
+    let Message::Notification(note) = message else {
+        unreachable!()
+    };
+    note.params
+}
+
+fn texts_of(lines: &Value) -> Vec<String> {
+    lines
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_test_run_in_a_project_not_trusted_with_its_commands_is_refused() {
+    let dir = support::tests_project();
+    let s = served(dir.path());
+    let reply = s.command(
+        "spellbook.test",
+        json!([{ "uri": s.uri(support::WORKOUT), "position": { "line": 8, "character": 0 }, "scope": "here" }]),
+    );
+    assert!(
+        reply["stop"].as_str().unwrap().contains("not trusted"),
+        "{reply}"
+    );
+    s.stop();
+}
+
+#[test]
+fn a_test_run_streams_its_lines_draws_its_results_and_marks_its_failure() {
+    let dir = support::tests_project();
+    let s = served_tests(dir.path());
+    let reply = s.command(
+        "spellbook.test",
+        json!([{ "uri": s.uri(support::WORKOUT), "position": { "line": 8, "character": 4 }, "scope": "here" }]),
+    );
+    assert_eq!(
+        reply["title"], "workout_test.rs · 1 test for Workout::add_set",
+        "{reply}"
+    );
+    let run = reply["run"].clone();
+    let started = test_run_note(&s, "started");
+    assert_eq!(started["run"], run);
+    let appended = test_run_note(&s, "append");
+    assert_eq!(texts_of(&appended["append"]), ["  running 2 tests"]);
+    let ended = test_run_note(&s, "ended");
+    let texts = texts_of(&ended["lines"]);
+    let failure = texts
+        .iter()
+        .position(|text| text.contains("✗ add_set_appends"))
+        .unwrap();
+    let target = &ended["lines"][failure]["target"];
+    assert_eq!(target["uri"], s.uri(support::WORKOUT_TEST));
+    assert_eq!(target["line"], 5, "line 6, from 0");
+    let marks = s.marks(support::WORKOUT_TEST);
+    let failed: Vec<&Diagnostic> = marks
+        .iter()
+        .filter(|mark| mark.source.as_deref() == Some("spellbook test"))
+        .collect();
+    assert_eq!(failed.len(), 1, "{marks:?}");
+    assert_eq!(failed[0].range.start.line, 3, "on the test, line 4 from 0");
+    assert!(failed[0].message.contains("assertion failed: weight > 0"));
+    let results = s.command("spellbook.testResults", json!([]));
+    assert!(
+        texts_of(&results["lines"])
+            .iter()
+            .any(|text| text.contains("✗ add_set_appends"))
+    );
+    assert!(s.command("spellbook.testStop", json!([]))["stop"].is_string());
+    s.stop();
+}
+
+#[test]
+fn going_to_the_tests_jumps_to_the_one_place_and_names_a_file_not_there_yet() {
+    let dir = support::tests_project();
+    let s = served_tests(dir.path());
+    let reply = s.command(
+        "spellbook.testsFor",
+        json!([{ "uri": s.uri(support::WORKOUT), "position": { "line": 8, "character": 0 } }]),
+    );
+    assert_eq!(reply["places"][0]["label"], "add_set_appends");
+    let shown = s.shown_document();
+    assert_eq!(shown["uri"], s.uri(support::WORKOUT_TEST));
+    assert_eq!(shown["selection"]["start"]["line"], 3);
+    std::fs::remove_file(dir.path().join(support::WORKOUT_TEST)).unwrap();
+    let reply = s.command(
+        "spellbook.testsFor",
+        json!([{ "uri": s.uri(support::WORKOUT), "editorPicks": true }]),
+    );
+    assert_eq!(reply["missing"], s.uri(support::WORKOUT_TEST));
+    s.stop();
+}
+
+#[test]
+fn a_code_file_offers_its_test_actions() {
+    let dir = support::tests_project();
+    let s = served_tests(dir.path());
+    let titles = |relative: &str| -> Vec<String> {
+        every_code_action(&s, relative, 8)
+            .iter()
+            .map(|action| action["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(
+        titles(support::WORKOUT),
+        [
+            "spellbook: Test here",
+            "spellbook: Test this file",
+            "spellbook: Go to tests"
+        ]
+    );
+    assert!(titles(support::WORKOUT_TEST).contains(&"spellbook: Go to the code".to_string()));
     s.stop();
 }

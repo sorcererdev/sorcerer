@@ -16,7 +16,7 @@ use sorcerer_core::domain::project::Project;
 use sorcerer_core::domain::project_tests::junit_report::{ReportedOutcome, reported_cases};
 use sorcerer_core::domain::project_tests::output_lines::{Heard, OutputLines, without_colours};
 use sorcerer_core::domain::project_tests::paired_file::{code_path_of, tests_path};
-use sorcerer_core::domain::project_tests::results_view::{KeysLine, Role, results_view};
+use sorcerer_core::domain::project_tests::results_view::{Role, ViewFor, results_view};
 use sorcerer_core::domain::project_tests::test_command::RunScope;
 use sorcerer_core::domain::project_tests::test_run::{ProcessEnded, RunEnded, Stream, TestStatus};
 use sorcerer_core::domain::project_tests::test_table::{LinePatterns, test_table};
@@ -614,7 +614,7 @@ fn a_run_that_did_not_compile_is_broken_with_its_first_line() {
             why: "error[E0425]: cannot find value `x`".into()
         }
     );
-    let view = results_view(&run, KeysLine::Hidden, &|_| None);
+    let view = results_view(&run, ViewFor::Terminal, &|_| None);
     assert!(
         view.iter()
             .any(|line| line.text.contains("broken: error[E0425]"))
@@ -654,7 +654,7 @@ fn the_view_draws_failures_first_with_their_place_and_folds_the_output() {
         ProcessEnded::Exited { success: false },
     );
     let run = tests.run(&planned, &runner, &StopFlag::default(), &mut |_| {});
-    let view = results_view(&run, KeysLine::Shown, &|path| Some(path.to_string()));
+    let view = results_view(&run, ViewFor::Editor, &|path| Some(path.to_string()));
     let texts: Vec<&str> = view.iter().map(|line| line.text.as_str()).collect();
     assert!(
         texts[0].starts_with("workout_test.rs · 2 tests for Workout::new"),

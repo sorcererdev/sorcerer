@@ -96,6 +96,8 @@ pub enum RunEnded {
 pub struct TestRun {
     /// What ran, for the results' header: `workout_test.rs · 2 tests for Workout::add_set`.
     pub title: String,
+    /// The language whose `[test]` ran it.
+    pub language: String,
     /// The program and its arguments.
     pub command: Vec<String>,
     /// The folder it ran in, from the project's root (empty: the root).

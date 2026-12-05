@@ -59,11 +59,13 @@ pub struct ViewLine {
     pub fold: Option<usize>,
 }
 
-/// Whether the view ends with the line of keys (an editor's buffer) or not (the command line).
+/// Where the view is drawn. An editor's buffer ends with the line of keys and holds the whole
+/// output (folded); the command line has printed the output as it came, so the view leaves it
+/// out and has no keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeysLine {
-    Shown,
-    Hidden,
+pub enum ViewFor {
+    Editor,
+    Terminal,
 }
 
 /// A line made of coloured parts, put together left to right.
@@ -186,17 +188,21 @@ fn place_named_in(text: &str, project_file: &dyn Fn(&str) -> Option<String>) -> 
 /// passed, a blank line and the folded whole output.
 pub fn results_view(
     run: &TestRun,
-    keys: KeysLine,
+    drawn_for: ViewFor,
     project_file: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<ViewLine> {
     let mut lines = vec![header_line(run)];
     lines.extend(unsaved_line(run));
     lines.push(LineBuilder::default().line());
+    let output = match drawn_for {
+        ViewFor::Editor => run.output.as_slice(),
+        ViewFor::Terminal => &[],
+    };
     match &run.ended {
-        RunEnded::Broken { why } => lines.extend(broken_lines(run, why, project_file)),
-        _ => lines.extend(result_lines(run, project_file)),
+        RunEnded::Broken { why } => lines.extend(broken_lines(output, why, project_file)),
+        _ => lines.extend(result_lines(run, output, project_file)),
     }
-    if keys == KeysLine::Shown {
+    if drawn_for == ViewFor::Editor {
         lines.push(LineBuilder::default().line());
         lines.push(keys_line());
     }
@@ -248,7 +254,7 @@ fn unsaved_line(run: &TestRun) -> Option<ViewLine> {
 
 /// `broken: <why>`, then the whole output, unfolded.
 fn broken_lines(
-    run: &TestRun,
+    output: &[String],
     why: &str,
     project_file: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<ViewLine> {
@@ -259,7 +265,7 @@ fn broken_lines(
         .line();
     std::iter::once(first)
         .chain(
-            run.output
+            output
                 .iter()
                 .map(|line| output_line(line, "    ", project_file)),
         )
@@ -267,7 +273,11 @@ fn broken_lines(
 }
 
 /// Failures first, then the others, then the whole output folded.
-fn result_lines(run: &TestRun, project_file: &dyn Fn(&str) -> Option<String>) -> Vec<ViewLine> {
+fn result_lines(
+    run: &TestRun,
+    output: &[String],
+    project_file: &dyn Fn(&str) -> Option<String>,
+) -> Vec<ViewLine> {
     let failed = run
         .results
         .iter()
@@ -287,15 +297,9 @@ fn result_lines(run: &TestRun, project_file: &dyn Fn(&str) -> Option<String>) ->
         .chain(others)
         .flat_map(|result| result_lines_of(result, width, project_file))
         .collect();
-    if !run.output.is_empty() {
+    if !output.is_empty() {
         lines.push(LineBuilder::default().line());
-        lines.extend(folded(
-            "  ",
-            "all output",
-            &run.output,
-            "    ",
-            project_file,
-        ));
+        lines.extend(folded("  ", "all output", output, "    ", project_file));
     }
     lines
 }

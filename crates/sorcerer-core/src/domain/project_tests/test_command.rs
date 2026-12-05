@@ -33,6 +33,12 @@ pub enum RunScope {
     Chosen(TestsChosen),
     /// Every test of the project (or of the folder the runner runs in).
     All,
+    /// Tests by the ids the runner reported them with (the failures of the last run), with
+    /// what is known of them.
+    Again {
+        ids: Vec<String>,
+        expected: Vec<ExpectedTest>,
+    },
 }
 
 /// A test the run is expected to report, with the id the runner calls it by: how a name the
@@ -86,12 +92,23 @@ pub fn test_command(
     scope: &RunScope,
     cases_of_file: &[TestCase],
 ) -> Result<TestCommand, CommandStop> {
-    let RunScope::Chosen(chosen) = scope else {
-        let args = tables.filled_command("run_all", tables.test.run_all.as_ref(), &[], &[])?;
-        return Ok(TestCommand {
-            args,
-            expected: Vec::new(),
-        });
+    let chosen = match scope {
+        RunScope::Chosen(chosen) => chosen,
+        RunScope::All => {
+            let args = tables.filled_command("run_all", tables.test.run_all.as_ref(), &[], &[])?;
+            return Ok(TestCommand {
+                args,
+                expected: Vec::new(),
+            });
+        }
+        RunScope::Again { ids, expected } => {
+            let run_tests = tables.test.run_tests.as_ref();
+            let args = tables.filled_command("run_tests", run_tests, &[], ids)?;
+            return Ok(TestCommand {
+                args,
+                expected: expected.clone(),
+            });
+        }
     };
     let slots = FileSlots::of(tables, chosen);
     let expected_cases = match &chosen.chosen {
