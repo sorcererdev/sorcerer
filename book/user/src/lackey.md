@@ -355,7 +355,7 @@ are your code-action key's. The keys:
 
 | key | does |
 |---|---|
-| `<leader>ma`, `<leader>mla` | do this: `lackey: do this` on the line, whatever its price; on an answer you typed under lackey's question, `lackey: send this answer`; on text lackey took for the answer to its open question, `lackey: send this as your answer to "…"`; where an instruction may continue a finished task, Neovim asks which of the two offers, and VS Code's `ctrl+m a` runs the first (`continues "…"`); on a line with none of these it says `lackey: no offer on this line` and why |
+| `<leader>ma`, `<leader>mla` | do this: `lackey: do this` on the line, whatever its price; on an answer you typed under lackey's question, `lackey: send this answer`; on text lackey took for the answer to its open question, `lackey: send this as your answer to "…"`; where an instruction may continue a finished task, Neovim and VS Code ask which of the two offers (VS Code with a quick pick, `What should lackey do?`; a line with one offer runs it directly); on a line with none of these it says `lackey: no offer on this line` and why |
 | `<leader>mq`, `<leader>mlq` | stop the running task (`lackey: Stop this task`) |
 | `<leader>mld` | show the diff of the task in this file (`lackey: Show diff`) |
 | `<leader>mlz` | undo the task (`lackey: Undo this task`) |
@@ -419,7 +419,7 @@ line a finished task changed. The keys, the same letters as Neovim's:
 
 | keys | does |
 |---|---|
-| `ctrl+m a`, `ctrl+m l a` | do this, whatever its price (where an instruction may continue a finished task, the first offer: `continues "…"`); on your answer under lackey's question, or on text lackey took for that answer, send it |
+| `ctrl+m a`, `ctrl+m l a` | do this, whatever its price (where an instruction may continue a finished task, a quick pick asks which of the two offers; one offer runs directly); on your answer under lackey's question, or on text lackey took for that answer, send it |
 | `ctrl+m q`, `ctrl+m l q` | stop the running task |
 | `ctrl+m l d` | show the diff of the task in this file |
 | `ctrl+m l z` | undo the task |

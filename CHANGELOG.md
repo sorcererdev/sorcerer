@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- lackey: a call on a model with no known price is counted at the dearest known price, not $0, and a run Claude reports for less is charged that count, so the cap is never later than at the model's real price (when that is no dearer than the dearest known); the task line, done message and task view say `(price unknown, counted high)`.
+- **VS Code: do this asks which offer.** Where an instruction may continue a finished task, `ctrl+m a` shows a quick pick of the two offers, as Neovim does; one offer still runs directly.
+- **lackey: an unpriced model is counted high.** A call on a model with no known price is counted at the dearest known price, not $0, and a run Claude reports for less is charged that count, so the cap is never later than at the model's real price (when that is no dearer than the dearest known); the task line, done message and task view say `(price unknown, counted high)`.
 
 ## 0.15.0 — 2026-12-04
 
