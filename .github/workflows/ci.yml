@@ -1,7 +1,14 @@
 name: ci
+# A branch with a pull request is checked once, by the pull_request run; main is checked on every
+# push. A new push to a pull request cancels its run still going for the older commit; a run on
+# main is never cancelled, so every merged commit gets its full check.
 on:
   push:
+    branches: [main]
   pull_request:
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     strategy:
@@ -16,6 +23,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # the compiled dependencies and target/, kept between runs; saved only from main, so pull
+      # requests start from main's build and do not evict each other
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # the shipped grammars that are not vendored (all but Python and Rust), fetched at their
@@ -102,6 +114,10 @@ jobs:
           cache: npm
           cache-dependency-path: editors/vscode/${{ matrix.extension }}/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.extension }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # the download, lookup and offer code is shared by product name, as copies; they must not drift
       - if: matrix.os == 'ubuntu-latest' && matrix.extension == 'conjure'
         working-directory: .
