@@ -2,11 +2,21 @@ src/main/kotlin/booking/Registry.kt:8-8 class Registry stub
 src/main/kotlin/booking/model/Booking.kt:4-12 class Booking
 src/main/kotlin/booking/model/Booking.kt:6-6 method Booking.none
 src/main/kotlin/booking/model/Booking.kt:9-11 method Booking.isFor
-src/main/kotlin/booking/model/Table.kt:4-4 class Table stub
+src/main/kotlin/booking/model/Table.kt:4-4 class Table
 src/main/kotlin/booking/model/Table.kt:7-7 class Area
 src/main/kotlin/booking/model/Table.kt:9-11 class Seated
 src/main/kotlin/booking/model/Table.kt:10-10 method Seated.seatsLeft stub
 src/main/kotlin/booking/model/Table.kt:13-13 function seatsOf
+src/main/kotlin/booking/model/Table.kt:16-16 class Nothing
+src/main/kotlin/booking/model/Table.kt:19-19 class Named
+src/main/kotlin/booking/model/Table.kt:22-22 class Empty
+src/main/kotlin/booking/model/Table.kt:25-25 class Plain
+src/main/kotlin/booking/model/Table.kt:28-30 class Quiet
+src/main/kotlin/booking/model/Table.kt:33-35 class Counted
+src/main/kotlin/booking/model/Table.kt:34-34 method Counted.twice
+src/main/kotlin/booking/model/Table.kt:38-40 class Holder
+src/main/kotlin/booking/model/Table.kt:39-39 method Holder.again
+src/main/kotlin/booking/model/Table.kt:43-43 class Hollow stub
 src/main/kotlin/booking/service/CloseTable.kt:5-9 class CloseTable
 src/main/kotlin/booking/service/CloseTable.kt:6-8 method CloseTable.closeTable stub
 src/test/kotlin/booking/service/CloseTableTest.kt:5-10 class CloseTableTest

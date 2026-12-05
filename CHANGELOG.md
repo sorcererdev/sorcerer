@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Languages: a Kotlin data class, a Scala case class and a Java record are never stubs (a class declared by its parameters alone is not one either), and Lua units are named by the whole name (`Booking.new`, `Booking:close`), not the last word.
 - **Only the latest task in a file can be continued.** When the latest task asked in the file
   failed, was stopped or was undone, a new instruction there runs as a new task; lackey no longer
   reaches back to an older finished task, whose session remembers the work you threw away.
