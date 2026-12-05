@@ -562,6 +562,11 @@ captures, so the adapter names no language, node kind or grammar field:
 | `parameters in F` | `parameters` | the function's own `@parameters` (`lists.scm`; not Rust's generics), items `@parameter.inner` |
 | `call NAME [in F]` | `call`, `arguments_of`, `callee_text` | `@reference.call` with `@name` from every file (Rust's `calls.scm` adds `Type::new(…)` and struct literals), the call's child `@arguments` |
 
+Because the definitions are core's, a run two patterns capture under different names is one
+definition, the first found: a language that tagged one node both a class and a function would
+answer only to the first kind. No shipped language does (Rust's `definition.method` and
+`definition.function` on one node are both a function here).
+
 A list's separator is read from the list itself (the text between its last two items); a list of
 one or none takes the language's `[syntax] list_separator` (`domain/language_syntax.rs`), and a
 language without it refuses the place with a sentence. An empty list's place is after its first

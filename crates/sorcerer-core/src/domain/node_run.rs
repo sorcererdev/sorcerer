@@ -91,7 +91,8 @@ impl<'t> NodeRun<'t> {
         self.nodes[0]
     }
 
-    /// The node that starts last.
+    /// The node that starts last. For a run of siblings it is also the one that ends last; for
+    /// a run whose nodes nest (a node and its child both captured) it is the innermost.
     pub fn last(&self) -> Node<'t> {
         self.nodes[self.nodes.len() - 1]
     }

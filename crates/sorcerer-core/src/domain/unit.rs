@@ -268,9 +268,11 @@ fn one_per_run(mut definitions: Vec<FoundDefinition>) -> Vec<FoundDefinition> {
 ///
 /// - it holds the definition and ends where the definition ends;
 /// - it is nested in or apart from every other definition: it holds another one entirely only
-///   when the definition itself does, sits inside one that is wider still, or does not touch
-///   it. So a widening never reaches over the previous unit or out of the class around it, never
-///   takes the class's own extent, and two units' spans never cross.
+///   when the definition itself does, sits inside one that is wider still, or shares no byte
+///   and no line with it. So a widening never reaches over the previous unit or out of the class
+///   around it, never takes the class's own extent, and never starts on a line another unit ends
+///   on: a widening never makes two units' spans cross. (Two definitions a person wrote on one
+///   line still share it, as they always did.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WholeDefinition {
     bytes: ByteRange,
@@ -288,20 +290,24 @@ impl WholeDefinition {
     fn of(definition: &NodeRun, all: &[FoundDefinition], outers: &[NodeRun]) -> WholeDefinition {
         let own = definition.bytes();
         // An outer as wide as another definition is that definition's extent (a class that
-        // ends where its last method ends), never this one's.
-        let fits = |outer: ByteRange| {
-            outer.contains(own)
-                && outer.end == own.end
+        // ends where its last method ends), never this one's. Apart means apart in lines too:
+        // every reader of a span reads lines, and a doc comment written at the end of the
+        // previous unit's last line would otherwise put the two units on one line, crossing.
+        let fits = |outer: &NodeRun| {
+            let (bytes, lines) = (outer.bytes(), outer.lines());
+            bytes.contains(own)
+                && bytes.end == own.end
                 && all.iter().all(|other| {
-                    let other = other.run.bytes();
-                    own.contains(other)
-                        || (other.contains(outer) && other != outer)
-                        || other.is_apart_from(outer)
+                    let (other_bytes, other_lines) = (other.run.bytes(), other.run.lines());
+                    own.contains(other_bytes)
+                        || (other_bytes.contains(bytes) && other_bytes != bytes)
+                        || (other_bytes.is_apart_from(bytes)
+                            && (other_lines.end < lines.start || lines.end < other_lines.start))
                 })
         };
         outers
             .iter()
-            .filter(|outer| fits(outer.bytes()))
+            .filter(|outer| fits(outer))
             .min_by_key(|outer| outer.bytes().start)
             .map_or(
                 WholeDefinition {

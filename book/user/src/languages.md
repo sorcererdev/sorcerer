@@ -167,16 +167,17 @@ each grammar got there.
   passed as an argument. `source("x.R")` is followed (as written, then beside the file); `library(x)`
   names a package and is not. Holes have no `type` kind.
 - **Elm**: a function's unit takes in its doc comment (`{-| … -}`) and its type annotation, and a
-  type's its doc comment; an ordinary `{- … -}` comment above stays outside. A union type's
-  variants are not units. Functions are curried, so there are no parameter or argument anchors.
-  `import A.B` is followed to `src/A/B.elm`.
-- **Haskell**: a function written as three equations is three units of one name; the first takes
-  in the type signature, any comments or pragmas between, and the haddock above the signature, the
-  others are their own lines. A type or class takes in its haddock. A signature with no equation
-  next to it is no unit. A `where` or `let` binding is no unit; the
-  methods of a class or instance are (`Bookable Booking.holds`). Functions are curried, so there
-  are no parameter or argument anchors. `import A.B` is followed to `src/A/B.hs`; where the tests
-  live is up to your project.
+  type's its doc comment; an ordinary `{- … -}` comment above stays outside, and so does the
+  module's doc comment right after the `module` line. A union type's variants are not units.
+  Functions are curried, so there are no parameter or argument anchors. `import A.B` is followed to
+  `src/A/B.elm`.
+- **Haskell**: a function written as three equations is three units of one name; the first takes in
+  the type signature, any comments or pragmas between, and, at the top level, the haddock above the
+  signature (a class method's haddock stays outside); the others are their own lines. A type or
+  class takes in its haddock. A signature with no equation next to it is no unit. A `where` or `let`
+  binding is no unit; the methods of a class or instance are (`Bookable Booking.holds`). Functions
+  are curried, so there are no parameter or argument anchors. `import A.B` is followed to
+  `src/A/B.hs`; where the tests live is up to your project.
 - **OCaml** ships implementation files only: `.ml`. An interface (`.mli`) has no language yet.
   Units are the `let` bindings at the top of a file or of a `struct … end`, modules, module types,
   types and classes; a `let … in` inside a body is not a unit. `open M` names a library module,

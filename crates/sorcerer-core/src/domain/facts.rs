@@ -7,7 +7,7 @@ use tree_sitter::{Node, Tree};
 use crate::Result;
 use crate::domain::captures::{COMMENT, Captures, PLACEHOLDER};
 use crate::domain::language::Loaded;
-use crate::domain::unit::{Span, Unit, definitions_of, lines_of};
+use crate::domain::unit::{CapturedDefinition, Span, Unit, definitions_of, lines_of};
 
 /// What the code alone says about one unit, without asking a model.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -30,16 +30,29 @@ pub struct Facts {
 /// Example: for `def f():\n    # TODO: retry\n    pass\n`, the unit `f` has no parse errors,
 /// a TODO on line 2, and an empty body.
 pub fn facts_of(lang: &Loaded, text: &str, unit: &Unit) -> Result<Facts> {
+    let mut facts = facts_of_units(lang, text, std::slice::from_ref(unit))?;
+    Ok(facts.pop().unwrap_or_default())
+}
+
+/// The facts of each of the units of one file, in the units' order: [`facts_of`] for many units
+/// at once. The file is parsed, and its captures and definitions read, once for all of them, so
+/// a caller that asks about every unit of a file (lackey looking for stubs) asks here.
+///
+/// Example: for a file with 300 methods, one parse and one reading of the definitions, not 300.
+pub fn facts_of_units(lang: &Loaded, text: &str, units: &[Unit]) -> Result<Vec<Facts>> {
     let Some(tree) = lang.parse(text)? else {
-        return Ok(Facts::default());
+        return Ok(vec![Facts::default(); units.len()]);
     };
-    let nodes = nodes_sharing_lines_with(&tree, unit.span);
     let captures = Captures::of(lang, &tree, text);
-    Ok(Facts {
-        parse_errors: parse_error_lines(&nodes, unit.span),
-        todo_lines: todo_comment_lines(&captures, unit.span, text),
-        body_empty: body_is_empty(&captures, unit, text),
-    })
+    let definitions = definitions_of(&captures, text);
+    Ok(units
+        .iter()
+        .map(|unit| Facts {
+            parse_errors: parse_error_lines(&nodes_sharing_lines_with(&tree, unit.span), unit.span),
+            todo_lines: todo_comment_lines(&captures, unit.span, text),
+            body_empty: body_is_empty(&captures, &definitions, unit),
+        })
+        .collect())
 }
 
 /// The lines (counted from 1) where the parser found an error or a missing token anywhere in a
@@ -127,11 +140,11 @@ fn first_line(node: &Node) -> u32 {
 /// Whether the unit's body is missing or does nothing yet: every item of it, comments aside,
 /// is a `@placeholder`. The definition is the one the queries captured inside the unit's lines
 /// whose body has exactly the unit's body lines.
-fn body_is_empty(captures: &Captures, unit: &Unit, text: &str) -> bool {
+fn body_is_empty(captures: &Captures, definitions: &[CapturedDefinition], unit: &Unit) -> bool {
     let Some(body) = unit.body else {
         return true;
     };
-    let definition = definitions_of(captures, text).into_iter().find(|found| {
+    let definition = definitions.iter().find(|found| {
         unit.span.contains(&found.definition.lines()) && found.body_lines() == Some(body)
     });
     definition.is_some_and(|found| {

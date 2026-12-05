@@ -272,7 +272,7 @@ editor; its `writes_land` is `OnTheDisk`, which `start_task` turns into the agen
 (`COMMENT`, `PROSE`, `HEADING`, their lines read by core's `unit::lines_of`, so a line comment
 that takes in its newline ends on its own line, not the next; `comment_lines` makes a comment
 `BesideCode` when text other than whitespace shares its first line before it or its last line
-after it, a leading byte-order mark not counted), units from `units_of`, stubs from `facts_of`'s
+after it, a leading byte-order mark not counted), units from `units_of`, stubs from `facts_of_units`'s
 `body_empty`; a unit's lines are its whole span, so a stub's region takes in the signature and
 doc comment the language joins to it, and a change to that signature is part of the stub, not a
 hunk of its own (`corpus/languages/haskell/cases/regions/stub-signature`). A stub region becomes

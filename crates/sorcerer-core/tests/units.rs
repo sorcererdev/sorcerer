@@ -213,14 +213,14 @@ fn a_haskell_function_takes_in_its_signature_and_haddock_on_its_first_equation()
 
 #[test]
 fn an_elm_function_takes_in_its_doc_comment_and_annotation() {
-    let elm = "module A exposing (..)\n\n\n{-| Closes a table.\n-}\ncloseTable : Int -> Int\n-- why\ncloseTable n =\n    n + 1\n\n\n{- not a doc -}\nopenTable : Int -> Int\nopenTable n =\n    n\n";
+    let elm = "module A exposing (..)\n\nimport B\n\n\n{-| Closes a table.\n-}\ncloseTable : Int -> Int\n-- why\ncloseTable n =\n    n + 1\n\n\n{- not a doc -}\nopenTable : Int -> Int\nopenTable n =\n    n\n";
     let us = units_of(&loaded("elm"), elm).unwrap();
     assert_eq!(
         spans(&us),
         vec![
-            ("closeTable".into(), lines(4, 9), lines(8, 9)),
+            ("closeTable".into(), lines(6, 11), lines(10, 11)),
             // an ordinary block comment is not a doc comment: the whole starts at the annotation
-            ("openTable".into(), lines(13, 15), lines(14, 15)),
+            ("openTable".into(), lines(15, 17), lines(16, 17)),
         ]
     );
 }
@@ -298,4 +298,49 @@ fn a_dart_function_is_its_signature_and_body_widened_over_its_doc_and_annotation
     // the local function's body is a smaller definition, not the unit's own body
     let close_table = &us[0];
     assert_eq!(close_table.body, Some(lines(6, 7)));
+}
+
+#[test]
+fn a_doc_comment_on_the_line_the_unit_before_ends_on_does_not_widen() {
+    // the haddock sits at the end of `x`'s line: taking it in would put `f` on `x`'s line and
+    // make `x` a part of `f`
+    let hs = "module A where\n\nx = 1 -- ^ doc\nf :: Int\nf = 2\n";
+    assert_eq!(
+        spans(&units_of(&loaded("haskell"), hs).unwrap()),
+        vec![
+            ("x".into(), lines(3, 3), lines(3, 3)),
+            ("f".into(), lines(4, 5), lines(5, 5)),
+        ]
+    );
+    let dart = "int a() => 1; /// b\nint b() => 2;\n";
+    assert_eq!(
+        spans(&units_of(&loaded("dart"), dart).unwrap()),
+        vec![
+            ("a".into(), lines(1, 1), lines(1, 1)),
+            ("b".into(), lines(2, 2), lines(2, 2)),
+        ]
+    );
+    // without the rule, `x` (6-7) and `f` (7-10) would cross
+    let elm = "module A exposing (..)\n\nimport B\n\n\nx =\n    1 {-| d -}\nf : Int\nf =\n    2\n";
+    assert_eq!(
+        spans(&units_of(&loaded("elm"), elm).unwrap()),
+        vec![
+            ("x".into(), lines(6, 7), lines(6, 7)),
+            ("f".into(), lines(8, 10), lines(9, 10)),
+        ]
+    );
+}
+
+#[test]
+fn an_elm_modules_doc_comment_is_not_its_first_declarations() {
+    let elm = "module A exposing (f, T)\n\n{-| Module doc.\n-}\n\nf : Int\nf =\n    1\n";
+    assert_eq!(
+        spans(&units_of(&loaded("elm"), elm).unwrap()),
+        vec![("f".into(), lines(6, 8), lines(7, 8))]
+    );
+    let typed = "module A exposing (T)\n\n{-| Module doc.\n-}\n\ntype alias T =\n    Int\n";
+    assert_eq!(
+        spans(&units_of(&loaded("elm"), typed).unwrap()),
+        vec![("T".into(), lines(6, 7), lines(6, 7))]
+    );
 }

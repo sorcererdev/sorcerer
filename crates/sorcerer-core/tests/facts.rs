@@ -99,6 +99,22 @@ fn a_dart_unit_of_a_signature_and_a_body_is_read_as_a_stub_or_not() {
 }
 
 #[test]
+fn the_facts_of_every_unit_at_once_are_each_units_facts() {
+    let l = support::languages_with_vendored_grammars()
+        .load("python", &support::test_cache())
+        .unwrap();
+    let text =
+        "def f():\n    # TODO: x\n    pass\n\ndef g(:\n    return 1\n\ndef h():\n    return 2\n";
+    let us = units_of(&l, text).unwrap();
+    let one_by_one: Vec<Facts> = us.iter().map(|u| facts_of(&l, text, u).unwrap()).collect();
+    assert_eq!(
+        sorcerer_core::domain::facts::facts_of_units(&l, text, &us).unwrap(),
+        one_by_one
+    );
+    assert!(one_by_one[0].body_empty);
+}
+
+#[test]
 fn parse_errors_of_lists_every_error_line_in_the_file() {
     let l = support::languages_with_vendored_grammars()
         .load("python", &support::test_cache())

@@ -262,7 +262,9 @@ is the one reader of rules 1, 2 and 5: anything else that needs a definition's n
    earliest-starting `@function.outer` or `@class.outer` run (`Captures::runs`) that holds it,
    ends where it ends, and is nested in or apart from every other definition: it may hold
    another definition only when the definition itself holds it, may sit inside one only when
-   that one is wider still, else must not touch it. That is how a Python decorator joins its
+   that one is wider still, else must share no byte and no line with it (a doc comment written at
+   the end of the previous unit's last line would otherwise make the two spans cross, since every
+   reader of a span reads lines). That is how a Python decorator joins its
    function, and how Haskell's signature and haddock, or Elm's doc comment and annotation, join
    theirs (several `@function.outer` in one match: one run). The guard keeps a sibling run from
    reaching over the previous unit, and an outer as wide as the class around a method (a class
@@ -362,7 +364,9 @@ they are (the second `Order` impl with the second), and says `Same`, `Changed`, 
 
 ## Facts
 
-`domain/facts.rs`. `facts_of(loaded, text, unit)` tells what the code says about a unit without a
+`domain/facts.rs`. `facts_of(loaded, text, unit)` (and `facts_of_units(loaded, text, units)`, which
+parses and reads the definitions once for every unit of a file: lackey's stub scan asks it)
+tells what the code says about a unit without a
 model: the lines of parse errors inside it, the lines of comments saying `TODO` or `FIXME`,
 and whether its body is empty (absent, or only comments and placeholders). All of it is
 read from captures: comments are `@comment.outer`, a placeholder is what the language's
