@@ -53,11 +53,12 @@ fn callee_of(
     argument_lists: &[Node],
     text: &str,
 ) -> Option<String> {
-    let up_to_name = || Some(call.start_byte() + text[call.byte_range()].find(name)? + name.len());
     let end = match captures.arguments_of(call) {
-        Some(list) if text[call.start_byte()..list.start_byte()].trim().is_empty() => up_to_name()?,
+        Some(list) if text[call.start_byte()..list.start_byte()].trim().is_empty() => {
+            return Some(name.split_whitespace().collect::<String>()).filter(|n| !n.is_empty());
+        }
         Some(list) => list.start_byte(),
-        None => up_to_name()?,
+        None => call.start_byte() + text[call.byte_range()].find(name)? + name.len(),
     };
     let inner_lists: Vec<&Node> = argument_lists
         .iter()
