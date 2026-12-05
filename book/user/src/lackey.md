@@ -175,6 +175,11 @@ The server is `lackey lsp`, one per project. It works on two clocks:
   spending (the hint that it is answered at save goes while it runs); saving again meanwhile does not ask the same question twice. A call that fails says
   why on its line, `could not answer: <why> · save to ask again`, and the next save
   asks again.
+  A claim's verdict is kept, so the same claim costs nothing on the next save, until the code it
+  rests on changes: when a line or file the verdict cited reads differently on disk at a save
+  (the caller it said was missing is written), the claim is checked again and the new verdict
+  replaces the old one, at the cost of one more check. Editing other code leaves it alone, and
+  so does reformatting the cited lines. A verdict kept by an older version is checked once more.
 
   **Where an answer goes** is Jev's call, made per answer: inline (a fact, a yes or no, one to
   three sentences) or a note of its own (steps, a list, a table, code, several paragraphs). Jev
