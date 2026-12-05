@@ -694,7 +694,10 @@ impl ReplyPlaces for TaskPlaces {
 
 /// Where a task's instruction is in the text now: the run of lines equal to its own (spaces
 /// at their ends aside, since the instruction was kept trimmed), nearest the line it was asked
-/// at.
+/// at: a copy holding that line first, else the copy whose lines come closest to it.
+///
+/// Example: an instruction at lines 10-13 asked on line 13, and a pasted copy at 15-18: the
+/// first holds line 13, so it is the one.
 pub(super) fn instruction_lines(text: &str, task: &TaskRecord) -> Option<Span> {
     let wanted: Vec<&str> = task.instruction.lines().map(str::trim).collect();
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
@@ -703,7 +706,11 @@ pub(super) fn instruction_lines(text: &str, task: &TaskRecord) -> Option<Span> {
     }
     (0..=lines.len() - wanted.len())
         .filter(|start| lines[*start..*start + wanted.len()] == wanted[..])
-        .min_by_key(|start| (*start as i64 + 1 - i64::from(task.line)).abs())
+        .min_by_key(|start| {
+            let (first, last) = (*start as i64 + 1, (*start + wanted.len()) as i64);
+            let line = i64::from(task.line);
+            (first - line).max(line - last).max(0)
+        })
         .map(|start| Span {
             start: start as u32 + 1,
             end: (start + wanted.len()) as u32,

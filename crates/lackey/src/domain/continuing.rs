@@ -105,7 +105,9 @@ pub fn continues_question(region: &Region, earlier: &TaskRecord) -> Question {
             "where",
             format!(
                 "the new instruction is at line {} of {}; the earlier one was asked at line {}",
-                region.lines.start, region.file, earlier.line
+                region.lines.start + region.asked_at,
+                region.file,
+                earlier.line
             ),
         ),
     ];
