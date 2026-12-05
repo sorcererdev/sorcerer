@@ -3,7 +3,7 @@
   "displayName": "Spellbook",
   "description": "Spellbook in VS Code: a project's generators with holes to fill, and its rules in Problems",
   "publisher": "sorcererdev",
-  "version": "0.16.2",
+  "version": "0.16.3",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
