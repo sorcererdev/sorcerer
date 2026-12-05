@@ -160,7 +160,8 @@ The server is `lackey lsp`, one per project. It works on two clocks:
 - **Save**: each question in the saved file is answered by one read-only research call (one to
   three sentences, the code cited as `path:line`, Read, Grep and Glob only; sonnet, at most $0.25
   a call), and each claim is checked by the claim checker scry uses (haiku, Jev's guards, sonnet
-  when they doubt). While a call runs its line says `⟳ lackey: researching…` (a claim:
+  when they doubt, or when the cited code is larger than Jev can read: then the reply ends
+  saying the strong model checked because Jev could not read the cited code). While a call runs its line says `⟳ lackey: researching…` (a claim:
   `checking…`) and the status line `researching: <the question>`, so you know something is
   spending (the hint that it is answered at save goes while it runs); saving again meanwhile does not ask the same question twice. A call that fails says
   why on its line, `lackey: could not answer: <why> · save to ask again`, and the next save

@@ -70,8 +70,8 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   runs; `left_for_room_lines` names the
   related files left out for room; `generated_regions_lines` adds core's `GENERATED_REGIONS_LINE`
   when the file, its test file or a related file holds a `spellbook:region`), `session_text`, and the caps (`RELATED_FILES` 8,
-  `RELATED_FILES_BESIDE` 4 and `RELATED_FILES_BESIDE_IN_ALL` 6, `SESSION_LINES` 300,
-  `NEW_FILE_NAMES` 20).
+  `RELATED_FILES_BESIDE` 4 and `RELATED_FILES_BESIDE_IN_ALL` 6; the session block is whole, every changed line and every new
+  file's name).
 - `context_choice.rs`: choosing related files whole under a step's budget:
   `CONTEXT_BUDGET_TOKENS` (6,000), `tokens_of` (a token for every 4 bytes), `Closeness`
   (`UsedByTheUnit`, `Imported`, `BesideAnImport`, `DeclaringAnImport`), `closest_first` (an import
@@ -104,7 +104,7 @@ Conjure is in five layers (see [Architecture](architecture.md)).
   most 0.3 `LooksUnintended`, else `Unsure`), `CheckedDrop`, `retry_step_text`,
   `said_drops_text`, `quiet_drops_text`.
 - `drop_notes.rs`: `DropNotes` (`Versioned`, version 1) of `DropNote`s (change id, time,
-  `RecordedDrop`): `with_change` adds a change's said drops and keeps the newest `MAX_NOTES` 20,
+  `RecordedDrop`): `with_change` adds a change's said drops and keeps every note,
   `without_change` takes them back. scry reads the file with its own reader.
 - `record.rs`: `ChangeRecord` (`retry_drops: Vec<RecordedDrop>`, left out of the line when empty, so
   the record stays version 1), `Choice`, `Attempt`, `Trigger`, `change_id`. `budget.rs`:

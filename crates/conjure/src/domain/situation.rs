@@ -18,10 +18,6 @@ pub const RELATED_FILES_BESIDE: usize = 4;
 pub const GUIDE_BYTES: usize = 32 * 1024;
 /// At most 6 files beside related files go into a situation in all.
 pub const RELATED_FILES_BESIDE_IN_ALL: usize = 6;
-/// The session block is cut at 300 lines.
-pub const SESSION_LINES: usize = 300;
-/// At most 20 new files are named in the session block.
-pub const NEW_FILE_NAMES: usize = 20;
 
 /// A file related to the one under the cursor, whole: its path, its text, how close it is to
 /// the step and the names it defines (each unit's name up to the unit separator: `Clock` for
@@ -375,30 +371,24 @@ fn rules_lines(rules: &str) -> Vec<String> {
 }
 
 /// The uncommitted work as the writer reads it: each changed file's diff (the files of the
-/// language, without `.sorcerer/`, lock files and binary diffs), cut at 300 lines with a last
-/// line saying how many were left out; then the names of the new files, at most 20.
+/// language, without `.sorcerer/`, lock files and binary diffs), whole; then the names of all
+/// the new files. Nothing is cut to a size: a situation larger than the writer can read fails
+/// the writer's call.
 ///
-/// Example: two diffs of 250 and 100 lines are cut to 300 lines and end `… (50 more lines)`.
+/// Example: two diffs of 250 and 100 lines give all 350 lines, then `New files, not yet in git:
+/// src/a.py, src/b.py`.
 pub fn session_text(
     diffs: &[(PathBuf, String)],
     new_files: &[PathBuf],
     files_globs: &GlobSet,
 ) -> String {
-    let kept: Vec<&str> = diffs
+    let changes: String = diffs
         .iter()
         .filter(|(path, diff)| is_session_file(path, files_globs) && !is_binary_diff(diff))
         .flat_map(|(_, diff)| diff.lines())
-        .collect();
-    let mut text = kept
-        .iter()
-        .take(SESSION_LINES)
         .map(|line| format!("{line}\n"))
-        .collect::<String>();
-    if kept.len() > SESSION_LINES {
-        text.push_str(&format!("… ({} more lines)\n", kept.len() - SESSION_LINES));
-    }
-    text.push_str(&new_files_line(new_files, files_globs));
-    text
+        .collect();
+    changes + &new_files_line(new_files, files_globs)
 }
 
 fn new_files_line(new_files: &[PathBuf], files_globs: &GlobSet) -> String {
@@ -410,17 +400,7 @@ fn new_files_line(new_files: &[PathBuf], files_globs: &GlobSet) -> String {
     if kept.is_empty() {
         return String::new();
     }
-    let named = kept
-        .iter()
-        .take(NEW_FILE_NAMES)
-        .cloned()
-        .collect::<Vec<_>>();
-    let more = if kept.len() > NEW_FILE_NAMES {
-        format!(" … ({} more)", kept.len() - NEW_FILE_NAMES)
-    } else {
-        String::new()
-    };
-    format!("New files, not yet in git: {}{more}\n", named.join(", "))
+    format!("New files, not yet in git: {}\n", kept.join(", "))
 }
 
 fn is_session_file(path: &Path, files_globs: &GlobSet) -> bool {

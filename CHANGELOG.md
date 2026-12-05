@@ -10,6 +10,13 @@
   definition after a rules retry (was at most 5). Conjure's writer and lackey's agent get every
   open scry finding near the code (was at most 5). A request too large for Jev is said as such,
   naming the file, never cut.
+- **The claim checker still gives a verdict when Jev cannot read its guards.** When the cited
+  code is larger than Jev can read, sonnet checks the claim, as it does when a guard doubts, and
+  scry's run log and lackey's reply say why (was: the check failed).
+- **Nothing else given to a model is cut to a size.** Conjure's writer reads all your
+  uncommitted changes and every new file's name (was 300 lines and 20 names); the researcher's
+  `glob` lists every match (was 200); conjure keeps every drop it leaves for scry until its change
+  is undone (was the newest 20).
 
 ## 0.15.0 — 2026-12-04
 

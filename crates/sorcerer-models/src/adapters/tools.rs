@@ -16,7 +16,6 @@ use crate::domain::research::Tool;
 pub const READ_LINES: usize = 400;
 pub const GREP_HITS: usize = 100;
 pub const GREP_WIDTH: usize = 200;
-pub const GLOB_PATHS: usize = 200;
 
 /// The tools as the model is offered them: a name, what it does, and its input.
 pub fn specs(tools: &[Tool]) -> Vec<ToolSpec> {
@@ -40,7 +39,7 @@ pub fn specs(tools: &[Tool]) -> Vec<ToolSpec> {
             },
             Tool::Glob => ToolSpec {
                 name: "glob".into(),
-                description: format!("List the project's files matching a glob such as src/**/*.py; at most {GLOB_PATHS}."),
+                description: "List the project's files matching a glob such as src/**/*.py: every one.".into(),
                 schema: json!({"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]}),
             },
         })
@@ -182,7 +181,8 @@ fn grep(pattern: &str, glob: Option<&str>, view: &dyn CodebaseView, fences: &Fen
         .join("\n")
 }
 
-/// The project's files matching the glob, at most 200; fenced files are left out.
+/// Every project file matching the glob, one a line; fenced files are left out. Nothing is cut
+/// to a size: a list larger than the model can read fails its call.
 fn glob(pattern: &str, view: &dyn CodebaseView, fences: &Fences) -> String {
     let paths = match view.glob(pattern) {
         Ok(paths) => paths,
@@ -193,13 +193,10 @@ fn glob(pattern: &str, view: &dyn CodebaseView, fences: &Fences) -> String {
         .filter(|path| fences.allows(path))
         .map(|path| forward_slashes(&path))
         .collect();
-    let shown = first_of(allowed, GLOB_PATHS, |more| {
-        format!("… ({more} more not shown)")
-    });
-    if shown.is_empty() {
+    if allowed.is_empty() {
         "no files".into()
     } else {
-        shown.join("\n")
+        allowed.join("\n")
     }
 }
 

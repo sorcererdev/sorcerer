@@ -144,7 +144,7 @@ The three tools run over the `CodebaseView`, under fences:
 |---|---|---|
 | `read` | the file's lines, numbered, optionally a range | 400 lines |
 | `grep` | `path:line: text` for each hit | 100 hits, 200 characters a line |
-| `glob` | matching paths | 200 paths |
+| `glob` | matching paths | none: every match (too many fails the model call) |
 
 `tools::run` returns a `ToolOutput`: the text the model sees and the file read, if any.
 `first_of` keeps the first lines up to a cap and adds one line saying how many were left
@@ -201,7 +201,8 @@ corpus measured, in the neutral wording (its claim points at no file), with one 
    with the whole code it stands on, never cut to a size. If any guard is under the threshold (0.60,
    where the prose corpus met every passing score), or unsure, or the first verdict is
    `cannot_tell`, or the first check failed, the strong model (`sonnet`) checks again and
-   its verdict stands (`Escalation::ToTheStrongModel`).
+   its verdict stands (`Escalation::ToTheStrongModel`; `JevCouldNotRead` when the guards'
+   questions were larger than Jev can read, below).
 2. **Without a decider**, the strong model checks alone.
 3. **Citations are confirmed** (`ClaimCheck::confirm`, reading through `CitedFile::open`): inside the root, not fenced and readable,
    then the named unit's span; when the unit does not resolve (or none is named), the cited
@@ -218,9 +219,13 @@ corpus measured, in the neutral wording (its claim points at no file), with one 
    file. Each stretch of code goes once, its lines numbered (`{:>4} {line}`), under the labels
    (`path:Unit line N`, joined by `; `) of every citation on it: a block inside a wider block
    of the same file (one unit cited twice, a unit and its whole file) joins the widest.
-   Evidence larger than Jev can read fails the call with `Error::TooLong`, which
-   `check_claim` hands up (the first verdict is dropped and the strong model is not asked:
-   `guards_larger_than_jev_can_read_fail_the_check_as_too_long`); nothing is cut.
+   Evidence larger than Jev can read fails Jev's call with `Error::TooLong`; nothing is cut.
+   `ClaimCheck::guards_on` turns that into `GuardsSay::CannotRead`, which `check_claim` treats
+   like a doubtful guard: the strong model checks and its verdict stands, with
+   `Escalation::JevCouldNotRead` on `Checked` (scry's run log says `escalated: yes, the guards
+   were larger than Jev can read`; lackey's reply ends with a paragraph saying the strong model
+   checked because Jev could not read the cited code, `answer_regions::checked_text`). Any
+   other Jev failure still fails the check.
 
 `Checked` carries the confirmed `citations` (empty when any failed) and `cited`: every
 `RawCitation` of the reply the verdict came from, each a `Cited` with its `CitationCheck` (`Confirmed`, `ConfirmedOnTheLineOnly` or

@@ -265,8 +265,8 @@ For the function at the line, in this order, each part cut as shown:
   then the files near them. A file that does not fit in what is left is left out whole, and
   the situation names it (`Also related, but left out for room …`), so the writer knows it
   exists and does not rewrite it unseen. A smaller file after it may still fit;
-- what you have been doing: the uncommitted changes in files of the same language, cut at 300
-  lines, and the names of up to 20 new files;
+- what you have been doing: the uncommitted changes in files of the same language, whole, and
+  the names of all the new files;
 - every one of scry's open findings near the function, as context the writer may act on or not
   (conjure reads scry's `.sorcerer/state/scry/findings.json` when it is version 2);
 - your project's rules, from `.sorcerer/scry.toml` (its `context`, its `include`d files and its
@@ -396,7 +396,7 @@ total (verb `decide`).
   record (`retry_drops` in `changes.jsonl`, every drop with its verdict).
 
 The diff and Undo are as for any change. The drops that are said are also left for scry, in
-`.sorcerer/state/conjure/drops.json` (the newest 20; Undo and Try harder take a change's back):
+`.sorcerer/state/conjure/drops.json` (every one, until Undo or Try harder takes its change back):
 scry's next review of that file is told the dropped code, the rule and Jev's verdict, while the
 file still lacks it, so it can raise a finding where behaviour went missing.
 

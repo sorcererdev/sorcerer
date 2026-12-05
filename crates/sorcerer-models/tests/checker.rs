@@ -246,26 +246,27 @@ impl Decider for TooLongGuards {
     }
 }
 
-/// Evidence larger than Jev can read reaches the caller as `TooLong`: the check fails (the
-/// first verdict is not kept, and the strong model is not asked) rather than being cut.
+/// Guards larger than Jev can read are treated like a doubtful guard: the strong model checks
+/// and its verdict stands, and the check says Jev could not read (nothing is cut).
 #[test]
-fn guards_larger_than_jev_can_read_fail_the_check_as_too_long() {
+fn guards_larger_than_jev_can_read_escalate_and_say_so() {
     let w = world();
     let r = stub(&[
         ("haiku", reply("right", GOOD)),
         ("sonnet", reply("wrong", GOOD)),
     ]);
-    let outcome = check_claim(
+    let c = check_claim(
         &claim(),
         &deps(&w, &r, Some(&TooLongGuards)),
         &Cancel::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        (c.verdict, c.escalation),
+        (Verdict::Wrong, Escalation::JevCouldNotRead)
     );
-    assert!(
-        matches!(outcome, Err(sorcerer_models::Error::TooLong { .. })),
-        "{:?}",
-        outcome.map(|c| c.verdict)
-    );
-    assert_eq!(*r.asked.lock().unwrap(), vec!["haiku"]);
+    assert_eq!(*r.asked.lock().unwrap(), vec!["haiku", "sonnet"]);
+    assert_eq!(c.errands.len(), 2, "both model calls are counted");
 }
 
 #[test]

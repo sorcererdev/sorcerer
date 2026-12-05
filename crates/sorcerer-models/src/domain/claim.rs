@@ -72,6 +72,9 @@ pub struct Cited {
 pub enum Escalation {
     No,
     ToTheStrongModel,
+    /// The strong model checked because Jev's guards were larger than Jev
+    /// can read, so nothing vouched for the cheap model's verdict.
+    JevCouldNotRead,
 }
 
 /// The outcome of checking one claim.

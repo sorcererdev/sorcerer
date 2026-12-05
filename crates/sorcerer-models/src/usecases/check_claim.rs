@@ -10,7 +10,9 @@
 //!    all three are yes with at least 0.60 probability, that verdict
 //!    stands. Otherwise (a doubtful or unsure guard, a `cannot_tell`, or a
 //!    first check that failed) the strong model (sonnet) checks again and
-//!    its verdict stands.
+//!    its verdict stands. When the guards' questions are larger than Jev
+//!    can read, the strong model checks too, and the result says so
+//!    (`Escalation::JevCouldNotRead`).
 //! 2. Without a decider, the strong model checks alone.
 //! 3. Every place a verdict cites is looked for in the project (it must be
 //!    inside the project and not fenced). One that is not found turns the
@@ -93,7 +95,9 @@ impl<'a> CheckClaimDeps<'a> {
 
 /// Checks one claim with the cascade the module comment describes. It
 /// fails when the claim is about the web, when the strong model's check
-/// fails, when Jev fails, or when it is cancelled.
+/// fails, when Jev fails (other than by being given more than it can read:
+/// then the strong model checks, `Escalation::JevCouldNotRead`), or when it
+/// is cancelled.
 pub fn check_claim(claim: &Claim, deps: &CheckClaimDeps, cancel: &Cancel) -> Result<Checked> {
     refuse_web_claims(claim)?;
     let check = ClaimCheck {
@@ -106,16 +110,19 @@ pub fn check_claim(claim: &Claim, deps: &CheckClaimDeps, cancel: &Cancel) -> Res
         let strong = check.by_model(deps.strong, &mut errands)?;
         return Ok(strong.checked(Escalation::No, errands));
     };
-    if let Ok(first) = check.by_model(deps.first, &mut errands)
-        && check.guards_trust(decider, &first)?
-    {
-        return Ok(first.checked(Escalation::No, errands));
-    }
+    let escalation = match check.by_model(deps.first, &mut errands) {
+        Ok(first) => match check.guards_on(decider, &first)? {
+            GuardsSay::Trust => return Ok(first.checked(Escalation::No, errands)),
+            GuardsSay::Doubt => Escalation::ToTheStrongModel,
+            GuardsSay::CannotRead => Escalation::JevCouldNotRead,
+        },
+        Err(_) => Escalation::ToTheStrongModel,
+    };
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
     }
     let strong = check.by_model(deps.strong, &mut errands)?;
-    Ok(strong.checked(Escalation::ToTheStrongModel, errands))
+    Ok(strong.checked(escalation, errands))
 }
 
 fn refuse_web_claims(claim: &Claim) -> Result<()> {
@@ -262,23 +269,45 @@ impl ClaimCheck<'_> {
         Some((citation, check))
     }
 
-    /// Whether Jev trusts the first model's verdict: it is not
-    /// `cannot_tell`, and all three guards say yes with at least the
-    /// threshold's probability. An unsure guard counts as no.
-    fn guards_trust(&self, decider: &dyn Decider, first: &ModelVerdict) -> Result<bool> {
+    /// What Jev's guards say of the first model's verdict: trust it when it
+    /// is not `cannot_tell` and all three guards say yes with at least the
+    /// threshold's probability; doubt it otherwise (an unsure guard counts
+    /// as no); `CannotRead` when the guards' questions are larger than Jev
+    /// can read. Any other failure of Jev fails the check.
+    fn guards_on(&self, decider: &dyn Decider, first: &ModelVerdict) -> Result<GuardsSay> {
         if first.verdict == Verdict::CannotTell {
-            return Ok(false);
+            return Ok(GuardsSay::Doubt);
         }
         let evidence = guard_evidence(&first.raw, self.deps.view, self.deps.fences);
-        let answers = decider.ask(
+        let answers = match decider.ask(
             &guard_questions(self.claim, first.verdict, &first.why, &evidence),
             self.cancel,
-        )?;
-        Ok(answers.len() == 3
+        ) {
+            Ok(answers) => answers,
+            Err(Error::TooLong { .. }) => return Ok(GuardsSay::CannotRead),
+            Err(other) => return Err(other),
+        };
+        let all_yes = answers.len() == 3
             && answers
                 .iter()
-                .all(|weighed| weighed.answer.p_yes().unwrap_or(0.0) >= self.deps.threshold))
+                .all(|weighed| weighed.answer.p_yes().unwrap_or(0.0) >= self.deps.threshold);
+        Ok(if all_yes {
+            GuardsSay::Trust
+        } else {
+            GuardsSay::Doubt
+        })
     }
+}
+
+/// What Jev's guards say of the first model's verdict.
+enum GuardsSay {
+    /// The verdict stands.
+    Trust,
+    /// The strong model checks again.
+    Doubt,
+    /// The guards' questions were larger than Jev can read: the strong
+    /// model checks again, and the check says why (`JevCouldNotRead`).
+    CannotRead,
 }
 
 /// A cited file the checker may read: its path from the project root and
