@@ -7,6 +7,9 @@
   looked like the old mark had slid onto the code; deleting a line from a comment re-sent the
   rest of it to Jev. A deletion now makes no region (clearing a function's body no longer makes
   it a stub to fill).
+- **Lackey's working mark is on the line you wrote.** `⟳ lackey: researching…` and `working…`
+  go on the question or instruction line you last changed, not on the first line of the comment
+  block or paragraph holding it, which could sit above the window or past its edge.
 
 ## 0.16.0 — 2026-12-04
 
