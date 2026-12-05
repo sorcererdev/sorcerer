@@ -3,7 +3,16 @@
 
 /// The filters a template may apply to a value, in the order the error message lists them.
 pub const FILTERS: &[&str] = &[
-    "snake", "pascal", "camel", "kebab", "upper", "sentence", "words", "title", "plural",
+    "snake",
+    "pascal",
+    "camel",
+    "kebab",
+    "upper",
+    "sentence",
+    "words",
+    "title",
+    "plural",
+    "quote_doubled",
 ];
 
 /// The words of a name, lowercase, whatever case style it was written in. Underscores, dashes
@@ -23,9 +32,14 @@ pub fn words_of(name: &str) -> Vec<String> {
 /// `camel` `cancelTable`, `kebab` `cancel-table`, `upper` `CANCEL_TABLE`, `sentence`
 /// `Cancel table`, `words` `cancel table` and `title` `Cancel Table`. `plural` makes the last
 /// word plural and gives snake form (`category` gives `categories`, `weigh_in` `weigh_ins`), so a
-/// case filter can follow it (`{= model|plural|pascal =}`). A filter not in [`FILTERS`] is an
+/// case filter can follow it (`{= model|plural|pascal =}`). `quote_doubled` is not a case style:
+/// it keeps the text as it is and writes each `'` twice, for text inside a single-quoted string
+/// (`a person's data` gives `a person''s data`). A filter not in [`FILTERS`] is an
 /// error that lists the known ones.
 pub fn apply_filter(filter: &str, value: &str) -> Result<String, String> {
+    if filter == "quote_doubled" {
+        return Ok(value.replace('\'', "''"));
+    }
     let words = words_of(value);
     match filter {
         "snake" => Ok(words.join("_")),
@@ -159,6 +173,14 @@ mod tests {
         for (filter, expected) in cases {
             assert_eq!(apply_filter(filter, "cancel_table"), Ok(expected.into()));
         }
+    }
+
+    #[test]
+    fn quote_doubled_writes_each_single_quote_twice_and_nothing_else() {
+        assert_eq!(
+            apply_filter("quote_doubled", "a person's Data_x"),
+            Ok("a person''s Data_x".into())
+        );
     }
 
     #[test]

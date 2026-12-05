@@ -343,6 +343,9 @@ the plan when you leave the input empty.
   simple rule (after `s x z ch sh` add `es`, a consonant then `y` becomes `ies`, else add `s`) with
   no list of irregular words, so a default made with it is one you can edit. Filters apply left to
   right: `{= model|plural|pascal =}` is `WeighIns`.
+  `quote_doubled` is not a case style: it keeps the text and writes each `'` twice, for text
+  inside a single-quoted string (`a person's data` gives `a person''s data`). A language file
+  uses it where its placeholder sits in such a string.
 - `{= ? name: kind | instruction =}` is a hole. The same hole may appear in several places (and
   several files); it is one hole, with one kind and one instruction. The instruction is plain
   text: no quotes, backslashes, braces or new lines, since the placeholder puts it inside a string.

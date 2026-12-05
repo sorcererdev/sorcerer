@@ -4,7 +4,7 @@ CREATE TABLE audit_log (
   note text
 );
 
-SELECT 'hole setup: the statement that fills audit_log to begin with';
+SELECT 'hole setup: the statement that fills a person''s audit_log to begin with';
 
 SELECT id, note
 FROM audit_log
