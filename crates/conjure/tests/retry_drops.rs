@@ -276,3 +276,61 @@ fn a_request_larger_than_jev_can_read_is_said_as_such_not_as_no_jev() {
         "dropped: save_total in cart.py (not checked: larger than Jev can read)"
     );
 }
+
+#[test]
+fn a_call_before_a_trailing_lambda_or_in_a_call_suffix_is_named_by_its_callee() {
+    use conjure::ports::project_context::ProjectContext;
+    let d = cart_project();
+    let rig = Rig::new(d.path(), CART_REPLY);
+    let text = "fun seat() {\n    repo.save(a, b)\n    k(1) { g(3) }\n}\n";
+    let names = rig
+        .context
+        .names_in(std::path::Path::new("src/Seat.kt"), text)
+        .expect("a grammar covers the file");
+    let calls: Vec<(&str, u32)> = names
+        .iter()
+        .filter(|named| named.kind == NameKind::Call)
+        .map(|named| (named.name.as_str(), named.line))
+        .collect();
+    assert!(calls.contains(&("repo.save", 2)), "{calls:?}");
+    assert!(calls.contains(&("k", 3)), "{calls:?}");
+    assert!(calls.contains(&("g", 3)), "{calls:?}");
+}
+
+#[test]
+fn a_chained_kotlin_call_names_each_call_by_its_own_arguments() {
+    use conjure::ports::project_context::ProjectContext;
+    let d = cart_project();
+    let rig = Rig::new(d.path(), CART_REPLY);
+    let text = "fun seat() {\n    a.b(c).d(e)\n}\n";
+    let names = rig
+        .context
+        .names_in(std::path::Path::new("src/Seat.kt"), text)
+        .expect("a grammar covers the file");
+    let calls: Vec<&str> = names
+        .iter()
+        .filter(|named| named.kind == NameKind::Call)
+        .map(|named| named.name.as_str())
+        .collect();
+    assert!(calls.contains(&"a.b().d"), "{calls:?}");
+    assert!(calls.contains(&"a.b"), "{calls:?}");
+}
+
+#[test]
+fn a_call_with_an_empty_callee_is_named_by_its_name() {
+    use conjure::ports::project_context::ProjectContext;
+    let d = cart_project();
+    let rig = Rig::new(d.path(), CART_REPLY);
+    // Dart marks a call at its argument part, so the text before the list is empty.
+    let text = "void seat() {\n  g(1);\n}\n";
+    let names = rig
+        .context
+        .names_in(std::path::Path::new("lib/seat.dart"), text)
+        .expect("a grammar covers the file");
+    assert!(
+        names
+            .iter()
+            .any(|named| named.kind == NameKind::Call && named.name == "g"),
+        "{names:?}"
+    );
+}

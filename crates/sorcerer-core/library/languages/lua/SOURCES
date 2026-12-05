@@ -7,5 +7,7 @@ placeholders.scm sorcerer's own (not vendored): `@placeholder`, a call of `error
 imports.scm      sorcerer's own (not vendored): `@import.path`, the name a `require("a.b")` gives.
 # changes (sorcerer evaluates #eq?, #not-eq?, #match?, #not-match?, #any-of? and #not-any-of? and
 # nothing else):
-#   tags.scm: none (byte-for-byte the pinned upstream file).
+#   tags.scm: a definition's name is the whole name (`Booking.new`, `Booking:close`), not only its
+#     last word: `@name` marks the whole `dot_index_expression` / `method_index_expression`. The
+#     call pattern is unchanged.
 #   textobjects.scm: none (byte-for-byte the pinned upstream file).

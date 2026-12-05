@@ -224,6 +224,22 @@ fn calls_resolve_by_name_and_narrow_with_in() {
 }
 
 #[test]
+fn a_call_owns_the_argument_list_anywhere_inside_it_even_before_a_trailing_lambda() {
+    let kotlin = "fun f() {\n    repo.save(a, b)\n    k(1) { g(3) }\n    h { it }\n}\n";
+    let at = |phrase: &str| resolve_in("src/Calls.kt", kotlin, phrase);
+    assert_eq!(at("end of call repo.save"), in_line(1, 18, ", "));
+    assert_eq!(at("end of call save"), in_line(1, 18, ", "));
+    assert_eq!(at("end of call k"), in_line(2, 7, ", "));
+    assert_eq!(at("end of call g"), in_line(2, 14, ", "));
+    assert_eq!(
+        at("end of call h"),
+        Resolution::Refused {
+            why: "call `h` has no argument list".into()
+        }
+    );
+}
+
+#[test]
 fn a_comment_in_a_body_or_a_list_is_not_an_item() {
     let text = "class A:\n    def f(self, a):\n        x = 1\n        # the end\n";
     assert_eq!(

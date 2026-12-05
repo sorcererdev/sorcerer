@@ -45,6 +45,8 @@ pub const PREAMBLE: &str = "preamble";
 pub const PARAMETERS: &str = "parameters";
 /// A call's argument list, as `lists.scm` captures it.
 pub const ARGUMENTS: &str = "arguments";
+/// A call (or a struct literal), as `tags.scm` and `calls.scm` capture it.
+pub const REFERENCE_CALL: &str = "reference.call";
 /// A paragraph (or other run of prose), as `prose.scm` captures it.
 pub const PROSE: &str = "prose";
 /// A heading, as `prose.scm` captures it.
@@ -197,6 +199,46 @@ impl<'t> Captures<'t> {
         found.sort_by_key(|(node, _)| (node.start_byte(), node.id()));
         found.dedup_by_key(|(node, _)| node.id());
         found
+    }
+
+    /// Each call the queries capture (`@reference.call`), with the text of its `@name`, in file
+    /// order. A call two patterns capture is kept once.
+    ///
+    /// Example: over `f(g(x))`, the calls are `f(g(x))` named `f` and `g(x)` named `g`.
+    pub fn calls(&self, text: &str) -> Vec<(Node<'t>, String)> {
+        self.named(REFERENCE_CALL, text)
+    }
+
+    /// The `@arguments` list the call owns, anywhere inside it: the list inside the call that
+    /// no smaller call inside it holds. Of several such lists (one inside an uncaptured call
+    /// inside this one), the one no other holds; of several left, the first. A call with no
+    /// list of its own (a macro, a block passed alone) has none.
+    ///
+    /// Examples: in `f(g(x))`, `(g(x))` is `f`'s and `(x)` is `g`'s. In `a.b(1).c(2)`, `(2)`
+    /// is the outer call's and `(1)` the inner's. In Kotlin's `k(1) { g(3) }`, `(1)` is `k`'s
+    /// although the call goes on after it, and `(3)` is `g`'s.
+    pub fn arguments_of(&self, call: Node<'t>) -> Option<Node<'t>> {
+        let calls = self.nodes(&[REFERENCE_CALL]);
+        let owned: Vec<Node<'t>> = self
+            .nodes(&[ARGUMENTS])
+            .into_iter()
+            .filter(|list| holds(call, *list))
+            .filter(|list| {
+                !calls.iter().any(|smaller| {
+                    holds(call, *smaller)
+                        && smaller.byte_range() != call.byte_range()
+                        && holds(*smaller, *list)
+                })
+            })
+            .collect();
+        owned
+            .iter()
+            .find(|list| {
+                !owned
+                    .iter()
+                    .any(|other| other.id() != list.id() && holds(*other, **list))
+            })
+            .copied()
     }
 
     /// Each item an annotation marks: the `@annotated` and `@annotation` of one match, in file

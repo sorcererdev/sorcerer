@@ -658,12 +658,16 @@ The first resumes the earlier task's Claude Code session, so the agent remembers
 and why; every permission and fence is passed again, as on any resume. The second starts a
 fresh session, as always. When Jev says the instruction is new work, only the usual *do this*
 is offered. Without Jev nothing decides in its place: only *do this as a new task* is offered,
-and it says `continuing needs Jev`. The task considered is the latest that finished its turn
-in that file; one that failed, was stopped, interrupted or undone is not carried on.
+and it says `continuing needs Jev`. Only the latest task asked in that file can be continued,
+and only when it finished its turn. When that task failed, was stopped, interrupted or undone,
+or waits on its question, nothing is offered to continue and the instruction runs as a new
+task: an older task that finished is not reached back for, since its session remembers the
+work you since threw away.
 
 Continuing is refused, with `lackey: task … cannot be continued · do this as a new task`, when
-the earlier task is no longer `done` or `kept`, when a task that already carried it on still
-waits on its question (answer that one first), and when its session was found gone before.
+the earlier task is no longer `done` or `kept`, when it is not the latest task asked in the
+file you wrote the instruction in, when a task that already carried it on still waits on its
+question (answer that one first), and when its session was found gone before.
 When the session turns out to be gone at the start (Claude Code deletes old sessions), nothing
 runs and nothing is spent: the new task ends `failed` with `lackey: the earlier task could not
 be continued (its session is gone) · nothing was spent · do this as a new task`, and *do this
