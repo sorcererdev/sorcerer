@@ -217,3 +217,21 @@ test('the_key_list_is_on_ctrl_m_h_and_ctrl_m_shift_slash_in_any_editor', () => {
   ]);
   assert.equal(commands.find((c: { command: string }) => c.command === 'sorcerer.keys').title, 'Show the keys');
 });
+
+test('the_results_keys_act_only_in_the_results_document', () => {
+  const only = "resourceScheme == 'spellbook-tests' && editorTextFocus";
+  const keys: [string, string][] = [['r', 'spellbook.testAgain'], ['f', 'spellbook.testFailed'], ['x', 'spellbook.stopTests'],
+    ['q', 'workbench.action.closeActiveEditor'], ['enter', 'sorcerer.tests.goTo']];
+  for (const [key, command] of keys) assert.deepEqual(keybindings.filter((k: { key: string }) => k.key === key), [{ command, key, when: only }], key);
+  const contributed = commands.map((c: { command: string }) => c.command);
+  for (const [, command] of keys.filter(([, command]) => !command.startsWith('workbench.'))) assert.ok(contributed.includes(command), command);
+});
+
+test('the_results_document_has_buttons_in_its_title_bar_for_its_commands', () => {
+  const buttons = menus['editor/title'];
+  assert.deepEqual(buttons.map((b: { command: string }) => b.command), ['spellbook.testAgain', 'spellbook.testFailed', 'spellbook.stopTests', 'sorcerer.tests.goTo']);
+  for (const button of buttons) {
+    assert.equal(button.when, "resourceScheme == 'spellbook-tests'", button.command);
+    assert.ok(commands.find((c: { command: string }) => c.command === button.command).icon, `${button.command} has an icon`);
+  }
+});

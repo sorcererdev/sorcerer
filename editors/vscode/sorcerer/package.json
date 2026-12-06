@@ -324,17 +324,20 @@
       {
         "command": "spellbook.testAgain",
         "title": "Test again",
-        "category": "spellbook"
+        "category": "spellbook",
+        "icon": "$(debug-rerun)"
       },
       {
         "command": "spellbook.testFailed",
         "title": "Test the failed tests again",
-        "category": "spellbook"
+        "category": "spellbook",
+        "icon": "$(run-errors)"
       },
       {
         "command": "spellbook.stopTests",
         "title": "Stop the tests",
-        "category": "spellbook"
+        "category": "spellbook",
+        "icon": "$(debug-stop)"
       },
       {
         "command": "spellbook.goToTests",
@@ -450,6 +453,12 @@
         "command": "sorcerer.keys",
         "title": "Show the keys",
         "category": "sorcerer"
+      },
+      {
+        "command": "sorcerer.tests.goTo",
+        "title": "Go to the place of this result",
+        "category": "sorcerer",
+        "icon": "$(go-to-file)"
       }
     ],
     "keybindings": [
@@ -654,6 +663,31 @@
       {
         "command": "sorcerer.keys",
         "key": "ctrl+m h"
+      },
+      {
+        "command": "spellbook.testAgain",
+        "key": "r",
+        "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
+      },
+      {
+        "command": "spellbook.testFailed",
+        "key": "f",
+        "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
+      },
+      {
+        "command": "spellbook.stopTests",
+        "key": "x",
+        "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
+      },
+      {
+        "command": "workbench.action.closeActiveEditor",
+        "key": "q",
+        "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
+      },
+      {
+        "command": "sorcerer.tests.goTo",
+        "key": "enter",
+        "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
       }
     ],
     "menus": {
@@ -685,6 +719,10 @@
         {
           "command": "lackey.task.save",
           "when": "false"
+        },
+        {
+          "command": "sorcerer.tests.goTo",
+          "when": "resourceScheme == 'spellbook-tests'"
         }
       ],
       "view/title": [
@@ -724,6 +762,28 @@
           "command": "lackey.task.goToQuestion",
           "when": "view == lackey.task && viewItem == lackey.ask",
           "group": "1_open"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "spellbook.testAgain",
+          "when": "resourceScheme == 'spellbook-tests'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "spellbook.testFailed",
+          "when": "resourceScheme == 'spellbook-tests'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "spellbook.stopTests",
+          "when": "resourceScheme == 'spellbook-tests'",
+          "group": "navigation@3"
+        },
+        {
+          "command": "sorcerer.tests.goTo",
+          "when": "resourceScheme == 'spellbook-tests'",
+          "group": "navigation@4"
         }
       ]
     },
