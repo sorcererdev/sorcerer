@@ -1,0 +1,114 @@
+import * as assert from 'node:assert/strict';
+import { join } from 'node:path';
+import * as vscode from 'vscode';
+import type { SorcererTestApi } from '../../src/extension';
+import type { StatusNode } from '../../src/spellbook/statusTree';
+
+// until is the value of `look` once it is not undefined, polling for at most `ms`.
+async function until<T>(what: string, look: () => T | undefined | Promise<T | undefined>, ms = 30_000): Promise<T> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const found = await look();
+    if (found !== undefined) return found;
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+    await new Promise(r => setTimeout(r, 100));
+  }
+}
+
+const ws = process.env.STATUS_E2E_WS!;
+const ROOT_FILE = join(ws, 'src', 'features', 'workouts', 'domain', 'workout.rs');
+const NOTES_FILE = join(ws, 'notes', 'workout.rs');
+
+// Whether the editor shows the file. Compared as VS Code spells the path: it writes a Windows
+// drive letter in lower case (`d:\\`), while a path made here has the letter as the system gives it.
+function shows(editor: vscode.TextEditor | undefined, file: string): boolean {
+  return editor?.document.uri.fsPath === vscode.Uri.file(file).fsPath;
+}
+const REVIEWED_FILE = join(ws, 'notes', 'workout.reviewed');
+const HOLE_LINE = 'todo!("hole remember: write down what to remember")\n';
+
+// the row's label and icon, and its children's
+function shape(row: StatusNode): unknown {
+  return [row.label, row.icon, row.children.map(shape)];
+}
+
+// The suite: run by the ubuntu and windows CI jobs and by hand (npm run test:e2e). The cases
+// build on each other: the first generates step 1, the last ones work on what it wrote.
+describe('status', () => {
+  let api: NonNullable<SorcererTestApi['spellbook']>;
+  const said: [string, string][] = [];
+  const asked: string[] = [];
+
+  before(async () => {
+    api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).spellbook!;
+    // the person's answers: nothing is asked (the root is given), and the plan is applied
+    api.useAsker({
+      pickChoice: async input => { asked.push(input.name); return undefined; },
+      askText: async input => { asked.push(input.name); return undefined; },
+      showPlan: async () => 'apply',
+      say: (level, text) => { said.push([level, text]); },
+    });
+  });
+
+  it('ctrl_m_m_reveals_the_status_for_the_file_in_hand', async () => {
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(ROOT_FILE)));
+    // the server starts with the window: ask until it answers
+    const rows = await until('the status of Workout', async () => {
+      await vscode.commands.executeCommand('sorcerer.status.show');
+      await api.status.ready();
+      return api.status.rows().length > 0 ? api.status.rows() : undefined;
+    });
+    assert.deepEqual(rows.map(row => row.label), ['1 Write notes', '2 Review']);
+    assert.deepEqual(rows.map(row => row.icon), ['todo', 'todo']);
+  });
+
+  it('enter_on_a_form_step_starts_the_generator_with_the_root_given', async () => {
+    const step = api.status.rows()[0];
+    await vscode.commands.executeCommand('sorcerer.status.enter', step);
+    await api.status.ready();
+    assert.deepEqual(asked, [], `nothing was asked: ${JSON.stringify(said)}`);
+    const [first] = api.status.rows();
+    assert.equal(first.icon, 'half', JSON.stringify(api.status.rows().map(shape)));
+    assert.deepEqual(first.children.filter(child => child.icon === 'hole').length, 1);
+    // the apply left the first hole's file closed
+    assert.equal(shows(vscode.window.activeTextEditor, NOTES_FILE), false);
+  });
+
+  it('a_click_on_a_hole_opens_its_file_at_the_placeholder', async () => {
+    const hole = api.status.rows()[0].children.find(child => child.open);
+    assert.ok(hole, 'the step has a hole row');
+    await vscode.commands.executeCommand('sorcerer.status.enter', hole);
+    const editor = await until('the notes file', () => shows(vscode.window.activeTextEditor, NOTES_FILE) ? vscode.window.activeTextEditor : undefined);
+    const selected = editor.document.getText(editor.selection);
+    assert.deepEqual([editor.selection.start.line, editor.selection.start.character], [1, 0]);
+    assert.equal(selected, HOLE_LINE.trimEnd());
+  });
+
+  it('a_save_in_the_folder_asks_again_within_a_second', async () => {
+    // fill the hole in the editor and save: the hole's row goes, and step 1 is done
+    const doc = vscode.window.activeTextEditor!.document;
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(doc.uri, new vscode.Range(1, 0, 1, doc.lineAt(1).text.length), 'let remember = 1;');
+    await vscode.workspace.applyEdit(edit);
+    await doc.save();
+    const saved = Date.now();
+    const drawn = await until('the status without the hole', () => {
+      const [first] = api.status.rows();
+      return first && !first.children.some(child => child.icon === 'hole') ? api.status.rows() : undefined;
+    }, 1000);
+    assert.equal(drawn[0].icon, 'done', JSON.stringify(drawn.map(shape)));
+    assert.ok(Date.now() - saved <= 1000);
+  });
+
+  it('r_runs_the_check_and_the_row_shows_the_result', async () => {
+    // step 2's file is there, so it waits only for its check
+    await vscode.workspace.fs.writeFile(vscode.Uri.file(REVIEWED_FILE), new Uint8Array());
+    await vscode.commands.executeCommand('sorcerer.status.refresh');
+    await api.status.ready();
+    const before = api.status.rows();
+    assert.deepEqual(before.map(row => row.icon), ['done', 'half'], JSON.stringify(before.map(shape)));
+    await vscode.commands.executeCommand('sorcerer.status.check', before[1]);
+    await api.status.ready();
+    assert.deepEqual(api.status.rows().map(row => row.icon), ['done', 'done'], JSON.stringify(api.status.rows().map(shape)));
+  });
+});

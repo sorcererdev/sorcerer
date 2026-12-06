@@ -47,9 +47,12 @@ export interface ApplyReply {
 // inputs; each skips its question.
 // A fix (the code action's) also gives the inputs still to ask (`missing`: nothing else is
 // asked) and the finding with the buffer's version.
+// `openFirstHole: false` (the status view's) has the apply leave the first hole's file closed, so
+// the focus stays where it was.
 export interface Given {
   generator?: string;
   inputs?: Values;
+  openFirstHole?: false;
   missing?: string[];
   fix?: FixRef & { version: number };
 }
@@ -81,7 +84,7 @@ export async function newFlow(server: Server, asker: Asker, given: Given = {}): 
       return undefined;
     }
     if (!plan || await asker.showPlan(plan, talk.taken, given.fix ? settled : undefined) !== 'apply') return undefined;
-    return await applied(talk, plan);
+    return await applied(talk, plan, given.openFirstHole);
   } catch (err) {
     if (err instanceof Ended) return undefined;
     throw err;
@@ -178,8 +181,9 @@ async function madePlan(talk: Talk, generator: Generator, values: Values, fix?: 
   return madePlan(talk, generator, { ...values, [input.name]: value }, fix, true);
 }
 
-async function applied(talk: Talk, plan: Plan): Promise<ApplyReply> {
-  const reply = await talk.reply<ApplyReply>('spellbook.apply', [plan.id]);
+async function applied(talk: Talk, plan: Plan, openFirstHole: false | undefined): Promise<ApplyReply> {
+  const args = openFirstHole === false ? [plan.id, { open_first_hole: false }] : [plan.id];
+  const reply = await talk.reply<ApplyReply>('spellbook.apply', args);
   if (reply.refused) talk.asker.say('warn', refusedText(reply.refused));
   return reply;
 }

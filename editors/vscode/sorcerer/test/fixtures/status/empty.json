@@ -1,0 +1,16 @@
+{
+  "root": null,
+  "feature": null,
+  "label": "",
+  "headline": "This project has no aggregate root yet: press n to write the first.",
+  "done": false,
+  "trusted": true,
+  "problem": null,
+  "flows": [],
+  "roots": [],
+  "start": {
+    "generator": "aggregate-root",
+    "label": "Aggregate root"
+  },
+  "next": null
+}

@@ -191,8 +191,10 @@ test('spellbooks_settings_have_their_defaults', () => {
   assert.deepEqual([settings['sorcerer.spellbook.holeSession'].type, settings['sorcerer.spellbook.holeSession'].default], ['boolean', true]);
 });
 
-test('the_task_view_is_in_the_explorer_and_ctrl_m_l_t_and_the_status_bar_reveal_it', () => {
-  assert.deepEqual(views.explorer.map((view: { id: string }) => view.id), ['lackey.task']);
+test('the_task_view_lives_in_the_sorcerer_container', () => {
+  assert.equal(views.explorer, undefined);
+  assert.deepEqual(manifest.contributes.viewsContainers.activitybar, [{ id: 'sorcerer', title: 'Sorcerer', icon: 'media/sorcerer.svg' }]);
+  assert.deepEqual(views.sorcerer.map((view: { id: string }) => view.id), ['sorcerer.spellbookStatus', 'lackey.task']);
   assert.deepEqual(bindings('lackey.task.show'), [{ command: 'lackey.task.show', key: 'ctrl+m l t' }]);
   const names = commands.map((c: { command: string }) => c.command);
   for (const wanted of ['show', 'open', 'goToQuestion', 'diff', 'save', 'saveAll', 'journal', 'stop']) {
@@ -202,4 +204,38 @@ test('the_task_view_is_in_the_explorer_and_ctrl_m_l_t_and_the_status_bar_reveal_
   const hidden = menus.commandPalette.map((m: { command: string }) => m.command);
   assert.deepEqual(hidden.filter((command: string) => command.startsWith('lackey.task.')),
     ['lackey.task.open', 'lackey.task.goToQuestion', 'lackey.task.diff', 'lackey.task.save']);
+});
+
+test('ctrl_m_m_and_ctrl_m_b_m_show_the_status', () => {
+  for (const key of ['ctrl+m m', 'ctrl+m b m']) {
+    assert.ok(bindings('sorcerer.status.show').some(k => k.key === key), key);
+  }
+  assert.ok(commands.some((c: { command: string }) => c.command === 'sorcerer.status.show'));
+});
+
+// the keys of the status view, by command
+const STATUS_KEYS: [string, string][] = [
+  ['sorcerer.status.enter', 'enter'],
+  ['sorcerer.status.check', 'r'],
+  ['sorcerer.status.switchRoot', 's'],
+  ['sorcerer.status.newRoot', 'n'],
+  ['sorcerer.status.refresh', 'shift+r'],
+];
+
+test('the_status_keys_act_only_in_the_status_view', () => {
+  for (const [command, key] of STATUS_KEYS) {
+    assert.deepEqual(bindings(command), [{ command, key, when: "focusedView == 'sorcerer.spellbookStatus'" }], command);
+  }
+});
+
+test('the_status_buttons_sit_where_the_view_draws_them', () => {
+  const titled = (command: string) => menus['view/title'].find((m: { command: string }) => m.command === command)?.when;
+  assert.equal(titled('sorcerer.status.switchRoot'), 'view == sorcerer.spellbookStatus');
+  assert.equal(titled('sorcerer.status.refresh'), 'view == sorcerer.spellbookStatus');
+  assert.equal(titled('sorcerer.status.newRoot'), 'view == sorcerer.spellbookStatus && sorcerer.status.canStart');
+  const check = menus['view/item/context'].find((m: { command: string }) => m.command === 'sorcerer.status.check');
+  assert.deepEqual([check.when, check.group], ['view == sorcerer.spellbookStatus && viewItem == step', 'inline']);
+  // the commands that need a row are not in the palette
+  const hidden = menus.commandPalette.filter((m: { when: string }) => m.when === 'false').map((m: { command: string }) => m.command);
+  assert.ok(hidden.includes('sorcerer.status.enter') && hidden.includes('sorcerer.status.check'));
 });

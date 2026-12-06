@@ -98,7 +98,7 @@ jobs:
         run: scripts/book-check origin/${{ github.base_ref }}
   vscode:
     # the end-to-end tests of the one VS Code extension, sorcererdev.sorcerer, each suite in a
-    # VS Code of its own (test/e2e/run.ts). ubuntu runs all five suites; windows runs all but
+    # VS Code of its own (test/e2e/run.ts). ubuntu runs all six suites; windows runs all but
     # `scry`, whose fake server is Python, which VS Code's client cannot start on Windows (its
     # `scry-download` suite runs the real scry built here, served as a local release). conjure
     # and lackey run with a fake claude (lackey's built only with the fake-claude feature);
@@ -150,7 +150,7 @@ jobs:
       - if: matrix.os == 'windows-latest'
         run: npm run test:e2e
         env:
-          SORCERER_E2E_SUITES: scry-download,conjure,spellbook,lackey
+          SORCERER_E2E_SUITES: scry-download,conjure,spellbook,status,lackey
       - if: matrix.os == 'ubuntu-latest'
         run: npm run package
       - if: matrix.os == 'ubuntu-latest'

@@ -14,37 +14,50 @@ import type { LanguageClient } from 'vscode-languageclient/node';
 // The end-to-end tests answer the questions themselves: what they replace of the real Asker.
 export type AskerOverrides = Partial<Asker>;
 
+// Askers make the Asker of a flow: VS Code's own, with what the tests replace of it. The New flow
+// and the status view share one, so a test answers for both.
+export class Askers {
+  private overrides: AskerOverrides = {};
+
+  constructor(private readonly previews: PlanPreviews) {}
+
+  // for is the Asker of a flow in this folder.
+  readonly for: AskerFor = folder => ({ ...vscodeAsker(this.previews, folder?.uri), ...this.overrides });
+
+  // replace swaps parts of the Asker from now on (the tests).
+  replace(overrides: AskerOverrides): void {
+    this.overrides = overrides;
+  }
+}
+
+// An Asker for a folder.
+export type AskerFor = (folder: vscode.WorkspaceFolder | undefined) => Asker;
+
 // registerNew makes Spellbook: New (`spellbook.new`, `ctrl+m g`), the commands that run its flow
 // from a later step (a finding's fix, Spellbook: Sync) and the provider of the plan's preview
 // documents. The command takes an optional `{ generator, inputs }` (a keybinding's
-// args) that skips those questions. `shared` says whether conjure runs. It returns the hook that swaps parts of the Asker.
+// args) that skips those questions. `shared` says whether conjure runs; `afterApply` is told
+// when New has written files (the status view asks again).
 export function registerNew(context: vscode.ExtensionContext, clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined,
-  previews: PlanPreviews, shared: Shared): (overrides: AskerOverrides) => void {
-  let overrides: AskerOverrides = {};
+  previews: PlanPreviews, askers: Askers, shared: Shared, afterApply: () => void): void {
   context.subscriptions.push(
     vscode.workspace.registerTextDocumentContentProvider(PLAN_SCHEME, previews),
     vscode.workspace.registerTextDocumentContentProvider(BEFORE_SCHEME, previews),
-    vscode.commands.registerCommand('spellbook.new', (given?: Given) => newHere(clientFor, askerFor(previews, () => overrides), shared, given)),
+    vscode.commands.registerCommand('spellbook.new', (given?: Given) => newHere(clientFor, askers.for, shared, afterApply, given)),
   );
-  registerFix(context, clientFor, askerFor(previews, () => overrides), shared);
-  registerSync(context, clientFor, askerFor(previews, () => overrides), shared);
-  return next => { overrides = next; };
-}
-
-// An Asker for a folder: VS Code's own, with what the tests replace of it.
-export type AskerFor = (folder: vscode.WorkspaceFolder | undefined) => Asker;
-
-function askerFor(previews: PlanPreviews, overrides: () => AskerOverrides): AskerFor {
-  return folder => ({ ...vscodeAsker(previews, folder?.uri), ...overrides() });
+  registerFix(context, clientFor, askers.for, shared);
+  registerSync(context, clientFor, askers.for, shared);
 }
 
 // newHere runs the New flow against the spellbook server of the folder here, then finishes.
-async function newHere(clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined, askerFor: AskerFor, shared: Shared, given?: Given): Promise<void> {
+async function newHere(clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined, askerFor: AskerFor, shared: Shared, afterApply: () => void, given?: Given): Promise<void> {
   const folder = await folderHere();
   if (!folder) return;
   const asker = askerFor(folder);
   const reply = await flowIn(clientFor, folder, asker, given);
-  if (reply) await finish(folder, reply, asker, (written, holes) => endText(written, holes, shared.isRunning('conjure')), shared);
+  if (!reply) return;
+  afterApply();
+  await finish(folder, reply, asker, (written, holes) => endText(written, holes, shared.isRunning('conjure')), shared);
 }
 
 // flowIn runs the New flow against the spellbook server of the folder, or says it is not
@@ -61,7 +74,7 @@ export async function flowIn(clientFor: (folder: vscode.WorkspaceFolder) => Lang
 
 // serverOf sends the flow's commands to this folder's own client, never through VS Code's
 // command registry, so with several folders the right project answers.
-function serverOf(client: LanguageClient): Server {
+export function serverOf(client: LanguageClient): Server {
   return { run: (command, args) => client.sendRequest(ExecuteCommandRequest.type, { command, arguments: args }) };
 }
 

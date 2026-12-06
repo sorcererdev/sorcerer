@@ -6,9 +6,10 @@ import { holeDecoration, placeholderLook, registerHoleMarks } from './holeMarks'
 import { holeStatus } from './holeSession';
 import { registerHoles } from './holesCommand';
 import { messagePlace } from './messages';
-import { type AskerOverrides, registerNew } from './newCommand';
+import { type AskerOverrides, Askers, registerNew } from './newCommand';
 import { type OfferEnding, remembered } from '../shared/offer';
 import { PlanPreviews } from './planPreview';
+import { registerStatusView, type StatusTestApi } from './statusView';
 import { registerTests, TEST_RUN_NOTIFICATION, type TestSupport } from './testCommands';
 import type { Shared } from '../shared/shared';
 import type { UndoBy } from '../shared/undoLast';
@@ -27,6 +28,8 @@ const MYSELF = "I'll install it myself";
 
 // one `spellbook lsp` per workspace folder, keyed by the folder's uri
 const clients = new Map<string, LanguageClient>();
+// told when a folder's server has started, so the status view can ask it
+const clientStarted = new vscode.EventEmitter<vscode.WorkspaceFolder>();
 // how spellbook's last change (a plan applied) is taken back by `ctrl+m u`: VS Code's own undo in
 // each file it changed
 const UNDO_BY: UndoBy = { tool: 'spellbook', gone: "spellbook's last change can no longer be undone" };
@@ -41,6 +44,8 @@ export interface SpellbookTestApi {
   useAsker(overrides: AskerOverrides): void;
   // holeStatus is the hole session's status line, or undefined when none runs
   holeStatus(): string | undefined;
+  // the status view's rows, and a promise that ends once the view has stopped asking
+  status: StatusTestApi;
 }
 
 // clientFor is the running `spellbook lsp` of a workspace folder, or undefined when none runs
@@ -68,7 +73,7 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder, shared: Shared
   keepOwnCommands(lc);
   tests?.listen(lc);
   clients.set(key, lc);
-  lc.start().then(() => showMessagesInPlace(lc)).catch(err => {
+  lc.start().then(() => { showMessagesInPlace(lc); clientStarted.fire(folder); }).catch(err => {
     clients.delete(key);
     void vscode.window.showErrorMessage(`spellbook did not start in ${folder.name}: ${String(err)}`);
   });
@@ -126,7 +131,10 @@ async function stopFor(folder: vscode.WorkspaceFolder): Promise<void> {
 export function startSpellbook(context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): SpellbookTestApi {
   const look = holeDecoration(context);
   registerHoleMarks(context, look);
-  const useAsker = registerNew(context, clientFor, new PlanPreviews(placeholderLook(look)), shared);
+  const previews = new PlanPreviews(placeholderLook(look));
+  const askers = new Askers(previews);
+  const status = registerStatusView(context, clientFor, askers, shared, clientStarted.event);
+  registerNew(context, clientFor, previews, askers, shared, () => status.pane.askSoon());
   registerCheck(context, binaryFound, installText);
   registerHoles(context, binaryFound, installText);
   tests = registerTests(context, clientFor);
@@ -134,7 +142,7 @@ export function startSpellbook(context: vscode.ExtensionContext, shared: Shared,
   const storage = context.globalStorageUri.fsPath;
   if (binary) serve(context, binary, shared);
   else void offerDownload(context, version, storage).then(downloaded => downloaded && serve(context, downloaded, shared));
-  return { useAsker, holeStatus };
+  return { useAsker: overrides => askers.replace(overrides), holeStatus, status: status.test };
 }
 
 // serve starts a server for every open folder and for each folder added later.

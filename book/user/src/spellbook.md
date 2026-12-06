@@ -3478,9 +3478,8 @@ is the Output channel **Spellbook**.
 in the folder of the file you are in (with no file open and several folders, it asks which):
 
 1. **Pick the generator** in a quick pick, its summary beside it. A sequence is not in the pick:
-   VS Code does not draw the status yet (the server answers `spellbook.status`, but nothing in
-   VS Code shows it), so see where a root stands with `spellbook status` in a terminal, and run
-   the checks with `spellbook steps --check`.
+   see where a root stands in the [status view](#the-status-view-in-vs-code), which also runs
+   the checks.
 2. **Answer its inputs**, in order: an enum in a quick pick (one choice taken without asking, an
    optional one offers `(skip)`), an `ident`, `text` or `list` input in an input box (a list as one
    line, `name:text,price:int`, its prompt giving the item syntax; a bad item is asked once more; an
@@ -3569,6 +3568,55 @@ way. `spellbook doctor` is the command line's; the extension has no doctor of it
 
 Each setting is still read under its old name (`spellbook.path`, `spellbook.conjureHoles`,
 `spellbook.holeSession`, `spellbook.saveBeforeTest`) while the new one is unset.
+
+### The status view in VS Code
+
+`ctrl+m m` (also `ctrl+m b m`, or **sorcerer: Show the spellbook status**) opens the **Spellbook
+status** view in the **Sorcerer** side bar, the icon in the activity bar that also holds the
+[Lackey task](lackey.md#the-task-view) view. It is the counterpart of
+[the status buffer](#the-status-buffer): from a file of a root it shows that root, from anywhere
+else the root you worked on last. Every sentence in it is spellbook's (`spellbook.status`); the
+extension only draws it.
+
+The view's title is the root (`workouts · Workout`) and, beside it, the headline (`2 of 4 steps
+done`). Under it:
+
+- a **step** is a row `3 Use cases` with its files beside it, and an icon: a tick for done, a half
+  circle for started, an empty circle for not started or waiting, a spinning arrow while its check
+  runs. With several sequences each has a row of its own, with its steps under it;
+- under a step, dimmed, its notes (`check not run`, `waits for step 3`); then each hole that holds
+  it back, with its file and line; then, once a check of the step failed, a folded **check
+  failed** row holding the check's last lines (the server keeps at most 40), until you check the
+  step again;
+- a sentence about the root as a whole (its record does not read, a sequence does not load, or
+  the project has no root yet) is the first row, with a warning icon.
+
+A click, or `Enter`, does what the server says Enter does on that row: on a step, the generator's
+form with the root filled in (quick picks, as **spellbook: Generate…**, with no question for the
+root), the step's file for a step you do by hand, or a sentence in the status bar for four
+seconds (a step that waits, or is done); on a hole, its file with the placeholder selected. After
+an apply started here no file is opened and no hole session starts by itself: the selection goes
+to the step that was applied, or to its first hole, and in a trusted project a step that left no
+hole is checked at once. When the keyboard focus is in the view, these single keys work:
+
+| key | does |
+|---|---|
+| `Enter` | open the step or hole, as a click |
+| `r` | check the step under the selection (a note or hole counts as its step; the row has a button too). Earlier steps whose check has not run, or whose files changed, are checked first, skipping any with a hole still open; the run stops at the first failure. In a project you have not trusted (`spellbook trust`) the check does not run, and the server's sentence is shown as a warning |
+| `s` | pick another root from the list, each with its mark, label and progress (the button in the title bar) |
+| `n` | the form that makes a new root, when the project's sequence names a start (the `+` button in the title bar) |
+| `Shift+R` | ask again (the title bar's refresh button) |
+
+These keys act only while the view has the focus, and then they win over the tree's own
+type-to-find: you cannot type `r`, `s` or `n` to jump to a row starting with that letter (the
+Neovim buffer makes the same trade). Click into the view and use the arrow keys instead.
+
+The view stays on its root while you save files of other roots; run **Show the spellbook status**
+from another root's file, or press `s`, to change root. It asks again 300 ms after a save in the
+folder (once the view is on screen), after any generate that writes files, after a check answers,
+and when the view comes on screen, and keeps the selection on the same step. A later edit to a file
+a step covers makes it partial again. With more than one workspace folder, it shows the folder of
+the file you are in.
 
 ### Fixes in VS Code
 
