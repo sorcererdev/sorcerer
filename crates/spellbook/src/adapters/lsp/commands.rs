@@ -74,6 +74,7 @@ use crate::domain::aggregate_text::{
 use crate::domain::config::{SPELLBOOK_IS_OFF, spellbook_config};
 use crate::domain::inputs::{Given, InputStop, input_stop_text};
 use crate::domain::plan::{Plan, PlanStop, plan_stop_text};
+use crate::domain::sequence::Sequence;
 use crate::ports::generators::Generators;
 use crate::ports::workspace::{WriteRefused, write_refused_text};
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
@@ -84,6 +85,7 @@ use crate::usecases::list_generators::list_generators;
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
 use crate::usecases::plan_generation::{PlanDeps, plan_generation};
 use crate::usecases::planned_view::PlannedView;
+use crate::usecases::sequence_places::{begun_after_apply, loaded_sequences, with_start_note};
 use crate::usecases::sync_regions::{NO_REGIONS, SYNC_GENERATOR, SyncMode};
 
 pub(super) const GENERATORS: &str = "spellbook.generators";
@@ -222,7 +224,9 @@ impl Server {
     /// listed: the status shows them.
     fn generators(&self, wired: &Wired) -> Value {
         let mut summaries = Vec::new();
-        for loaded in list_generators(&wired.generators, &wired.project.root) {
+        let loaded_sequences = loaded_sequences(&wired.sequences);
+        let sequences: Vec<&Sequence> = loaded_sequences.iter().collect();
+        for loaded in list_generators(&wired.generators, &sequences, &wired.project.root) {
             match loaded {
                 Ok(summary) => summaries.push(json!(summary)),
                 Err(problem) => self
@@ -364,6 +368,8 @@ impl Server {
         };
         let plan =
             plan_generation(&deps, &generator, given).map_err(|why| plan_stop_reply(&why))?;
+        let loaded = loaded_sequences(&wired.sequences);
+        let plan = with_start_note(plan, &loaded.iter().collect::<Vec<_>>());
         Ok(KeptPlan {
             versions: documents.versions_of(&plan),
             plan,
@@ -514,7 +520,27 @@ impl Server {
             );
         }
         self.client.refresh_code_lenses();
+        self.say_begun(wired, &applied);
         applied_reply(&applied, stops)
+    }
+
+    /// Says what a start generator began, once a file it wrote reads as the new root.
+    fn say_begun(&self, wired: &Wired, applied: &AppliedGeneration) {
+        let Ok(Some(conventions)) = project_model_conventions(&wired.project.root) else {
+            return;
+        };
+        let loaded = loaded_sequences(&wired.sequences);
+        let view = self.view_as_edited(wired);
+        let said = begun_after_apply(
+            &loaded.iter().collect::<Vec<_>>(),
+            applied,
+            &view,
+            &wired.shapes,
+            &conventions,
+        );
+        if let Some(sentence) = said {
+            self.client.say(MessageType::INFO, &sentence);
+        }
     }
 
     /// Publishes the marks and findings of each changed then written file, the changed ones

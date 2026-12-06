@@ -29,10 +29,10 @@ use support::{
     TEMPLATE_PATH, TWO_ROOTS_PATH, TWO_ROOTS_RS, VERB_TXT, VERBS_TOML, WORKOUT_RECORD,
     WORKOUT_RECORD_PATH, WORKOUT_RS, WORKOUT_TEST_FILE, bistro_project, bistro_rs_project,
     bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix, kept_project, model_project,
-    model_project_with_hand_stash, model_project_with_hundreds_of_roots, model_project_with_peek,
-    model_project_with_stash, model_project_with_stow, model_project_with_verbs, stash_checked_by,
-    test_cache, use_corpus_rules, vendored_project, wired_at, workout_record_with, write_file,
-    write_generator,
+    model_project_with_begin, model_project_with_hand_stash, model_project_with_hundreds_of_roots,
+    model_project_with_peek, model_project_with_stash, model_project_with_stow,
+    model_project_with_verbs, stash_checked_by, test_cache, use_corpus_rules, vendored_project,
+    wired_at, workout_record_with, write_file, write_generator,
 };
 use tempfile::TempDir;
 
@@ -3409,6 +3409,51 @@ fn generators_list_has_no_sequence_rows() {
     assert!(rows.iter().all(|row| row["kind"].is_null()), "{reply}");
     assert!(rows.iter().all(|row| row["id"] != "stash"), "{reply}");
     assert!(rows.iter().any(|row| row["id"] == "peek"));
+}
+
+#[test]
+fn generators_list_names_the_sequence() {
+    let dir = model_project_with_begin();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.generators", json!([]));
+    let place = |id: &str| {
+        let rows = reply.as_array().unwrap();
+        rows.iter().find(|row| row["id"] == id).unwrap()["in_sequence"].clone()
+    };
+    assert_eq!(place("begin"), "starts Stash (2 steps)", "{reply}");
+    assert_eq!(place("peek"), "Stash step 1", "{reply}");
+    assert_eq!(place("stow"), "Stash step 2", "{reply}");
+}
+
+#[test]
+fn a_start_plan_notes_what_it_begins() {
+    let dir = model_project_with_begin();
+    let s = served(dir.path());
+    let plan = s.command("spellbook.plan", json!(["begin", { "name": "Routine" }]));
+    assert_eq!(
+        plan["notes"][0], "This starts Stash: 2 steps. After this: Peek, then Stow.",
+        "{plan}"
+    );
+    let plan = s.command("spellbook.plan", json!(["peek", { "root": "Workout" }]));
+    assert!(plan["notes"].is_null(), "{plan}");
+}
+
+#[test]
+fn applying_a_start_says_what_it_began() {
+    let dir = model_project_with_begin();
+    let s = served(dir.path());
+    let plan = s.command("spellbook.plan", json!(["begin", { "name": "Routine" }]));
+    let applied = s.command("spellbook.apply", json!([plan["id"]]));
+    assert!(
+        applied["written"].as_array().unwrap().len() == 1,
+        "{applied}"
+    );
+    let said = said_within(&s, QUIET);
+    assert!(
+        said.iter()
+            .any(|text| text == "Routine starts Stash (2 steps). Next: Peek."),
+        "{said:?}"
+    );
 }
 
 #[test]

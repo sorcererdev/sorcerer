@@ -6,6 +6,7 @@ use std::io::Write;
 use anyhow::Result;
 use serde_json::{Value, json};
 
+use crate::adapters::generator_dir::project_model_conventions;
 use crate::adapters::wiring::Wired;
 use crate::domain::generator::InputKind;
 use crate::domain::holes::Hole;
@@ -15,6 +16,7 @@ use crate::ports::generators::Generators;
 use crate::ports::workspace::write_refused_text;
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::plan_generation::plan_generation;
+use crate::usecases::sequence_places::{begun_after_apply, loaded_sequences, with_start_note};
 
 use super::format::{columns, count, file_row, input_hint_text, notes_text};
 
@@ -44,7 +46,28 @@ pub(super) fn new(
         return Ok(0);
     }
     let applied = apply_plan(&wired.apply_deps(), plan, ChangesLanded::NotYet)?;
-    print_applied(&applied, request.json, out, err)
+    let code = print_applied(&applied, request.json, out, err)?;
+    if !request.json {
+        write!(out, "{}", begun_say_text(wired, &applied))?;
+    }
+    Ok(code)
+}
+
+/// The line that says what a start generator began (and a newline), or nothing.
+fn begun_say_text(wired: &Wired, applied: &AppliedGeneration) -> String {
+    let Ok(Some(conventions)) = project_model_conventions(&wired.project.root) else {
+        return String::new();
+    };
+    let loaded = loaded_sequences(&wired.sequences);
+    begun_after_apply(
+        &loaded.iter().collect::<Vec<_>>(),
+        applied,
+        &wired.view,
+        &wired.shapes,
+        &conventions,
+    )
+    .map(|sentence| format!("{sentence}\n"))
+    .unwrap_or_default()
 }
 
 fn planned(wired: &Wired, request: &NewRequest) -> Result<Plan, PlanStop> {
@@ -60,7 +83,9 @@ fn planned(wired: &Wired, request: &NewRequest) -> Result<Plan, PlanStop> {
             )));
         }
     };
-    plan_generation(&wired.plan_deps(), &generator, &given)
+    let plan = plan_generation(&wired.plan_deps(), &generator, &given)?;
+    let loaded = loaded_sequences(&wired.sequences);
+    Ok(with_start_note(plan, &loaded.iter().collect::<Vec<_>>()))
 }
 
 fn print_stop(

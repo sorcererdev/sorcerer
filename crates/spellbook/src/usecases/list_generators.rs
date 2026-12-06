@@ -8,9 +8,10 @@ use serde::Serialize;
 use crate::domain::generator::{Generator, Input, InputKind, NewValues};
 use crate::domain::generator_problems::GeneratorProblem;
 use crate::domain::inputs::{Given, Values};
-use crate::domain::sequence::SequenceProblem;
+use crate::domain::sequence::{Sequence, SequenceProblem};
 use crate::ports::generators::Generators;
 use crate::ports::sequences::Sequences;
+use crate::usecases::sequence_places::in_sequence_text;
 
 /// A generator in a line: its name, what it makes, and the inputs it asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -18,6 +19,9 @@ pub struct GeneratorSummary {
     pub id: String,
     pub name: String,
     pub summary: String,
+    /// Where the generator stands in a sequence (`starts Aggregate (3 steps)`, `Aggregate step
+    /// 2`); `null` in the JSON when it is in none.
+    pub in_sequence: Option<String>,
     pub inputs: Vec<InputSummary>,
 }
 
@@ -46,24 +50,31 @@ pub struct InputSummary {
 }
 
 /// Every generator of the project, by name, each summarised or the problem that stopped it. The
-/// project's root folder gives the built-in `project` a default may read.
+/// project's root folder gives the built-in `project` a default may read; the sequences say where
+/// each generator stands in one.
 pub fn list_generators(
     generators: &dyn Generators,
+    sequences: &[&Sequence],
     project_root: &Path,
 ) -> Vec<Result<GeneratorSummary, GeneratorProblem>> {
     let built_ins = Given::default().with_project_folder(project_root);
     generators
         .all()
         .into_iter()
-        .map(|loaded| loaded.map(|generator| summary_of(&generator, &built_ins)))
+        .map(|loaded| loaded.map(|generator| summary_of(&generator, sequences, &built_ins)))
         .collect()
 }
 
-fn summary_of(generator: &Generator, built_ins: &Given) -> GeneratorSummary {
+fn summary_of(
+    generator: &Generator,
+    sequences: &[&Sequence],
+    built_ins: &Given,
+) -> GeneratorSummary {
     GeneratorSummary {
         id: generator.id.clone(),
         name: generator.name.clone(),
         summary: generator.summary.clone(),
+        in_sequence: in_sequence_text(sequences, &generator.id),
         inputs: generator
             .inputs
             .iter()
