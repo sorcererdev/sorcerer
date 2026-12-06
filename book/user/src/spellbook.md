@@ -3496,13 +3496,16 @@ in the folder of the file you are in (with no file open and several folders, it 
 opens the **Generate** window, a tab in the editor area:
 
 ```
-CRUD  change                                          │ + src/features/projects/mod.rs (12 lines)
-Feature   [projects        ▾]  new · will be created │ + migrations/…_create_projects.sql (9 lines)
-Model     [project          ]                        │ ~ src/app.rs (+3 −0)
-Plural    [projects         ]  follows model         │ 1 hole to fill
-Fields    [title:text:unique,owner:ref          ]    │
-                                                     │ [Apply]
-The fields each task has, one per row.               │
+CRUD  change                                                │ + src/features/projects/mod.rs (12 lines)
+Feature   [projects        ▾]  new · will be created        │ + migrations/…_create_projects.sql (9 lines)
+Model     [project          ]                               │ ~ src/app.rs (+3 −0)
+Plural    [projects         ]  follows model                │ 1 hole to fill
+Fields    Name      Kind      Points to  Unique Optional    │
+          [title  ] [text ▾]             [x]    [ ]  Remove │ [Apply]
+          [owner  ] [ref  ▾]  [users  ]  [ ]    [ ]  Remove │
+          Add a row                                         │
+                                                            │
+The fields each task has, one per row.                      │
 ```
 
 1. **Pick the generator.** The window opens on the project's generators, the ones you applied
@@ -3660,6 +3663,7 @@ way. `spellbook doctor` is the command line's; the extension has no doctor of it
 |---|---|---|
 | `sorcerer.spellbook.enabled` | `"whenInstalled"` | start spellbook when its program is found; `"on"`: also offer the download when it is not; `"off"`: never |
 | `sorcerer.spellbook.path` | `""` | the `spellbook` binary, from your user settings only (not in Restricted Mode) |
+| `sorcerer.spellbook.window` | `true` | **spellbook: Generate…** and a status step open the Generate window; off: the questions come one at a time as quick picks |
 | `sorcerer.spellbook.conjureHoles` | `false` | after **Spellbook: New**, run conjure on the first hole (needs conjure running) |
 | `sorcerer.spellbook.holeSession` | `true` | after **Spellbook: New**, the opened file's holes as snippet placeholders; off: only marked |
 | `sorcerer.spellbook.saveBeforeTest` | `true` | save the file before a test run (see [Tests in VS Code](#tests-in-vs-code)) |

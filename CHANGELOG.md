@@ -57,7 +57,7 @@ A root's own line says what to do next, and a start says it begins a sequence.
   **Apply** or `ctrl+s` (`cmd+s`) writes; a plan that stopped or expired (spellbook keeps one ten
   minutes) is made again by **Make the plan again**; `Esc` closes (an apply already out still
   finishes, holes and all). A status step's `Enter` opens it on that
-  generator with the root given. A list, tick-box or tables input is its comma text for now.
+  generator with the root given.
   `sorcerer.spellbook.window: false`, or a spellbook older than 0.17, gives the one-question-at-
   a-time prompts back; a fix and a sync keep them.
 - **The status view.** A **Spellbook status** view in a new **Sorcerer** side bar (the activity
