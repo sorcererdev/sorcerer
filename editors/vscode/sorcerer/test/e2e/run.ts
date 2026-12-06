@@ -205,7 +205,9 @@ async function scryDownloadSuite(base: string): Promise<void> {
 // that answers every call with one canned change (see conjure.test.ts), and the real
 // `spellbook lsp` with one generator, `note`, which adds a line to b.py: the two tools' changes
 // are taken back by one `ctrl+m u`. The workspace's settings name node as both binaries, which
-// would start neither: a workspace cannot choose the program the extension runs.
+// would start neither: a workspace cannot choose the program the extension runs. The generator
+// window is off there: the case is the undo of two tools, and it answers spellbook's questions as
+// prompts.
 async function conjureSuite(base: string): Promise<void> {
   const conjure = binaryFor('CONJURE_E2E_BINARY', 'conjure', 'cargo build -p sorcerer-conjure');
   const spellbook = binaryFor('SPELLBOOK_E2E_BINARY', 'spellbook', 'cargo build -p sorcerer-spellbook');
@@ -214,8 +216,10 @@ async function conjureSuite(base: string): Promise<void> {
   write(join(ws, 'a.py'), 'def f(x):\n    pass\n');
   write(join(ws, 'b.py'), 'notes = []\n');
   write(join(ws, '.sorcerer/spellbook/generators/note/generator.toml'), NOTE_GENERATOR);
-  workspaceSettings(ws, Object.fromEntries(['sorcerer.conjure.path', 'conjure.path', 'sorcerer.spellbook.path', 'spellbook.path']
-    .map(setting => [setting, process.execPath])));
+  workspaceSettings(ws, {
+    ...Object.fromEntries(['sorcerer.conjure.path', 'conjure.path', 'sorcerer.spellbook.path', 'spellbook.path'].map(setting => [setting, process.execPath])),
+    'sorcerer.spellbook.window': false,
+  });
   git(ws, 'init', '-q');
   git(ws, 'add', '.');
   git(ws, 'commit', '-q', '-m', 'start');

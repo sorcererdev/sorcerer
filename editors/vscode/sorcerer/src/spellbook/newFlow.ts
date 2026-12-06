@@ -119,11 +119,11 @@ class Talk {
 }
 
 // A row of `spellbook.generators`: a generator, or a sequence (`kind: 'sequence'`, no `inputs`).
-type GeneratorRow = Generator | { id: string; kind: 'sequence' };
+export type GeneratorRow = Generator | { id: string; kind: 'sequence' };
 
 // withInputs is the generators among the rows. A sequence is left out: VS Code has no checklist
 // yet, and the New flow asks a generator's inputs, which a sequence has none of.
-function withInputs(rows: GeneratorRow[]): Generator[] {
+export function withInputs(rows: GeneratorRow[]): Generator[] {
   return rows.filter((row): row is Generator => !('kind' in row && row.kind === 'sequence'));
 }
 
@@ -206,6 +206,6 @@ function failedText(command: string, why: string): string {
 }
 
 // `spellbook: src/a.py was not written: it changed on disk`
-function refusedText(refused: { path: string; why: string }): string {
+export function refusedText(refused: { path: string; why: string }): string {
   return `spellbook: ${refused.path} was not written: ${refused.why}`;
 }

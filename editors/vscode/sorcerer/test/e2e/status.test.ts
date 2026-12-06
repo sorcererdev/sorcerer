@@ -62,9 +62,14 @@ describe('status', () => {
     assert.deepEqual(rows.map(row => row.icon), ['todo', 'todo']);
   });
 
-  it('enter_on_a_form_step_starts_the_generator_with_the_root_given', async () => {
+  it('enter_on_a_form_step_opens_the_window_with_the_root_given', async () => {
     const step = api.status.rows()[0];
-    await vscode.commands.executeCommand('sorcerer.status.enter', step);
+    const entering = vscode.commands.executeCommand('sorcerer.status.enter', step);
+    await api.generate.settled();
+    const plan = api.generate.viewModel()?.plan;
+    assert.ok(plan && 'files' in plan && plan.files.length > 0, `the window has the step's plan: ${JSON.stringify(api.generate.viewModel())}`);
+    await api.generate.post({ apply: true });
+    await entering;
     await api.status.ready();
     assert.deepEqual(asked, [], `nothing was asked: ${JSON.stringify(said)}`);
     const [first] = api.status.rows();

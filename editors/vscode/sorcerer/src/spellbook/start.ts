@@ -3,6 +3,7 @@ import { ExecuteCommandRequest, LanguageClient, type LanguageClientOptions, type
 import { registerCheck } from './checkCommand';
 import { assetUrl, install, releaseBase, releaseSize, targetFor } from '../shared/download';
 import { holeDecoration, placeholderLook, registerHoleMarks } from './holeMarks';
+import { type GenerateTestApi, GenerateWindow } from './generatePanel';
 import { holeStatus } from './holeSession';
 import { registerHoles } from './holesCommand';
 import { messagePlace } from './messages';
@@ -46,6 +47,8 @@ export interface SpellbookTestApi {
   holeStatus(): string | undefined;
   // the status view's rows, and a promise that ends once the view has stopped asking
   status: StatusTestApi;
+  // the generator window: post the page's events, read its view model, wait for it to settle
+  generate: GenerateTestApi;
 }
 
 // clientFor is the running `spellbook lsp` of a workspace folder, or undefined when none runs
@@ -133,8 +136,9 @@ export function startSpellbook(context: vscode.ExtensionContext, shared: Shared,
   registerHoleMarks(context, look);
   const previews = new PlanPreviews(placeholderLook(look));
   const askers = new Askers(previews);
-  const status = registerStatusView(context, clientFor, askers, shared, clientStarted.event);
-  registerNew(context, clientFor, previews, askers, shared, () => status.pane.askSoon());
+  const window = new GenerateWindow(context, previews);
+  const status = registerStatusView(context, clientFor, askers, shared, clientStarted.event, window);
+  registerNew(context, clientFor, previews, askers, shared, () => status.pane.askSoon(), window);
   registerCheck(context, binaryFound, installText);
   registerHoles(context, binaryFound, installText);
   tests = registerTests(context, clientFor);
@@ -142,7 +146,7 @@ export function startSpellbook(context: vscode.ExtensionContext, shared: Shared,
   const storage = context.globalStorageUri.fsPath;
   if (binary) serve(context, binary, shared);
   else void offerDownload(context, version, storage).then(downloaded => downloaded && serve(context, downloaded, shared));
-  return { useAsker: overrides => askers.replace(overrides), holeStatus, status: status.test };
+  return { useAsker: overrides => askers.replace(overrides), holeStatus, status: status.test, generate: window.test };
 }
 
 // serve starts a server for every open folder and for each folder added later.
