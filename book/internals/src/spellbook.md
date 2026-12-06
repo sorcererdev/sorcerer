@@ -1840,7 +1840,7 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   apply is out only the filter and the focus are taken. `viewModel(state)` is what the page draws
   (`follows <uses>` while an input is not in `edited`, the menu's `(none)` and `new…`, a root's
   `read.lines`, `Problem: …` or the help, the plan worded by `fileItems` in `plan.ts`), and
-  `pageEventOf` is the only door for the page's messages: any shape but the nine events is
+  `pageEventOf` is the only door for the page's messages: any shape but the ten events is
   dropped, and an `edit` is checked by `pageEditOf` against the shapes of `generateEdits.ts`. `windowOrPrompts(commands, setting)` chooses the window when the handshake's
   `executeCommandProvider.commands` holds `spellbook.formEdit` and `sorcerer.spellbook.window`
   is on.
@@ -1939,7 +1939,7 @@ now also `hole`, `check` and `status`, which only come in `next.do`); a form fro
 (`{ by: 'code' }`) runs `StatusPane.generate` too, without `openFirstHole: false` (`generateFromCode`,
 ending in `finish`), and `runEnter` gives back the apply's reply. `Askers` in `newCommand.ts` is
 the Asker of both this view and `spellbook.new`, so a test answers for both. The test hook is
-`api.spellbook.status: { rows(), ready() }`; its e2e suite is `test/e2e/status.test.ts`, on the
+`api.spellbook.status: { rows(), asksSent(), ready() }`; its e2e suite is `test/e2e/status.test.ts`, on the
 project in `test/fixtures/status-project/`.
 
 #### The next step in VS Code
@@ -1952,7 +1952,8 @@ a client whose handshake has not ended is `starting` and says to try again in a 
 older server is told it needs 0.17), asks `spellbook.status` again (the root given, else the file in hand's) and gives
 `status.next.do` to `runEnter` (a form goes through `StatusPane.generate`, so the generator window opens when the server has `spellbook.formEdit`, else the prompts); `what == "status"` calls `StatusPane.showRoot`. A `form` that
 `pendingOf` (`next.ts`, pure) finds as a step's own `enter` is remembered by `RememberedChecks` (per
-folder and root). `RememberedChecks.looked`, on the apply and on each save in that folder, asks
+folder and root). `RememberedChecks.looked`, on the apply and on a save of one of the step's hole files
+with none of them unsaved (`saveSettlesStep` in `next.ts`; a save elsewhere asks nothing), asks
 the status and gives it to `afterApplyFromCode`: `next.do` is that step's check, run it once and
 forget; `next.do` is a hole listed under that step, keep; anything else, forget. A stop on a save is
 silent. The entry is deleted before the check runs, so two saves at once run it once. The lens and

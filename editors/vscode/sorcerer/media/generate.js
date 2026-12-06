@@ -4,8 +4,9 @@
 //
 // What it posts: { edit } from a control's `data-edit` with its value (`text` for a text box or a
 // menu, `on` for a tick box; a button's edit as it is), { pick }, { filter }, { focus },
-// { typeNew }, { apply: true }, { showFile }, { change: true } and { close: true }.
-// What it is sent: { form: <the inside of main>, focus: <input name> }.
+// { cell }, { typeNew }, { apply: true }, { showFile }, { change: true } and { close: true }.
+// What it is sent: { form: <the inside of main>, focus: <input name>, cell: <the focused
+// control's data-key> }.
 (function () {
   const vscode = acquireVsCodeApi();
   const main = document.getElementById('generate');
