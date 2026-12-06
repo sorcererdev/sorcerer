@@ -391,7 +391,7 @@ it (`lackey trust`). `lackey doctor` checks both, and says whether trust is need
 ## Development
 
 `npm ci`, then `npm run lint`, `npm run test:unit`, `npm run build`. `npm run test:e2e` downloads
-a VS Code (the first time) and runs six suites in turn, each in a VS Code of its own with its own
+a VS Code (the first time) and runs seven suites in turn, each in a VS Code of its own with its own
 tools set to `on` and the others to `off` (conjure's suite runs spellbook too, for `ctrl+m u`).
 `SORCERER_E2E_SUITES`, a comma list of `scry`, `scry-download`, `conjure`, `spellbook`, `model` and
 `lackey`, picks some. The suites run scry against a Python stand-in for `scry lsp`

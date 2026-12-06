@@ -55,14 +55,22 @@ function describing(title: string, when: string | undefined): string {
   return where ? `${title} (${where})` : title;
 }
 
+// lastWord is the last word of a view's id, in lower case.
+//
+// Example: `sorcerer.spellbookStatus` is `status`.
+function lastWord(id: string): string {
+  const name = id.split('.').pop() ?? id;
+  return (name.match(/[A-Z]?[a-z0-9]+/g)?.pop() ?? name).toLowerCase();
+}
+
 // whereText says where a key works, from its `when`: nothing for a key that works in any editor.
 //
-// Example: `focusedView == spellbook.status` is `in the status view`.
+// Example: `focusedView == 'sorcerer.spellbookStatus'` is `in the status view`.
 function whereText(when: string | undefined): string {
   if (when === undefined || when === 'editorTextFocus') return '';
   if (when.includes(RESULTS_SCHEME)) return 'in the test results';
-  const view = /(?:focusedView|view) == ([\w.]+)/.exec(when)?.[1];
-  if (view) return `in the ${view.split('.').pop()} view`;
+  const view = /(?:focusedView|view) == '?([\w.]+)'?/.exec(when)?.[1];
+  if (view) return `in the ${lastWord(view)} view`;
   return `when ${when}`;
 }
 

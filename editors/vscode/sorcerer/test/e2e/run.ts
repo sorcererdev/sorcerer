@@ -21,8 +21,10 @@ const REGION_FILE = join(REPO, 'corpus', 'spellbook', 'bistro', 'base', 'src', '
 // The suites, each in a VS Code of its own (a tool finds its binary once, when it starts), with
 // only its own tools on: `scry` against the fake server, `scry-download` against the real scry
 // served as a local release, `conjure` (with spellbook on too, for `ctrl+m u`) and `lackey` against the real
-// servers with a fake `claude`, `spellbook` against the real server on spellbook's bistro corpus. SORCERER_E2E_SUITES
-// picks some (comma-separated); the default is all six. Binaries that are not the workspace's
+// servers with a fake `claude`, `spellbook` against the real server on spellbook's bistro corpus, `model` on
+// test/fixtures/model-project, `status`
+// against the real server on a small project with a sequence (test/fixtures/status-project). SORCERER_E2E_SUITES
+// picks some (comma-separated); the default is all seven. Binaries that are not the workspace's
 // target/debug builds are named by SCRY_E2E_BINARY, CONJURE_E2E_BINARY, CONJURE_E2E_FAKE_CLAUDE,
 // SPELLBOOK_E2E_BINARY, LACKEY_E2E_BINARY and LACKEY_E2E_FAKE_CLAUDE.
 const SUITES: Record<string, (base: string) => Promise<void>> = {
@@ -31,6 +33,7 @@ const SUITES: Record<string, (base: string) => Promise<void>> = {
   conjure: conjureSuite,
   spellbook: spellbookSuite,
   model: modelSuite,
+  status: statusSuite,
   lackey: lackeySuite,
 };
 
@@ -289,6 +292,22 @@ async function modelSuite(base: string): Promise<void> {
   git(ws, 'commit', '-q', '-m', 'start');
   const dirs = userDirs(join(base, 'home'));
   await launch(base, ws, { testFile: 'model', binaries: { spellbook } }, { ...dirs });
+}
+
+// the status suite: VS Code on a small project whose one sequence has two steps (a generator
+// that leaves one hole, then a step done by hand with a check of `git --version`), trusted so the
+// check may run. No model is called: spellbook calls none.
+async function statusSuite(base: string): Promise<void> {
+  const spellbook = binaryFor('SPELLBOOK_E2E_BINARY', 'spellbook', 'cargo build -p sorcerer-spellbook');
+  const ws = join(base, 'ws');
+  cpSync(join(ROOT, 'test', 'fixtures', 'status-project'), ws, { recursive: true });
+  workspaceSettings(ws);
+  git(ws, 'init', '-q');
+  git(ws, 'add', '.');
+  git(ws, 'commit', '-q', '-m', 'start');
+  const dirs = userDirs(join(base, 'home'));
+  execFileSync(spellbook, ['trust'], { cwd: ws, env: { ...process.env, ...dirs } });
+  await launch(base, ws, { testFile: 'status', binaries: { spellbook } }, { STATUS_E2E_WS: ws, ...dirs });
 }
 
 // makeBistro copies the corpus into WS as one commit, then plants the check case (a command

@@ -57,4 +57,7 @@ test('a_when_limited_key_says_where', () => {
   const view = keyListItems({ contributes: { commands: [{ command: 'spellbook.status.run', title: 'Run' }],
     keybindings: [{ command: 'spellbook.status.run', key: 'r', when: 'focusedView == spellbook.status' }] } });
   assert.equal((view[1] as { description: string }).description, 'Run (in the status view)');
+  const status = keyListItems(manifest).filter(item => 'command' in item && item.command.startsWith('sorcerer.status.') && item.label !== 'ctrl+m m' && item.label !== 'ctrl+m b m');
+  assert.ok(status.length > 0, 'the status keys are listed');
+  for (const item of status) assert.match((item as { description: string }).description, /\(in the status view\)$/, JSON.stringify(item));
 });

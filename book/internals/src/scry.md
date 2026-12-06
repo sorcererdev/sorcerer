@@ -885,7 +885,7 @@ are under `editors/vscode/sorcerer/`.
 Tests: `test/unit/scry/` and `test/unit/shared/` (`node --test`: the lookup order, the targets, the sum, the release's two
 layouts, links refused, the size cap, a 503 size check, which offer endings are remembered, a mismatched and a matching download
 against a local `http` server). `test/e2e/run.ts` launches a VS Code per suite
-(`SORCERER_E2E_SUITES`, default all six; scry's are `scry` and `scry-download`), each with its
+(`SORCERER_E2E_SUITES`, default all seven; scry's are `scry` and `scry-download`), each with its
 own `--user-data-dir` and only its own tools `on` (the rest `off`): `scry.test.ts` against
 `test/fake-lsp/fake-lsp` (Python, so ubuntu only; named by the old `scry.path` in the user
 settings of that directory, which proves the old name is still read), and `download.test.ts`, which packs the real

@@ -1062,7 +1062,7 @@ task in the shared `Working`'s status-bar item (`say`), from `sorcerer/task` rea
 from `startedAt` and `earlierSeconds`, ticking only while the agent runs), ticks it once a second with its own `setInterval`, in
 `statusBarItem.warningBackground` on `waitingForAnswer`, a click runs `lackey.task.show` (the task view); on `ended`, or when the server stops, the item goes back to the units.
 `TaskTreeView` (`src/taskTreeView.ts`) is the task view: one `TreeDataProvider` for the extension
-(registered as the explorer view `lackey.task`; every folder's server feeds it, and the ended
+(registered as the view `lackey.task` of the `sorcerer` container; every folder's server feeds it, and the ended
 view of an older task never replaces the task going, as in the Neovim buffer), drawn from the whole
 `sorcerer/task` message. The pure part is `src/taskView.ts`: `parseTaskView` (the status bar's
 `parseTask` plus the spend, steps, question, files and journal) and `taskTree`, which makes the

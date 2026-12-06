@@ -1,0 +1,16 @@
+name    = "Notes"
+summary = "Write the notes, then have them reviewed by hand"
+over    = "roots"
+input   = "root"
+
+[[steps]]
+name      = "Write notes"
+generator = "notes"
+done      = { exists = ["notes/{= root|snake =}.rs"], holes = "none" }
+
+[[steps]]
+name    = "Review"
+id      = "review"
+done    = { exists = ["notes/{= root|snake =}.reviewed"] }
+check   = ["git", "--version"]
+timeout = 30

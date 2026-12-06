@@ -469,6 +469,40 @@
         "command": "sorcerer.checkSetup",
         "title": "Check the setup",
         "category": "sorcerer"
+      },
+      {
+        "command": "sorcerer.status.show",
+        "title": "Show the spellbook status",
+        "category": "sorcerer"
+      },
+      {
+        "command": "sorcerer.status.enter",
+        "title": "Open the step or hole",
+        "category": "sorcerer"
+      },
+      {
+        "command": "sorcerer.status.check",
+        "title": "Run the step's check",
+        "category": "sorcerer",
+        "icon": "$(play)"
+      },
+      {
+        "command": "sorcerer.status.switchRoot",
+        "title": "Switch the root",
+        "category": "sorcerer",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "sorcerer.status.newRoot",
+        "title": "Start a new root",
+        "category": "sorcerer",
+        "icon": "$(add)"
+      },
+      {
+        "command": "sorcerer.status.refresh",
+        "title": "Refresh the spellbook status",
+        "category": "sorcerer",
+        "icon": "$(refresh)"
       }
     ],
     "keybindings": [
@@ -700,6 +734,39 @@
         "command": "sorcerer.tests.goTo",
         "key": "enter",
         "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
+        },
+        {
+        "command": "sorcerer.status.show",
+        "key": "ctrl+m m"
+      },
+      {
+        "command": "sorcerer.status.show",
+        "key": "ctrl+m b m"
+      },
+      {
+        "command": "sorcerer.status.enter",
+        "key": "enter",
+        "when": "focusedView == 'sorcerer.spellbookStatus'"
+      },
+      {
+        "command": "sorcerer.status.check",
+        "key": "r",
+        "when": "focusedView == 'sorcerer.spellbookStatus'"
+      },
+      {
+        "command": "sorcerer.status.switchRoot",
+        "key": "s",
+        "when": "focusedView == 'sorcerer.spellbookStatus'"
+      },
+      {
+        "command": "sorcerer.status.newRoot",
+        "key": "n",
+        "when": "focusedView == 'sorcerer.spellbookStatus'"
+      },
+      {
+        "command": "sorcerer.status.refresh",
+        "key": "shift+r",
+        "when": "focusedView == 'sorcerer.spellbookStatus'"
       }
     ],
     "menus": {
@@ -735,6 +802,14 @@
         {
           "command": "sorcerer.tests.goTo",
           "when": "resourceScheme == 'spellbook-tests'"
+        },
+        {
+          "command": "sorcerer.status.enter",
+          "when": "false"
+        },
+        {
+          "command": "sorcerer.status.check",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -751,6 +826,21 @@
         {
           "command": "lackey.task.stop",
           "when": "view == lackey.task && lackey.taskRunning",
+          "group": "navigation@3"
+        },
+        {
+          "command": "sorcerer.status.switchRoot",
+          "when": "view == sorcerer.spellbookStatus",
+          "group": "navigation@1"
+        },
+        {
+          "command": "sorcerer.status.newRoot",
+          "when": "view == sorcerer.spellbookStatus && sorcerer.status.canStart",
+          "group": "navigation@2"
+        },
+        {
+          "command": "sorcerer.status.refresh",
+          "when": "view == sorcerer.spellbookStatus",
           "group": "navigation@3"
         }
       ],
@@ -774,6 +864,11 @@
           "command": "lackey.task.goToQuestion",
           "when": "view == lackey.task && viewItem == lackey.ask",
           "group": "1_open"
+        },
+        {
+          "command": "sorcerer.status.check",
+          "when": "view == sorcerer.spellbookStatus && viewItem == step",
+          "group": "inline"
         }
       ],
       "editor/title": [
@@ -800,7 +895,11 @@
       ]
     },
     "views": {
-      "explorer": [
+      "sorcerer": [
+        {
+          "id": "sorcerer.spellbookStatus",
+          "name": "Spellbook status"
+        },
         {
           "id": "lackey.task",
           "name": "Lackey task"
@@ -809,10 +908,23 @@
     },
     "viewsWelcome": [
       {
+        "view": "sorcerer.spellbookStatus",
+        "contents": "No spellbook status yet. Open a file of a project that has a spellbook model, and press ctrl+m m."
+      },
+      {
         "view": "lackey.task",
         "contents": "No lackey task yet. Ask for something on a line (ctrl+m a), and the task shows here."
       }
-    ]
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "sorcerer",
+          "title": "Sorcerer",
+          "icon": "media/sorcerer.svg"
+        }
+      ]
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run build",

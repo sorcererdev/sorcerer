@@ -1,0 +1,209 @@
+{
+  "root": "Routine",
+  "feature": "workouts",
+  "label": "workouts · Routine",
+  "headline": "0 of 4 steps done",
+  "done": false,
+  "trusted": true,
+  "problem": null,
+  "flows": [
+    {
+      "id": "aggregate",
+      "name": "Aggregate",
+      "input": "root",
+      "steps": [
+        {
+          "number": 1,
+          "name": "Domain model",
+          "key": "domain-model",
+          "generator": null,
+          "status": "not started",
+          "mark": "○",
+          "line": "",
+          "notes": [
+            "check not run"
+          ],
+          "holes": [],
+          "check": {
+            "state": "not run",
+            "command": "cargo test"
+          },
+          "enter": {
+            "form": {
+              "generator": "aggregate",
+              "given": {
+                "root": "Routine"
+              }
+            }
+          }
+        },
+        {
+          "number": 2,
+          "name": "Persistence",
+          "key": "persistence",
+          "generator": "persistence",
+          "status": "not started",
+          "mark": "○",
+          "line": "",
+          "notes": [
+            "check not run"
+          ],
+          "holes": [],
+          "check": {
+            "state": "not run",
+            "command": "cargo test"
+          },
+          "enter": {
+            "form": {
+              "generator": "persistence",
+              "given": {
+                "root": "Routine"
+              }
+            }
+          }
+        },
+        {
+          "number": 3,
+          "name": "Use cases",
+          "key": "usecases",
+          "generator": "usecases",
+          "status": "not started",
+          "mark": "○",
+          "line": "",
+          "notes": [
+            "check not run"
+          ],
+          "holes": [],
+          "check": {
+            "state": "not run",
+            "command": "cargo test"
+          },
+          "enter": {
+            "form": {
+              "generator": "usecases",
+              "given": {
+                "root": "Routine"
+              }
+            }
+          }
+        },
+        {
+          "number": 4,
+          "name": "Routes and pages",
+          "key": "routes",
+          "generator": "routes",
+          "status": "not started",
+          "mark": "○",
+          "line": "",
+          "notes": [
+            "check not run"
+          ],
+          "holes": [],
+          "check": {
+            "state": "not run",
+            "command": "cargo test"
+          },
+          "enter": {
+            "form": {
+              "generator": "routes",
+              "given": {
+                "root": "Routine"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "billing",
+      "name": "Billing",
+      "input": "root",
+      "steps": [
+        {
+          "number": 1,
+          "name": "Invoice",
+          "key": "invoice",
+          "generator": "invoice",
+          "status": "done",
+          "mark": "✔",
+          "line": "invoice.rs",
+          "notes": [],
+          "holes": [],
+          "check": {
+            "state": "passed",
+            "command": "cargo test invoice"
+          },
+          "enter": {
+            "say": "Invoice is done and checked."
+          }
+        },
+        {
+          "number": 2,
+          "name": "Reminders",
+          "key": "reminders",
+          "generator": "reminders",
+          "status": "not started",
+          "mark": "○",
+          "line": "",
+          "notes": [
+            "check not run"
+          ],
+          "holes": [],
+          "check": {
+            "state": "not run",
+            "command": "cargo test reminders"
+          },
+          "enter": {
+            "form": {
+              "generator": "reminders",
+              "given": {
+                "root": "Routine"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "roots": [
+    {
+      "name": "Workout",
+      "feature": "workouts",
+      "label": "workouts · Workout",
+      "mark": "◐",
+      "progress": "2 of 4 · step 3: check not run",
+      "shown": false
+    },
+    {
+      "name": "Routine",
+      "feature": "workouts",
+      "label": "workouts · Routine",
+      "mark": "◐",
+      "progress": "0 of 4 · step 1: check not run",
+      "shown": true
+    },
+    {
+      "name": "Exercise",
+      "feature": "workouts",
+      "label": "workouts · Exercise",
+      "mark": "✔",
+      "progress": "done",
+      "shown": false
+    }
+  ],
+  "start": {
+    "generator": "aggregate-root",
+    "label": "Aggregate root"
+  },
+  "next": {
+    "text": "Aggregate: step 1 of 4 · next: Domain model",
+    "do": {
+      "form": {
+        "generator": "aggregate",
+        "given": {
+          "root": "Routine"
+        }
+      }
+    }
+  }
+}

@@ -464,7 +464,9 @@ In the Command Palette they are under **lackey** (**lackey: Do this**). On macOS
 
 ### The task view
 
-The **Lackey task** view sits in the Explorer side bar and is the VS Code counterpart of
+The **Lackey task** view sits in the **Sorcerer** side bar (the icon in the activity bar, which also holds the
+[Spellbook status](spellbook.md#the-status-view-in-vs-code) view; before 0.17 it was in the Explorer, and you can drag it
+back) and is the VS Code counterpart of
 Neovim's task buffer: it shows one task, the one running or waiting, else the last that still has
 marks, and it follows the task as it works. `ctrl+m l t`, **lackey: Show the task** or a click
 on the status bar reveals it; with no task it says so (`lackey: no task`). It has five rows:

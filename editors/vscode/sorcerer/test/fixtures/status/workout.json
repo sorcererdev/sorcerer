@@ -1,0 +1,160 @@
+{
+  "root": "Workout",
+  "feature": "workouts",
+  "label": "workouts · Workout",
+  "headline": "2 of 4 steps done",
+  "done": false,
+  "trusted": true,
+  "problem": null,
+  "flows": [
+    {
+      "id": "aggregate",
+      "name": "Aggregate",
+      "input": "root",
+      "steps": [
+        {
+          "number": 1,
+          "name": "Domain model",
+          "key": "domain-model",
+          "generator": null,
+          "status": "done",
+          "mark": "✔",
+          "line": "workout.rs · workout_test.rs",
+          "notes": [],
+          "holes": [],
+          "check": {
+            "state": "passed",
+            "at": "2026-12-02T02:14:43+00:00",
+            "command": "cargo test domain"
+          },
+          "enter": {
+            "say": "Domain model is done and checked."
+          }
+        },
+        {
+          "number": 2,
+          "name": "Persistence",
+          "key": "persistence",
+          "generator": "persistence",
+          "status": "done",
+          "mark": "✔",
+          "line": "workout_repo.rs · workout_rows.rs",
+          "notes": [],
+          "holes": [],
+          "check": {
+            "state": "passed",
+            "at": "2026-12-02T02:15:43+00:00",
+            "command": "cargo test persistence"
+          },
+          "enter": {
+            "say": "Persistence is done and checked."
+          }
+        },
+        {
+          "number": 3,
+          "name": "Use cases",
+          "key": "usecases",
+          "generator": "usecases",
+          "status": "partial",
+          "mark": "◐",
+          "line": "find_workout.rs · list_workouts.rs",
+          "notes": [
+            "check not run"
+          ],
+          "holes": [
+            {
+              "name": "refuse_log_set",
+              "kind": "block",
+              "file": "src/a.py",
+              "line": 1,
+              "column": 5,
+              "end_column": 6,
+              "text": "refuse_log_set  a.py:1"
+            },
+            {
+              "name": "refuse_add_entry",
+              "kind": "block",
+              "file": "src/b.py",
+              "line": 1,
+              "column": 1,
+              "text": "refuse_add_entry  b.py:1",
+              "end_column": 2
+            }
+          ],
+          "check": {
+            "state": "not run",
+            "command": "cargo test usecases"
+          },
+          "enter": {
+            "form": {
+              "generator": "usecases",
+              "given": {
+                "root": "Workout"
+              }
+            }
+          }
+        },
+        {
+          "number": 4,
+          "name": "Routes and pages",
+          "key": "routes",
+          "generator": "routes",
+          "status": "waits",
+          "mark": "○",
+          "line": "",
+          "notes": [
+            "waits for step 3"
+          ],
+          "holes": [],
+          "check": {
+            "state": "not run",
+            "command": "cargo test routes"
+          },
+          "enter": {
+            "say": "Routes and pages waits for step 3."
+          }
+        }
+      ]
+    }
+  ],
+  "roots": [
+    {
+      "name": "Workout",
+      "feature": "workouts",
+      "label": "workouts · Workout",
+      "mark": "◐",
+      "progress": "2 of 4 · step 3: check not run",
+      "shown": true
+    },
+    {
+      "name": "Routine",
+      "feature": "workouts",
+      "label": "workouts · Routine",
+      "mark": "◐",
+      "progress": "0 of 4 · step 1: check not run",
+      "shown": false
+    },
+    {
+      "name": "Exercise",
+      "feature": "workouts",
+      "label": "workouts · Exercise",
+      "mark": "✔",
+      "progress": "done",
+      "shown": false
+    }
+  ],
+  "start": {
+    "generator": "aggregate-root",
+    "label": "Aggregate root"
+  },
+  "next": {
+    "text": "Aggregate: 2 of 4 done · Use cases: 2 holes open",
+    "do": {
+      "hole": {
+        "path": "src/a.py",
+        "line": 1,
+        "column": 5
+      }
+    }
+  }
+}
