@@ -44,6 +44,14 @@ A root's own line says what to do next, and a start says it begins a sequence.
 
 ### VS Code
 
+- **The generator window.** `ctrl+m g` (**spellbook: Generate…**) opens a **Generate** tab: the
+  project's generators (the ones applied lately in this workspace first, narrowed as you type),
+  then the generator's form, one row per input with its help or problem under it, and the plan
+  beside it, made again 250 ms after each change. A click on a planned file shows it beside;
+  **Apply** or `ctrl+s` (`cmd+s`) writes; `Esc` closes. A status step's `Enter` opens it on that
+  generator with the root given. A list, tick-box or tables input is its comma text for now.
+  `sorcerer.spellbook.window: false`, or a spellbook older than 0.17, gives the one-question-at-
+  a-time prompts back; a fix and a sync keep them.
 - **The status view.** A **Spellbook status** view in a new **Sorcerer** side bar (the activity
   bar icon; lackey's **Lackey task** view moved there from the Explorer, and can be dragged back)
   shows where a root's steps stand, as sorcerer.nvim's status buffer does: the steps with their
@@ -65,6 +73,17 @@ A root's own line says what to do next, and a start says it begins a sequence.
   **Uninstall** button. `ctrl+m u` is one chord: it undoes the latest change of any tool, and
   pressed again the change of the tool before. The release attaches `sorcerer-<version>.vsix`,
   and CI uploads it as the `sorcerer-vsix` artifact.
+- **Scry's findings are drawn.** A gutter icon by kind (bug, assumption, convention, design, a
+  dimmed one when stale) and the finding's first sentence after the line, in the theme's colour;
+  a spellbook rule finding has a `≡` in the gutter. `sorcerer.scry.signs` and
+  `sorcerer.scry.text` switch them (turn the text off when Error Lens shows findings too).
+- **The key list.** **Sorcerer: Show the keys** (`ctrl+m h`, `ctrl+m shift+/`) lists every key
+  by tool. **Sorcerer: Check the setup** shows each tool's program and its `doctor` in the
+  `Sorcerer` output channel.
+- **Keys in the test results.** The results' last line lists keys, and they work there: `enter`,
+  `r`, `f`, `x`, `q`, with buttons in the title bar.
+- **What spellbook read is a document** beside the code, with its problems coloured, instead of a
+  message.
 
 ## 0.16.3 — 2026-12-05
 

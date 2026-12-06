@@ -76,21 +76,10 @@ export function fromResults(model: ResultsModel, answer: { title: string; lines:
   return model.run > 0 ? model : { ...model, title: answer.title, lines: answer.lines };
 }
 
-// A line of only `key` spans lists Neovim's keys (`⏎ go to   r run again …`); VS Code has its
-// own, so the view leaves that last line out.
-function isKeyHint(line: ResultLine): boolean {
-  return line.spans.length > 0 && line.spans.every(span => span.role === 'key');
-}
-
-// shownLines are the lines to draw: all of them, without a last line that only lists keys.
-export function shownLines(lines: readonly ResultLine[]): ResultLine[] {
-  const last = lines[lines.length - 1];
-  return last && isKeyHint(last) ? lines.slice(0, -1) : [...lines];
-}
-
-// documentText is the text of the results document: one line of text per line.
+// documentText is the text of the results document: one line of text per line, the last one
+// listing the keys (`⏎ go to   r run again …`; package.json binds them in the document).
 export function documentText(lines: readonly ResultLine[]): string {
-  return shownLines(lines).map(line => line.text).join('\n');
+  return lines.map(line => line.text).join('\n');
 }
 
 // A stretch of the document: a line and the characters on it, both counted from 0.
@@ -104,7 +93,7 @@ export interface Stretch {
 // reaches past its line's end is cut to the line.
 export function rangesByRole(lines: readonly ResultLine[]): Record<Role, Stretch[]> {
   const ranges = Object.fromEntries(ROLES.map(role => [role, [] as Stretch[]])) as Record<Role, Stretch[]>;
-  shownLines(lines).forEach((line, index) => {
+  lines.forEach((line, index) => {
     for (const span of line.spans) {
       const end = Math.min(span.end, line.text.length);
       if (end > span.start && span.role in ranges) ranges[span.role].push({ line: index, start: span.start, end });
@@ -126,7 +115,7 @@ export interface LinkTarget extends Stretch {
 // line 11 links that span to `…/tests/a.rs#L12`.
 export function linksOf(lines: readonly ResultLine[]): LinkTarget[] {
   const found: LinkTarget[] = [];
-  shownLines(lines).forEach((line, index) => {
+  lines.forEach((line, index) => {
     if (!line.target) return;
     const location = line.spans.find(span => span.role === 'location' && span.end > span.start);
     const start = location ? location.start : 0;
@@ -134,6 +123,12 @@ export function linksOf(lines: readonly ResultLine[]): LinkTarget[] {
     if (end > start) found.push({ line: index, start, end, uri: line.target.uri, targetLine: line.target.line + 1 });
   });
   return found;
+}
+
+// linkOnLine is the link on a line of the document (counted from 0), or undefined when the line
+// has none: where `⏎` goes.
+export function linkOnLine(lines: readonly ResultLine[], line: number): LinkTarget | undefined {
+  return linksOf(lines).find(link => link.line === line);
 }
 
 // A fold: the lines from `start` to `end` (both counted from 0, `end` included) fold under `start`.
@@ -145,10 +140,9 @@ export interface Fold {
 // foldsOf are the folds the lines ask for. A fold that reaches past the last line is cut to it,
 // and one that would cover nothing is left out.
 export function foldsOf(lines: readonly ResultLine[]): Fold[] {
-  const shown = shownLines(lines);
   const folds: Fold[] = [];
-  shown.forEach((line, index) => {
-    const end = Math.min(index + (line.fold ?? 0), shown.length - 1);
+  lines.forEach((line, index) => {
+    const end = Math.min(index + (line.fold ?? 0), lines.length - 1);
     if (end > index) folds.push({ start: index, end });
   });
   return folds;

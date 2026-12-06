@@ -769,7 +769,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.formEdit` | generator, `given` (what the last reply carried), `here`, `edit` (one of the shapes in "The edits of `formEdit`" below; `FormEdit::read` in `domain/form_edit.rs`) | `{ given, inputs, plan_inputs }` (`edit_form`: the edited input's text worked out, added to `given` with `FormGiven::with_value`, then `form_reply`); `{ stop }` for a `given` of another version (`another_version_text`: open the generator again) or an edit that cannot be made (`EditRefused::Stop`: a row or box past the end, a made box, text a row or a change cannot hold); a malformed-command error for a `given` that is not one, an edit of another shape, or one that does not fit its input (`EditRefused::Malformed`) |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
   | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_sentence`, which names the file of a root that is not read) |
-  | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given), so only an editor with no window (VS Code) reaches the server |
+  | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given). VS Code's generator window opens from `spellbook.new` and the status view's Enter (`generateIn`, below); the extension does not take this command yet, so VS Code's lightbulb step reaches the server |
   | `spellbook.next` | root (as a root input takes it: `Workout`, or `catalog::Exercise` when two features share a name), and optionally `"status"` | what the editor's own handler would do, for an editor with none (`Server::next` in `steps.rs`): it asks the status for the root, then does `next.do` through `to_do_next` and `entered`. A form is `open_step` (`{ message }`: the command line, shown); a file or a hole is shown with `window/showDocument` (`shown_file`, `{}`); a check goes to `Server::check`, which keeps the trust gate and the one-check-per-root rule of `spellbook.check`; a sentence is said and answered `{ message }`; the status (always for `"status"`) is said as `status_text` and answered `{ status }`. A root that does not read, has no next step, or is checking already is `{ stop }` (`nothing to do next on Workout`), also said with `window/showMessage` (`Server::stopped`) since an editor with no handler ignores a command's reply. A hole's `column` is in characters; `shown_file` converts it to UTF-16 units (`editor_column`, from the line as edited) for the LSP position The editors register their own handler first, which asks `spellbook.status` again and does `next.do`, as `spellbook.open` does |
   | `spellbook.apply` | plan id, then optionally `{ "open_first_hole": false }` (`FirstHole::asked`; the status buffer applies so, and `Server::applied` then sends no `window/showDocument`; `land_generation`, `land_in_the_editor` and `generation_landed` carry the `FirstHole` through) | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
   | `spellbook.status` | root (a name, or null) and file (absolute or from the root, or null; `from_the_project_root` makes it relative through `project_relative`) | the `RootStatus` (`domain/step_status.rs`) from `usecases/root_status.rs` over the editor's buffers and records (`view_as_edited`, `records_as_edited`): `{ root, feature, label, headline, done, trusted, problem, flows: [{ id, name, input, steps: [{ number, name, key, generator, status, mark, line, notes, holes: [{ name, kind, file, line, column, end_column, text }], check, enter }] }], roots: [{ name, feature, label, mark, progress, shown }], start? }`; `enter` is one of `{ form: { generator, given } }`, `{ file: { path, line } }`, `{ say }`; `RootStatus` also has `next`, `{ text, do }` or null (see "The next step" under Sequences), where `do` is an `Enter` that may also be `{ hole: { path, line, column } }`, `{ check: { sequence, root, step } }` or `{ status: { root } }`; `{ stop }` for an unknown root. Sequences are no longer rows of `spellbook.generators` (`list_sequences` is only `spellbook steps`'s list) |
@@ -1104,6 +1104,16 @@ edit, and Neovim's handler loaded each file it had not open into a hidden, modif
 crate on disk missed every `mod` line until the person found and saved them (friction #7). A fix
 still lands every changed file in the editor (`land_in_the_editor`): its own file carries the
 version the editor gave.
+
+`spellbook.model` in VS Code is the extension's own command (`src/spellbook/modelDocument.ts`;
+`OWN_COMMANDS` in `start.ts` keeps the client from registering the server's one): the code action
+"what I read" runs it with `[path, true]`, and the handler asks the server again with `show =
+false`, so no message appears, and `modelDocument` (`modelView.ts`, pure) makes the text: the
+`lines`, a blank line, `problems:` and each problem indented, with the problem lines kept for the
+warning colour; a `not_aggregate` or `stop` is a sentence. The text is served as the read-only
+document `spellbook-model:/what spellbook read in <name>`, opened beside the code. Its e2e case
+runs on `test/fixtures/model-project/` (a `model.toml`, `tables.toml` and one aggregate), in its
+own `model` suite of `test/e2e/run.ts`.
 
 The VS Code side is `editors/vscode/sorcerer/src/spellbook/`, part of the one extension (see
 [Editor keys](lsp.md#editor-keys) for its layout), the same contract in TypeScript; file names
@@ -1777,6 +1787,65 @@ whose files do not read as a root, say nothing. `steps_text` writes `1 step`, `3
 `loaded_sequences` keeps the sequences that load and `as_refs` hands them over as the slice
 these functions take.
 
+### The window in VS Code
+
+The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellbook/`:
+
+- `generateModel.ts` (pure, node's test runner covers it) holds the whole state, `GenerateState`,
+  and every decision. `callFor(state, event, here)` is what one page event asks
+  (`openOn` for a pick: `spellbook.form [generator, inputs, here]`; an edit:
+  `spellbook.formEdit [generator, given, here, { input, text }]` with the `given` of the last
+  reply passed through unread; Apply: `spellbook.apply [plan id]`, with `{ open_first_hole: false
+  }` from the status view). `planCall` asks `spellbook.plan [generator, plan_inputs]`, nothing
+  else. Every call takes the next `generation`, and `afterReply(state, generation, reply)` keeps
+  a reply only when it answers the newest call: an older one (a plan an edit has overtaken, a
+  form of a generator no longer picked) leaves the state as it was. Because `given` is what the
+  server built from every edit so far, two edits are never out together: one made while a form
+  reply is out waits in `unsent` (a later text of the same input replaces it), and when the
+  reply comes its `given` is taken, its form is not drawn (the person has typed since), and
+  `nextCall` sends the waiting edit with that `given`. An Apply before the plan of the form shown
+  waits (`applyWanted`) and an edit drops it; a form that stopped applies nothing, and `planFor`
+  is set only when a plan reply is taken, so an overtaken plan never counts as the form's. While an
+  apply is out only the filter and the focus are taken. `viewModel(state)` is what the page draws
+  (`follows <uses>` while an input is not in `edited`, the menu's `(none)` and `new…`, a root's
+  `read.lines`, `Problem: …` or the help, the plan worded by `fileItems` in `plan.ts`), and
+  `pageEventOf` is the only door for the page's messages: any shape but the nine events is
+  dropped. `windowOrPrompts(commands, setting)` chooses the window when the handshake's
+  `executeCommandProvider.commands` holds `spellbook.formEdit` and `sorcerer.spellbook.window`
+  is on.
+- `generatePage.ts` (pure) turns the view model into HTML: `pageHtml` the page with its content
+  security policy (`default-src 'none'`, the media folder's stylesheet, the one script by its
+  nonce), `formHtml` what `<main>` holds, posted after each change. Every text is escaped. Each
+  control carries `data-edit`, the JSON of its edit without the value, and `data-input`, the
+  input it shows; the script posts `data-edit` with `text` filled from the control, so a new kind
+  of control (4b's rows and tick boxes) needs no new script code.
+- `media/generate.js` only wires DOM events to messages and patches the form it is sent into
+  the page in place (`patch`): children are matched by key, not by place (`partKey`: the page's
+  `data-key` on an input's row, the stop and help lines, a planned file and a generator, else the
+  field's input), and a node of the same kind, and for a field the same input, is kept,
+  so the control a person is using is never replaced (a menu stays open, a composition goes on),
+  and the focused field keeps the person's text and caret (the reply may answer an earlier
+  keystroke). A focus the script gives itself (on load, or when a menu became a text box) is not
+  posted (`focusQuietly`); with `callFor` giving the same state back for a focus already held, and
+  the panel posting only a form that differs from the last, a draw never asks for another. It posts `{ close: true }` on `Esc`; `ctrl+s` is the
+  workbench's binding of `sorcerer.generate.apply` (`when: activeWebviewPanelId ==
+  'sorcerer.generate'`). Its test runs it in jsdom (`test/unit/spellbook/generateScript.test.ts`).
+- `generatePanel.ts` (`GenerateWindow`, one window at a time) opens the panel with no
+  `retainContextWhenHidden`: when it is shown again (`onDidChangeViewState`) the page is drawn
+  anew from the state. It sends the model's calls to the folder's client (`serverOf`), asks the
+  plan 250 ms after a form is drawn (a `Latest` ticket from `src/shared/latest.ts`), shows a
+  planned file beside it (`PlanPreviews.showOneFile`), keeps the recent generators in the
+  workspaceState key `sorcerer.spellbook.recentGenerators` (`recentGenerators.ts`, no cap), and
+  ends with the apply's reply. A form edit the server refuses as a command it does not have (an
+  older spellbook answers InvalidParams, `no command spellbook.formEdit`), or answers with neither
+  a form nor a stop, hands the window to the prompts (a spellbook older than
+  `formEdit`, should the handshake be wrong); any other failure is shown as the form's stop, and
+  the form stays.
+- `newCommand.ts` (`generateIn`) is the one door: `spellbook.new` and the status view's Enter and
+  `n` go through it; a fix and a sync keep `flowIn`'s prompts. The test hook is
+  `api.spellbook.generate: { post(event), viewModel(), html(), settled(), reveal() }`; the e2e cases are
+  in `test/e2e/spellbook.test.ts` and `status.test.ts`.
+
 ### The status in VS Code
 
 The view is `editors/vscode/sorcerer/src/spellbook/statusTree.ts` (pure, covered by node's test
@@ -1802,14 +1871,16 @@ reply is shown as a warning. It asks again on `showHere` (`ctrl+m m`), `refreshN
 and when the view becomes visible), `askSoon` (300 ms after a save in the folder while the view
 is visible, and after `spellbook.new` applies, through the `afterApply` argument of
 `registerNew`), and after each check (`runChecks`, one step at a time, stopping at the first that
-does not pass: `didNotPass`). `statusActions.ts` has `enterRow` (`form` runs `newFlow` with
-`openFirstHole: false`, which the flow sends as `spellbook.apply [id, { open_first_hole: false
-}]`; `file` opens; `say` is a 4 s status bar message; a hole row opens its file with the
-placeholder selected), `runCheckOf`, `switchRoot` and `newRoot`.
+does not pass: `didNotPass`). `statusActions.ts` has `enterRow` (`form` runs `StatusPane.generate` with
+`openFirstHole: false`, which the window or the flow sends as `spellbook.apply [id, { open_first_hole: false
+}]`, through `StatusPane.generate`, which is `generateIn`: the generator window when it can,
+see "The window in VS Code"; `file` opens; `say` is a 4 s status bar message; a hole row opens its
+file with the placeholder selected), `runCheckOf`, `switchRoot` and `newRoot` (the start's
+generator, the same way).
 `runEnter` is the same dispatcher for anything the server says to do (`Enter` in `statusTree.ts`,
 now also `hole`, `check` and `status`, which only come in `next.do`); a form from a code origin
-(`{ by: 'code' }`) runs `newFlow` as `spellbook.new` does (`generateFromCode`, ending in `finish`),
-and `runEnter` gives back the apply's reply. `Askers` in `newCommand.ts` is
+(`{ by: 'code' }`) runs `StatusPane.generate` too, without `openFirstHole: false` (`generateFromCode`,
+ending in `finish`), and `runEnter` gives back the apply's reply. `Askers` in `newCommand.ts` is
 the Asker of both this view and `spellbook.new`, so a test answers for both. The test hook is
 `api.spellbook.status: { rows(), ready() }`; its e2e suite is `test/e2e/status.test.ts`, on the
 project in `test/fixtures/status-project/`.
@@ -1821,7 +1892,7 @@ project in `test/fixtures/status-project/`.
 actions); both ids are in `OWN_COMMANDS` of `start.ts`, so the language client does not register the
 server's. `nextHere` checks that the server lists `spellbook.next` (an older one is told it needs
 0.17), asks `spellbook.status` again (the root given, else the file in hand's) and gives
-`status.next.do` to `runEnter`; `what == "status"` calls `StatusPane.showRoot`. A `form` that
+`status.next.do` to `runEnter` (a form goes through `StatusPane.generate`, so the generator window opens when the server has `spellbook.formEdit`, else the prompts); `what == "status"` calls `StatusPane.showRoot`. A `form` that
 `pendingOf` (`next.ts`, pure) finds as a step's own `enter` is remembered by `RememberedChecks` (per
 folder and root). `RememberedChecks.looked`, on the apply and on each save in that folder, asks
 the status and gives it to `afterApplyFromCode`: `next.do` is that step's check, run it once and
@@ -1856,7 +1927,8 @@ hole and checks a step that left no hole).
 
 What a tick sends is decided by the server: an editor sends `spellbook.formEdit`'s `{ input,
 pick, on }` and draws the reply (see "The edits of `formEdit`" under "The server"). VS Code's
-generator window does so. Until sorcerer.nvim moves onto `formEdit`, it joins the ticks itself,
+generator window draws a picks input as its comma text in a text box for now, sent as `{ input,
+text }`. Until sorcerer.nvim moves onto `formEdit`, it joins the ticks itself,
 as below.
 
 The form's `Control::Picks` (see "The server") is drawn by sorcerer.nvim's
@@ -1927,6 +1999,8 @@ covered before adding its own (a run of every test, `RunRequest::All`, every fil
 mark), and republishes them; a run that did not end `Passed` or `Failed` changes nothing.
 `FailureMark::of` builds one mark. `forget_changed_failures` (from
 `Server::saved`) keeps a mark only while its test's text has the same fingerprint.
+VS Code draws every line of the view, the keys line too (`testView.ts` `documentText`), and binds
+its letters in the results document (see [Editor keys](lsp.md#editor-keys)).
 `test_stop`, `test_results` (the last run's `results_view` again) and `tests_for`
 (`spellbook.testsFor [{ uri, position?, editorPicks? }]`: one place is shown with
 `show_document`; several open the first unless the editor picks; a missing file is said unless the

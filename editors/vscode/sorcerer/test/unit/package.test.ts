@@ -206,6 +206,44 @@ test('the_task_view_lives_in_the_sorcerer_container', () => {
     ['lackey.task.open', 'lackey.task.goToQuestion', 'lackey.task.diff', 'lackey.task.save']);
 });
 
+test('scry_draws_its_signs_and_its_text_unless_told_not_to', () => {
+  for (const name of ['sorcerer.scry.signs', 'sorcerer.scry.text']) {
+    assert.deepEqual([settings[name].type, settings[name].default], ['boolean', true], name);
+  }
+});
+
+test('the_key_list_is_on_ctrl_m_h_and_ctrl_m_shift_slash_in_an_editor', () => {
+  assert.deepEqual(bindings('sorcerer.keys'), [
+    { command: 'sorcerer.keys', key: 'ctrl+m shift+/', when: 'editorTextFocus' },
+    { command: 'sorcerer.keys', key: 'ctrl+m h', when: 'editorTextFocus' },
+  ]);
+  assert.equal(commands.find((c: { command: string }) => c.command === 'sorcerer.keys').title, 'Show the keys');
+});
+
+test('the_results_keys_act_only_in_the_results_document', () => {
+  const only = "resourceScheme == 'spellbook-tests' && editorTextFocus";
+  const keys: [string, string][] = [['r', 'spellbook.testAgain'], ['f', 'spellbook.testFailed'], ['x', 'spellbook.stopTests'],
+    ['q', 'workbench.action.closeActiveEditor'], ['enter', 'sorcerer.tests.goTo']];
+  for (const [key, command] of keys) assert.deepEqual(keybindings.filter((k: { key: string; command: string }) => k.key === key && !k.command.startsWith('sorcerer.status.')), [{ command, key, when: only }], key);
+  const contributed = commands.map((c: { command: string }) => c.command);
+  for (const [, command] of keys.filter(([, command]) => !command.startsWith('workbench.'))) assert.ok(contributed.includes(command), command);
+});
+
+test('the_results_document_has_buttons_in_its_title_bar_for_its_commands', () => {
+  const buttons = menus['editor/title'];
+  assert.deepEqual(buttons.map((b: { command: string }) => b.command), ['spellbook.testAgain', 'spellbook.testFailed', 'spellbook.stopTests', 'sorcerer.tests.goTo']);
+  for (const button of buttons) {
+    assert.equal(button.when, "resourceScheme == 'spellbook-tests'", button.command);
+    assert.ok(commands.find((c: { command: string }) => c.command === button.command).icon, `${button.command} has an icon`);
+  }
+});
+
+test('check_the_setup_is_a_command_in_the_palette', () => {
+  const command = commands.find((c: { command: string }) => c.command === 'sorcerer.checkSetup');
+  assert.deepEqual([command.title, command.category], ['Check the setup', 'sorcerer']);
+  assert.ok(!menus.commandPalette.some((m: { command: string }) => m.command === 'sorcerer.checkSetup'));
+});
+
 test('ctrl_m_m_and_ctrl_m_b_m_show_the_status', () => {
   for (const key of ['ctrl+m m', 'ctrl+m b m']) {
     assert.ok(bindings('sorcerer.status.show').some(k => k.key === key), key);
@@ -243,4 +281,20 @@ test('the_status_buttons_sit_where_the_view_draws_them', () => {
 test('ctrl_m_b_n_runs_the_next_step', () => {
   assert.deepEqual(bindings('spellbook.next'), [{ command: 'spellbook.next', key: 'ctrl+m b n', when: 'editorTextFocus' }]);
   assert.equal(commands.find((c: { command: string }) => c.command === 'spellbook.next').title, 'Next step');
+});
+
+test('the_generator_window_is_on_by_default_and_ctrl_s_applies_only_in_its_panel', () => {
+  const window = settings['sorcerer.spellbook.window'];
+  assert.deepEqual([window.type, window.default], ['boolean', true]);
+  assert.equal(settings['spellbook.window'], undefined, 'a new setting has no old name');
+  assert.deepEqual(bindings('sorcerer.generate.apply'),
+    [{ command: 'sorcerer.generate.apply', key: 'ctrl+s', mac: 'cmd+s', when: "activeWebviewPanelId == 'sorcerer.generate'" }]);
+  const palette = menus.commandPalette.find((m: { command: string }) => m.command === 'sorcerer.generate.apply');
+  assert.equal(palette?.when, "activeWebviewPanelId == 'sorcerer.generate'");
+});
+
+test('the_page_script_and_style_are_packaged', () => {
+  const ignored = readFileSync(join(EXTENSION, '.vscodeignore'), 'utf8');
+  assert.match(ignored, /^!media\/\*\*$/m);
+  assert.doesNotMatch(JSON.stringify(manifest.dependencies), /jsdom/, 'jsdom is for the tests only');
 });

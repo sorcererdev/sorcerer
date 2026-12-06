@@ -7,7 +7,9 @@ import type { Shared } from '../shared/shared';
 import { enterRow, newRoot, runCheckOf, switchRoot } from './statusActions';
 import { type StatusIcon, type StatusNode, type StatusReply, statusHeading, statusTree, stepKey } from './statusTree';
 import { type Asker, type Server } from './newFlow';
-import { type Askers, serverOf } from './newCommand';
+import { type Askers, generateIn, serverOf } from './newCommand';
+import type { ApplyReply, Given } from './newFlow';
+import type { GenerateWindow } from './generatePanel';
 
 const VIEW = 'sorcerer.spellbookStatus';
 const DEFAULT_TITLE = 'Spellbook status';
@@ -19,10 +21,11 @@ const SAVE_WAIT_MS = 300;
 // the project's root with `/`), each or neither.
 export type StatusRequest = [root: string | null, file: string | null];
 
-// What the end-to-end tests read: the rows drawn now, and a promise that ends once no ask is out
-// and none is waiting for a save's quiet.
+// What the end-to-end tests read: the rows drawn now, how many asks were sent so far, and a
+// promise that ends once no ask is out and none is waiting for a save's quiet.
 export interface StatusTestApi {
   rows(): StatusNode[];
+  asksSent(): number;
   ready(): Promise<void>;
 }
 
@@ -37,8 +40,8 @@ export interface Shown {
 // asks again). It returns the pane (the New flow tells it when it wrote files) and the hook the
 // end-to-end tests read.
 export function registerStatusView(context: vscode.ExtensionContext, clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined,
-  askers: Askers, shared: Shared, clientStarted: vscode.Event<vscode.WorkspaceFolder>): { pane: StatusPane; test: StatusTestApi } {
-  const pane = new StatusPane(clientFor, askers, shared);
+  askers: Askers, shared: Shared, clientStarted: vscode.Event<vscode.WorkspaceFolder>, window: GenerateWindow): { pane: StatusPane; test: StatusTestApi } {
+  const pane = new StatusPane(clientFor, askers, shared, window);
   context.subscriptions.push(clientStarted(() => pane.serverStarted()));
   const command = (name: string, run: (node?: StatusNode) => unknown) =>
     context.subscriptions.push(vscode.commands.registerCommand(`sorcerer.status.${name}`, run));
@@ -49,7 +52,7 @@ export function registerStatusView(context: vscode.ExtensionContext, clientFor: 
   command('newRoot', () => newRoot(pane));
   command('refresh', () => pane.refreshNow('person'));
   context.subscriptions.push(pane);
-  return { pane, test: { rows: () => pane.drawn(), ready: () => pane.ready() } };
+  return { pane, test: { rows: () => pane.drawn(), asksSent: () => pane.asksSent(), ready: () => pane.ready() } };
 }
 
 // The status view: the tree of the last status the server sent, redrawn on each answer.
@@ -65,13 +68,15 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
   private readonly outputs = new Map<string, string[]>();
   private readonly tickets = new Latest();
   private out = 0;
+  private sentCount = 0;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly changed = new vscode.EventEmitter<StatusNode | undefined>();
   readonly onDidChangeTreeData = this.changed.event;
   private readonly view = vscode.window.createTreeView<StatusNode>(VIEW, { treeDataProvider: this, showCollapseAll: true });
   private readonly listeners: vscode.Disposable[] = [];
 
-  constructor(private readonly clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined, private readonly askers: Askers, readonly shared: Shared) {
+  constructor(private readonly clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined, private readonly askers: Askers, readonly shared: Shared,
+    private readonly window: GenerateWindow) {
     this.listeners.push(
       this.view,
       this.view.onDidChangeVisibility(e => e.visible && void this.refreshNow('view')),
@@ -82,6 +87,11 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
   dispose(): void {
     clearTimeout(this.saveTimer);
     for (const listener of this.listeners) listener.dispose();
+  }
+
+  // how many `spellbook.status` asks were sent, for the tests
+  asksSent(): number {
+    return this.sentCount;
   }
 
   // what is drawn, for the tests
@@ -101,6 +111,11 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
 
   askerFor(folder: vscode.WorkspaceFolder): Asker {
     return this.askers.for(folder);
+  }
+
+  // generate runs a generator in the folder, in the generator window when it can (generateIn).
+  generate(folder: vscode.WorkspaceFolder, given: Given): Promise<ApplyReply | undefined> {
+    return generateIn(this.clientFor, folder, this.askerFor(folder), this.window, given);
   }
 
   // serverOf is the folder's spellbook server, or undefined (and said) when none runs there.
@@ -158,6 +173,7 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
   // sent runs the ask and counts it as out until it answers; a failure is said.
   private async sent(server: Server, request: StatusRequest): Promise<{ reply: unknown } | undefined> {
     this.out += 1;
+    this.sentCount += 1;
     try {
       return { reply: await server.run('spellbook.status', request) };
     } catch (err) {

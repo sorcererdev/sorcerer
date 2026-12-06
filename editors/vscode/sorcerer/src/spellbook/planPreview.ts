@@ -21,6 +21,8 @@ type PickItem = vscode.QuickPickItem & { choice?: 'apply' | 'cancel'; file?: Fil
 export class PlanPreviews implements vscode.TextDocumentContentProvider {
   // the texts of the plans being shown, by scheme and URI path
   private readonly texts = new Map<string, string>();
+  // the keys of the texts of each plan showOneFile keeps, by plan id
+  private readonly kept = new Map<string, string[]>();
 
   constructor(private readonly look: PlaceholderLook) {}
 
@@ -47,6 +49,22 @@ export class PlanPreviews implements vscode.TextDocumentContentProvider {
     }
   }
 
+  // showOneFile shows one file of a plan in the column beside (the generator window's click on
+  // a file), keeping the plan's texts until forget is called with its id.
+  async showOneFile(plan: Plan, path: string, root?: vscode.Uri): Promise<void> {
+    if (!this.kept.has(plan.id)) this.kept.set(plan.id, await this.remember(plan, root));
+    await this.showFile(plan, path, vscode.ViewColumn.Beside);
+  }
+
+  // forget closes the preview tabs of a plan showOneFile showed, and drops its texts.
+  async forget(planId: string): Promise<void> {
+    const keys = this.kept.get(planId);
+    if (!keys) return;
+    this.kept.delete(planId);
+    await closePreviews(planId);
+    for (const key of keys) this.texts.delete(key);
+  }
+
   // remember keeps the texts the preview documents show, and answers their keys.
   private async remember(plan: Plan, root: vscode.Uri | undefined): Promise<string[]> {
     const keys: string[] = [];
@@ -60,18 +78,18 @@ export class PlanPreviews implements vscode.TextDocumentContentProvider {
     return keys;
   }
 
-  private async showFile(plan: Plan, path: string): Promise<void> {
+  private async showFile(plan: Plan, path: string, viewColumn?: vscode.ViewColumn): Promise<void> {
     const uri = vscode.Uri.from({ scheme: PLAN_SCHEME, path: planUriPath(plan.id, path) });
     if (!this.texts.has(textKey(uri.scheme, uri.path))) return;
-    if (changedFiles(plan).some(file => file.path === path)) return this.showDiff(plan, path, uri);
-    const editor = await vscode.window.showTextDocument(uri, { preview: true, preserveFocus: true });
+    if (changedFiles(plan).some(file => file.path === path)) return this.showDiff(plan, path, uri, viewColumn);
+    const editor = await vscode.window.showTextDocument(uri, { preview: true, preserveFocus: true, viewColumn });
     this.look(editor, placeholderRanges(plan, path, row => editor.document.lineAt(Math.min(row, editor.document.lineCount - 1)).text));
   }
 
   // showDiff opens the file's diff: disk on the left, the plan on the right, both read only.
-  private async showDiff(plan: Plan, path: string, planned: vscode.Uri): Promise<void> {
+  private async showDiff(plan: Plan, path: string, planned: vscode.Uri, viewColumn?: vscode.ViewColumn): Promise<void> {
     const before = planned.with({ scheme: BEFORE_SCHEME });
-    await vscode.commands.executeCommand('vscode.diff', before, planned, `${path} (the plan)`, { preview: true, preserveFocus: true });
+    await vscode.commands.executeCommand('vscode.diff', before, planned, `${path} (the plan)`, { preview: true, preserveFocus: true, viewColumn });
   }
 
   private asked(plan: Plan, taken: Values, settled: Values): Promise<'apply' | 'cancel'> {

@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  applyNotification, Coalescer, documentText, EMPTY_RESULTS, foldsOf, fromResults, linksOf, rangesByRole, shownLines, type ResultLine,
+  applyNotification, Coalescer, documentText, EMPTY_RESULTS, foldsOf, fromResults, linkOnLine, linksOf, rangesByRole, type ResultLine,
 } from '../../../src/spellbook/testView';
 
 const plain = (text: string, extra: Partial<ResultLine> = {}): ResultLine => ({ text, spans: [], ...extra });
@@ -34,12 +34,16 @@ test('the_results_answer_fills_an_empty_document_but_never_replaces_a_run', () =
   assert.equal(fromResults(drawn, answer), drawn);
 });
 
-test('a_last_line_of_only_key_spans_is_left_out', () => {
+test('the_key_line_is_drawn', () => {
   const keys = { text: '⏎ go to   r run again', spans: [{ start: 0, end: 1, role: 'key' as const }, { start: 11, end: 12, role: 'key' as const }] };
-  assert.deepEqual(shownLines([plain('a'), keys]).map(l => l.text), ['a']);
-  assert.equal(documentText([plain('a'), plain('b'), keys]), 'a\nb');
-  const mixed = { text: 'ok x', spans: [{ start: 0, end: 2, role: 'passed' as const }, { start: 3, end: 4, role: 'key' as const }] };
-  assert.equal(shownLines([mixed]).length, 1);
+  assert.equal(documentText([plain('a'), plain('b'), keys]), 'a\nb\n⏎ go to   r run again');
+  assert.deepEqual(rangesByRole([plain('a'), keys]).key, [{ line: 1, start: 0, end: 1 }, { line: 1, start: 11, end: 12 }]);
+});
+
+test('enter_goes_to_the_link_on_the_cursor_line', () => {
+  const lines: ResultLine[] = [plain('title'), { text: '  tests/a.rs:12', spans: [{ start: 2, end: 15, role: 'location' }], target: { uri: 'file:///w/tests/a.rs', line: 11 } }];
+  assert.equal(linkOnLine(lines, 0), undefined);
+  assert.deepEqual(linkOnLine(lines, 1), { line: 1, start: 2, end: 15, uri: 'file:///w/tests/a.rs', targetLine: 12 });
 });
 
 test('spans_become_ranges_by_role_cut_to_the_line', () => {

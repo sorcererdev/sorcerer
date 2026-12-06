@@ -299,7 +299,8 @@ words the window shows beside that row (`Choose a kind for "date".`). The `forma
 to write each list as comma text; spellbook builds them from the pattern and the flags, so a pack
 never writes the syntax itself.
 
-The editor keeps no copy of these rules. Each edit in the window goes to the server
+Both editors draw this form: sorcerer.nvim's window and VS Code's Generate window. VS Code's
+keeps no copy of these rules. Each edit in it goes to the server
 (`spellbook.formEdit`), which answers with the form, a `given` (what you have edited so far,
 which the editor sends back with your next edit and never reads) and `plan_inputs` (what the
 plan is made from: what you typed or chose, an input you emptied as empty so its default does
@@ -308,7 +309,8 @@ keeps following the inputs it reads until you type over it; a feature or root pr
 the file you are in is sent to the plan as if you had chosen it. A default over the `timestamp`,
 and any default that reads one, is left for the plan to fill: the form shows it empty or
 partly filled, and the plan writes the real stamp. An editor that kept a `given` from another spellbook version is told to open the
-generator again.
+generator again. (sorcerer.nvim, until it moves onto `spellbook.formEdit`, keeps its form's
+values itself and writes a list's comma text on its side; what it sends to the plan is the same.)
 
 A list's rows, the tick boxes and the tables are edited the same way: the editor sends one
 change (a cell, a flag, a row added or removed, a box, a rename, a name put back, a judgement)
@@ -3161,9 +3163,10 @@ generator picker's order, such as `Spellbook: Verbs for Workout`. Picking a step
 given, as `:Spellbook new persistence root=Workout` does, so the tables are the first thing you
 see. On a screen under 110 columns, or with `spellbook.window = false`, it asks the generator's
 remaining prompts instead, the root filled in. A name two features share shows as the root input's
-problem in the form. In VS Code, picking it runs the generator with the root given (quick picks for
-the rest, as **spellbook: Generate…**), the same as the lens. A file that is not an aggregate
-offers no step.
+problem in the form. In VS Code, picking it (the lightbulb's step, the code lens, `ctrl+m b n`, or
+Enter on a step of the [status view](#the-status-view-in-vs-code)) opens the Generate window on
+that generator with the root given, or asks the remaining prompts one at a time when the window is
+off or the server is older. A file that is not an aggregate offers no step.
 
 With sorcerer.nvim 0.17 the code lens is on: Neovim draws it at the end of the root's line, and
 running it (or picking the lightbulb's first line) does the next step. Before 0.17 no lens is
@@ -3487,23 +3490,44 @@ says nothing, unless `sorcerer.spellbook.enabled` is `on`, when it offers to dow
 is the Output channel **Spellbook**.
 
 `ctrl+m g` (or `ctrl+m b g`, or **spellbook: Generate…** in the Command Palette) runs the same steps as `:Spellbook new`
-in the folder of the file you are in (with no file open and several folders, it asks which):
+in the folder of the file you are in (with no file open and several folders, it asks which). It
+opens the **Generate** window, a tab in the editor area:
 
-1. **Pick the generator** in a quick pick, its summary beside it. A sequence is not in the pick:
-   see where a root stands in the [status view](#the-status-view-in-vs-code), which also runs
-   the checks.
-2. **Answer its inputs**, in order: an enum in a quick pick (one choice taken without asking, an
-   optional one offers `(skip)`), an `ident`, `text` or `list` input in an input box (a list as one
-   line, `name:text,price:int`, its prompt giving the item syntax; a bad item is asked once more; an
-   input with a `default` starts with it typed in the box). `Esc` anywhere
-   cancels, and nothing is said. An input taken without asking is named in the plan's title, so
-   you see what was picked for you: `· app bistro, service booking (the only choices)`.
-3. **Read the plan.** Each new file opens as a read-only preview, coloured as its language by
-   VS Code itself, and over it a quick pick titled `spellbook: command · 2 files · 3 holes to
-   fill` holds **Apply**, **Cancel** and the file list (`+ path`, `31 lines`; `= path`, `exists,
-   skipped`). Moving onto a file with the arrows shows it; you can click into the preview to
-   scroll, and the pick stays. **Apply** writes; **Cancel** or `Esc` writes nothing. Either way
-   the previews close. If the plan stops on an input, you are asked it once more.
+```
+CRUD  change                                          │ + src/features/projects/mod.rs (12 lines)
+Feature   [projects        ▾]  new · will be created │ + migrations/…_create_projects.sql (9 lines)
+Model     [project          ]                        │ ~ src/app.rs (+3 −0)
+Plural    [projects         ]  follows model         │ 1 hole to fill
+Fields    [title:text:unique,owner:ref          ]    │
+                                                     │ [Apply]
+The fields each task has, one per row.               │
+```
+
+1. **Pick the generator.** The window opens on the project's generators, the ones you applied
+   lately in this workspace first (a sort order only, kept per workspace; a generator the project
+   no longer has is not listed). Type to narrow the list by id, name or summary; `Enter` picks
+   the first, a click picks any. A sequence is not in the list: see where a root stands in the
+   [status view](#the-status-view-in-vs-code), which also runs the checks. Once picked, the list
+   is hidden; **change** brings it back.
+2. **Fill the form**, as in "[The form an editor draws](#the-form-an-editor-draws)": one row per
+   input, its label left, its control right, grey words after it (`follows model`, `new · will be
+   created`, `from the record`, `(empty)`), and under the form the focused input's help, or
+   `Problem: <sentence>` when it has one. A text input is a text box; an enum is a menu (optional
+   ones start with `(none)`; with `allow_new` the last item is `new…`, which turns the menu into a
+   text box for the new name until you leave it). A root menu lists `workouts · Workout` and,
+   dimmed under it, what spellbook read of the chosen root. In this release a list, tick-box or
+   tables input is its comma text in a text box, with how to write it as its help
+   (`Write each as name:kind[:target][:unique][?], separated by commas.`). Tab moves between the
+   inputs. A value you have not typed follows its default; an input you empty is sent empty.
+3. **Read the plan**, beside the form (under it when the tab is narrower than 900 pixels), made
+   again 250 ms after each change: each file as `+ path (31 lines)`, `~ path (+3 −1)` or `= path
+   (exists, skipped)`, then `1 hole to fill`; or the sentence the plan stops with while an input
+   has a problem. A click on a file shows it in the column beside: a new file as a read-only
+   preview coloured as its language, a changed one as VS Code's diff. **Apply** (or `ctrl+s`,
+   `cmd+s` on macOS, while the window is the active tab) applies the plan of what the form shows:
+   pressed before that plan has come, it waits for it, and a change you make meanwhile drops it.
+   `Esc` closes the window and writes nothing. Hidden behind another tab and shown again, the
+   window comes back as you left it.
 4. **Apply.** The server writes the files, opens the first at its first hole and puts the hole
    marks in Problems (Information, source `spellbook`, code `hole`). The status bar says
    `spellbook: wrote 2 files`; when a hole session follows (step 5) the session's line says the
@@ -3526,12 +3550,35 @@ in the folder of the file you are in (with no file open and several folders, it 
 
 The command also takes arguments, so a keybinding can skip questions:
 `{ "key": "ctrl+alt+g", "command": "spellbook.new", "args": { "generator": "command", "inputs":
-{ "service": "booking" } } }`.
+{ "service": "booking" } } }` opens the window on that generator, with those inputs typed.
+
+**Without the window.** With `sorcerer.spellbook.window` off (it is on by default), or with a
+spellbook older than 0.17 (one that does not answer `spellbook.formEdit`), the steps are asked one
+at a time, as before the window:
+
+1. **Pick the generator** in a quick pick, its summary beside it.
+2. **Answer its inputs**, in order: an enum in a quick pick (one choice taken without asking, an
+   optional one offers `(skip)`), an `ident`, `text` or `list` input in an input box (a list as one
+   line, `name:text,price:int`, its prompt giving the item syntax; a bad item is asked once more; an
+   input with a `default` starts with it typed in the box). `Esc` anywhere
+   cancels, and nothing is said. An input taken without asking is named in the plan's title, so
+   you see what was picked for you: `· app bistro, service booking (the only choices)`.
+3. **Read the plan.** Each new file opens as a read-only preview, coloured as its language by
+   VS Code itself, and over it a quick pick titled `spellbook: command · 2 files · 3 holes to
+   fill` holds **Apply**, **Cancel** and the file list (`+ path`, `31 lines`; `= path`, `exists,
+   skipped`). Moving onto a file with the arrows shows it; you can click into the preview to
+   scroll, and the pick stays. **Apply** writes; **Cancel** or `Esc` writes nothing. Either way
+   the previews close. If the plan stops on an input, you are asked it once more.
+
+A fix (`ctrl+m f`) and **Sync regions** always ask this way: a fix asks only what its finding
+does not settle.
 
 In a file where aggregates live, the lightbulb offers `Spellbook: what I read in Workout`
 (or `Spellbook: why workout.rs is not read as an aggregate`). Picking it shows what was read as
-a message, the screen's lines then any problems; the server sends it, so the extension needs
-nothing for it.
+a read-only document beside the code (titled `what spellbook read in Workout`), the screen's
+lines and then `problems:` with each problem on a line of its own in the warning colour; a file
+that is not an aggregate says why in a message. **Spellbook: Show what spellbook read in this
+file** in the Command Palette asks about the file you are in.
 
 The next step is drawn above the root's type as a code lens, as in
 "[The next step, above the root](#the-next-step-above-the-root)", and the lightbulb lists the
@@ -3544,10 +3591,11 @@ terminal, `spellbook status` says the same.
 
 What the next step does, in VS Code:
 
-- a **form** runs the generator with the root given and nothing else asked of the root. Like
-  **spellbook: Generate…** it shows the plan (the plan's notes, such as `This starts Aggregate: 4
-  steps…`, sit above its files), and after the apply the first hole's file opens and becomes a
-  hole session when the setting is on;
+- a **form** opens the Generate window on the generator with the root given (nothing else asked
+  of the root; the plan's notes, such as `This starts Aggregate: 4 steps…`, show with the plan),
+  or, with the window off or an older server, asks the remaining prompts as **spellbook:
+  Generate…** does; after the apply the first hole's file opens and becomes a hole session when
+  the setting is on;
 - a **hole** opens its file with the placeholder selected; a **file** opens the file; the `steps`
   lens (and a finished root) shows the root in the status view; a **check** runs the step's check
   (only in a trusted project); a **sentence** is shown in the status bar;
@@ -3570,8 +3618,9 @@ once. A check that could not run (exit 2) says why: `spellbook: check could not 
 The looks: a hole's mark draws a `◇` in the gutter, a blue tick in the overview ruler, and its
 placeholder tinted as VS Code tints a snippet's tab stop (the theme's
 `editor.snippetTabstopHighlightBackground`); the plan preview's placeholders have the same tint. A
-rule finding is VS Code's own squiggle in its severity's colour. A conjured change is the green
-`✦` conjure draws.
+rule finding has a `≡` in the gutter, in its severity's colour, beside VS Code's own squiggle. A
+conjured change is the green `✦` conjure draws. Scry's findings have their own icons (see
+[Editors](editor.md#vs-code)).
 
 `ctrl+m b h` (**spellbook: List holes**) runs `spellbook holes --json` in the folder's root and
 lists the holes still open in a picker (`field · src/a.py:3 · its first input`); the one you
@@ -3623,8 +3672,8 @@ done`). Under it:
   the project has no root yet) is the first row, with a warning icon.
 
 A click, or `Enter`, does what the server says Enter does on that row: on a step, the generator's
-form with the root filled in (quick picks, as **spellbook: Generate…**, with no question for the
-root), the step's file for a step you do by hand, or a sentence in the status bar for four
+form with the root filled in (the Generate window, as **spellbook: Generate…** opens it, on that
+generator with the root given; quick picks without the window), the step's file for a step you do by hand, or a sentence in the status bar for four
 seconds (a step that waits, or is done); on a hole, its file with the placeholder selected. After
 an apply started here no file is opened and no hole session starts by itself: the selection goes
 to the step that was applied, or to its first hole, and in a trusted project a step that left no
@@ -3679,6 +3728,13 @@ Test the project, Test again, Test the failed tests again and Stop the tests. Th
 a read-only document beside the code, drawn as the run goes, coloured with your theme's testing
 colours, each place a link and long output folded. Failures are in the Problems panel. The file is
 saved first (`sorcerer.spellbook.saveBeforeTest`, on by default).
+
+The last line of the results lists the keys, and they work while the cursor is in the results:
+`enter` goes to the place of the line (as a click on its link does), `r` runs the last run again,
+`f` the failures only, `x` stops the run and `q` closes the document. Test again, Test the failed
+tests again, Stop the tests and Go to the place of the line are also buttons in the document's title bar (`q` has none). These keys are plain letters, so
+they act only in the results document; elsewhere nothing changes (`ctrl+m r` still shows or
+hides the results).
 
 ## The files it writes
 

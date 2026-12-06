@@ -3,13 +3,16 @@ import { ExecuteCommandRequest, LanguageClient, type LanguageClientOptions, type
 import { registerCheck } from './checkCommand';
 import { assetUrl, install, releaseBase, releaseSize, targetFor } from '../shared/download';
 import { holeDecoration, placeholderLook, registerHoleMarks } from './holeMarks';
+import { type GenerateTestApi, GenerateWindow } from './generatePanel';
 import { holeStatus } from './holeSession';
 import { registerHoles } from './holesCommand';
 import { messagePlace } from './messages';
 import { registerNext } from './nextCommand';
+import { registerModelDocument } from './modelDocument';
 import { type AskerOverrides, Askers, registerNew } from './newCommand';
 import { type OfferEnding, remembered } from '../shared/offer';
 import { PlanPreviews } from './planPreview';
+import { registerRuleMarks } from './ruleMarks';
 import { registerStatusView, type StatusTestApi } from './statusView';
 import { registerTests, TEST_RUN_NOTIFICATION, type TestSupport } from './testCommands';
 import type { Shared } from '../shared/shared';
@@ -47,6 +50,8 @@ export interface SpellbookTestApi {
   holeStatus(): string | undefined;
   // the status view's rows, and a promise that ends once the view has stopped asking
   status: StatusTestApi;
+  // the generator window: post the page's events, read its view model, wait for it to settle
+  generate: GenerateTestApi;
 }
 
 // clientFor is the running `spellbook lsp` of a workspace folder, or undefined when none runs
@@ -104,8 +109,9 @@ interface CommandRegistry {
 // the notifications the server may send to this editor only when it says so at initialize
 const HANDLED = [TEST_RUN_NOTIFICATION];
 
-// the ids the extension registers that the server also lists
-const OWN_COMMANDS = ['spellbook.check', 'spellbook.next', 'spellbook.open'];
+// the ids the extension registers that the server also lists (`spellbook.model`: the code action
+// "what I read" runs it, and the extension shows the answer as a document)
+const OWN_COMMANDS = ['spellbook.check', 'spellbook.model', 'spellbook.next', 'spellbook.open'];
 
 // showMessagesInPlace takes over the server's `window/showMessage` from the language client: the
 // line a save's sync says for each region file goes to the status bar (a save is not a moment
@@ -134,19 +140,22 @@ async function stopFor(folder: vscode.WorkspaceFolder): Promise<void> {
 export function startSpellbook(context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): SpellbookTestApi {
   const look = holeDecoration(context);
   registerHoleMarks(context, look);
+  registerRuleMarks(context);
   const previews = new PlanPreviews(placeholderLook(look));
   const askers = new Askers(previews);
-  const status = registerStatusView(context, clientFor, askers, shared, clientStarted.event);
-  registerNew(context, clientFor, previews, askers, shared, () => status.pane.askSoon());
+  const window = new GenerateWindow(context, previews);
+  const status = registerStatusView(context, clientFor, askers, shared, clientStarted.event, window);
+  registerNew(context, clientFor, previews, askers, shared, () => status.pane.askSoon(), window);
   registerNext(context, clientFor, status.pane);
   registerCheck(context, binaryFound, installText);
   registerHoles(context, binaryFound, installText);
   tests = registerTests(context, clientFor);
+  registerModelDocument(context, clientFor);
   const version = String(context.extension.packageJSON.version);
   const storage = context.globalStorageUri.fsPath;
   if (binary) serve(context, binary, shared);
   else void offerDownload(context, version, storage).then(downloaded => downloaded && serve(context, downloaded, shared));
-  return { useAsker: overrides => askers.replace(overrides), holeStatus, status: status.test };
+  return { useAsker: overrides => askers.replace(overrides), holeStatus, status: status.test, generate: window.test };
 }
 
 // serve starts a server for every open folder and for each folder added later.

@@ -63,9 +63,14 @@ describe('status', () => {
     assert.deepEqual(rows.map(row => row.icon), ['todo', 'todo']);
   });
 
-  it('enter_on_a_form_step_starts_the_generator_with_the_root_given', async () => {
+  it('enter_on_a_form_step_opens_the_window_with_the_root_given', async () => {
     const step = api.status.rows()[0];
-    await vscode.commands.executeCommand('sorcerer.status.enter', step);
+    const entering = vscode.commands.executeCommand('sorcerer.status.enter', step);
+    await api.generate.settled();
+    const plan = api.generate.viewModel()?.plan;
+    assert.ok(plan && 'files' in plan && plan.files.length > 0, `the window has the step's plan: ${JSON.stringify(api.generate.viewModel())}`);
+    await api.generate.post({ apply: true });
+    await entering;
     await api.status.ready();
     assert.deepEqual(asked, [], `nothing was asked: ${JSON.stringify(said)}`);
     const [first] = api.status.rows();
@@ -92,13 +97,16 @@ describe('status', () => {
     edit.replace(doc.uri, new vscode.Range(1, 0, 1, doc.lineAt(1).text.length), 'let remember = 1;');
     await vscode.workspace.applyEdit(edit);
     await doc.save();
+    // the save asks again within a second (the view waits 300 ms for more saves); how long the
+    // server then takes is the machine's, so the answer is waited for after that
+    const asksBefore = api.status.asksSent();
     const saved = Date.now();
-    const drawn = await until('the status without the hole', () => {
-      const [first] = api.status.rows();
-      return first && !first.children.some(child => child.icon === 'hole') ? api.status.rows() : undefined;
-    }, 1000);
-    assert.equal(drawn[0].icon, 'done', JSON.stringify(drawn.map(shape)));
+    await until('the ask after the save', () => api.status.asksSent() > asksBefore ? true : undefined, 1000);
     assert.ok(Date.now() - saved <= 1000);
+    await api.status.ready();
+    const drawn = api.status.rows();
+    assert.ok(!drawn[0].children.some(child => child.icon === 'hole'), JSON.stringify(drawn.map(shape)));
+    assert.equal(drawn[0].icon, 'done', JSON.stringify(drawn.map(shape)));
   });
 
   it('r_runs_the_check_and_the_row_shows_the_result', async () => {
@@ -173,7 +181,13 @@ describe('next', () => {
 
   it('next_from_the_lens_starts_the_generator_with_the_root_given', async () => {
     const [lens] = await lensesOf(ROOT_FILE);
-    await vscode.commands.executeCommand(lens.command!.command, ...lens.command!.arguments!);
+    const running = vscode.commands.executeCommand(lens.command!.command, ...lens.command!.arguments!);
+    // the form step opens the generator window with the root given, at its plan
+    await api.generate.settled();
+    const plan = api.generate.viewModel()?.plan;
+    assert.ok(plan && 'files' in plan && plan.files.length > 0, `the window has the step's plan: ${JSON.stringify(api.generate.viewModel())}`);
+    await api.generate.post({ apply: true });
+    await running;
     await api.status.ready();
     assert.deepEqual(asked, [], 'the root was given: nothing is asked');
     await until('the notes file', async () => vscode.workspace.fs.stat(vscode.Uri.file(NOTES_FILE)).then(() => true, () => undefined));

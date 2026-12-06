@@ -63,6 +63,16 @@
             "scope": "machine",
             "markdownDescription": "The `scry` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `scry` (`scry.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
           },
+          "sorcerer.scry.signs": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "Draw a gutter icon on each line with a scry finding, by its kind (bug, assumption, convention, design). Changes apply at once."
+          },
+          "sorcerer.scry.text": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "Show a finding's first sentence after its line, in the theme's colour for its kind. Turn it off when another extension (Error Lens) shows the finding there too. Changes apply at once."
+          },
           "sorcerer.conjure.enabled": {
             "type": "string",
             "enum": [
@@ -104,6 +114,11 @@
             "default": "",
             "scope": "machine",
             "markdownDescription": "The `spellbook` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `spellbook` (`spellbook.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
+          },
+          "sorcerer.spellbook.window": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "**Spellbook: New** (`ctrl+m g`) and a status step open the generator window: the form, and the plan made again as you type. Off: the questions come one at a time, as quick picks and input boxes. A spellbook older than 0.17 (without `spellbook.formEdit`) always asks one at a time."
           },
           "sorcerer.spellbook.conjureHoles": {
             "type": "boolean",
@@ -297,6 +312,11 @@
         "category": "spellbook"
       },
       {
+        "command": "spellbook.model",
+        "title": "Show what spellbook read in this file",
+        "category": "spellbook"
+      },
+      {
         "command": "spellbook.undoLast",
         "title": "Undo the last change",
         "category": "spellbook"
@@ -319,17 +339,20 @@
       {
         "command": "spellbook.testAgain",
         "title": "Test again",
-        "category": "spellbook"
+        "category": "spellbook",
+        "icon": "$(debug-rerun)"
       },
       {
         "command": "spellbook.testFailed",
         "title": "Test the failed tests again",
-        "category": "spellbook"
+        "category": "spellbook",
+        "icon": "$(run-errors)"
       },
       {
         "command": "spellbook.stopTests",
         "title": "Stop the tests",
-        "category": "spellbook"
+        "category": "spellbook",
+        "icon": "$(debug-stop)"
       },
       {
         "command": "spellbook.goToTests",
@@ -439,6 +462,27 @@
       {
         "command": "sorcerer.undoLast",
         "title": "Undo the last change",
+        "category": "sorcerer"
+      },
+      {
+        "command": "sorcerer.generate.apply",
+        "title": "Apply the generator's plan",
+        "category": "sorcerer"
+      },
+      {
+        "command": "sorcerer.keys",
+        "title": "Show the keys",
+        "category": "sorcerer"
+      },
+      {
+        "command": "sorcerer.tests.goTo",
+        "title": "Go to the place of this result",
+        "category": "sorcerer",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "sorcerer.checkSetup",
+        "title": "Check the setup",
         "category": "sorcerer"
       },
       {
@@ -677,6 +721,47 @@
         "when": "editorTextFocus"
       },
       {
+        "command": "sorcerer.generate.apply",
+        "key": "ctrl+s",
+        "mac": "cmd+s",
+        "when": "activeWebviewPanelId == 'sorcerer.generate'"
+      },
+      {
+        "command": "sorcerer.keys",
+        "key": "ctrl+m shift+/",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "sorcerer.keys",
+        "key": "ctrl+m h",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.testAgain",
+        "key": "r",
+        "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
+      },
+      {
+        "command": "spellbook.testFailed",
+        "key": "f",
+        "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
+      },
+      {
+        "command": "spellbook.stopTests",
+        "key": "x",
+        "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
+      },
+      {
+        "command": "workbench.action.closeActiveEditor",
+        "key": "q",
+        "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
+      },
+      {
+        "command": "sorcerer.tests.goTo",
+        "key": "enter",
+        "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
+      },
+      {
         "command": "sorcerer.status.show",
         "key": "ctrl+m m"
       },
@@ -741,12 +826,20 @@
           "when": "false"
         },
         {
+          "command": "sorcerer.tests.goTo",
+          "when": "resourceScheme == 'spellbook-tests'"
+        },
+        {
           "command": "sorcerer.status.enter",
           "when": "false"
         },
         {
           "command": "sorcerer.status.check",
           "when": "false"
+        },
+        {
+          "command": "sorcerer.generate.apply",
+          "when": "activeWebviewPanelId == 'sorcerer.generate'"
         }
       ],
       "view/title": [
@@ -807,6 +900,28 @@
           "when": "view == sorcerer.spellbookStatus && viewItem == step",
           "group": "inline"
         }
+      ],
+      "editor/title": [
+        {
+          "command": "spellbook.testAgain",
+          "when": "resourceScheme == 'spellbook-tests'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "spellbook.testFailed",
+          "when": "resourceScheme == 'spellbook-tests'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "spellbook.stopTests",
+          "when": "resourceScheme == 'spellbook-tests'",
+          "group": "navigation@3"
+        },
+        {
+          "command": "sorcerer.tests.goTo",
+          "when": "resourceScheme == 'spellbook-tests'",
+          "group": "navigation@4"
+        }
       ]
     },
     "views": {
@@ -861,6 +976,7 @@
     "@vscode/vsce": "^4.1.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.14.0",
+    "jsdom": "^30.1.3",
     "mocha": "^11.8.0",
     "ovsx": "1.4.0",
     "typescript": "^5.9.3",

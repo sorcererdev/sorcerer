@@ -50,4 +50,22 @@ describe('scry (fake server)', () => {
     while (Date.now() < gone && api.drawn().length > 0) await new Promise(r => setTimeout(r, 100));
     assert.deepEqual(api.drawn(), [], 'taken away when the review ends');
   });
+
+  it('a_fake_finding_gets_its_decoration', async () => {
+    const api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).scry!;
+    const uri = vscode.Uri.file(join(process.env.SCRY_E2E_WS!, 'a.py'));
+    const editor = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
+    // the finding is published at the first save: change and save until it is drawn
+    const deadline = Date.now() + 20_000;
+    let drawn: ReturnType<typeof api.looks> = [];
+    while (Date.now() < deadline && drawn.length === 0) {
+      await editor.edit(b => b.insert(new vscode.Position(1, editor.document.lineAt(1).text.length), ' '));
+      assert.ok(await editor.document.save(), 'the document saved');
+      for (let i = 0; i < 10 && drawn.length === 0; i++) {
+        drawn = api.looks();
+        await new Promise(r => setTimeout(r, 200));
+      }
+    }
+    assert.deepEqual(drawn.map(d => [d.uri, d.looks]), [[uri.toString(), [{ line: 1, type: 'bug', stale: false, text: '! f adds two, not one.' }]]]);
+  });
 });
