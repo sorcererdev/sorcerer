@@ -31,9 +31,9 @@ test('each_input_has_its_label_value_and_data_edit', () => {
 });
 
 test('the_problem_line_replaces_help_when_the_focused_input_has_one', () => {
-  assert.match(formHtml(VIEW), /<p class="help">The table&#39;s name<\/p>/);
+  assert.match(formHtml(VIEW), /<p class="help" data-key="help">The table&#39;s name<\/p>/);
   const onOwner = formHtml({ ...VIEW, focus: 'owner', help: 'Problem: Owner is missing' });
-  assert.match(onOwner, /<p class="help problem">Problem: Owner is missing<\/p>/);
+  assert.match(onOwner, /<p class="help problem" data-key="help">Problem: Owner is missing<\/p>/);
   assert.match(onOwner, /data-input="owner"[^>]* class="has-problem"/);
 });
 
@@ -69,7 +69,7 @@ test('the_plan_lists_files_as_the_server_words_them', () => {
   assert.match(html, /<button type="button" class="file" data-show-file="src\/app.rs">~ src\/app.rs \(\+3 −0\)<\/button>/);
   assert.match(html, /<p class="holes">1 hole to fill<\/p>/);
   assert.match(html, /<button type="button" data-apply>Apply<\/button>/);
-  assert.match(formHtml({ ...VIEW, plan: { stop: 'Owner is missing' } }), /<p class="problem">Owner is missing<\/p>/);
+  assert.match(formHtml({ ...VIEW, plan: { stop: 'Owner is missing' } }), /<p class="problem" data-key="stop">Owner is missing<\/p>/);
 });
 
 test('the_generator_list_has_the_filter_and_a_button_each', () => {

@@ -68,33 +68,66 @@
     }
   });
 
-  // patch turns the page's node into the new one in place: a node of the same kind (and, for a
-  // field, of the same input) is kept and only its attributes, text and children change, so the
-  // control a person is using is never replaced (a menu stays open, a composition goes on). The
-  // focused field keeps what the person is typing: the draw may answer an earlier keystroke, and
-  // the edit of the latest one is on its way.
+  // patch turns the page's node into the new one in place and answers the node to keep: the
+  // same node when it is of the same kind (and, for a field, of the same input), with only its
+  // attributes, text and children changed; else the new one. So the control a person is using
+  // is never replaced (a menu stays open, a composition goes on). The focused field keeps what
+  // the person is typing: the draw may answer an earlier keystroke, and the edit of the latest
+  // one is on its way.
   const patch = (node, fresh) => {
-    if (node.nodeType !== fresh.nodeType || node.nodeName !== fresh.nodeName || keyOf(node) !== keyOf(fresh)) return void node.replaceWith(fresh);
+    if (node.nodeType !== fresh.nodeType || node.nodeName !== fresh.nodeName || keyOf(node) !== keyOf(fresh)) return fresh;
     if (node.nodeType === Node.TEXT_NODE) {
       if (node.nodeValue !== fresh.nodeValue) node.nodeValue = fresh.nodeValue;
-      return;
+      return node;
     }
-    if (node.nodeType !== Node.ELEMENT_NODE) return;
-    // `value` and `selected` are set below as what the control shows, not as attributes
-    const drawn = name => name !== 'value' && name !== 'selected';
+    if (node.nodeType !== Node.ELEMENT_NODE) return node;
+    // a text box's `value` and an option's `selected` are set below as what the control shows
+    const drawn = name => name !== 'selected' && !(name === 'value' && node.tagName === 'INPUT');
     for (const { name } of [...node.attributes]) if (drawn(name) && !fresh.hasAttribute(name)) node.removeAttribute(name);
     for (const { name, value } of [...fresh.attributes]) if (drawn(name) && node.getAttribute(name) !== value) node.setAttribute(name, value);
     patchChildren(node, fresh);
     const using = node === document.activeElement || (node.tagName === 'OPTION' && node.parentElement === document.activeElement);
-    if (using) return;
+    if (using) return node;
     if (node.tagName === 'INPUT' && node.value !== (fresh.getAttribute('value') || '')) node.value = fresh.getAttribute('value') || '';
     if (node.tagName === 'OPTION' && node.selected !== fresh.hasAttribute('selected')) node.selected = fresh.hasAttribute('selected');
+    return node;
   };
+
+  // patchChildren matches the new children to those on screen by key, not by place: a line that
+  // comes or goes above the focused field leaves the field where it is. A child with no match is
+  // added, one no longer wanted is removed, and only nodes that are out of place are moved.
   const patchChildren = (node, fresh) => {
-    const now = [...node.childNodes];
-    const wanted = [...fresh.childNodes];
-    wanted.forEach((child, index) => (now[index] ? patch(now[index], child) : node.appendChild(child)));
-    now.slice(wanted.length).forEach(child => child.remove());
+    const onScreen = new Map();
+    const seen = new Map();
+    for (const child of [...node.childNodes]) onScreen.set(partKey(child, seen), child);
+    const seenFresh = new Map();
+    const wanted = [...fresh.childNodes].map(child => {
+      const key = partKey(child, seenFresh);
+      const kept = onScreen.get(key);
+      if (!kept) return child;
+      onScreen.delete(key);
+      const result = patch(kept, child);
+      if (result !== kept) kept.remove();
+      return result;
+    });
+    for (const gone of onScreen.values()) gone.remove();
+    let place = node.firstChild;
+    for (const child of wanted) {
+      if (child === place) place = place.nextSibling;
+      else node.insertBefore(child, place);
+    }
+  };
+
+  // partKey is how a child is matched across draws: its `data-key` (an input's row, the stop and
+  // help lines, a planned file, a generator), else its field's key, else its kind and class with
+  // how many such came before it among its siblings.
+  const partKey = (child, seen) => {
+    const own = child.nodeType === Node.ELEMENT_NODE && (child.dataset.key || keyOf(child));
+    if (own) return own;
+    const kind = child.nodeType === Node.ELEMENT_NODE ? `${child.tagName}.${child.className}` : `#${child.nodeType}`;
+    const count = seen.get(kind) || 0;
+    seen.set(kind, count + 1);
+    return `${kind}#${count}`;
   };
 
   // draw patches the new form in; when that replaced the focused field (a menu that became a

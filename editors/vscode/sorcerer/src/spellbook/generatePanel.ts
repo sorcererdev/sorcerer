@@ -260,9 +260,9 @@ class OpenWindow {
 const OLDER_SERVER = Symbol('older server');
 
 // replyTo is the server's reply to the call. A failed request, or no reply, is a stop that says
-// so, and the window keeps its form. A form edit the server does not know (an unknown method),
-// or answers with neither a form nor a stop, means a spellbook older than `spellbook.formEdit`
-// (the handshake said otherwise, so this is only a safety net).
+// so, and the window keeps its form. A form edit the server refuses as a command it does not
+// have, or answers with neither a form nor a stop, means a spellbook older than
+// `spellbook.formEdit` (the handshake said otherwise, so this is only a safety net).
 async function replyTo(server: Server, call: ServerCall): Promise<unknown> {
   const formEdit = call.command === 'spellbook.formEdit';
   try {
@@ -270,16 +270,19 @@ async function replyTo(server: Server, call: ServerCall): Promise<unknown> {
     if (formEdit && reply !== null && reply !== undefined && !isStop(reply) && !isForm(reply)) return OLDER_SERVER;
     return reply ?? { stop: failedText(call.command, 'no reply') };
   } catch (err) {
-    if (formEdit && isUnknownMethod(err)) return OLDER_SERVER;
+    if (formEdit && isUnknownCommand(err)) return OLDER_SERVER;
     return { stop: failedText(call.command, err) };
   }
 }
 
-// the JSON-RPC error code of a method the server does not have
-const METHOD_NOT_FOUND = -32601;
+// How a spellbook answers a command it does not have (`execute` in the server's
+// `adapters/lsp/commands.rs`, the same since before `formEdit`): InvalidParams, `no command <id>`.
+const INVALID_PARAMS = -32602;
+const NO_FORM_EDIT = 'no command spellbook.formEdit';
 
-function isUnknownMethod(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === METHOD_NOT_FOUND;
+function isUnknownCommand(err: unknown): boolean {
+  const error = err as { code?: unknown; message?: unknown } | null;
+  return typeof error === 'object' && error !== null && error.code === INVALID_PARAMS && error.message === NO_FORM_EDIT;
 }
 
 function isStop(reply: unknown): reply is { stop: string } {

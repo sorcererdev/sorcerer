@@ -109,6 +109,61 @@ test('a_draw_caused_by_its_own_edit_keeps_the_text_box_and_a_select_the_same_ele
   assert.equal(window.document.activeElement, feature);
 });
 
+// typedIn focuses the field, types `text` into it and puts the caret at `caret`.
+function typedIn(window: PageWindow, name: string, text: string, caret: number): PageElement {
+  const typed = field(window, name);
+  typed.focus();
+  typed.value = text;
+  typed.setSelectionRange(caret, caret);
+  return typed;
+}
+
+function drawn(window: PageWindow, view: ViewModel): void {
+  window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml(view), focus: view.focus } }));
+}
+
+test('a_stop_line_coming_and_going_above_the_focused_field_leaves_it_as_typed', () => {
+  const { window } = page();
+  const plural = typedIn(window, 'plural', 'taskses', 3);
+  drawn(window, { ...VIEW, stop: 'Open the form again: it was made by another spellbook.', focus: 'plural' });
+  assert.ok(window.document.querySelector('[data-key="stop"]'), 'the stop line is drawn');
+  assert.equal(field(window, 'plural'), plural);
+  assert.equal(window.document.activeElement, plural);
+  assert.equal(plural.value, 'taskses');
+  assert.deepEqual([plural.selectionStart, plural.selectionEnd], [3, 3]);
+  drawn(window, { ...VIEW, focus: 'plural' });
+  assert.equal(window.document.querySelector('[data-key="stop"]'), null, 'the stop line is gone');
+  assert.equal(field(window, 'plural'), plural);
+  assert.equal(window.document.activeElement, plural);
+  assert.equal(plural.value, 'taskses');
+  assert.deepEqual([plural.selectionStart, plural.selectionEnd], [3, 3]);
+});
+
+test('an_input_drawn_before_the_focused_one_leaves_it_as_typed', () => {
+  const { window } = page();
+  const plural = typedIn(window, 'plural', 'taskses', 5);
+  const app = { name: 'app', label: 'App', control: 'text' as const, value: 'bistro', hints: [], edit: { input: 'app' } };
+  drawn(window, { ...VIEW, form: [app, ...VIEW.form], focus: 'plural' });
+  assert.deepEqual([...window.document.querySelectorAll('[data-input]')].map(each => each.dataset.input), ['app', 'model', 'plural', 'feature']);
+  assert.equal(field(window, 'app').value, 'bistro');
+  assert.equal(field(window, 'plural'), plural);
+  assert.equal(window.document.activeElement, plural);
+  assert.equal(plural.value, 'taskses');
+  assert.deepEqual([plural.selectionStart, plural.selectionEnd], [5, 5]);
+});
+
+test('a_menu_whose_choices_change_posts_the_new_value_when_picked', () => {
+  const { window, posted } = page();
+  const billing = { ...VIEW, form: VIEW.form.map(input => (input.name === 'feature'
+    ? { ...input, choices: [{ value: 'billing', text: 'billing · Billing', selected: false }, { value: 'projects', text: 'projects', selected: true }] }
+    : input)) };
+  drawn(window, billing);
+  const feature = field(window, 'feature');
+  feature.selectedIndex = 0;
+  feature.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.deepEqual(posted.at(-1), { edit: { input: 'feature', text: 'billing' } });
+});
+
 test('a_menu_turned_text_box_gets_the_focus_without_telling_it', () => {
   const { window, posted } = page();
   field(window, 'feature').focus();

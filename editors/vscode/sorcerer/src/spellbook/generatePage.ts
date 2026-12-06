@@ -6,6 +6,9 @@
 // - `data-edit` on every control that edits the form: the JSON of its edit without the value
 //   (`{"input":"model"}`); the script posts it with `text` filled from the control;
 // - `data-input` on every text box and menu: the input it shows, for the focus;
+// - `data-key` on the parts whose place can change (an input's row, the stop and help lines, a
+//   planned file, a generator): the script matches a part to the one on screen by it, so a line
+//   that comes or goes above the focused field never replaces that field;
 // - `data-pick`, `data-show-file`, `data-apply`, `data-change`, `data-filter`, `data-type-new`
 //   on the buttons, the filter box and a menu's `new…`.
 import type { ChoiceView, InputView, PlanView, ViewModel } from './generateModel';
@@ -42,7 +45,7 @@ export function formHtml(view: ViewModel): string {
 
 function generatorsHtml(filter: string, generators: NonNullable<ViewModel['generators']>): string {
   const rows = generators.map(each =>
-    `<li><button type="button" data-pick="${escaped(each.id)}"><span class="name">${escaped(each.name)}</span> <span class="summary">${escaped(each.summary)}</span></button></li>`);
+    `<li data-key="generator:${escaped(each.id)}"><button type="button" data-pick="${escaped(each.id)}"><span class="name">${escaped(each.name)}</span> <span class="summary">${escaped(each.summary)}</span></button></li>`);
   const none = generators.length === 0 ? ['<li class="none">No generator matches.</li>'] : [];
   return `<section class="generators"><input id="filter" type="text" data-filter value="${escaped(filter)}" placeholder="Type to narrow the generators" aria-label="Generators">`
     + `<ul>${[...rows, ...none].join('')}</ul></section>`;
@@ -52,9 +55,9 @@ function generatorsHtml(filter: string, generators: NonNullable<ViewModel['gener
 // one row per input, and the help line.
 function formPartHtml(view: ViewModel): string {
   const heading = `<header><h1>${escaped(view.generator?.name ?? '')}</h1> <button type="button" class="link" data-change>change</button></header>`;
-  const stop = view.stop ? `<p class="problem">${escaped(view.stop)}</p>` : '';
+  const stop = view.stop ? `<p class="problem" data-key="stop">${escaped(view.stop)}</p>` : '';
   const rows = view.form.map((input, index) => inputHtml(input, `input-${index}`)).join('');
-  const help = `<p class="help${view.help.startsWith('Problem: ') ? ' problem' : ''}">${escaped(view.help)}</p>`;
+  const help = `<p class="help${view.help.startsWith('Problem: ') ? ' problem' : ''}" data-key="help">${escaped(view.help)}</p>`;
   return `${heading}${stop}<div class="inputs">${rows}</div>${help}`;
 }
 
@@ -63,7 +66,7 @@ function formPartHtml(view: ViewModel): string {
 function inputHtml(input: InputView, id: string): string {
   const hints = input.hints.map(hint => `<span class="hint">${escaped(hint)}</span>`).join(' ');
   const read = input.read ? `<div class="read">${input.read.map(line => `<div>${escaped(line)}</div>`).join('')}</div>` : '';
-  return `<div class="input"><label for="${id}">${escaped(input.label)}</label>`
+  return `<div class="input" data-key="row:${escaped(input.name)}"><label for="${id}">${escaped(input.label)}</label>`
     + `<div class="control">${controlHtml(input, id)} ${hints}${read}</div></div>`;
 }
 
@@ -82,8 +85,8 @@ function optionHtml(choice: ChoiceView): string {
 // notes and Apply; or the sentence the plan stopped with; or a word while it is made.
 function planHtml(plan: PlanView | undefined): string {
   if (!plan) return '<p class="waiting">Making the plan…</p>';
-  if ('stop' in plan) return `<p class="problem">${escaped(plan.stop)}</p>`;
-  const files = plan.files.map(file => `<li><button type="button" class="file" data-show-file="${escaped(file.path)}">${escaped(file.line)}</button></li>`);
+  if ('stop' in plan) return `<p class="problem" data-key="stop">${escaped(plan.stop)}</p>`;
+  const files = plan.files.map(file => `<li data-key="file:${escaped(file.path)}"><button type="button" class="file" data-show-file="${escaped(file.path)}">${escaped(file.line)}</button></li>`);
   const notes = plan.notes.map(note => `<p class="note">${escaped(note)}</p>`).join('');
   return `<ul class="files">${files.join('')}</ul><p class="holes">${escaped(plan.holes)}</p>${notes}`
     + '<button type="button" data-apply>Apply</button>';
