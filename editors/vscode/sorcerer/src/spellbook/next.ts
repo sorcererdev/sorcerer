@@ -20,6 +20,19 @@ export interface CheckArgs {
   step: number;
 }
 
+// What a server's handshake says of `spellbook.next`: the server is still starting (the
+// handshake has not ended, so nothing is known yet), it lists the command, or it is older than
+// 0.17.
+export type NextSupport = 'starting' | 'knows next' | 'older';
+
+// nextSupportOf reads the handshake's result (the client's `initializeResult`, undefined until
+// the handshake ends).
+// Example: a result whose commands are `spellbook.status` and `spellbook.next` gives `knows next`.
+export function nextSupportOf(handshake: { capabilities: { executeCommandProvider?: { commands?: string[] } } } | undefined): NextSupport {
+  if (!handshake) return 'starting';
+  return handshake.capabilities.executeCommandProvider?.commands?.includes('spellbook.next') ? 'knows next' : 'older';
+}
+
 // pendingOf is the step a form of `next` starts, to remember: the first step of the root's flows
 // that is not done and whose `enter` is that very form. Two steps that share a generator are told
 // apart by it. A status with no root, or no such step, gives undefined.

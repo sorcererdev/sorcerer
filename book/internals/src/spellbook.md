@@ -1947,8 +1947,9 @@ project in `test/fixtures/status-project/`.
 `nextCommand.ts` (`registerNext`) registers the extension's own `spellbook.next [root?, what?]`
 (the lens, the key `ctrl+m b n`) and `spellbook.open [generator, given]` (the lightbulb's form
 actions); both ids are in `OWN_COMMANDS` of `start.ts`, so the language client does not register the
-server's. `nextHere` checks that the server lists `spellbook.next` (an older one is told it needs
-0.17), asks `spellbook.status` again (the root given, else the file in hand's) and gives
+server's. `nextHere` checks that the server lists `spellbook.next` (`nextSupportOf` in `next.ts`:
+a client whose handshake has not ended is `starting` and says to try again in a moment; an
+older server is told it needs 0.17), asks `spellbook.status` again (the root given, else the file in hand's) and gives
 `status.next.do` to `runEnter` (a form goes through `StatusPane.generate`, so the generator window opens when the server has `spellbook.formEdit`, else the prompts); `what == "status"` calls `StatusPane.showRoot`. A `form` that
 `pendingOf` (`next.ts`, pure) finds as a step's own `enter` is remembered by `RememberedChecks` (per
 folder and root). `RememberedChecks.looked`, on the apply and on each save in that folder, asks
