@@ -1,0 +1,126 @@
+/* The generator window, in the theme's own colours (VS Code's --vscode-* variables), so light,
+   dark and high-contrast themes work without more code. */
+body {
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  padding: 0 16px;
+}
+
+input[type="text"], select {
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  font: inherit;
+  padding: 2px 4px;
+  min-width: 14em;
+}
+
+input[type="text"]:focus, select:focus, button:focus {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.has-problem {
+  text-decoration: underline wavy var(--vscode-editorError-foreground);
+  border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-editorError-foreground));
+}
+
+button {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: none;
+  font: inherit;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+button.link, button.file, .generators button {
+  color: var(--vscode-textLink-foreground);
+  background: none;
+  padding: 2px 0;
+  text-align: left;
+}
+
+ul {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0;
+}
+
+.generators input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 12px 0 4px;
+}
+
+.generators .summary, .hint, .read, .waiting, .note, .none {
+  color: var(--vscode-descriptionForeground);
+}
+
+.window {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.form {
+  flex: 3;
+}
+
+.plan {
+  flex: 2;
+  border-left: 1px solid var(--vscode-panel-border, transparent);
+  padding-left: 16px;
+}
+
+/* under 900 pixels the plan goes below the form */
+@media (max-width: 900px) {
+  .window {
+    flex-direction: column;
+  }
+
+  .plan {
+    border-left: none;
+    padding-left: 0;
+  }
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+h1 {
+  font-size: 1.3em;
+  font-weight: normal;
+}
+
+.input {
+  display: grid;
+  grid-template-columns: 10em 1fr;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.read {
+  font-family: var(--vscode-editor-font-family);
+  white-space: pre;
+  margin-top: 4px;
+}
+
+.help {
+  margin-top: 16px;
+  min-height: 1.4em;
+  color: var(--vscode-descriptionForeground);
+}
+
+.problem, .help.problem {
+  color: var(--vscode-errorForeground);
+}
