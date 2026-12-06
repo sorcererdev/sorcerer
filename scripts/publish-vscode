@@ -6,6 +6,8 @@
 # .vsix in $VSIX/<package>/, as scripts/pack-vscode writes it; a package with no .vsix in its
 # folder did not pack and is passed over), VSCE and OVSX (the programs) and VSCE_PAT or OVSX_PAT.
 #
+# A version the registry already holds counts as published, so a re-run publishes what is left.
+#
 # One package's failure does not stop the others: it is said and the script exits 1 at the end.
 # The one exception is Sorcerer itself. Each stub depends on sorcererdev.sorcerer, so a stub
 # published to a registry that lacks Sorcerer would leave its users with nothing; when sorcerer
@@ -53,16 +55,21 @@ packed() {
   compgen -G "$VSIX/$1/*.vsix" > /dev/null
 }
 
+# publish sends one .vsix. A version the registry already holds counts as published
+# (--skip-duplicate: both tools then say so and exit 0), so a re-run after a half-done publish
+# passes over what went out the first time and publishes the rest.
 publish() {
   case "$registry" in
-    marketplace) "$VSCE" publish --packagePath "$1" -p "$VSCE_PAT" ;;
-    openvsx) "$OVSX" publish "$1" -p "$OVSX_PAT" ;;
+    marketplace) "$VSCE" publish --skip-duplicate --packagePath "$1" -p "$VSCE_PAT" ;;
+    openvsx) "$OVSX" publish --skip-duplicate "$1" -p "$OVSX_PAT" ;;
   esac
 }
 
+# whether the registry lists sorcererdev.sorcerer. `vsce show` exits 0 for an extension the
+# Marketplace does not have, printing `undefined` with --json, which jq refuses.
 listed() {
   case "$registry" in
-    marketplace) "$VSCE" show sorcererdev.sorcerer > /dev/null ;;
+    marketplace) "$VSCE" show sorcererdev.sorcerer --json | jq -e '.versions | length > 0' > /dev/null 2>&1 ;;
     openvsx) curl -fsS https://open-vsx.org/api/sorcererdev/sorcerer > /dev/null ;;
   esac
 }

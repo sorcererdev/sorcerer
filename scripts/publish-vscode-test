@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Tests scripts/pack-vscode and scripts/publish-vscode with stand-ins for vsce and ovsx, which log
-# each call and refuse the packages named in REFUSE (and say Sorcerer is not listed when UNLISTED
-# is set). Like vsce 4.1.1, the stand-in's `package --out <path>` writes into <path> only when that
+# each call and refuse the packages named in REFUSE. Like vsce 4.1.1 and ovsx 1.4.0, the stand-in
+# refuses a package named in PUBLISHED (the registry holds its version) unless given
+# --skip-duplicate, and its `show` exits 0 whether or not Sorcerer is listed (UNLISTED set: it
+# is not), printing `undefined` with --json for an unknown extension. Like vsce 4.1.1, its `package --out <path>` writes into <path> only when that
 # folder exists (otherwise vsce takes the path for the file to write, and fails on a trailing /).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,11 +22,17 @@ case "$1" in
     [ -d "$out" ] || { echo "ENOENT: no such file or directory, open '${out%/}'" >&2; exit 1; }
     case " ${REFUSE:-} " in *" $name "*) exit 1 ;; esac
     touch "$out/$name-1.0.0.vsix" ;;
-  show) [ -z "${UNLISTED:-}" ] ;;
+  show)
+    if [ -n "${UNLISTED:-}" ]; then
+      if [ "${3:-}" = --json ]; then echo undefined; else echo 'ERROR  Extension "sorcererdev.sorcerer" not found.'; fi
+    else
+      echo '{"versions":[{"version":"1.0.0"}]}'
+    fi ;;
   publish)
-    file=$([ "$2" = --packagePath ] && echo "$3" || echo "$2")
+    for arg in "$@"; do case "$arg" in *.vsix) file=$arg ;; esac; done
     name=$(basename "$(dirname "$file")")
-    case " ${REFUSE:-} " in *" $name "*) exit 1 ;; esac ;;
+    case " ${REFUSE:-} " in *" $name "*) exit 1 ;; esac
+    case " ${PUBLISHED:-} " in *" $name "*) grep -q -- --skip-duplicate <<<"$*" || { echo "$name already exists" >&2; exit 1; } ;; esac ;;
 esac
 FAKE
 chmod +x "$d/fake"
@@ -72,6 +80,13 @@ PACKAGES="scry" expect "stubs alone, sorcerer listed" 0 marketplace
 
 PACKAGES="scry" UNLISTED=1 expect "stubs alone, sorcerer not listed" 1 marketplace
 [ "$(published)" = 0 ] || { echo "FAIL: scry published with sorcerer not listed"; exit 1; }
+
+# a re-run after a half-done publish: what the registry holds is passed over, the rest goes
+touch "$VSIX/sorcerer/sorcerer-1.0.0.vsix"
+PACKAGES="sorcerer scry conjure" PUBLISHED="sorcerer scry" expect "a re-run on the Marketplace" 0 marketplace
+grep -q 'conjure-1.0.0.vsix' "$LOG" || { echo "FAIL: conjure not published on the re-run: $(cat "$LOG")"; exit 1; }
+PACKAGES="sorcerer scry conjure" PUBLISHED="sorcerer scry" expect "a re-run on Open VSX" 0 openvsx
+grep -q 'conjure-1.0.0.vsix' "$LOG" || { echo "FAIL: conjure not published on the re-run: $(cat "$LOG")"; exit 1; }
 
 PACKAGES="scry" expect "an unknown registry" 2 nowhere
 echo "pack-vscode, publish-vscode: ok"

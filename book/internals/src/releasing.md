@@ -75,32 +75,32 @@ The files:
   `scripts/pack-vscode` packs each into a folder of its own, `$VSIX/<package>/`, which it makes
   first (vsce takes `--out` for a folder only when the folder exists; a package that does not pack
   leaves its folder with no `.vsix`, which `scripts/publish-vscode` reads as "did not pack"), and
-  every `.vsix` is attached to the
-  release (`gh release upload --clobber`) before any publish, so VS Code forks always get them.
-  Then `scripts/publish-vscode marketplace` (`vsce publish --packagePath … -p $VSCE_PAT`, the
-  Marketplace, publisher `sorcererdev`) and `scripts/publish-vscode openvsx` (`ovsx publish … -p
-  $OVSX_PAT`, Open VSX, namespace `sorcererdev`, created once with `npx ovsx create-namespace`)
+  every `.vsix` is attached to the release (`gh release upload --clobber`) before any publish, so
+  VS Code forks always get them. Then `scripts/publish-vscode marketplace` (`vsce publish
+  --skip-duplicate --packagePath … -p $VSCE_PAT`, the Marketplace, publisher `sorcererdev`) and
+  `scripts/publish-vscode openvsx` (`ovsx publish --skip-duplicate … -p $OVSX_PAT`, Open VSX, namespace `sorcererdev`, created once with `npx ovsx create-namespace`)
   publish each package. One package's failure does not stop the others: the script says it
   (`::error::<registry>: <package> failed`), goes on, and exits 1 at the end. The exception is
   Sorcerer: when it is chosen and did not pack or publish on a registry, no stub is published
   there (`<stub> not published: sorcerer is not there`), since an old install would update to a
   stub whose dependency the registry lacks. When sorcerer is not chosen (a run for the stubs
-  alone), the stubs go only if the registry already lists it (`vsce show sorcererdev.sorcerer`, or
+  alone), the stubs go only if the registry already lists it (`vsce show sorcererdev.sorcerer
+  --json` with at least one version: without `--json`, `vsce show` exits 0 for an extension the
+  Marketplace lacks; or
   Open VSX's `api/sorcererdev/sorcerer`). `scripts/publish-vscode-test` runs both scripts over
   stand-ins for `vsce` and `ovsx` (CI runs it); its `vsce` treats `--out` as vsce 4.1.1 does. The attach runs after a failed pack, with the
   packages that packed, but not when choosing failed; the publishes need the attach. The two
   secrets are `VSCE_PAT` and `OVSX_PAT`; a missing one fails this job alone and the release
-  stands. Both registries refuse a version they already hold, so a re-run after a half-done
-  publish fails on the registry that took it the first time (for that package; a refused
-  sorcerer also holds back the stubs there, so re-run the stubs alone).
+  stands. A version a registry already holds counts as published (`--skip-duplicate`: vsce 4.1.1
+  and ovsx 1.4.0 say so and exit 0), so a re-run after a half-done publish ("Re-run failed jobs",
+  or a run by hand with `packages` empty) passes over what each registry took the first time and
+  publishes the rest, stubs included.
   **Publishing again by hand:** `gh workflow run publish-vscode.yml -f tag=v<version> -f
   packages=<comma list> -f registries=openvsx` (`packages` from `sorcerer,scry,conjure,spellbook,lackey`,
   empty for every one the tag has; `registries` is `openvsx`, `marketplace` or `both`). It checks
   out and builds that tag, so the tag's `package.json` versions are what is published, and the
-  version check makes sure each is the tag's own. After a run where sorcerer failed on a
-  registry, fix the cause and run `packages=sorcerer,scry,conjure,spellbook,lackey` for that
-  registry; after one where sorcerer went out but a stub did not, run the stubs alone
-  (`packages=scry,conjure,spellbook,lackey`), which publishes them now that sorcerer is listed.
+  version check makes sure each is the tag's own. After a run that failed part way, fix the
+  cause and run it again with `packages` empty.
   The workflow asks for `contents: write`: a run by hand otherwise gets a read-only token and
   cannot attach the `.vsix`. Use it when one registry refused or lacked a package, for instance
   after claiming the Open VSX namespace.
