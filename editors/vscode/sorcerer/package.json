@@ -1,0 +1,696 @@
+{
+  "name": "sorcerer",
+  "displayName": "Sorcerer",
+  "description": "Sorcerer in VS Code: scry reviews what you save, conjure writes small changes, spellbook generates code with holes to fill, and lackey is a coding agent whose whole interface is your editor",
+  "publisher": "sorcererdev",
+  "version": "0.16.3",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sorcererdev/sorcerer",
+    "directory": "editors/vscode/sorcerer"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Linters",
+    "Programming Languages"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "restrictedConfigurations": [
+        "scry.path",
+        "conjure.path",
+        "spellbook.path",
+        "lackey.path"
+      ],
+      "description": "In Restricted Mode the `scry.path`, `conjure.path`, `spellbook.path` and `lackey.path` settings are not read; each program is looked up on PATH and in the usual places."
+    }
+  },
+  "contributes": {
+    "configuration": [
+      {
+        "title": "Sorcerer",
+        "properties": {
+          "sorcerer.scry.enabled": {
+            "type": "string",
+            "enum": [
+              "whenInstalled",
+              "on",
+              "off"
+            ],
+            "default": "whenInstalled",
+            "enumDescriptions": [
+              "Start scry when its binary is found, or offer to download it.",
+              "Start scry, and say so when its binary is not found.",
+              "Do not start scry."
+            ],
+            "markdownDescription": "Whether scry starts in this window. Changes apply after a reload."
+          },
+          "sorcerer.conjure.enabled": {
+            "type": "string",
+            "enum": [
+              "whenInstalled",
+              "on",
+              "off"
+            ],
+            "default": "whenInstalled",
+            "enumDescriptions": [
+              "Start conjure when its binary is found, or offer to download it.",
+              "Start conjure, and say so when its binary is not found.",
+              "Do not start conjure."
+            ],
+            "markdownDescription": "Whether conjure starts in this window. Changes apply after a reload."
+          },
+          "sorcerer.spellbook.enabled": {
+            "type": "string",
+            "enum": [
+              "whenInstalled",
+              "on",
+              "off"
+            ],
+            "default": "whenInstalled",
+            "enumDescriptions": [
+              "Start spellbook when its binary is found, or offer to download it.",
+              "Start spellbook, and say so when its binary is not found.",
+              "Do not start spellbook."
+            ],
+            "markdownDescription": "Whether spellbook starts in this window. Changes apply after a reload."
+          },
+          "sorcerer.lackey.enabled": {
+            "type": "string",
+            "enum": [
+              "whenInstalled",
+              "on",
+              "off"
+            ],
+            "default": "whenInstalled",
+            "enumDescriptions": [
+              "Start lackey when its binary is found, or offer to download it.",
+              "Start lackey, and say so when its binary is not found.",
+              "Do not start lackey."
+            ],
+            "markdownDescription": "Whether lackey starts in this window. Changes apply after a reload."
+          }
+        }
+      },
+      {
+        "title": "Scry",
+        "properties": {
+          "scry.path": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "The `scry` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `scry` (`scry.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
+          }
+        }
+      },
+      {
+        "title": "Conjure",
+        "properties": {
+          "conjure.path": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "The `conjure` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `conjure` (`conjure.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
+          }
+        }
+      },
+      {
+        "title": "Spellbook",
+        "properties": {
+          "spellbook.path": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "The `spellbook` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `spellbook` (`spellbook.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
+          },
+          "spellbook.conjureHoles": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "After **Spellbook: New**, run conjure on the first hole (needs conjure to be running: `sorcerer.conjure.enabled` is not `off`)."
+          },
+          "spellbook.holeSession": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "After **Spellbook: New**, the opened file's holes become snippet placeholders: the first is selected, typing replaces it, `Tab` and `Shift+Tab` move between them. Off: the holes are only marked (Problems)."
+          },
+          "spellbook.saveBeforeTest": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "Before **Test here** or **Test this file**, save the file if it has unsaved changes (the tests run on what is on disk)."
+          }
+        }
+      },
+      {
+        "title": "Lackey",
+        "properties": {
+          "lackey.path": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "The `lackey` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `lackey` (`lackey.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
+          }
+        }
+      }
+    ],
+    "commands": [
+      {
+        "command": "scry.keys.why",
+        "title": "Why is this flagged?",
+        "category": "scry"
+      },
+      {
+        "command": "scry.keys.review",
+        "title": "Review this file now",
+        "category": "scry"
+      },
+      {
+        "command": "scry.keys.dismiss",
+        "title": "Dismiss the finding",
+        "category": "scry"
+      },
+      {
+        "command": "scry.keys.list",
+        "title": "List findings",
+        "category": "scry"
+      },
+      {
+        "command": "scry.keys.showCode",
+        "title": "Show the code it cites",
+        "category": "scry"
+      },
+      {
+        "command": "conjure.keys.here",
+        "title": "Conjure (do the next step)",
+        "category": "conjure"
+      },
+      {
+        "command": "conjure.keys.tryHarder",
+        "title": "Try the change again with more effort",
+        "category": "conjure"
+      },
+      {
+        "command": "conjure.keys.undo",
+        "title": "Undo the change",
+        "category": "conjure"
+      },
+      {
+        "command": "conjure.keys.showWhy",
+        "title": "Why conjure made this change",
+        "category": "conjure"
+      },
+      {
+        "command": "conjure.keys.undoLast",
+        "title": "Undo the last change",
+        "category": "conjure"
+      },
+      {
+        "command": "spellbook.new",
+        "title": "Generate…",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.fixThis",
+        "title": "Fix this",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.fixHere",
+        "title": "Fix",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.check",
+        "title": "Check the project's rules",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.sync",
+        "title": "Sync regions",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.holes",
+        "title": "List holes",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.undoLast",
+        "title": "Undo the last change",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.testHere",
+        "title": "Test here",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.testFile",
+        "title": "Test this file",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.testAll",
+        "title": "Test the project",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.testAgain",
+        "title": "Test again",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.testFailed",
+        "title": "Test the failed tests again",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.stopTests",
+        "title": "Stop the tests",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.goToTests",
+        "title": "Go to the tests or the code",
+        "category": "spellbook"
+      },
+      {
+        "command": "spellbook.showTestResults",
+        "title": "Show the test results",
+        "category": "spellbook"
+      },
+      {
+        "command": "lackey.keys.do",
+        "title": "Do this",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.keys.goToQuestion",
+        "title": "Go to lackey's question",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.keys.stop",
+        "title": "Stop the running task",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.keys.showDiff",
+        "title": "Show the diff",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.keys.undoTask",
+        "title": "Undo the task",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.keys.journal",
+        "title": "Journal",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.keys.openAnswer",
+        "title": "Open the answer",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.keys.dismiss",
+        "title": "Dismiss",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.keys.label",
+        "title": "Label what you wrote",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.keys.undoLast",
+        "title": "Undo the last change",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.task.show",
+        "title": "Show the task",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.task.open",
+        "title": "Open the file",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.task.goToQuestion",
+        "title": "Go to the question",
+        "category": "lackey"
+      },
+      {
+        "command": "lackey.task.diff",
+        "title": "Show the file's diff",
+        "category": "lackey",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "lackey.task.save",
+        "title": "Save the file",
+        "category": "lackey",
+        "icon": "$(save)"
+      },
+      {
+        "command": "lackey.task.saveAll",
+        "title": "Save all the task's files",
+        "category": "lackey",
+        "icon": "$(save-all)"
+      },
+      {
+        "command": "lackey.task.journal",
+        "title": "Show the task's journal",
+        "category": "lackey",
+        "icon": "$(book)"
+      },
+      {
+        "command": "lackey.task.stop",
+        "title": "Stop the task",
+        "category": "lackey",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "sorcerer.undoLast",
+        "title": "Undo the last change",
+        "category": "sorcerer"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "scry.keys.why",
+        "key": "ctrl+m w",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "scry.keys.why",
+        "key": "ctrl+m s w",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "scry.keys.review",
+        "key": "ctrl+m s r",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "scry.keys.dismiss",
+        "key": "ctrl+m s x",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "scry.keys.list",
+        "key": "ctrl+m s l",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "scry.keys.showCode",
+        "key": "ctrl+m s c",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "conjure.keys.here",
+        "key": "ctrl+m n",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "conjure.keys.here",
+        "key": "ctrl+m c n",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "conjure.keys.tryHarder",
+        "key": "ctrl+m c t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "conjure.keys.undo",
+        "key": "ctrl+m c u",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "conjure.keys.showWhy",
+        "key": "ctrl+m c w",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.new",
+        "key": "ctrl+m g",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.new",
+        "key": "ctrl+m b g",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.fixThis",
+        "key": "ctrl+m f",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.fixHere",
+        "key": "ctrl+m b f",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.check",
+        "key": "ctrl+m b k",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.sync",
+        "key": "ctrl+m b s",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.holes",
+        "key": "ctrl+m b h",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.testHere",
+        "key": "ctrl+m t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.testHere",
+        "key": "ctrl+m b t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.testFile",
+        "key": "ctrl+m shift+t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.testFile",
+        "key": "ctrl+m b shift+t",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.goToTests",
+        "key": "ctrl+m j",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.goToTests",
+        "key": "ctrl+m b j",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.showTestResults",
+        "key": "ctrl+m r",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.showTestResults",
+        "key": "ctrl+m b r",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.do",
+        "key": "ctrl+m a",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.do",
+        "key": "ctrl+m l a",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.stop",
+        "key": "ctrl+m q",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.goToQuestion",
+        "key": "ctrl+m l r",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.stop",
+        "key": "ctrl+m l q",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.showDiff",
+        "key": "ctrl+m l d",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.undoTask",
+        "key": "ctrl+m l z",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.journal",
+        "key": "ctrl+m l j",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.openAnswer",
+        "key": "ctrl+m l o",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.dismiss",
+        "key": "ctrl+m l x",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.keys.label",
+        "key": "ctrl+m l l",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "lackey.task.show",
+        "key": "ctrl+m l t"
+      },
+      {
+        "command": "sorcerer.undoLast",
+        "key": "ctrl+m u",
+        "when": "editorTextFocus"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "conjure.keys.undoLast",
+          "when": "false"
+        },
+        {
+          "command": "spellbook.undoLast",
+          "when": "false"
+        },
+        {
+          "command": "lackey.keys.undoLast",
+          "when": "false"
+        },
+        {
+          "command": "lackey.task.open",
+          "when": "false"
+        },
+        {
+          "command": "lackey.task.goToQuestion",
+          "when": "false"
+        },
+        {
+          "command": "lackey.task.diff",
+          "when": "false"
+        },
+        {
+          "command": "lackey.task.save",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "lackey.task.saveAll",
+          "when": "view == lackey.task && lackey.taskUnsaved",
+          "group": "navigation@1"
+        },
+        {
+          "command": "lackey.task.journal",
+          "when": "view == lackey.task",
+          "group": "navigation@2"
+        },
+        {
+          "command": "lackey.task.stop",
+          "when": "view == lackey.task && lackey.taskRunning",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "lackey.task.diff",
+          "when": "view == lackey.task && viewItem =~ /^lackeyFile\\.(saved|unsaved)$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "lackey.task.save",
+          "when": "view == lackey.task && viewItem == lackeyFile.unsaved",
+          "group": "inline@2"
+        },
+        {
+          "command": "lackey.task.open",
+          "when": "view == lackey.task && viewItem =~ /^lackeyFile\\./",
+          "group": "1_open"
+        },
+        {
+          "command": "lackey.task.goToQuestion",
+          "when": "view == lackey.task && viewItem == lackey.ask",
+          "group": "1_open"
+        }
+      ]
+    },
+    "views": {
+      "explorer": [
+        {
+          "id": "lackey.task",
+          "name": "Lackey task"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "lackey.task",
+        "contents": "No lackey task yet. Ask for something on a line (ctrl+m a), and the task shows here."
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node22 --sourcemap",
+    "compile": "tsc -p .",
+    "lint": "tsc -p . --noEmit && eslint .",
+    "test:unit": "tsc -p . && node --test \"out/test/unit/**/*.test.js\"",
+    "test:e2e": "npm run build && tsc -p . && node out/test/e2e/run.js",
+    "package": "vsce package --no-dependencies"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^11.0.0"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.20.5",
+    "@types/vscode": "1.91.0",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.14.0",
+    "mocha": "^11.8.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.72.1"
+  }
+}
