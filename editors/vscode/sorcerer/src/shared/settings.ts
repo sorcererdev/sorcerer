@@ -15,6 +15,12 @@ export interface SettingsReader {
 // Example: a user's settings.json with only `"scry.path": "/opt/scry"` gives `/opt/scry` for
 // `settingOf(reader, 'scry', 'path')`; once `"sorcerer.scry.path": "/usr/bin/scry"` is set, at
 // any level, that wins.
+//
+// The old name is read only while `package.json` declares it: delete the declaration and the
+// read together. The declaration is what keeps an old `<tool>.path` machine-scoped and in
+// `restrictedConfigurations`; an undeclared key has no scope, so a repository's
+// `.vscode/settings.json` could then choose the program this extension runs
+// (`package.test.ts` checks every read here against the manifest).
 export function settingOf<T>(reader: SettingsReader, tool: Tool, key: string): T | undefined {
   return newSettingOf<T>(reader, tool, key) ?? valueOf<T>(reader, `${tool}.${key}`);
 }

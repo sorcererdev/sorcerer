@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -149,6 +149,33 @@ test('the_path_settings_are_machine_scoped_and_restricted_under_both_names', () 
   const paths = ['scry', 'conjure', 'spellbook', 'lackey'].flatMap(tool => [`sorcerer.${tool}.path`, `${tool}.path`]);
   for (const path of paths) assert.equal(settings[path].scope, 'machine', path);
   assert.deepEqual(manifest.capabilities.untrustedWorkspaces.restrictedConfigurations, paths);
+});
+
+// readsUnderOldNames is every setting the code reads through settingOf, which falls back to the
+// old name, as that old name: `settingOf<boolean>(…, 'spellbook', 'conjureHoles')` is
+// `spellbook.conjureHoles`, and a read whose tool is a variable (`binaryOf`'s `tool, 'path'`) is
+// the key of all four tools.
+function readsUnderOldNames(): string[] {
+  const sources = readdirSync(join(EXTENSION, 'src'), { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.ts'));
+  const reads = sources.flatMap(file => [...readFileSync(join(EXTENSION, 'src', file), 'utf8')
+    .matchAll(/(?<![\w])settingOf<[^>]+>\([^,]+,\s*('?)(\w+)\1,\s*'(\w+)'\)/g)]);
+  return reads.flatMap(([, quote, tool, key]) => (quote ? [tool] : ['scry', 'conjure', 'spellbook', 'lackey']).map(each => `${each}.${key}`));
+}
+
+// settingOf reads an old name, which no manifest declares once its entry is gone: an undeclared
+// key has no scope, so a workspace's settings could set it (`"scry.path": "./evil"` would choose
+// the program the extension runs). So the old name is read only while the manifest declares it.
+test('every_setting_read_under_its_old_name_is_declared_and_a_path_is_restricted', () => {
+  const reads = readsUnderOldNames();
+  assert.ok(reads.includes('scry.path') && reads.includes('spellbook.conjureHoles'), `the reads are found: ${reads}`);
+  for (const old of reads) {
+    assert.ok(OLD_SETTINGS.includes(old), `${old} is read under its old name but is not an old setting (read it with newSettingOf)`);
+    assert.ok(settings[old], `${old} is declared`);
+    if (old.endsWith('.path')) {
+      assert.equal(settings[old].scope, 'machine', old);
+      assert.ok(manifest.capabilities.untrustedWorkspaces.restrictedConfigurations.includes(old), `${old} is restricted`);
+    }
+  }
 });
 
 test('each_old_setting_is_declared_again_as_deprecated_beside_its_new_name', () => {

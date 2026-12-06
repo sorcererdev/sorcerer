@@ -284,7 +284,12 @@ scry shares nothing); `binary` is what `binaryOf` found, or undefined to offer t
 that read the settings and decide what starts: `settings.ts` (`settingOf(reader, tool, key)` reads
 `sorcerer.<tool>.<key>` at any level, folder over workspace over user, and falls back to the old
 name `<tool>.<key>` only when the new one is set nowhere; `newSettingOf` reads only the new name,
-for `enabled`, which had no old one) and `tools.ts`. `Shared` (`src/shared/shared.ts`) is what the
+for the settings that had no old one: `enabled`, scry's `signs` and `text`, spellbook's `window`).
+An old name is read only while `package.json` declares it, which keeps an old `<tool>.path`
+machine-scoped and restricted: an undeclared key has no scope, so a workspace could set it.
+Delete a declaration and its read together; `package.test.ts`
+(`every_setting_read_under_its_old_name_is_declared_and_a_path_is_restricted`) checks every
+`settingOf` read against the manifest. `tools.ts` is the plan. `Shared` (`src/shared/shared.ts`) is what the
 tools hold in common: the one `LastChange` and `isRunning(tool)`, which says from the plan whether
 a tool starts in this window (spellbook asks it whether to offer conjure on a hole). The old
 settings are declared again in `package.json` under "Scry (old names)" and the like, with a
