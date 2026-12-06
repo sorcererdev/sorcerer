@@ -6,9 +6,8 @@ use anyhow::Result;
 
 use crate::adapters::generator_dir::GENERATORS_DIR;
 use crate::adapters::wiring::Wired;
-use crate::domain::sequence::Sequence;
 use crate::usecases::list_generators::{GeneratorSummary, list_generators};
-use crate::usecases::sequence_places::loaded_sequences;
+use crate::usecases::sequence_places::{as_refs, loaded_sequences};
 
 use super::format::columns;
 
@@ -16,7 +15,7 @@ use super::format::columns;
 /// not load is a row starting with `!` and its problem.
 pub(super) fn list(wired: &Wired, out: &mut dyn Write) -> Result<i32> {
     let loaded = loaded_sequences(&wired.sequences);
-    let sequences: Vec<&Sequence> = loaded.iter().collect();
+    let sequences = as_refs(&loaded);
     let generators = list_generators(&wired.generators, &sequences, &wired.project.root);
     if generators.is_empty() {
         writeln!(out, "{}", no_generators_text())?;

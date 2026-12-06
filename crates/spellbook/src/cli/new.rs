@@ -16,7 +16,9 @@ use crate::ports::generators::Generators;
 use crate::ports::workspace::write_refused_text;
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::plan_generation::plan_generation;
-use crate::usecases::sequence_places::{begun_after_apply, loaded_sequences, with_start_note};
+use crate::usecases::sequence_places::{
+    as_refs, begun_after_apply, loaded_sequences, with_start_note,
+};
 
 use super::format::{columns, count, file_row, input_hint_text, notes_text};
 
@@ -60,7 +62,7 @@ fn begun_say_text(wired: &Wired, applied: &AppliedGeneration) -> String {
     };
     let loaded = loaded_sequences(&wired.sequences);
     begun_after_apply(
-        &loaded.iter().collect::<Vec<_>>(),
+        &as_refs(&loaded),
         applied,
         &wired.view,
         &wired.shapes,
@@ -85,7 +87,7 @@ fn planned(wired: &Wired, request: &NewRequest) -> Result<Plan, PlanStop> {
     };
     let plan = plan_generation(&wired.plan_deps(), &generator, &given)?;
     let loaded = loaded_sequences(&wired.sequences);
-    Ok(with_start_note(plan, &loaded.iter().collect::<Vec<_>>()))
+    Ok(with_start_note(plan, &as_refs(&loaded)))
 }
 
 fn print_stop(

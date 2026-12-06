@@ -74,7 +74,6 @@ use crate::domain::aggregate_text::{
 use crate::domain::config::{SPELLBOOK_IS_OFF, spellbook_config};
 use crate::domain::inputs::{Given, InputStop, input_stop_text};
 use crate::domain::plan::{Plan, PlanStop, plan_stop_text};
-use crate::domain::sequence::Sequence;
 use crate::ports::generators::Generators;
 use crate::ports::workspace::{WriteRefused, write_refused_text};
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
@@ -85,7 +84,9 @@ use crate::usecases::list_generators::list_generators;
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
 use crate::usecases::plan_generation::{PlanDeps, plan_generation};
 use crate::usecases::planned_view::PlannedView;
-use crate::usecases::sequence_places::{begun_after_apply, loaded_sequences, with_start_note};
+use crate::usecases::sequence_places::{
+    as_refs, begun_after_apply, loaded_sequences, with_start_note,
+};
 use crate::usecases::sync_regions::{NO_REGIONS, SYNC_GENERATOR, SyncMode};
 
 pub(super) const GENERATORS: &str = "spellbook.generators";
@@ -225,7 +226,7 @@ impl Server {
     fn generators(&self, wired: &Wired) -> Value {
         let mut summaries = Vec::new();
         let loaded_sequences = loaded_sequences(&wired.sequences);
-        let sequences: Vec<&Sequence> = loaded_sequences.iter().collect();
+        let sequences = as_refs(&loaded_sequences);
         for loaded in list_generators(&wired.generators, &sequences, &wired.project.root) {
             match loaded {
                 Ok(summary) => summaries.push(json!(summary)),
@@ -369,7 +370,7 @@ impl Server {
         let plan =
             plan_generation(&deps, &generator, given).map_err(|why| plan_stop_reply(&why))?;
         let loaded = loaded_sequences(&wired.sequences);
-        let plan = with_start_note(plan, &loaded.iter().collect::<Vec<_>>());
+        let plan = with_start_note(plan, &as_refs(&loaded));
         Ok(KeptPlan {
             versions: documents.versions_of(&plan),
             plan,
@@ -532,7 +533,7 @@ impl Server {
         let loaded = loaded_sequences(&wired.sequences);
         let view = self.view_as_edited(wired);
         let said = begun_after_apply(
-            &loaded.iter().collect::<Vec<_>>(),
+            &as_refs(&loaded),
             applied,
             &view,
             &wired.shapes,

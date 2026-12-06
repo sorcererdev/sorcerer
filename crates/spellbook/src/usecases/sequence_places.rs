@@ -19,6 +19,11 @@ pub fn loaded_sequences(sequences: &dyn Sequences) -> Vec<Sequence> {
     sequences.all().into_iter().filter_map(Result::ok).collect()
 }
 
+/// The sequences as the slice of references the functions here take.
+pub fn as_refs(loaded: &[Sequence]) -> Vec<&Sequence> {
+    loaded.iter().collect()
+}
+
 /// The plan with the note of the sequence its generator starts first among its notes; the plan
 /// itself when its generator starts none, or when it is a fix.
 pub fn with_start_note(plan: Plan, sequences: &[&Sequence]) -> Plan {
@@ -64,9 +69,9 @@ pub fn in_sequence_text(sequences: &[&Sequence], generator: &str) -> Option<Stri
     sequences.iter().find_map(|sequence| {
         if sequence.start.as_deref() == Some(generator) {
             return Some(format!(
-                "starts {} ({} steps)",
+                "starts {} ({})",
                 sequence.name,
-                sequence.steps.len()
+                steps_text(sequence.steps.len())
             ));
         }
         let position = sequence
@@ -94,9 +99,9 @@ pub fn start_note_text(sequences: &[&Sequence], generator: &str) -> Option<Strin
         _ => format!(" After this: {}.", names.join(", then ")),
     };
     Some(format!(
-        "This starts {}: {} steps.{after}",
+        "This starts {}: {}.{after}",
         sequence.name,
-        sequence.steps.len()
+        steps_text(sequence.steps.len())
     ))
 }
 
@@ -104,7 +109,20 @@ pub fn start_note_text(sequences: &[&Sequence], generator: &str) -> Option<Strin
 ///
 /// Example: `Routine starts Aggregate (3 steps). Next: Domain model.`
 pub fn begun_text(flow: &str, total: usize, root: &str, first_step: &str) -> String {
-    format!("{root} starts {flow} ({total} steps). Next: {first_step}.")
+    format!(
+        "{root} starts {flow} ({}). Next: {first_step}.",
+        steps_text(total)
+    )
+}
+
+/// A count of steps, in the singular for one.
+///
+/// Example: `1 step`, `3 steps`.
+fn steps_text(count: usize) -> String {
+    match count {
+        1 => "1 step".to_string(),
+        n => format!("{n} steps"),
+    }
 }
 
 /// The sentence for the root a start made, or `None` when the generator starts no sequence (or
