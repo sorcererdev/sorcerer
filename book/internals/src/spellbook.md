@@ -294,7 +294,11 @@ the project's `.sorcerer/`; the `Workspace` port refuses a generator's writes th
 aggregate's record).
 
 `usecases/`: `list_generators.rs` (`GeneratorSummary`, also the editor's picker reply),
-`describe_form.rs` (`describe_form`, `FormDescription`: the form `spellbook.form` replies with),
+`describe_form.rs` (`describe_form`, `FormDescription`: the inputs of the form `spellbook.form`
+replies with), `edit_form.rs` (`form_reply` and `edit_form`, `EditedForm { given, inputs,
+plan_inputs }`: the reply of `spellbook.form` and `spellbook.formEdit`, over `describe_form`;
+`FormPlace { project_root, here }` is where the form is drawn, the root giving the built-in
+`project` as the plan reads it; `plan_inputs` picks what goes to the plan),
 `pick_offer.rs` (`pick_offer`: a picks input's items from the model `before.model(of)` holds,
 without those whose `unless` flag is set, each `made` when its `made` path, filled with
 `Values::with_item`, exists, else `left out` when `remembered` says so, else `new`;
@@ -741,7 +745,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 - `server_config.rs`: `ServerConfig { open, cache, trust, clock }` (`live(env)`; tests give the
   vendored grammars and a clock they move; there is no `wire`, spellbook has no writer).
   `server_state.rs`: `Server` (`publish`, `republish`, `closed`, `trusted`) and `NOT_TRUSTED`.
-- `commands.rs`: the fifteen commands (`spellbook.steps`, `spellbook.check`, `spellbook.status` and `spellbook.next` in `steps.rs`; the four test commands in `test_runs.rs`, see "Tests" below), all through `workspace/executeCommand`, which the product
+- `commands.rs`: the sixteen commands (`spellbook.steps`, `spellbook.check`, `spellbook.status` and `spellbook.next` in `steps.rs`; the four test commands in `test_runs.rs`, see "Tests" below), all through `workspace/executeCommand`, which the product
   takes through `Product::request_later` so an apply can answer once the editor has landed its
   changes (`Server::execute(params, reply)`). Each opens the project
   afresh (config edits need no restart), refuses an untrusted one with a `{ "stop": … }` reply,
@@ -751,7 +755,8 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   |---|---|---|
   | `spellbook.generators` | none | `[GeneratorSummary]` (with `in_sequence`, a sentence or null, from `sequence_places::in_sequence_text`), each input with its `name`, `type`, `prompt`, `label`, `optional`, `allow_new: true` for an enum that takes new names (left out otherwise; the prompt chain offers `new…`) and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
-  | `spellbook.form` | generator, inputs given or edited, `here` (the current file relative to the root, or null) | `FormDescription` (`usecases/describe_form.rs`), below; `{ stop }` only for a generator that does not load |
+  | `spellbook.form` | generator, inputs given or edited (a plain name→text map, as `spellbook.open` gives them), `here` (the current file relative to the root, or null) | `{ inputs, given, plan_inputs }` (`form_reply` in `usecases/edit_form.rs`): `inputs` is `FormDescription`'s (`usecases/describe_form.rs`), below, `given` is built from the inputs sent (`FormGiven::from_given`); `{ stop }` only for a generator that does not load |
+  | `spellbook.formEdit` | generator, `given` (what the last reply carried), `here`, `edit` (`{ input, text }`: a text box or a menu set, `""` emptying it; `FormEdit::read` in `domain/form_edit.rs`) | `{ given, inputs, plan_inputs }` (`edit_form`: the edit added to `given` with `FormGiven::with_value`, then `form_reply`); `{ stop }` for a `given` of another version (`another_version_text`: open the generator again); a malformed-command error for a `given` that is not one or an edit of another shape (the row, flag, pick and tables edits come later) |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
   | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_sentence`, which names the file of a root that is not read) |
   | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given), so only an editor with no window (VS Code) reaches the server |
@@ -798,7 +803,8 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   "flags": { "unique": false, "optional": false }, "problem": "Choose what \"owner\" points
   to." }], "value": "owner:ref", "default_uses": [], "optional": false, "problem": "Choose what
   \"owner\" points to." }`. The editor sends as given only the inputs the person edited, so a
-  default keeps following the inputs it reads until it is typed over; `describe_form` walks the
+  default keeps following the inputs it reads until it is typed over (with `formEdit` that is
+  the server's `given`, below); `describe_form` walks the
   inputs with a fold, each `FormContext::described` over the values before it (`resolve_one`,
   `enum_choices`, `list_read`, `control_of`); an input `asked_when` leaves out is skipped and
   kept as `Values::with_unasked`, and a root input's model is kept for the inputs after it
@@ -809,6 +815,39 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   `format:` section of each list's format line (`format_row`). `cli/new.rs::list_format_text`
   prints the same line after a stop on a list input, so the command line still teaches the comma
   syntax the form never shows.
+
+  **`given` and `plan_inputs`.** The server keeps nothing between requests: what the person has
+  edited travels in the reply as `given` (`domain/form_given.rs`, `FormGiven`), and the editor
+  sends it back with the next edit without reading it. On the wire it is `{ "version": 1,
+  "values": { "model": "task", "plural": "" } }`: each input edited, as text (a list's comma
+  text, a tables input's `address=value` pairs), `""` for one emptied; an input not there was
+  never edited, so its default still follows. `FormGiven::read` takes an empty object as the
+  form before any edit and refuses any `version` but `FORM_GIVEN_VERSION` (1) with
+  `FormGivenStop::AnotherVersion`, which the server answers `{ "stop": "This form was drawn by
+  another spellbook: open the generator again." }`, so a later spellbook can change the shape
+  and an editor holding an old one is told to start over rather than misread. `plan_inputs`
+  (`plan_inputs` in `edit_form.rs`) is what to send to `spellbook.plan` as the form stands,
+  walked in the form's order: every input the person edited (`FormGiven::is_edited`; one
+  emptied goes as `""`, so the plan does not fill its default again), and every other input
+  with a value whose default reads only inputs sent before it (`is_the_plans_value`, over
+  `FormInput.default_uses`; `input_read_as` maps a root's own names such as `root_feature`
+  back to `root`). Everything else is left to the plan. The rule exists because the form
+  works defaults out over the same inputs as the plan but not always over the same values:
+  the form has no `timestamp` (the plan issues it), so a default over it cannot be filled and
+  is empty, and a default that reads *that* input is filled over the empty text. Sending only
+  what reads sent inputs leaves the whole chain to the plan. A choice preselected from `here`
+  has no default and is sent, since `spellbook.plan` has no `here`. Examples: on `shape`,
+  `model` typed `task` then `plural` emptied gives `given` `{ "version": 1, "values": {
+  "model": "task", "plural": "" } }` and `plan_inputs` `{ "model": "task", "plural": "",
+  "style": "plain" }` (`feature`, empty and not edited, is left out). With `stamp` defaulting
+  to `m{= timestamp =}`, `file` to `{= stamp =}_init` and `path` to `src/bistro/{= file =}.py`,
+  the form shows `stamp` empty and `file` as `_init`, and `plan_inputs` is `{}`; the plan makes
+  them `m20261122120000` and `m20261122120000_init`. Once `stamp` is typed `m1`, all three are
+  sent (`m1`, `m1_init`, `src/bistro/m1_init.py`). `spellbook.form`'s `inputs` keep only the
+  names the generator declares (`FormGiven::from_given(given, generator)`, `Generator::has_input`),
+  so a built-in sent there does not travel in `given`; a `formEdit` of an input the generator
+  lacks is a malformed command (`UnknownInput`, `unknown_input_text`: `the generator shape has
+  no input modle`).
 
   **A tables input** has `control: "tables"` (`Control::Tables(TablesShown)`, built by
   `FormContext::tables_read` and `usecases/tables_form.rs`). `value` is the changes as given
