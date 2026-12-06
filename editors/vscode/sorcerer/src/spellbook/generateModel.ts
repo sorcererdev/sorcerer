@@ -298,6 +298,17 @@ export function planCall(state: GenerateState): { state: GenerateState; call: Se
   };
 }
 
+// plansNoLongerShown is, of the plans whose files were shown beside the window, those it no
+// longer shows: their preview tabs would show an older plan's text under the same file name.
+// The plan drawn is kept, and so is every one while no plan reply has come since (an edit
+// leaves the last plan on screen until the next is made).
+// Example: with p1 and p2 shown and the plan p2 drawn, p1.
+export function plansNoLongerShown(state: GenerateState, shown: readonly string[]): string[] {
+  if (!state.plan) return [];
+  const drawnPlan = 'id' in state.plan ? state.plan.id : undefined;
+  return shown.filter(id => id !== drawnPlan);
+}
+
 // How closing the panel ends the window: at once, or, while an apply is out, with the apply's
 // reply. The files are being written then, and what follows an apply (the hole session, the
 // status asked again, a file the apply refused) must still run; only the drawing stops.

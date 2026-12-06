@@ -3535,7 +3535,8 @@ The fields each task has, one per row.               │
    again 250 ms after each change: each file as `+ path (31 lines)`, `~ path (+3 −1)` or `= path
    (exists, skipped)`, then `1 hole to fill`; or the sentence the plan stops with while an input
    has a problem. A click on a file shows it in the column beside: a new file as a read-only
-   preview coloured as its language, a changed one as VS Code's diff. **Apply** (or `ctrl+s`,
+   preview coloured as its language, a changed one as VS Code's diff; once the plan is made
+   again, those tabs close (click the file again to see the new text). **Apply** (or `ctrl+s`,
    `cmd+s` on macOS, while the window is the active tab) applies the plan of what the form shows:
    pressed before that plan has come, it waits for it, and a change you make meanwhile drops it.
    Spellbook keeps a plan ten minutes; when the plan stops, or Apply finds it gone (or a planned

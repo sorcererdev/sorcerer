@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { Latest } from '../shared/latest';
 import {
-  afterReply, callFor, type GeneratorEntry, type GenerateState, nextCall, onPanelClosed, openOn, type PageEvent, pageEventOf, planCall, type ServerCall,
+  afterReply, callFor, type GeneratorEntry, type GenerateState, nextCall, onPanelClosed, openOn, type PageEvent, pageEventOf, planCall, plansNoLongerShown, type ServerCall,
   startState, viewModel, type ViewModel,
 } from './generateModel';
 import { formHtml, pageHtml } from './generatePage';
@@ -183,8 +183,9 @@ class OpenWindow {
   // 1. a server that does not answer the window's commands hands the window to the prompts;
   // 2. an apply that wrote the files ends the window;
   // 3. any other reply goes through the model (which drops one overtaken); a window whose panel
-  //    was closed during its apply then ends; else a form newly drawn has its plan asked after
-  //    the wait, and the call that waited for this reply is sent.
+  //    was closed during its apply then ends; else the previews of a plan no longer shown close,
+  //    a form newly drawn has its plan asked after the wait, and the call that waited for this
+  //    reply is sent.
   private async send(call: ServerCall): Promise<void> {
     const generation = this.state.generation;
     this.busy += 1;
@@ -196,6 +197,7 @@ class OpenWindow {
     const drawnBefore = this.state.formDrawn;
     this.state = afterReply(this.state, generation, reply);
     if (this.panelGone) return this.endedWithoutItsPanel();
+    this.forgetOlderPreviews();
     this.draw();
     if (this.state.formDrawn !== drawnBefore) this.planSoon();
     this.dispatch(nextCall(this.state, this.request.here));
@@ -206,6 +208,14 @@ class OpenWindow {
   private askPlanIfDue(): void {
     const asked = planCall(this.state);
     if (asked) this.dispatch(asked);
+  }
+
+  // forgetOlderPreviews closes the preview tabs of the plans the window no longer shows.
+  private forgetOlderPreviews(): void {
+    for (const id of plansNoLongerShown(this.state, [...this.shownPlans])) {
+      this.shownPlans.delete(id);
+      void this.previews.forget(id);
+    }
   }
 
   // planSoon asks the plan once the form has been quiet for 250 ms (a later change takes a newer

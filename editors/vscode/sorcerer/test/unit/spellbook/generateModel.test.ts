@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  afterReply, callFor, type FormInput, type GenerateState, nextCall, onPanelClosed, openOn, pageEventOf, planCall, planDue, startState, viewModel, windowOrPrompts,
+  afterReply, callFor, type FormInput, type GenerateState, nextCall, onPanelClosed, openOn, pageEventOf, planCall, planDue, plansNoLongerShown, startState, viewModel, windowOrPrompts,
 } from '../../../src/spellbook/generateModel';
 import type { PageEdit } from '../../../src/spellbook/generateEdits';
 import type { Plan } from '../../../src/spellbook/plan';
@@ -159,6 +159,22 @@ test('closing_the_panel_while_an_apply_is_out_ends_the_window_with_the_apply', (
   // refused files) still runs once the reply comes
   const applying = callFor(planned, { apply: true }, HERE).state;
   assert.equal(onPanelClosed(applying), 'end with the apply');
+});
+
+test('the_previews_of_a_plan_made_again_are_no_longer_shown', () => {
+  // a file of p1 was shown beside; a row is added and the plan is made again as p2
+  const asked = planCall(drawn())!;
+  const first = afterReply(asked.state, asked.state.generation, PLAN);
+  assert.deepEqual(plansNoLongerShown(first, ['p1']), []);
+  const edited = callFor(first, { edit: { input: 'model', text: 'task' } }, HERE).state;
+  assert.deepEqual(plansNoLongerShown(edited, ['p1']), [], 'kept while the new plan is being made');
+  const replied = afterReply(edited, edited.generation, formReply(GIVEN_1, [text('model', { value: 'task' })]));
+  const again = planCall(replied)!;
+  const second = afterReply(again.state, again.state.generation, { ...PLAN, id: 'p2' });
+  assert.deepEqual(plansNoLongerShown(second, ['p1', 'p2']), ['p1']);
+  // a plan that stopped shows no file
+  const stopped = afterReply(again.state, again.state.generation, { stop: 'Model is missing' });
+  assert.deepEqual(plansNoLongerShown(stopped, ['p1']), ['p1']);
 });
 
 test('the_plan_lists_each_file_as_the_plan_preview_words_it', () => {

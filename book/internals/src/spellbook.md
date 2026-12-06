@@ -1880,7 +1880,9 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   `retainContextWhenHidden`: when it is shown again (`onDidChangeViewState`) the page is drawn
   anew from the state. It sends the model's calls to the folder's client (`serverOf`), asks the
   plan 250 ms after a form is drawn (a `Latest` ticket from `src/shared/latest.ts`), shows a
-  planned file beside it (`PlanPreviews.showOneFile`), keeps the recent generators in the
+  planned file beside it (`PlanPreviews.showOneFile`; after each reply, `forgetOlderPreviews`
+  closes the tabs of the plans `plansNoLongerShown` names, so a tab never shows an older plan's
+  text), keeps the recent generators in the
   workspaceState key `sorcerer.spellbook.recentGenerators` (`recentGenerators.ts`, no cap), and
   ends with the apply's reply. A panel closed while the apply is out (`onPanelClosed` in the
   model says `end with the apply`) does not end the window: `panelClosed` marks it `panelGone`,
