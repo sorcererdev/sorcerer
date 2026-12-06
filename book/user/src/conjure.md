@@ -66,16 +66,18 @@ fulfilled by the test file alone), the note's line still comes out of the functi
 step that changes nothing leaves the note.
 Only notes in or above the function being changed go; a note elsewhere stays.
 
-**VS Code.** The `Conjure` extension (`editors/vscode/conjure`) starts `conjure lsp` for each
-workspace folder. It finds the binary from the `conjure.path` setting (user settings only; a
-workspace's settings cannot choose the program it runs), then `PATH`, `~/.cargo/bin` and
-`~/.local/bin`; with none, it offers to download its own version's binary, checked against its
-checksum, as the Scry extension does. The actions are in the quick-fix menu (`Ctrl+.`), the
+**VS Code.** The **Sorcerer** extension (`sorcererdev.sorcerer`, `editors/vscode/sorcerer`, which
+replaces the Conjure extension `sorcererdev.conjure`) starts `conjure lsp` for each workspace
+folder. It finds the binary from the `sorcerer.conjure.path` setting (or its old name,
+`conjure.path`; user settings only, so a workspace's settings cannot choose the program it runs),
+then `PATH`, `~/.cargo/bin` and `~/.local/bin`; with none it starts no conjure, unless
+`sorcerer.conjure.enabled` is `on`, when it offers to download its own version's binary, checked
+against its checksum, as it does for scry (see [Editors](editor.md#vs-code)). The actions are in the quick-fix menu (`Ctrl+.`), the
 marks in the Problems panel and, for a conjured change, as a green gutter icon and an
 overview-ruler tick. The keys are the Neovim plugin's, after `ctrl+m` on every system
 (`ctrl` is Control on macOS too): `ctrl+m n` (and `ctrl+m c n`) conjure (do the next step), `ctrl+m c t` try the
 change again with more effort, `ctrl+m c u` undo conjure's change, `ctrl+m c w` why conjure made this change, and
-`ctrl+m u` undo the last change when conjure made it; a line with no such action says so in the
+`ctrl+m u` undo the last change when conjure made it (the latest change of any tool, then the one before); a line with no such action says so in the
 status bar. In the Command Palette they are under **conjure** (**conjure: Next step**). On
 Windows and Linux the chord replaces VS Code's "Toggle Tab Key Moves Focus" (`ctrl+m`); rebind
 any of them in Keyboard Shortcuts (search `conjure.keys`).

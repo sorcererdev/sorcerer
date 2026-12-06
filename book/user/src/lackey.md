@@ -68,7 +68,7 @@ Everything a newcomer needs, in order. The rest of this chapter is reference.
    }
    ```
 
-   VS Code: install the **Lackey** extension (`code --install-extension sorcererdev.lackey`).
+   VS Code: install the **Sorcerer** extension (`code --install-extension sorcererdev.sorcerer`).
    More in [In Neovim](#in-neovim) and [In VS Code](#in-vs-code).
 
 6. **Your first offer.** Open a file of a code language sorcerer ships ([Languages](languages.md);
@@ -417,13 +417,16 @@ answered: put it in your status line to see it there. `:checkhealth sorcerer` ch
 
 ## In VS Code
 
-Install the **Lackey** extension (`sorcererdev.lackey`) from the Extensions view (the
-Marketplace), or `code --install-extension sorcererdev.lackey`. VS Code forks such as VSCodium
-and Cursor use Open VSX, which does not list Lackey yet: install the `.vsix` attached to the
-release (0.3.0 and every release after) with `codium --install-extension lackey-<version>.vsix`, or build it
-from a clone (`npx @vscode/vsce package` in `editors/vscode/lackey`). It finds `lackey` from the `lackey.path` user setting, then your
-PATH, `~/.cargo/bin` and `~/.local/bin`; with none it offers to download the release of its own
-version (checked against its sha256), or says the install line above, once per version.
+Install the **Sorcerer** extension (`sorcererdev.sorcerer`, which replaces the Lackey extension
+`sorcererdev.lackey`) from the Extensions view (the Marketplace), or `code --install-extension
+sorcererdev.sorcerer`. VS Code forks such as VSCodium and Cursor get it from Open VSX, which lists
+it too. Each release also attaches the `.vsix` (`codium --install-extension
+sorcerer-<version>.vsix`), or build it from a clone (`npm ci && npm run package` in
+`editors/vscode/sorcerer`). It finds `lackey` from the `sorcerer.lackey.path` user setting (or its
+old name, `lackey.path`), then your PATH, `~/.cargo/bin` and `~/.local/bin`; with none it starts
+no lackey and says nothing, unless `sorcerer.lackey.enabled` is `on`, when it offers to download
+the release of its own version (checked against its sha256), or says the install line above, once
+per version (see [Editors](editor.md#vs-code)).
 
 It starts one `lackey lsp` per workspace folder, for every file under it, and sends each of
 your edits at once (so a task never writes over what you typed a moment ago). Marks are VS

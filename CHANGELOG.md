@@ -23,6 +23,21 @@ A root's own line says what to do next, and a start says it begins a sequence.
   steps. After this: …`, and after the apply `Workout starts Aggregate (4 steps). Next: Domain
   model.` is said.
 
+### VS Code
+
+- **One extension, Sorcerer (`sorcererdev.sorcerer`), in place of four.** Scry, Conjure,
+  Spellbook and Lackey are one extension now, on the Marketplace and on Open VSX. The four old
+  ones update to empty extensions that install Sorcerer; uninstall them once it is there. Every
+  command id and key is kept. Settings move to `sorcerer.<tool>.<key>` (`scry.path` is
+  `sorcerer.scry.path`); the old names are still read while the new one is unset.
+  `sorcerer.<tool>.enabled` says which tools run: `whenInstalled` (the default: each tool whose
+  program is found), `on` (also offers the download) or `off`. The first start sets `on` for each
+  tool whose old extension was installed. An old extension that has not updated yet keeps its
+  tool from starting in Sorcerer, with a warning (on every start until it is gone) and an
+  **Uninstall** button. `ctrl+m u` is one chord: it undoes the latest change of any tool, and
+  pressed again the change of the tool before. The release attaches `sorcerer-<version>.vsix`,
+  and CI uploads it as the `sorcerer-vsix` artifact.
+
 ## 0.16.3 — 2026-12-05
 
 Fixes from the demo dry run: lackey changes only its own files whole, conjure works on any line and follows `conjure:` notes, claims are re-checked when their code changes.

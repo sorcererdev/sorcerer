@@ -3453,13 +3453,15 @@ scheme's diagnostic groups (`SorcererTestPassed`, `SorcererTestFailed`, … to o
 
 ## In VS Code
 
-The **Spellbook** extension (`sorcererdev.spellbook`) does what the Neovim plugin does. Install it
-from the Marketplace (`code --install-extension sorcererdev.spellbook`; forks get it from Open
-VSX) and the program with `sorcerer-spellbook-installer` or `cargo install sorcerer-spellbook`.
-The extension finds `spellbook` as scry's and conjure's find theirs (the `spellbook.path` user
-setting, then `PATH`, `~/.cargo/bin`, `~/.local/bin`); with none it tells you that install line.
-It starts one `spellbook lsp` per workspace folder; the server's log is the Output channel
-**Spellbook**.
+The **Sorcerer** extension (`sorcererdev.sorcerer`, which replaces the Spellbook extension
+`sorcererdev.spellbook`) does what the Neovim plugin does. Install it from the Marketplace
+(`code --install-extension sorcererdev.sorcerer`; forks get it from Open VSX) and the program
+with `sorcerer-spellbook-installer` or `cargo install sorcerer-spellbook`. The extension finds
+`spellbook` as it finds scry and conjure (the `sorcerer.spellbook.path` user setting, then `PATH`,
+`~/.cargo/bin`, `~/.local/bin`, then the one it downloaded); with none it starts no spellbook and
+says nothing, unless `sorcerer.spellbook.enabled` is `on`, when it offers to download it (see
+[Editors](editor.md#vs-code)). It starts one `spellbook lsp` per workspace folder; the server's log
+is the Output channel **Spellbook**.
 
 `ctrl+m g` (or `ctrl+m b g`, or **spellbook: Generate…** in the Command Palette) runs the same steps as `:Spellbook new`
 in the folder of the file you are in (with no file open and several folders, it asks which):
@@ -3484,20 +3486,20 @@ in the folder of the file you are in (with no file open and several folders, it 
    marks in Problems (Information, source `spellbook`, code `hole`). The status bar says
    `spellbook: wrote 2 files`; when a hole session follows (step 5) the session's line says the
    holes, otherwise the end line goes on `· 3 holes, marked (Problems)`, or
-   `· ctrl+m n to conjure the first` when the Conjure extension is installed: a hole's line offers **Conjure here** like any line in
-   a function. With `spellbook.conjureHoles` on, the extension runs conjure on the first hole for
+   `· ctrl+m n to conjure the first` when conjure runs too: a hole's line offers **Conjure here** like any line in
+   a function. With `sorcerer.spellbook.conjureHoles` on, the extension runs conjure on the first hole for
    you, and no hole session starts.
 5. **Fill the holes, like snippet placeholders.** The opened file's holes become VS Code's own
    snippet placeholders: the first is selected, typing replaces it, `Tab` moves to the next hole
    and `Shift+Tab` back, `Esc` leaves. These are VS Code's snippet keys, so a binding you gave
    them is kept. A hole grows with what you type. The status bar says where you are: `hole 1 of
    3 · field: its first input · type to replace · Tab next · ctrl+m n conjure` (the conjure part
-   when the Conjure extension is here; the last hole says `Tab done`). Moving out of every hole
+   when conjure runs too; the last hole says `Tab done`). Moving out of every hole
    (`Tab` on the last, a click elsewhere) ends the session: `spellbook: holes done`, or
    `spellbook: holes done · 1 more in cancel_table__test.py (Problems)` when another file has
    holes (fill that one by its marks). The file shows as changed as soon as the session starts,
    although its text is what was written; save when the holes are filled, which is also when
-   their marks go. `spellbook.holeSession` off gives the end line instead
+   their marks go. `sorcerer.spellbook.holeSession` off gives the end line instead
    (`3 holes, marked (Problems)`).
 
 The command also takes arguments, so a keybinding can skip questions:
@@ -3528,7 +3530,7 @@ The looks: a hole's mark draws a `◇` in the gutter, a blue tick in the overvie
 placeholder tinted as VS Code tints a snippet's tab stop (the theme's
 `editor.snippetTabstopHighlightBackground`); the plan preview's placeholders have the same tint. A
 rule finding is VS Code's own squiggle in its severity's colour. A conjured change is the green
-`✦` the Conjure extension draws.
+`✦` conjure draws.
 
 `ctrl+m b h` (**spellbook: List holes**) runs `spellbook holes --json` in the folder's root and
 lists the holes still open in a picker (`field · src/a.py:3 · its first input`); the one you
@@ -3548,9 +3550,14 @@ way. `spellbook doctor` is the command line's; the extension has no doctor of it
 
 | setting | default | what it does |
 |---|---|---|
-| `spellbook.path` | `""` | the `spellbook` binary, from your user settings only (not in Restricted Mode) |
-| `spellbook.conjureHoles` | `false` | after **Spellbook: New**, run conjure on the first hole (needs the Conjure extension) |
-| `spellbook.holeSession` | `true` | after **Spellbook: New**, the opened file's holes as snippet placeholders; off: only marked |
+| `sorcerer.spellbook.enabled` | `"whenInstalled"` | start spellbook when its program is found; `"on"`: also offer the download when it is not; `"off"`: never |
+| `sorcerer.spellbook.path` | `""` | the `spellbook` binary, from your user settings only (not in Restricted Mode) |
+| `sorcerer.spellbook.conjureHoles` | `false` | after **Spellbook: New**, run conjure on the first hole (needs conjure running) |
+| `sorcerer.spellbook.holeSession` | `true` | after **Spellbook: New**, the opened file's holes as snippet placeholders; off: only marked |
+| `sorcerer.spellbook.saveBeforeTest` | `true` | save the file before a test run (see [Tests in VS Code](#tests-in-vs-code)) |
+
+Each setting is still read under its old name (`spellbook.path`, `spellbook.conjureHoles`,
+`spellbook.holeSession`, `spellbook.saveBeforeTest`) while the new one is unset.
 
 ### Fixes in VS Code
 
@@ -3581,7 +3588,7 @@ results (also `ctrl+m b t`, `ctrl+m b shift+t`, `ctrl+m b j`, `ctrl+m b r`). The
 Test the project, Test again, Test the failed tests again and Stop the tests. The results are
 a read-only document beside the code, drawn as the run goes, coloured with your theme's testing
 colours, each place a link and long output folded. Failures are in the Problems panel. The file is
-saved first (`spellbook.saveBeforeTest`, on by default).
+saved first (`sorcerer.spellbook.saveBeforeTest`, on by default).
 
 ## The files it writes
 

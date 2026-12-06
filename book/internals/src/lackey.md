@@ -1041,7 +1041,9 @@ the task's state is `running` or `asking`.
 rewrites, by extmark id, only the marks in buffers a window shows; `working.animate = false`
 stops it.
 
-**VS Code** (`editors/vscode/lackey/`). `src/extension.ts` starts one `lackey lsp` per
+**VS Code** (`editors/vscode/sorcerer/src/lackey/`, part of the one extension; see
+[Editor keys](lsp.md#editor-keys) for its layout; paths below are under `src/lackey/` unless they
+name `src/shared/`). `startLackey(context, shared, binary)` in `src/lackey/start.ts` starts one `lackey lsp` per
 workspace folder (`startFor`, every file under the folder) with `initializationOptions: {
 drawsWorking: true, handles: [...], keys: keysByName(KEYS) }` (the `ctrl+m l o` chord as
 `openAnswer`, so a long answer's mark names it). VS Code's client holds a whole-text `didChange` back up
@@ -1084,15 +1086,14 @@ in `src/marks.ts`) draws the gutter sparkle on diagnostics of source `lackey`, c
 offer and the labels) and `src/keyActions.ts` (`vscode.executeCodeActionProvider` at the
 cursor; the labels in a QuickPick) make the commands of `ctrl+m a`, `ctrl+m q` and the
 `ctrl+m l` group, `lackey.keys.*`, named apart from the server's `lackey.*` commands, which the
-language client registers. `ctrl+m u` after a task is `src/undoLast.ts` (see [the
+language client registers. `ctrl+m u` after a task is `src/shared/undoLast.ts` (see [the
 host](lsp.md#editor-keys)): the `workspace` middleware's `handleApplyEdit` remembers the task's
-edits, and the undo runs *Undo this task* on the mark of code `task` nearest the last one. `binary.ts`,
-`download.ts`, `offer.ts`, `working.ts` and `inline.ts` are byte-identical copies of scry's and
-conjure's (CI `diff`s them; `Working` also shows a `$(sync~spin)` status bar item from the pure
+edits, and the undo runs *Undo this task* on the mark of code `task` nearest the last one. `src/shared/binary.ts`,
+`download.ts`, `offer.ts`, `working.ts` and `inline.ts` are the ones scry and conjure use
+(`Working` also shows a `$(sync~spin)` status bar item from the pure
 `statusText` while anything is drawn, or a product's own sentence given to `say`; the tests
 read only the text now, `statusShown`, since a history would grow with each clock tick; and leaves the grey text still, since cycling every
-editor's decorations ten times a second costs more than it shows); with no binary it offers the release of its own version, as scry's
-does, or says the installer line (`INSTALL_LINE`) once per version. Permission questions are the language client's own
+editor's decorations ten times a second costs more than it shows); with no binary (and `sorcerer.lackey.enabled` set to `on`) it offers the release of its own version, as for scry, or says the installer line (`INSTALL_LINE`) once per version. Permission questions are the language client's own
 `window/showMessageRequest` handler, a notification with buttons; a closed one answers `null`,
 which the server reads as `Answer::Closed`, a deny.
 
@@ -1164,9 +1165,10 @@ labelled replies (answers, a task's reports, its quick and open questions; `inli
 from `jev/`. A question with no recording scores nothing, so until the coordinator records the
 corpus by hand (`LACKEY_RECORD=jev`, refused in CI) the passing scores are 0.
 
-The VS Code extension (`editors/vscode/lackey/`): `npm run test:unit` covers the pure
-files (`keys`, `marks`, `ghost`, `diff`, `taskView`, the copies, and `package.test.ts`: the manifest, the
-chords, the version). `npm run test:e2e` (`test/e2e/run.ts`) makes a git
+The VS Code extension (`editors/vscode/sorcerer/`): `npm run test:unit` covers the pure
+files (`test/unit/lackey/`: `keys`, `marks`, `ghost`, `diff`, `taskView`; `test/unit/shared/`; and
+`package.test.ts`: the manifest, the chords, the version). `npm run test:e2e` (`test/e2e/run.ts`;
+`SORCERER_E2E_SUITES=lackey` runs this suite alone) makes a git
 project with `cart.py`, its config naming `lackey-fake-claude` as the `claude` runner,
 trusts it in a config directory of the run's own, and launches VS Code with the real `lackey
 lsp`. The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server. `test/e2e/lackey.test.ts` writes the fake's script (`FAKE_LACKEY_SCRIPT`) before
@@ -1184,4 +1186,4 @@ and the header `kept`; then a question: it waits on the instruction's line (no J
 it under the instruction, an answer typed under it gets the hint `ctrl+m a sends it`, typing
 sends nothing, `ctrl+m a` on the answer sends it (the fake's log holds `the person answered:
 …`, word for word), and the question and the answer leave the buffer when the task is done.
-CI's `vscode` job runs it on ubuntu (under `xvfb-run`) and windows.
+CI's `vscode` job runs it on ubuntu (under `xvfb-run`) and windows, with the other suites.

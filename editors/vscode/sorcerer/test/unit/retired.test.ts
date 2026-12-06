@@ -35,11 +35,15 @@ test('each_stub_has_the_workspace_version_and_its_old_name', () => {
   }
 });
 
-test('each_stub_has_no_main_and_no_activation_events', () => {
+// a stub runs nothing and adds nothing: no code (neither `main` nor `browser`), no activation
+// and no commands, keys or settings of its own, which would clash with sorcererdev.sorcerer's
+test('each_stub_has_no_code_no_activation_and_no_contributions', () => {
   for (const stub of stubs()) {
     const manifest = manifestOf(stub);
     assert.equal(manifest.main, undefined, stub);
+    assert.equal(manifest.browser, undefined, stub);
     assert.equal(manifest.activationEvents, undefined, stub);
+    assert.equal(manifest.contributes, undefined, stub);
   }
 });
 

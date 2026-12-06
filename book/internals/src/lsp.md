@@ -224,11 +224,40 @@ what a line offers.
   `M.defaults()` is the `keys` table of setup, `M.setup` binds the keys of the tools that are on
   and names the groups for which-key (`name_groups`), and `M.unknown()` is what `:checkhealth
   sorcerer` lists as no key's name.
-- **VS Code**: each extension's `package.json` `contributes.keybindings` (one entry a chord, so
-  a command can have two: `ctrl+m n` and `ctrl+m c n`) and `contributes.commands` (category =
-  the product), pinned by a unit test to `KEYS` in its `src/keys.ts`. scry's two keys that are
-  no code action are `src/reviewKeys.ts`: review this file now sends `scry.review` to the
-  folder's client, list findings opens Problems.
+- **VS Code**: one extension, `editors/vscode/sorcerer/` (`sorcererdev.sorcerer`), runs all four
+  tools. Its `package.json` `contributes.keybindings` has one entry a chord (so a command can have
+  two: `ctrl+m n` and `ctrl+m c n`) and `contributes.commands` has category = the product, pinned
+  by a unit test to `KEYS` in each tool's `src/<tool>/keys.ts` (`test/unit/<tool>/keys.test.ts`).
+  scry's two keys that are no code action are `src/scry/reviewKeys.ts`: review this file now
+  sends `scry.review` to the folder's client, list findings opens Problems.
+
+**The extension's layout.** `src/extension.ts` `activate` is the whole start, in three steps:
+`turnOnToolsOfOldExtensionsOnce` (the first activation, guarded by the globalState key
+`sorcerer.migrated`, writes `sorcerer.<tool>.enabled: "on"` to the user's settings for each tool
+whose old extension, `sorcererdev.<tool>`, is installed); then the plan, `toolsToStart` in
+`src/shared/tools.ts`, which is pure and gives each tool one `Start`: `blockedByOldExtension` when
+the old extension still runs (its `packageJSON` has a `main`; a retired stub has none, see
+`oldExtensionRunning`), else `skip` for `off`, `run` when the binary was found, `offerDownload` for
+`on` without one and `skip` for `whenInstalled` without one; then each step in order
+(`startedStep`): a blocked tool shows `oldExtensionRunningText` with an **Uninstall** button and
+registers none of its commands (VS Code throws on an id registered twice, which would fail the
+whole activation), and a started one goes through `startedOnItsOwn`, so a start that throws is
+said and the tools after it still start. Each tool's code is `src/<tool>/`, and its entry point is
+`start<Tool>(context, shared, binary)` in `src/<tool>/start.ts` (`startScry(context, binary)`:
+scry shares nothing); `binary` is what `binaryOf` found, or undefined to offer the download.
+`src/shared/` holds the code the tools share, once each: `binary.ts` (`candidates`, `find`),
+`download.ts`, `offer.ts`, `working.ts`, `inline.ts`, `lastChange.ts`, `undoLast.ts`, and two
+that read the settings and decide what starts: `settings.ts` (`settingOf(reader, tool, key)` reads
+`sorcerer.<tool>.<key>` at any level, folder over workspace over user, and falls back to the old
+name `<tool>.<key>` only when the new one is set nowhere; `newSettingOf` reads only the new name,
+for `enabled`, which had no old one) and `tools.ts`. `Shared` (`src/shared/shared.ts`) is what the
+tools hold in common: the one `LastChange` and `isRunning(tool)`, which says from the plan whether
+a tool starts in this window (spellbook asks it whether to offer conjure on a hole). The old
+settings are declared again in `package.json` under "Scry (old names)" and the like, with a
+`deprecationMessage`, so VS Code still reads them for `settingOf`. The retired extensions are
+`editors/vscode/retired/<tool>/`: a `package.json` with no `main`, no `activationEvents`, no
+`contributes` and `extensionPack: ["sorcererdev.sorcerer"]`, so updating one installs Sorcerer
+and runs nothing (`test/unit/retired.test.ts`).
 
 **Tests.** `t` (the tests for the code under the cursor), `T` (the file's tests), `j` (go to the
 tests and back) and `r` (show or hide the results) sit right under the prefix, and again in
@@ -238,7 +267,7 @@ so it can show a list when there are several places and open a file not there ye
 `spellbook.testResults`. The results are drawn by spellbook's server
 (`sorcerer/testRun`, see [Spellbook](spellbook.md#tests)); the editors only lay the lines out and
 colour each role: sorcerer.nvim's `lua/sorcerer/spellbook_tests.lua` (the `spellbook://tests`
-buffer), VS Code's spellbook extension (a read-only `spellbook-tests:results` document).
+buffer), VS Code's `src/spellbook/testCommands.ts` (a read-only `spellbook-tests:results` document).
 
 **Undo the last change** crosses the tools. Neovim: `lua/sorcerer/last_change.lua` wraps
 Neovim's `workspace/applyEdit` handler once (`M.setup`) and remembers each edit conjure, lackey
@@ -247,11 +276,16 @@ after; back-to-back lackey edits are one task), the latest last; `M.undo` asks t
 the latest back: conjure's `conjure: Undo` and lackey's `lackey: Undo this task` on the mark
 (code `change`, code `task`) nearest the change, through `keys.lua`'s `M.actions_on_row` and
 `M.run_command`, or Neovim's undo in each buffer spellbook changed while its `changedtick` is
-unchanged. The edits a tool lands while it undoes are not remembered. VS Code: the extensions
-cannot see each other, so each remembers its own tool's last change (`src/undoLast.ts`,
-`LastChange`, fed by the language client's `workspace.handleApplyEdit` middleware, over the pure
-`src/lastChange.ts`) and sets the shared context `sorcerer.lastChange` to its tool; `ctrl+m u` is
-bound in each extension under `sorcerer.lastChange == <tool>` (and `!sorcerer.lastChange`, which
-says there is nothing to undo), so the chord reaches the tool that changed the code last.
-`lastChange.ts` and `undoLast.ts` are byte-identical copies in conjure, lackey and spellbook, and
-CI's `vscode` job `diff`s them.
+unchanged. The edits a tool lands while it undoes are not remembered. VS Code: one `LastChange`
+(`src/shared/undoLast.ts`, over the pure `src/shared/lastChange.ts`) lives in `Shared`, and each
+tool's language client feeds it through the `workspace.handleApplyEdit` middleware
+(`shared.lastChange.handleApplyEdit(UNDO_BY)`, where `UndoBy` says how that tool undoes: the
+action's title on its mark, or VS Code's own undo). It keeps at most one change a tool, oldest
+first (`withLanded`: a tool's new change replaces its earlier one and goes last), and sets the
+context `sorcerer.lastChange` to the tool of the latest. `ctrl+m u` is one binding,
+`sorcerer.undoLast` under `editorTextFocus`; it takes back the latest change and drops it, so the
+next press takes back the change of the tool before. `registerUndoLast` registers
+`sorcerer.undoLast` and the old ids (`conjure.keys.undoLast`, `spellbook.undoLast`,
+`lackey.keys.undoLast`, hidden from the palette) whatever starts, except the id of a tool whose
+old extension still runs (`undoLastCommands`): that one is left to the old extension, which
+registers it itself. `LastChange.said()` keeps each line a `ctrl+m u` showed, for the e2e test.
