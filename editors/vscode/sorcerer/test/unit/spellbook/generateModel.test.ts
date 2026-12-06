@@ -120,11 +120,35 @@ test('apply_before_the_plan_of_the_last_edit_waits_for_it_and_a_later_edit_drops
   assert.equal(again.applyWanted, false);
 });
 
-test('a_plan_that_stops_shows_its_sentence_and_apply_does_nothing', () => {
+test('a_plan_that_stops_shows_its_sentence_and_apply_applies_nothing_and_asks_again', () => {
   const asked = planCall(drawn())!;
   const stopped = afterReply(asked.state, asked.state.generation, { stop: 'Model is missing' });
   assert.deepEqual(viewModel(stopped).plan, { stop: 'Model is missing' });
-  assert.equal(callFor(stopped, { apply: true }, HERE).call, undefined);
+  assert.equal(planDue(stopped), false);
+  const again = callFor(stopped, { apply: true }, HERE);
+  assert.equal(again.call, undefined, 'nothing is applied');
+  assert.equal(viewModel(again.state).plan, undefined, 'the stop is forgotten');
+  assert.deepEqual(planCall(again.state)?.call, { command: 'spellbook.plan', arguments: ['command', { plural: 'tasks' }] });
+});
+
+test('apply_on_a_plan_that_stopped_forgets_it_and_the_plan_is_due_again', () => {
+  // the plan is shown, and the apply stops: the server no longer keeps the plan
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  const applying = callFor(planned, { apply: true }, HERE).state;
+  const gone = afterReply(applying, applying.generation, { stop: 'that plan is gone (plans last ten minutes); make it again' });
+  assert.deepEqual(viewModel(gone).plan, { stop: 'that plan is gone (plans last ten minutes); make it again' });
+  assert.equal(planDue(gone), false);
+  // Apply again asks for the plan, and applies nothing until the new plan is shown
+  const again = callFor(gone, { apply: true }, HERE);
+  assert.equal(again.call, undefined);
+  assert.equal(again.state.plan, undefined);
+  assert.equal(planDue(again.state), true);
+  const replanned = planCall(again.state)!;
+  assert.equal(replanned.call.command, 'spellbook.plan');
+  const shown = afterReply(replanned.state, replanned.state.generation, { ...PLAN, id: 'p2' });
+  assert.equal(nextCall(shown, HERE).call, undefined, 'the new plan is shown, not applied');
+  assert.deepEqual(callFor(shown, { apply: true }, HERE).call, { command: 'spellbook.apply', arguments: ['p2'] });
 });
 
 test('the_plan_lists_each_file_as_the_plan_preview_words_it', () => {

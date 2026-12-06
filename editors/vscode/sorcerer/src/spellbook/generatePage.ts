@@ -200,10 +200,11 @@ function optionHtml(choice: ChoiceView): string {
 }
 
 // planHtml is the plan: a button per file (a click shows it beside), the holes to fill, the
-// notes and Apply; or the sentence the plan stopped with; or a word while it is made.
+// notes and Apply; or the sentence the plan stopped with and a button that makes it again (it
+// posts Apply, which on a stopped plan asks for the plan); or a word while it is made.
 function planHtml(plan: PlanView | undefined): string {
   if (!plan) return '<p class="waiting">Making the plan…</p>';
-  if ('stop' in plan) return `<p class="problem" data-key="stop">${escaped(plan.stop)}</p>`;
+  if ('stop' in plan) return `<p class="problem" data-key="stop">${escaped(plan.stop)}</p><button type="button" class="link" data-apply>Make the plan again</button>`;
   const files = plan.files.map(file => `<li data-key="file:${escaped(file.path)}"><button type="button" class="file" data-show-file="${escaped(file.path)}">${escaped(file.line)}</button></li>`);
   const notes = plan.notes.map(note => `<p class="note">${escaped(note)}</p>`).join('');
   return `<ul class="files">${files.join('')}</ul><p class="holes">${escaped(plan.holes)}</p>${notes}`

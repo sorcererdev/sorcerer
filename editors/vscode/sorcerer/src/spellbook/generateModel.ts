@@ -185,7 +185,8 @@ export function openOn(state: GenerateState, generator: string, inputs: Record<s
 // callFor is what one page event does: the state after it, and the call it asks, if any.
 // 1. a pick asks the generator's form; `change` goes back to the list;
 // 2. an edit is sent with the `given` of the last reply, or waits while a form reply is out;
-// 3. Apply applies the plan when it is the plan of the form shown, else waits for it;
+// 3. Apply applies the plan when it is the plan of the form shown, else waits for it; on a plan
+//    that stopped it asks for the plan again;
 // 4. the filter, the focus and `new…` only change what is drawn; a focus already held changes
 //    nothing, and the same state comes back (the panel then draws nothing);
 // 5. while an apply is out, only the filter and the focus are taken: the files are being
@@ -246,13 +247,15 @@ function formEditCall(state: GenerateState, edit: PageEdit, here: string | null)
   };
 }
 
-// applied asks `spellbook.apply` when the plan shown is the plan of the form shown; a plan that
-// stopped, or a form that stopped, applies nothing (its sentence is on screen); otherwise Apply
-// waits for the plan.
+// applied asks `spellbook.apply` when the plan shown is the plan of the form shown; a form that
+// stopped applies nothing (its sentence is on screen); otherwise Apply waits for the plan.
+// Apply on a plan that stopped (or an apply that stopped: the server keeps a plan ten minutes)
+// applies nothing and forgets it, so the plan is due again and the panel asks it at once; the
+// new plan is shown, and applied only by the next Apply.
 function applied(state: GenerateState): { state: GenerateState; call?: ServerCall } {
   if (state.asked === 'apply' || !state.picked || state.formStop !== undefined) return { state };
   if (!planIsCurrent(state)) return { state: { ...state, applyWanted: true } };
-  if (!state.plan || 'stop' in state.plan) return { state };
+  if (!state.plan || 'stop' in state.plan) return { state: { ...state, plan: undefined, planFor: undefined } };
   const options = state.openFirstHole === false ? [{ open_first_hole: false }] : [];
   return {
     state: { ...state, generation: state.generation + 1, asked: 'apply', applyWanted: false },

@@ -1832,7 +1832,11 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   reply comes its `given` is taken, its form is not drawn (the person has typed since), and
   `nextCall` sends the waiting edit with that `given`. An Apply before the plan of the form shown
   waits (`applyWanted`) and an edit drops it; a form that stopped applies nothing, and `planFor`
-  is set only when a plan reply is taken, so an overtaken plan never counts as the form's. While an
+  is set only when a plan reply is taken, so an overtaken plan never counts as the form's. Apply
+  on a plan that stopped (a plan's stop, or an apply's: the server keeps a plan ten minutes and
+  hands it out once) applies nothing and forgets the plan and `planFor`, so the plan is due again;
+  the panel's `handle` then asks it at once (`askPlanIfDue`), and the page's **Make the plan
+  again** is a `data-apply` button. The new plan is drawn, never applied by that Apply. While an
   apply is out only the filter and the focus are taken. `viewModel(state)` is what the page draws
   (`follows <uses>` while an input is not in `edited`, the menu's `(none)` and `new…`, a root's
   `read.lines`, `Problem: …` or the help, the plan worded by `fileItems` in `plan.ts`), and

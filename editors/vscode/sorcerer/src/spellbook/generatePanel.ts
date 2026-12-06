@@ -134,12 +134,13 @@ class OpenWindow {
   }
 
   // handle does what a page event says: closing and showing a file are the panel's, the rest
-  // goes through the model.
+  // goes through the model. An Apply that left the form with no plan is asked the plan at once.
   handle(event: PageEvent): void {
     if (this.closed) return;
     if ('close' in event) return this.close();
     if ('showFile' in event) return void this.showFile(event.showFile);
     this.dispatch(callFor(this.state, event, this.request.here));
+    if ('apply' in event) this.askPlanIfDue();
   }
 
   view(): ViewModel {
@@ -184,6 +185,13 @@ class OpenWindow {
     this.draw();
     if (this.state.formDrawn !== drawnBefore) this.planSoon();
     this.dispatch(nextCall(this.state, this.request.here));
+  }
+
+  // askPlanIfDue asks the plan now when the form drawn has none (Apply on a plan that stopped,
+  // or pressed inside the 250 ms wait); the wait then finds nothing due.
+  private askPlanIfDue(): void {
+    const asked = planCall(this.state);
+    if (asked) this.dispatch(asked);
   }
 
   // planSoon asks the plan once the form has been quiet for 250 ms (a later change takes a newer

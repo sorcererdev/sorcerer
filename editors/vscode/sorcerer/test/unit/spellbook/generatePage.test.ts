@@ -76,6 +76,11 @@ test('the_plan_lists_files_as_the_server_words_them', () => {
   assert.match(formHtml({ ...VIEW, plan: { stop: 'Owner is missing' } }), /<p class="problem" data-key="stop">Owner is missing<\/p>/);
 });
 
+test('a_plan_that_stopped_offers_to_make_it_again', () => {
+  const html = formHtml({ ...VIEW, plan: { stop: 'that plan is gone (plans last ten minutes); make it again' } });
+  assert.match(html, /<p class="problem" data-key="stop">that plan is gone \(plans last ten minutes\); make it again<\/p><button type="button" class="link" data-apply>Make the plan again<\/button>/);
+});
+
 test('the_generator_list_has_the_filter_and_a_button_each', () => {
   const html = formHtml({ filter: 'cr', generators: [{ id: 'crud', name: 'CRUD', summary: 'A whole resource' }], form: [], help: '' });
   assert.match(html, /<input id="filter" type="text" data-filter value="cr"/);

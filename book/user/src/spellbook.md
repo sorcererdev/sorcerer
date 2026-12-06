@@ -3538,7 +3538,10 @@ The fields each task has, one per row.               │
    preview coloured as its language, a changed one as VS Code's diff. **Apply** (or `ctrl+s`,
    `cmd+s` on macOS, while the window is the active tab) applies the plan of what the form shows:
    pressed before that plan has come, it waits for it, and a change you make meanwhile drops it.
-   `Esc` closes the window and writes nothing. Hidden behind another tab and shown again, the
+   Spellbook keeps a plan ten minutes; when the plan stops, or Apply finds it gone (or a planned
+   file changed since), the sentence is shown with **Make the plan again**. That button, or
+   Apply's key, asks for the plan again without changing an input, and shows it: nothing is
+   written until you apply the new plan. `Esc` closes the window and writes nothing. Hidden behind another tab and shown again, the
    window comes back as you left it.
 4. **Apply.** The server writes the files, opens the first at its first hole and puts the hole
    marks in Problems (Information, source `spellbook`, code `hole`). The status bar says
