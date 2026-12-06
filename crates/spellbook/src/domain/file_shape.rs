@@ -40,6 +40,9 @@ pub struct FileShape {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeShape {
     pub name: String,
+    /// The line the type starts on, counted from 1. A `#[derive]` or comment above it does not
+    /// count: `#[derive(Debug)]` on line 3 and `pub struct Workout` on line 4 gives 4.
+    pub line: u32,
     pub public: Visibility,
     pub generic: Generics,
     pub form: TypeForm,

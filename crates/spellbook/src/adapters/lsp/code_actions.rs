@@ -41,7 +41,7 @@ use crate::domain::generator::Generator;
 use crate::domain::model_conventions::ModelConventions;
 use crate::domain::step_status::Trusted;
 use crate::ports::generators::Generators;
-use crate::usecases::find_aggregates::{is_under_roots, root_in_file};
+use crate::usecases::find_aggregates::{RootInFile, is_under_roots, root_in_file};
 use crate::usecases::fixes_for::{FixOffer, built_in_fix_offer, fixes_for};
 use crate::usecases::planned_view::PlannedView;
 
@@ -149,7 +149,7 @@ impl Server {
             return Vec::new();
         };
         let steps = match &read {
-            Ok(root) => step_actions(wired, root),
+            Ok(root) => step_actions(wired, &root.name),
             Err(_) => Vec::new(),
         };
         std::iter::once(model_action(file, read))
@@ -184,10 +184,10 @@ fn model_action_wanted(params: &CodeActionParams) -> bool {
 }
 
 /// The model action of a file: its command reads the file and shows what was read.
-fn model_action(file: &Path, read: Result<String, NotAnAggregate>) -> CodeActionOrCommand {
+fn model_action(file: &Path, read: Result<RootInFile, NotAnAggregate>) -> CodeActionOrCommand {
     let written = forward_slashes(file);
     let title = match read {
-        Ok(root) => what_i_read_title(&root),
+        Ok(root) => what_i_read_title(&root.name),
         Err(_) => why_not_read_title(file),
     };
     CodeActionOrCommand::CodeAction(CodeAction {

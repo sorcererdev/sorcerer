@@ -205,6 +205,7 @@ impl<'r, 't> ShapeReading<'r, 't> {
                 .words
                 .visibility(self.part_text(found, SHAPE_PUBLIC).as_deref()),
             generic: generics_of(found, SHAPE_GENERICS),
+            line: found.node.start_position().row as u32 + 1,
             name,
             form,
             methods,
