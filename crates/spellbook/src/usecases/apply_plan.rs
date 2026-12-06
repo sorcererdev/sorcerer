@@ -9,8 +9,8 @@ use sorcerer_core::domain::unit::units_of;
 
 use crate::domain::plan::{FileStatus, Plan, PlannedFile};
 use crate::domain::record::{
-    OpenHole, RecordedUnit, UnitsOfText, UnitsWritten, WrittenEarlier, open_holes_of, record_of,
-    sorted_open_holes, units_written,
+    RecordedUnit, UnitsOfText, UnitsWritten, WrittenEarlier, holes_after_generation, open_holes_of,
+    record_of, units_written,
 };
 use crate::ports::clock::Clock;
 use crate::ports::generation_store::GenerationStore;
@@ -135,13 +135,8 @@ pub fn apply_plan(
     }
     let with_holes: Vec<String> = changed.iter().chain(&written).cloned().collect();
     let placed = open_holes_of(&plan, &with_holes);
-    deps.holes.change(&mut |saved| {
-        let open = remembered_outside(saved, &written)
-            .into_iter()
-            .chain(placed.iter().cloned())
-            .collect();
-        sorted_open_holes(open)
-    })?;
+    deps.holes
+        .change(&mut |saved| holes_after_generation(saved, &written, &placed))?;
     Ok(AppliedGeneration {
         plan,
         changed,
@@ -200,16 +195,6 @@ fn units_written_to(
         &units_in(&file.before),
         earlier,
     )
-}
-
-/// The remembered holes that are not in a file just written whole. A new file replaces whatever
-/// was remembered of a file at its path: a file deleted by hand keeps its rows (a stash may bring
-/// it back), so a second generation writing it again would otherwise list each hole twice.
-fn remembered_outside(saved: Vec<OpenHole>, written: &[String]) -> Vec<OpenHole> {
-    saved
-        .into_iter()
-        .filter(|hole| !written.contains(&hole.file))
-        .collect()
 }
 
 /// The plan's changed files, every one and those this apply wrote to disk itself (the others

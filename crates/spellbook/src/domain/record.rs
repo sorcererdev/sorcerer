@@ -399,6 +399,29 @@ fn holes_in(holes: &[Hole], files: &[String]) -> Vec<Hole> {
         .collect()
 }
 
+/// The holes to remember after a generation: the saved ones, but with no row in a file written
+/// whole (the new file replaces whatever was remembered at its path) and none for a hole the
+/// generation places again (same file and name: the old row, filled or not, is the stale one),
+/// then the places the generation left.
+///
+/// Example: `handle` was filled in `a.txt`, and a later generation changes `a.txt` and places
+/// `handle` again: the old `handle` row goes, so `handle` is listed once.
+pub fn holes_after_generation(
+    saved: Vec<OpenHole>,
+    written: &[String],
+    placed: &[OpenHole],
+) -> Vec<OpenHole> {
+    let placed_again = |hole: &OpenHole| {
+        placed
+            .iter()
+            .any(|new| new.file == hole.file && new.name == hole.name)
+    };
+    let kept = saved
+        .into_iter()
+        .filter(|hole| !written.contains(&hole.file) && !placed_again(hole));
+    sorted_open_holes(kept.chain(placed.iter().cloned()).collect())
+}
+
 /// Open holes in the order `spellbook holes` lists them: by file, then line, then name.
 pub fn sorted_open_holes(mut holes: Vec<OpenHole>) -> Vec<OpenHole> {
     holes.sort_by(|a, b| (&a.file, a.line, &a.name).cmp(&(&b.file, b.line, &b.name)));
@@ -410,6 +433,45 @@ mod tests {
     use super::*;
     use sorcerer_core::domain::fingerprint::fingerprint;
     use sorcerer_core::domain::unit::{Span, UnitKind};
+
+    fn saved_hole(file: &str, name: &str, line: u32, generation: &str) -> OpenHole {
+        OpenHole {
+            generation: generation.into(),
+            generator: "g".into(),
+            file: file.into(),
+            line,
+            name: name.into(),
+            kind: "text".into(),
+            instruction: "x".into(),
+            guide: None,
+            placeholder: "todo_x".into(),
+            edges: String::new(),
+            frame: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_hole_placed_again_in_a_changed_file_is_remembered_once() {
+        let saved = vec![
+            saved_hole("a.txt", "handle", 5, "first"),
+            saved_hole("a.txt", "field", 3, "first"),
+            saved_hole("b.txt", "handle", 9, "first"),
+        ];
+        let placed = vec![saved_hole("a.txt", "handle", 7, "second")];
+        let after = holes_after_generation(saved, &[], &placed);
+        let rows: Vec<(&str, &str, u32)> = after
+            .iter()
+            .map(|hole| (hole.file.as_str(), hole.name.as_str(), hole.line))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("a.txt", "field", 3),
+                ("a.txt", "handle", 7),
+                ("b.txt", "handle", 9)
+            ]
+        );
+    }
 
     fn unit(text: &str, name: &str, start: u32, end: u32) -> Unit {
         let span = Span { start, end };

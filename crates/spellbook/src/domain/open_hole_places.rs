@@ -9,22 +9,29 @@ pub const NEARBY_LINES: u32 = 20;
 
 /// The line (from 1) where the hole's placeholder is now, or `None` when it is gone. A
 /// placeholder that says `hole <name>:` is found by that text anywhere in the file, nearest the
-/// recorded line first; a short one (`todo_field`) is looked for as a whole word on the recorded
-/// line, then on the lines around it, at most [`NEARBY_LINES`] away.
+/// recorded line first. A short one (`todo_field`) must stand between the same signs as when it
+/// was written. On the recorded line that is all it takes, so editing the rest of the line does
+/// not close the hole; on any other line it must also stand in a line that still holds the pieces
+/// of the line it was written in (`OpenHole::frame`). With those pieces it is looked for
+/// anywhere in the file, nearest the recorded line first, so it is found again however far the
+/// lines moved. A hole recorded with no
+/// pieces (an old `holes.json`) is looked for only on the recorded line and the lines around it,
+/// at most [`NEARBY_LINES`] away.
 ///
 /// Example: `todo_field` recorded at line 10 and now on line 12 (two lines were added above) is
-/// open at 12; once someone writes `id: str` there, it is gone.
+/// open at 12; once someone writes `id: str` there, it is gone, and when they undo that after
+/// adding 30 more lines above, it is open at 42 again.
 pub fn still_open(hole: &OpenHole, text: &str) -> Option<u32> {
     let lines: Vec<&str> = text.lines().collect();
     let marker = format!("hole {}:", hole.name);
     let marked = hole.placeholder.contains(&marker);
+    let whole_file = u32::try_from(lines.len()).unwrap_or(u32::MAX);
     let (needle, reach) = if marked {
-        (
-            marker.as_str(),
-            u32::try_from(lines.len()).unwrap_or(u32::MAX),
-        )
-    } else {
+        (marker.as_str(), whole_file)
+    } else if hole.frame.is_empty() {
         (hole.placeholder.as_str(), NEARBY_LINES)
+    } else {
+        (hole.placeholder.as_str(), whole_file)
     };
     // A short placeholder also has to stand between the same signs as when it was written, so
     // `()` in `Result<(), E>` is not the `()` of `pub id: (),`.
@@ -38,6 +45,31 @@ pub fn still_open(hole: &OpenHole, text: &str) -> Option<u32> {
                 && (marked || *line == hole.line || row_has_the_pieces(row, &hole.frame))
         })
     })
+}
+
+/// For each hole and the line it was found on (`None` when it was not), the line it keeps: a
+/// line two holes of the same file, name and placeholder were both found on belongs to the one
+/// whose recorded line is nearer, and the other keeps `None`. Two holes recorded on the same
+/// line keep it both.
+///
+/// Example: `field` recorded at lines 1 and 2, the first one filled in: both are found at line 2,
+/// and line 2 stays with the second, which was recorded there.
+pub fn lines_kept(found: &[(&OpenHole, Option<u32>)]) -> Vec<Option<u32>> {
+    let distance = |hole: &OpenHole, line: u32| hole.line.abs_diff(line);
+    found
+        .iter()
+        .map(|(hole, line)| {
+            let line = (*line)?;
+            let outdone = found.iter().any(|(other, other_line)| {
+                *other_line == Some(line)
+                    && other.file == hole.file
+                    && other.name == hole.name
+                    && other.placeholder == hole.placeholder
+                    && distance(other, line) < distance(hole, line)
+            });
+            (!outdone).then_some(line)
+        })
+        .collect()
 }
 
 /// Whether the row holds the frame's pieces in order, spaces left out. A short placeholder found

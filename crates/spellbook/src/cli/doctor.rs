@@ -225,8 +225,8 @@ fn holes_row(project: &Project) -> Result<String, String> {
     match store.read().map_err(|e| e.to_string())? {
         Snapshot::Absent => Ok("no holes.json yet".into()),
         Snapshot::Current(file) => Ok(format!(
-            "holes.json version 1, {} at the last look",
-            count(file.holes.len(), "open hole", "open holes")
+            "holes.json version 1, {} saved, filled ones too",
+            count(file.holes.len(), "hole", "holes")
         )),
         Snapshot::Unreadable(why) => Err(format!("holes.json cannot be read: {why}")),
     }
