@@ -6,6 +6,7 @@ import { startHoleSession } from './holeSession';
 import { type ApplyReply, type Asker, type Given, newFlow, type Server, type Stop } from './newFlow';
 import { registerFix } from './fixCommand';
 import { registerSync } from './syncCommand';
+import { settingOf } from '../shared/settings';
 import type { Shared } from '../shared/shared';
 import { BEFORE_SCHEME, PLAN_SCHEME, PlanPreviews } from './planPreview';
 import type { LanguageClient } from 'vscode-languageclient/node';
@@ -66,16 +67,16 @@ function serverOf(client: LanguageClient): Server {
 
 // finish ends what New began, after the server has written the files and asked the editor to
 // show the first hole:
-// 1. with stops, `spellbook.holeSession` on and `spellbook.conjureHoles` off, the first hole's
-//    file (once shown) becomes a hole session;
+// 1. with stops, `sorcerer.spellbook.holeSession` on and `sorcerer.spellbook.conjureHoles` off,
+//    the first hole's file (once shown) becomes a hole session;
 // 2. the end line is said always; with a session it counts no holes (the session says them);
-// 3. with `spellbook.conjureHoles` on, conjure fills the first hole.
+// 3. with `sorcerer.spellbook.conjureHoles` on, conjure fills the first hole.
 // The end line is `ended(written, holes)`: a fix says its own.
 export async function finish(folder: vscode.WorkspaceFolder, reply: ApplyReply, asker: Asker,
   ended: (written: number, holes: number) => string, shared: Shared): Promise<void> {
-  const settings = vscode.workspace.getConfiguration('spellbook');
-  const conjureHoles = settings.get<boolean>('conjureHoles', false);
-  const sessionWanted = settings.get<boolean>('holeSession', true) && !conjureHoles;
+  const settings = vscode.workspace.getConfiguration();
+  const conjureHoles = settingOf<boolean>(settings, 'spellbook', 'conjureHoles') ?? false;
+  const sessionWanted = (settingOf<boolean>(settings, 'spellbook', 'holeSession') ?? true) && !conjureHoles;
   const started = sessionWanted && (reply.stops ?? []).length > 0 && await holeSessionStarted(folder, reply.stops ?? [], reply.changed ?? [], shared.isRunning('conjure'));
   const holes = reply.holes.filter(hole => hole.source === 'placeholder').length;
   vscode.window.setStatusBarMessage(ended(reply.written.length, holesOnEndLine(started, holes)), 10_000);

@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import type { SorcererTestApi } from '../../src/extension';
+import { applyPlan, previewOpen } from './spellbookPlan';
 
 // until is the value of `look` once it is not undefined, polling for at most `ms`.
 async function until<T>(what: string, look: () => T | undefined | Promise<T | undefined>, ms = 20_000): Promise<T> {
@@ -46,35 +47,6 @@ function rowOfText(whole: string, text: string): number {
 // spellbook diagnostics of URI
 function spellbookMarks(uri: vscode.Uri): vscode.Diagnostic[] {
   return vscode.languages.getDiagnostics(uri).filter(d => d.source === 'spellbook');
-}
-
-// whether a tab still shows a plan preview (a document, or the right side of a diff)
-function previewOpen(): boolean {
-  return vscode.window.tabGroups.all.some(g => g.tabs.some(t =>
-    (t.input instanceof vscode.TabInputText && t.input.uri.scheme === 'spellbook-plan')
-    || (t.input instanceof vscode.TabInputTextDiff && t.input.modified.scheme === 'spellbook-plan')));
-}
-
-// applyPlan answers the plan's pick with its first item (Apply), then waits for the command
-// DONE to end. The pick opens only after the preview is shown, and an accept sent before it
-// opens is lost, so the accept is sent again until the preview closes (the pick has answered).
-// Each stage fails on its own, naming where it stopped.
-async function applyPlan(done: Thenable<unknown>, said: [string, string][]): Promise<void> {
-  let ended = false;
-  const command = Promise.resolve(done).finally(() => { ended = true; });
-  command.catch(() => undefined);
-  let accepts = 0;
-  const deadline = Date.now() + 30_000;
-  while (previewOpen() && !ended) {
-    if (Date.now() > deadline) assert.fail(`the plan's pick did not answer ${accepts} accepts\nsaid: ${JSON.stringify(said)}`);
-    await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
-    accepts += 1;
-    await new Promise(r => setTimeout(r, 500));
-  }
-  if (accepts > 1) console.log(`the plan's pick answered after ${accepts} accepts`);
-  await until('the command to end after Apply', () => (ended ? true : undefined), 60_000)
-    .catch(err => { throw new Error(`${String(err)}\nsaid: ${JSON.stringify(said)}`); });
-  await command;
 }
 
 // The suite: run by the ubuntu and windows CI jobs and by hand (npm run test:e2e).

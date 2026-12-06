@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import * as vscode from 'vscode';
 import { type ApplyWorkspaceEditParams, type ApplyWorkspaceEditRequest, type ApplyWorkspaceEditResult, CancellationToken } from 'vscode-languageclient/node';
-import { LAST_CHANGE, nearestLine, NOTHING_TO_UNDO, type Place, placesOf, undoneText } from './lastChange';
+import { LAST_CHANGE, nearestLine, NOTHING_TO_UNDO, type Place, placesOf, undoneText, withLanded } from './lastChange';
 
 // how long after an undo starts the server's edits are that undo, not a change of their own
 const UNDO_WINDOW_MS = 5000;
@@ -26,13 +26,18 @@ interface Landed {
   versions: Map<string, number>;
 }
 
-// LastChange remembers the last change any of the extension's servers landed (its edits through
-// `workspace/applyEdit`), says whose it was in the `sorcerer.lastChange` context, and undoes it
-// on `ctrl+m u`. A lackey task lands many edits: each one moves the change to its latest place,
-// and the task's mark is found nearest it. A change by one tool replaces the change of another:
-// `ctrl+m u` takes back the latest of them.
+// LastChange remembers the latest change each of the extension's servers landed (its edits
+// through `workspace/applyEdit`), in the order they landed, says whose is the latest in the
+// `sorcerer.lastChange` context, and undoes it on `ctrl+m u`. A lackey task lands many edits:
+// each one moves the change to its latest place, and the task's mark is found nearest it.
+// `ctrl+m u` takes back the latest change of all; the next `ctrl+m u` the latest change of the
+// tool that changed the code before it.
+//
+// Example: conjure fills a function, then spellbook's New writes a file. The first `ctrl+m u`
+// takes back spellbook's change, the second conjure's.
 export class LastChange {
-  private latest: Landed | undefined;
+  // the changes that can be taken back, oldest first, at most one per tool (see withLanded)
+  private landedChanges: Landed[] = [];
   // per tool, until when its server's edits are an undo it was asked for, not a change of its own
   private undoingUntil = new Map<string, number>();
 
@@ -54,21 +59,26 @@ export class LastChange {
       return;
     }
     const versions = new Map(places.map(place => [place.uri, documentOf(place.uri)?.version ?? -1]));
-    this.latest = { by, places, versions };
-    void vscode.commands.executeCommand('setContext', LAST_CHANGE, by.tool);
+    this.landedChanges = withLanded(this.landedChanges, { by, places, versions });
+    this.sayWhoseIsLatest();
   }
 
-  // undo takes the last change back and says whose it was; with none, it says so.
+  private sayWhoseIsLatest(): void {
+    void vscode.commands.executeCommand('setContext', LAST_CHANGE, this.landedChanges.at(-1)?.by.tool);
+  }
+
+  // undo takes the latest change back and says whose it was; with none, it says so. A change
+  // that cannot be taken back stays the latest, and the warning says why.
   async undo(): Promise<void> {
-    const latest = this.latest;
+    const latest = this.landedChanges.at(-1);
     if (!latest) {
       vscode.window.setStatusBarMessage(NOTHING_TO_UNDO, 4000);
       return;
     }
     const undone = latest.by.title ? await this.undoByAction(latest, latest.by.title) : await this.undoInFiles(latest);
     if (!undone) return;
-    this.latest = undefined;
-    void vscode.commands.executeCommand('setContext', LAST_CHANGE, undefined);
+    this.landedChanges = this.landedChanges.filter(change => change !== latest);
+    this.sayWhoseIsLatest();
     vscode.window.setStatusBarMessage(undoneText(latest.by.tool, basename(vscode.Uri.parse(undone.uri).fsPath), undone.line), 6000);
   }
 

@@ -1,8 +1,6 @@
-import { homedir } from 'node:os';
 import * as vscode from 'vscode';
 import { LanguageClient, type LanguageClientOptions, type ServerOptions, State } from 'vscode-languageclient/node';
-import { candidates, find, isExecutable } from '../shared/binary';
-import { assetUrl, binDir, install, releaseBase, releaseSize, targetFor } from '../shared/download';
+import { assetUrl, install, releaseBase, releaseSize, targetFor } from '../shared/download';
 import { registerConjuredMarks } from './conjuredMarks';
 import { Working } from '../shared/inline';
 import { registerKeys } from './keyActions';
@@ -70,16 +68,15 @@ async function stopFor(folder: vscode.WorkspaceFolder): Promise<void> {
   workings.delete(key);
 }
 
-// startConjure starts `conjure lsp` for each workspace folder with the binary it finds (see
-// candidates); with none, it offers to download this extension's version of conjure and starts
-// once that is in place. The offer is not awaited: VS Code need not wait for the user.
-export function startConjure(context: vscode.ExtensionContext, shared: Shared): ConjureTestApi {
+// startConjure starts `conjure lsp` for each workspace folder with `binary`, the one activate
+// found (see binaryOf in extension.ts); with none, it offers to download this extension's version
+// of conjure and starts once one is in place. The offer is not awaited: VS Code need not wait for
+// the user.
+export function startConjure(context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): ConjureTestApi {
   registerKeys(context);
   registerConjuredMarks(context);
   const version = String(context.extension.packageJSON.version);
   const storage = context.globalStorageUri.fsPath;
-  const setting = vscode.workspace.getConfiguration('conjure').get<string>('path', '');
-  const binary = find(candidates('conjure', setting, process.env, homedir(), process.platform, binDir(storage, version)), isExecutable);
   if (binary) serve(context, binary, shared);
   else void offerDownload(context, version, storage).then(downloaded => downloaded && serve(context, downloaded, shared));
   // for the end-to-end tests: what is drawn now

@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { ExecuteCommandRequest, type LanguageClient } from 'vscode-languageclient/node';
+import { settingOf } from '../shared/settings';
 import { placesAction, type TestsForAnswer } from './testPlaces';
 import {
   applyNotification, Coalescer, documentText, EMPTY_RESULTS, foldsOf, fromResults, linksOf, rangesByRole, ROLES, type ResultLine, type ResultsModel,
@@ -246,9 +247,9 @@ class Tests {
   }
 }
 
-// saveBeforeTest saves the editor's file when the `spellbook.saveBeforeTest` setting (on) says
-// so and it has unsaved changes: the run reads the file from disk.
+// saveBeforeTest saves the editor's file when the `sorcerer.spellbook.saveBeforeTest` setting (on)
+// says so and it has unsaved changes: the run reads the file from disk.
 async function saveBeforeTest(editor: vscode.TextEditor | undefined): Promise<void> {
-  const wanted = vscode.workspace.getConfiguration('spellbook').get<boolean>('saveBeforeTest', true);
+  const wanted = settingOf<boolean>(vscode.workspace.getConfiguration(), 'spellbook', 'saveBeforeTest') ?? true;
   if (wanted && editor?.document.isDirty && editor.document.uri.scheme === 'file') await editor.document.save();
 }

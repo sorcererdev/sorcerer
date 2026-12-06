@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import type { SorcererTestApi } from '../../src/extension';
+import { applyPlan } from './spellbookPlan';
 
 // until is the value of `look` once it is not undefined, polling for at most `ms`.
 async function until<T>(what: string, look: () => T | undefined | Promise<T | undefined>, ms = 20_000): Promise<T> {
@@ -38,17 +39,60 @@ function whatConjureKept(ws: string): string {
   }
 }
 
+// messagesSaid is what the extension and its servers say from now on (busy, not trusted, …), for
+// a failure message; nothing is shown.
+function messagesSaid(): string[] {
+  const said: string[] = [];
+  for (const name of ['showInformationMessage', 'showWarningMessage', 'showErrorMessage'] as const) {
+    (vscode.window as unknown as Record<string, unknown>)[name] = (text: string) => {
+      said.push(text);
+      return Promise.resolve(undefined);
+    };
+  }
+  return said;
+}
+
+// conjureFills runs Conjure here on a.py's first line and waits for the change and its mark.
+async function conjureFills(uri: vscode.Uri, said: string[]): Promise<void> {
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(doc);
+  await run(await until('the Conjure here action', () => actionTitled(uri, 'Conjure here')));
+  await until('conjure\'s change and its mark', () => (doc.getText().includes('return x + 1')
+    && vscode.languages.getDiagnostics(uri).some(d => d.source === 'conjure') ? true : undefined), 60_000)
+    .catch(err => { throw new Error(`${String(err)}\nsaid: ${JSON.stringify(said)}`); });
+}
+
+// spellbookNotes runs Spellbook: New with the suite's `note` generator, its note `tidy`, applies
+// the plan, and waits for the line in b.py's buffer. b.py is open first: spellbook lands a
+// change in the editor (where it can be undone) only in a file the editor has open, and writes
+// any other to disk.
+async function spellbookNotes(api: NonNullable<SorcererTestApi['spellbook']>, b: vscode.Uri): Promise<void> {
+  await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(b));
+  const said: [string, string][] = [];
+  const answers: Record<string, unknown> = {
+    pickGenerator: async (gs: { id: string }[]) => gs.find(g => g.id === 'note'),
+    askText: async () => 'tidy',
+    say: (level: string, text: string) => { said.push([level, text]); },
+  };
+  api.useAsker(answers);
+  const done = vscode.commands.executeCommand('spellbook.new');
+  await until('the diff of the plan', () => vscode.window.tabGroups.all.flatMap(g => g.tabs)
+    .find(t => t.input instanceof vscode.TabInputTextDiff && t.input.modified.scheme === 'spellbook-plan'), 60_000)
+    .catch(err => { throw new Error(`${String(err)}\nsaid: ${JSON.stringify(said)}`); });
+  await applyPlan(done, said);
+  assert.deepEqual(said, []);
+  await until('the note in b.py', () => (textOf(b)?.includes('notes.append("tidy")') ? true : undefined), 30_000);
+}
+
+// the text of URI's open document, or undefined when it is not open
+function textOf(uri: vscode.Uri): string | undefined {
+  return vscode.workspace.textDocuments.find(d => d.uri.toString() === uri.toString())?.getText();
+}
+
 // The fake-claude suite: run by the ubuntu and windows CI jobs and by hand (npm run test:e2e).
 describe('conjure (fake claude)', () => {
   it('Conjure here lands in the buffers, marks the changed line, and Undo puts it back, within 20 s', async () => {
-    // the messages the server says (busy, not trusted, …), for a failure message
-    const said: string[] = [];
-    for (const name of ['showInformationMessage', 'showWarningMessage', 'showErrorMessage'] as const) {
-      (vscode.window as unknown as Record<string, unknown>)[name] = (text: string) => {
-        said.push(text);
-        return Promise.resolve(undefined);
-      };
-    }
+    const said = messagesSaid();
     const api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).conjure!;
     const ws = process.env.CONJURE_E2E_WS!;
     const uri = vscode.Uri.file(join(ws, 'a.py'));
@@ -84,5 +128,29 @@ describe('conjure (fake claude)', () => {
       .catch(err => { throw new Error(`${String(err)}\nmarks: ${JSON.stringify(vscode.languages.getDiagnostics().flatMap(([, ds]) => ds.map(d => d.message)))}\nsaid: ${JSON.stringify(said)}\n${whatConjureKept(ws)}`); });
     await run(undo);
     await until('the buffer back at pass', () => (doc.getText() === 'def f(x):\n    pass\n' ? true : undefined));
+  });
+
+  it('one_ctrl_m_u_undoes_the_latest_change_whichever_tool_made_it', async () => {
+    const said = messagesSaid();
+    const api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).spellbook!;
+    const ws = process.env.CONJURE_E2E_WS!;
+    const a = vscode.Uri.file(join(ws, 'a.py'));
+    const b = vscode.Uri.file(join(ws, 'b.py'));
+    await conjureFills(a, said);
+    await spellbookNotes(api, b);
+
+    await vscode.commands.executeCommand('sorcerer.undoLast');
+    // `undo` acts on the focused window; a test window without the keyboard (a locked screen)
+    // ignores it, and spellbook's own e2e covers that step
+    if (vscode.window.state.focused) {
+      await until('b.py back without the note', () => (textOf(b) === 'notes = []\n' ? true : undefined), 5000);
+    } else {
+      console.log('the window has no keyboard focus: spellbook\'s undo is not checked');
+    }
+    assert.ok(textOf(a)?.includes('return x + 1'), 'the first ctrl+m u leaves conjure\'s change');
+
+    await vscode.commands.executeCommand('sorcerer.undoLast');
+    await until('a.py back at pass', () => (textOf(a) === 'def f(x):\n    pass\n' ? true : undefined), 20_000)
+      .catch(err => { throw new Error(`${String(err)}\na.py: ${JSON.stringify(textOf(a))}\nsaid: ${JSON.stringify(said)}`); });
   });
 });

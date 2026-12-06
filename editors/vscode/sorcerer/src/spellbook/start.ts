@@ -1,9 +1,7 @@
-import { homedir } from 'node:os';
 import * as vscode from 'vscode';
 import { ExecuteCommandRequest, LanguageClient, type LanguageClientOptions, type ServerOptions, ShowMessageNotification } from 'vscode-languageclient/node';
-import { candidates, find, isExecutable } from '../shared/binary';
 import { registerCheck } from './checkCommand';
-import { assetUrl, binDir, install, releaseBase, releaseSize, targetFor } from '../shared/download';
+import { assetUrl, install, releaseBase, releaseSize, targetFor } from '../shared/download';
 import { holeDecoration, placeholderLook, registerHoleMarks } from './holeMarks';
 import { holeStatus } from './holeSession';
 import { registerHoles } from './holesCommand';
@@ -121,10 +119,11 @@ async function stopFor(folder: vscode.WorkspaceFolder): Promise<void> {
   if (lc) await lc.stop().catch(() => undefined);
 }
 
-// startSpellbook starts `spellbook lsp` for each workspace folder with the binary it finds (see
-// candidates); with none, it offers to download this extension's version of spellbook and
-// starts once that is in place. The offer is not awaited: VS Code need not wait for the user.
-export function startSpellbook(context: vscode.ExtensionContext, shared: Shared): SpellbookTestApi {
+// startSpellbook starts `spellbook lsp` for each workspace folder with `binary`, the one activate
+// found (see binaryOf in extension.ts); with none, it offers to download this extension's version
+// of spellbook and starts once one is in place. The offer is not awaited: VS Code need not wait
+// for the user.
+export function startSpellbook(context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): SpellbookTestApi {
   const look = holeDecoration(context);
   registerHoleMarks(context, look);
   const useAsker = registerNew(context, clientFor, new PlanPreviews(placeholderLook(look)), shared);
@@ -133,8 +132,6 @@ export function startSpellbook(context: vscode.ExtensionContext, shared: Shared)
   tests = registerTests(context, clientFor);
   const version = String(context.extension.packageJSON.version);
   const storage = context.globalStorageUri.fsPath;
-  const setting = vscode.workspace.getConfiguration('spellbook').get<string>('path', '');
-  const binary = find(candidates('spellbook', setting, process.env, homedir(), process.platform, binDir(storage, version)), isExecutable);
   if (binary) serve(context, binary, shared);
   else void offerDownload(context, version, storage).then(downloaded => downloaded && serve(context, downloaded, shared));
   return { useAsker, holeStatus };

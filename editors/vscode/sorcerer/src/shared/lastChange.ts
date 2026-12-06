@@ -4,7 +4,7 @@
 // latest, so `ctrl+m u` takes back the change of the tool that changed the code last.
 
 // LAST_CHANGE is the context key naming the tool whose change is the latest (`conjure`,
-// `lackey` or `spellbook`); unset, no tool has changed anything this session.
+// `lackey` or `spellbook`); unset, nothing is left to take back.
 export const LAST_CHANGE = 'sorcerer.lastChange';
 
 // Where an edit starts in one file: its URI as the server sent it and the line (from 0) of its
@@ -46,6 +46,16 @@ export function placesOf(edit: WorkspaceEditLike | undefined): Place[] {
   return [...first].map(([uri, line]) => ({ uri, line }));
 }
 
+// withLanded is the changes `ctrl+m u` can take back, oldest first, once `change` has landed: it
+// goes last, and it replaces the earlier change of its own tool, since each tool undoes only its
+// latest change (a lackey task's many edits are one change that moves).
+//
+// Example: conjure's change to a.py, then spellbook's to b.py, then conjure's to c.py leaves
+// spellbook's b.py, then conjure's c.py.
+export function withLanded<C extends { by: { tool: string } }>(changes: readonly C[], change: C): C[] {
+  return [...changes.filter(earlier => earlier.by.tool !== change.by.tool), change];
+}
+
 // nearestLine is the line among `lines` closest to `line`, or undefined when there are none.
 //
 // Example: `nearestLine([3, 40], 10)` is 3.
@@ -62,5 +72,5 @@ export function undoneText(tool: string, file: string, line: number): string {
   return `undo: ${tool}'s last change (${file}:${line + 1})`;
 }
 
-// NOTHING_TO_UNDO is what is said when no tool has changed anything this session.
-export const NOTHING_TO_UNDO = 'nothing to undo: conjure, lackey and spellbook have changed nothing yet';
+// NOTHING_TO_UNDO is what is said when no change of this session is left to take back.
+export const NOTHING_TO_UNDO = 'nothing to undo: conjure, lackey and spellbook have no change left to take back';

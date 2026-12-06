@@ -25,12 +25,16 @@
     "untrustedWorkspaces": {
       "supported": "limited",
       "restrictedConfigurations": [
+        "sorcerer.scry.path",
         "scry.path",
+        "sorcerer.conjure.path",
         "conjure.path",
+        "sorcerer.spellbook.path",
         "spellbook.path",
+        "sorcerer.lackey.path",
         "lackey.path"
       ],
-      "description": "In Restricted Mode the `scry.path`, `conjure.path`, `spellbook.path` and `lackey.path` settings are not read; each program is looked up on PATH and in the usual places."
+      "description": "In Restricted Mode the `sorcerer.<tool>.path` settings (and their old names, `scry.path`, …) are not read; each program is looked up on PATH and in the usual places."
     }
   },
   "contributes": {
@@ -47,11 +51,17 @@
             ],
             "default": "whenInstalled",
             "enumDescriptions": [
-              "Start scry when its binary is found, or offer to download it.",
-              "Start scry, and say so when its binary is not found.",
+              "Start scry when its binary is found; say nothing when it is not.",
+              "Start scry, and offer to download its binary when it is not found.",
               "Do not start scry."
             ],
             "markdownDescription": "Whether scry starts in this window. Changes apply after a reload."
+          },
+          "sorcerer.scry.path": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "The `scry` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `scry` (`scry.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
           },
           "sorcerer.conjure.enabled": {
             "type": "string",
@@ -62,11 +72,17 @@
             ],
             "default": "whenInstalled",
             "enumDescriptions": [
-              "Start conjure when its binary is found, or offer to download it.",
-              "Start conjure, and say so when its binary is not found.",
+              "Start conjure when its binary is found; say nothing when it is not.",
+              "Start conjure, and offer to download its binary when it is not found.",
               "Do not start conjure."
             ],
             "markdownDescription": "Whether conjure starts in this window. Changes apply after a reload."
+          },
+          "sorcerer.conjure.path": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "The `conjure` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `conjure` (`conjure.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
           },
           "sorcerer.spellbook.enabled": {
             "type": "string",
@@ -77,11 +93,32 @@
             ],
             "default": "whenInstalled",
             "enumDescriptions": [
-              "Start spellbook when its binary is found, or offer to download it.",
-              "Start spellbook, and say so when its binary is not found.",
+              "Start spellbook when its binary is found; say nothing when it is not.",
+              "Start spellbook, and offer to download its binary when it is not found.",
               "Do not start spellbook."
             ],
             "markdownDescription": "Whether spellbook starts in this window. Changes apply after a reload."
+          },
+          "sorcerer.spellbook.path": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "The `spellbook` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `spellbook` (`spellbook.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
+          },
+          "sorcerer.spellbook.conjureHoles": {
+            "type": "boolean",
+            "default": false,
+            "markdownDescription": "After **Spellbook: New**, run conjure on the first hole (needs conjure to be running: `sorcerer.conjure.enabled` is not `off`)."
+          },
+          "sorcerer.spellbook.holeSession": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "After **Spellbook: New**, the opened file's holes become snippet placeholders: the first is selected, typing replaces it, `Tab` and `Shift+Tab` move between them. Off: the holes are only marked (Problems)."
+          },
+          "sorcerer.spellbook.saveBeforeTest": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "Before **Test here** or **Test this file**, save the file if it has unsaved changes (the tests run on what is on disk)."
           },
           "sorcerer.lackey.enabled": {
             "type": "string",
@@ -92,70 +129,83 @@
             ],
             "default": "whenInstalled",
             "enumDescriptions": [
-              "Start lackey when its binary is found, or offer to download it.",
-              "Start lackey, and say so when its binary is not found.",
+              "Start lackey when its binary is found; say nothing when it is not.",
+              "Start lackey, and offer to download its binary when it is not found.",
               "Do not start lackey."
             ],
             "markdownDescription": "Whether lackey starts in this window. Changes apply after a reload."
+          },
+          "sorcerer.lackey.path": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "The `lackey` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `lackey` (`lackey.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
           }
         }
       },
       {
-        "title": "Scry",
+        "title": "Scry (old names)",
         "properties": {
           "scry.path": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "markdownDescription": "The `scry` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `scry` (`scry.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
+            "markdownDescription": "The `scry` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `scry` (`scry.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded.",
+            "deprecationMessage": "Use sorcerer.scry.path."
           }
         }
       },
       {
-        "title": "Conjure",
+        "title": "Conjure (old names)",
         "properties": {
           "conjure.path": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "markdownDescription": "The `conjure` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `conjure` (`conjure.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
+            "markdownDescription": "The `conjure` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `conjure` (`conjure.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded.",
+            "deprecationMessage": "Use sorcerer.conjure.path."
           }
         }
       },
       {
-        "title": "Spellbook",
+        "title": "Spellbook (old names)",
         "properties": {
           "spellbook.path": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "markdownDescription": "The `spellbook` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `spellbook` (`spellbook.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
+            "markdownDescription": "The `spellbook` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `spellbook` (`spellbook.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded.",
+            "deprecationMessage": "Use sorcerer.spellbook.path."
           },
           "spellbook.conjureHoles": {
             "type": "boolean",
             "default": false,
-            "markdownDescription": "After **Spellbook: New**, run conjure on the first hole (needs conjure to be running: `sorcerer.conjure.enabled` is not `off`)."
+            "markdownDescription": "After **Spellbook: New**, run conjure on the first hole (needs conjure to be running: `sorcerer.conjure.enabled` is not `off`).",
+            "deprecationMessage": "Use sorcerer.spellbook.conjureHoles."
           },
           "spellbook.holeSession": {
             "type": "boolean",
             "default": true,
-            "markdownDescription": "After **Spellbook: New**, the opened file's holes become snippet placeholders: the first is selected, typing replaces it, `Tab` and `Shift+Tab` move between them. Off: the holes are only marked (Problems)."
+            "markdownDescription": "After **Spellbook: New**, the opened file's holes become snippet placeholders: the first is selected, typing replaces it, `Tab` and `Shift+Tab` move between them. Off: the holes are only marked (Problems).",
+            "deprecationMessage": "Use sorcerer.spellbook.holeSession."
           },
           "spellbook.saveBeforeTest": {
             "type": "boolean",
             "default": true,
-            "markdownDescription": "Before **Test here** or **Test this file**, save the file if it has unsaved changes (the tests run on what is on disk)."
+            "markdownDescription": "Before **Test here** or **Test this file**, save the file if it has unsaved changes (the tests run on what is on disk).",
+            "deprecationMessage": "Use sorcerer.spellbook.saveBeforeTest."
           }
         }
       },
       {
-        "title": "Lackey",
+        "title": "Lackey (old names)",
         "properties": {
           "lackey.path": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "markdownDescription": "The `lackey` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `lackey` (`lackey.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
+            "markdownDescription": "The `lackey` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `lackey` (`lackey.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded.",
+            "deprecationMessage": "Use sorcerer.lackey.path."
           }
         }
       }

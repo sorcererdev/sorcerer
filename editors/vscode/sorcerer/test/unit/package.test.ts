@@ -7,7 +7,7 @@ import { test } from 'node:test';
 const EXTENSION = join(__dirname, '..', '..', '..');
 const manifest = JSON.parse(readFileSync(join(EXTENSION, 'package.json'), 'utf8'));
 const { commands, keybindings, menus, views } = manifest.contributes;
-const settings: Record<string, { type: string; default: unknown; scope?: string; enum?: string[] }> =
+const settings: Record<string, { type: string; default: unknown; scope?: string; enum?: string[]; deprecationMessage?: string }> =
   Object.assign({}, ...manifest.contributes.configuration.map((section: { properties: object }) => section.properties));
 
 // workspaceVersion is the `version = "…"` line of the workspace's Cargo.toml: the extension
@@ -141,10 +141,26 @@ test('no_chord_is_bound_twice_in_an_editor', () => {
   assert.deepEqual(keys.filter((key: string, i: number) => keys.indexOf(key) !== i), []);
 });
 
-test('the_path_settings_are_machine_scoped_and_restricted', () => {
-  const paths = ['scry.path', 'conjure.path', 'spellbook.path', 'lackey.path'];
+// every setting the four separate extensions had, which is read as a fallback (settingOf)
+const OLD_SETTINGS = ['scry.path', 'conjure.path', 'spellbook.path', 'spellbook.conjureHoles', 'spellbook.holeSession',
+  'spellbook.saveBeforeTest', 'lackey.path'];
+
+test('the_path_settings_are_machine_scoped_and_restricted_under_both_names', () => {
+  const paths = ['scry', 'conjure', 'spellbook', 'lackey'].flatMap(tool => [`sorcerer.${tool}.path`, `${tool}.path`]);
   for (const path of paths) assert.equal(settings[path].scope, 'machine', path);
   assert.deepEqual(manifest.capabilities.untrustedWorkspaces.restrictedConfigurations, paths);
+});
+
+test('each_old_setting_is_declared_again_as_deprecated_beside_its_new_name', () => {
+  for (const old of OLD_SETTINGS) {
+    const now = `sorcerer.${old}`;
+    assert.ok(settings[now], `${now} is declared`);
+    assert.equal(settings[old].deprecationMessage, `Use ${now}.`, old);
+    assert.deepEqual([settings[old].type, settings[old].default, settings[old].scope], [settings[now].type, settings[now].default, settings[now].scope], old);
+    assert.equal(settings[now].deprecationMessage, undefined, now);
+  }
+  const declared = Object.keys(settings).filter(name => !name.startsWith('sorcerer.'));
+  assert.deepEqual(declared.sort(), [...OLD_SETTINGS].sort(), 'no other setting outside sorcerer.');
 });
 
 test('each_tool_is_switched_by_a_setting_that_starts_it_when_installed', () => {
@@ -170,9 +186,9 @@ test('the_spellbook_test_commands_do_not_reuse_the_servers_command_ids', () => {
 });
 
 test('spellbooks_settings_have_their_defaults', () => {
-  assert.deepEqual([settings['spellbook.saveBeforeTest'].type, settings['spellbook.saveBeforeTest'].default], ['boolean', true]);
-  assert.deepEqual([settings['spellbook.conjureHoles'].type, settings['spellbook.conjureHoles'].default], ['boolean', false]);
-  assert.deepEqual([settings['spellbook.holeSession'].type, settings['spellbook.holeSession'].default], ['boolean', true]);
+  assert.deepEqual([settings['sorcerer.spellbook.saveBeforeTest'].type, settings['sorcerer.spellbook.saveBeforeTest'].default], ['boolean', true]);
+  assert.deepEqual([settings['sorcerer.spellbook.conjureHoles'].type, settings['sorcerer.spellbook.conjureHoles'].default], ['boolean', false]);
+  assert.deepEqual([settings['sorcerer.spellbook.holeSession'].type, settings['sorcerer.spellbook.holeSession'].default], ['boolean', true]);
 });
 
 test('the_task_view_is_in_the_explorer_and_ctrl_m_l_t_and_the_status_bar_reveal_it', () => {

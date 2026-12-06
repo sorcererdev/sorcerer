@@ -8,13 +8,20 @@
 - **lackey** is a coding agent whose whole interface is your editor.
 
 Each tool runs its own program (`scry`, `conjure`, `spellbook`, `lackey`), found from its
-`<tool>.path` setting, then `PATH`, then `~/.cargo/bin` and `~/.local/bin`; with none the extension
-offers to download it. `sorcerer.<tool>.enabled` (`whenInstalled`, `on` or `off`) says whether a
-tool starts in this window; `off` leaves it out, and a change applies after a reload.
+`sorcerer.<tool>.path` setting, then `PATH`, then `~/.cargo/bin` and `~/.local/bin`.
+`sorcerer.<tool>.enabled` says whether a tool starts in this window: `whenInstalled` (the default)
+starts it when its program is found and says nothing when it is not, `on` starts it and offers to
+download the program when it is not found, and `off` leaves it out. A change applies after a
+reload.
 
 This extension replaces the four it was made from (`sorcererdev.scry`, `sorcererdev.conjure`,
-`sorcererdev.spellbook` and `sorcererdev.lackey`), and every command id and setting name they had
-is still here. `ctrl+m u` is one chord now: it undoes the last change, whichever tool made it.
+`sorcererdev.spellbook` and `sorcererdev.lackey`). Every command id they had is still here. Their
+settings are now under `sorcerer.` (`scry.path` is `sorcerer.scry.path`); a setting under its old
+name is still read while the new one is unset. The first time this extension starts, each tool
+whose old extension is installed is set to `on`. An old extension that still runs (not yet
+updated) keeps its tool from starting here, and a warning offers to uninstall it.
+`ctrl+m u` is one chord now: it undoes the last change, whichever tool made it, and the next
+`ctrl+m u` the change of the tool before it.
 
 ## Scry
 
@@ -56,12 +63,11 @@ powershell -ExecutionPolicy ByPass -c "irm https://github.com/sorcererdev/sorcer
 
 With Rust: `cargo install sorcerer-scry`.
 
-The installers put `scry` in `~/.local/bin`. Until the extension looks there too, set
-`scry.path` to it, or start VS Code from a shell that has `~/.local/bin` on its PATH (on
-macOS, VS Code started from the Dock may not).
+The installers put `scry` in `~/.local/bin`, where the extension looks too.
 
-The extension finds `scry` from the `scry.path` setting, then `PATH`, then `~/.cargo/bin`. If it
-finds none it says so once and does nothing else.
+The extension finds `scry` from the `sorcerer.scry.path` setting, then `PATH`, then
+`~/.cargo/bin` and `~/.local/bin`. If it finds none it starts no scry, or, with
+`sorcerer.scry.enabled` set to `on`, offers to download this version's binary.
 
 ### API keys
 
@@ -73,7 +79,7 @@ restart VS Code, or open the project from a terminal with `code .`.
 
 ### Settings
 
-- `scry.path`: the `scry` binary (empty: look it up).
+- `sorcerer.scry.path`: the `scry` binary (empty: look it up). Read from your user settings only.
 
 ## Conjure
 
@@ -133,13 +139,14 @@ powershell -ExecutionPolicy ByPass -c "irm https://github.com/sorcererdev/sorcer
 
 With Rust: `cargo install sorcerer-conjure`.
 
-The extension finds `conjure` from the `conjure.path` setting, then `PATH`, then `~/.cargo/bin`
-and `~/.local/bin`. If it finds none it offers to download this version's binary, checked
-against its checksum.
+The extension finds `conjure` from the `sorcerer.conjure.path` setting, then `PATH`, then
+`~/.cargo/bin` and `~/.local/bin`. If it finds none it starts no conjure, or, with
+`sorcerer.conjure.enabled` set to `on`, offers to download this version's binary, checked against
+its checksum.
 
 ### Settings
 
-- `conjure.path`: the `conjure` binary (empty: look it up).
+- `sorcerer.conjure.path`: the `conjure` binary (empty: look it up). Read from your user settings only.
 
 ## Spellbook
 
@@ -214,7 +221,7 @@ The run is drawn in a read-only document, `spellbook-tests:results`, that opens 
 colours, failure messages in bold, and the output of a failure folded under it. A line that has a
 place in the code is a link (`ctrl+click`). Failures are also in Problems.
 
-`spellbook.saveBeforeTest` (on) saves the file you are in before **Test here** or **Test this
+`sorcerer.spellbook.saveBeforeTest` (on) saves the file you are in before **Test here** or **Test this
 file**, since the tests run on what is on disk.
 
 ### Install
@@ -239,8 +246,9 @@ powershell -ExecutionPolicy ByPass -c "irm https://github.com/sorcererdev/sorcer
 
 Or with Rust: `cargo install sorcerer-spellbook`. To build the extension yourself, see Development below.
 
-The extension finds `spellbook` from the `spellbook.path` setting, then `PATH`, then
-`~/.cargo/bin` and `~/.local/bin`. With none it offers to download it, or tells you the install line above.
+The extension finds `spellbook` from the `sorcerer.spellbook.path` setting, then `PATH`, then
+`~/.cargo/bin` and `~/.local/bin`. With none it starts no spellbook, or, with
+`sorcerer.spellbook.enabled` set to `on`, offers to download it, or tells you the install line above.
 
 ### Trust
 
@@ -252,10 +260,10 @@ run "spellbook trust" in it`. Run `spellbook trust` in a terminal in the project
 
 ### Settings
 
-- `spellbook.path`: the `spellbook` binary (empty: look it up). Read from your user settings only.
-- `spellbook.holeSession` (on): after New, the opened file's holes as snippet placeholders.
-- `spellbook.saveBeforeTest` (on): save the file before running its tests.
-- `spellbook.conjureHoles` (off): after New, run conjure on the first hole instead (needs the
+- `sorcerer.spellbook.path`: the `spellbook` binary (empty: look it up). Read from your user settings only.
+- `sorcerer.spellbook.holeSession` (on): after New, the opened file's holes as snippet placeholders.
+- `sorcerer.spellbook.saveBeforeTest` (on): save the file before running its tests.
+- `sorcerer.spellbook.conjureHoles` (off): after New, run conjure on the first hole instead (needs the
   conjure running).
 
 ## Lackey
@@ -360,9 +368,10 @@ powershell -ExecutionPolicy ByPass -c "irm https://github.com/sorcererdev/sorcer
 
 Or with Rust: `cargo install sorcerer-lackey`.
 
-The extension finds `lackey` from the `lackey.path` user setting, then `PATH`, then
-`~/.cargo/bin` and `~/.local/bin`. With none it offers to download it, or tells you the install
-line above. lackey needs `claude` on your PATH (run `claude` once and log in) and, if the
+The extension finds `lackey` from the `sorcerer.lackey.path` user setting, then `PATH`, then
+`~/.cargo/bin` and `~/.local/bin`. With none it starts no lackey, or, with
+`sorcerer.lackey.enabled` set to `on`, offers to download it, or tells you the install line
+above. lackey needs `claude` on your PATH (run `claude` once and log in) and, if the
 project's own `.sorcerer/config.toml` runs a program or sends your key somewhere, that you trust
 it (`lackey trust`). `lackey doctor` checks both, and says whether trust is needed. See the
 [user book](https://github.com/sorcererdev/sorcerer/blob/main/book/user/src/lackey.md).
@@ -370,9 +379,10 @@ it (`lackey trust`). `lackey doctor` checks both, and says whether trust is need
 ## Development
 
 `npm ci`, then `npm run lint`, `npm run test:unit`, `npm run build`. `npm run test:e2e` downloads
-a VS Code (the first time) and runs five suites in turn, each in a VS Code of its own with the other
-three tools set to `off` (`SORCERER_E2E_SUITES`, a comma list of `scry`, `scry-download`, `conjure`,
-`spellbook` and `lackey`, picks some): scry against a Python stand-in for `scry lsp`
+a VS Code (the first time) and runs five suites in turn, each in a VS Code of its own with its own
+tools set to `on` and the others to `off` (conjure's suite runs spellbook too, for `ctrl+m u`).
+`SORCERER_E2E_SUITES`, a comma list of `scry`, `scry-download`, `conjure`, `spellbook` and
+`lackey`, picks some. The suites run scry against a Python stand-in for `scry lsp`
 (`test/fake-lsp`), the others against the real servers with a fake `claude` (build them first:
 `cargo build -p sorcerer-scry -p sorcerer-conjure -p sorcerer-spellbook`,
 `cargo build -p sorcerer-models --bin fake-claude` and

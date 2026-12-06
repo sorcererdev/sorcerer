@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { runTests } from '@vscode/test-electron';
 import { assetFor, tarProgram, targetFor } from '../../src/shared/download';
-import type { Tool } from '../../src/shared/shared';
+import type { Tool } from '../../src/shared/tools';
 
 // the tests run from out/test/e2e: the extension's folder is three up, the workspace three above that
 const ROOT = resolve(__dirname, '../../..');
@@ -19,9 +19,9 @@ const TOOLS: readonly Tool[] = ['scry', 'conjure', 'spellbook', 'lackey'];
 const REGION_FILE = join(REPO, 'corpus', 'spellbook', 'bistro', 'base', 'src', 'bistro', 'booking', 'commands', '__init__.py');
 
 // The suites, each in a VS Code of its own (a tool finds its binary once, when it starts), with
-// only its own tool on: `scry` against the fake server, `scry-download` against the real scry
-// served as a local release, `conjure` and `lackey` against the real servers with a fake
-// `claude`, `spellbook` against the real server on spellbook's bistro corpus. SORCERER_E2E_SUITES
+// only its own tools on: `scry` against the fake server, `scry-download` against the real scry
+// served as a local release, `conjure` (with spellbook on too, for `ctrl+m u`) and `lackey` against the real
+// servers with a fake `claude`, `spellbook` against the real server on spellbook's bistro corpus. SORCERER_E2E_SUITES
 // picks some (comma-separated); the default is all five. Binaries that are not the workspace's
 // target/debug builds are named by SCRY_E2E_BINARY, CONJURE_E2E_BINARY, CONJURE_E2E_FAKE_CLAUDE,
 // SPELLBOOK_E2E_BINARY, LACKEY_E2E_BINARY and LACKEY_E2E_FAKE_CLAUDE.
@@ -63,21 +63,24 @@ function write(path: string, text: string): void {
   writeFileSync(path, text);
 }
 
-// One suite's VS Code: the tool it tests, the test file it loads (`scry-download` loads
-// download.test.js) and the tool's binary, which the user settings name (`<tool>.path` is read
-// from user settings only); none when the extension is to find or download it itself.
+// One suite's VS Code: the test file it loads (`scry-download` loads download.test.js) and the
+// tools it runs, each with its binary, which the user settings name (`sorcerer.<tool>.path` is
+// read from user settings only); no binary when the extension is to find or download it itself.
+// `binaryUnderOldName` names the binary by the setting's old name (`scry.path`), which is read
+// while the new one is unset.
 interface Launch {
-  tool: Tool;
   testFile: string;
-  binary?: string;
+  binaries: Partial<Record<Tool, string | undefined>>;
+  binaryUnderOldName?: true;
 }
 
-// userSettings is the user's settings.json of a run: the other three tools off, and this tool's
-// binary when there is one.
+// userSettings is the user's settings.json of a run: the suite's tools on (offered for download
+// when not found), the others off, and each binary there is.
 function userSettings(launch: Launch): string {
-  const off = TOOLS.filter(tool => tool !== launch.tool).map(tool => [`sorcerer.${tool}.enabled`, 'off']);
-  const path = launch.binary ? [[`${launch.tool}.path`, launch.binary]] : [];
-  return JSON.stringify(Object.fromEntries([...off, ...path]));
+  const enabled = TOOLS.map(tool => [`sorcerer.${tool}.enabled`, tool in launch.binaries ? 'on' : 'off']);
+  const paths = Object.entries(launch.binaries).filter(([, binary]) => binary !== undefined)
+    .map(([tool, binary]) => [launch.binaryUnderOldName ? `${tool}.path` : `sorcerer.${tool}.path`, binary]);
+  return JSON.stringify(Object.fromEntries([...enabled, ...paths]));
 }
 
 // runs VS Code on a workspace with the suite's test file, in a user data directory of its own
@@ -95,11 +98,12 @@ async function launch(base: string, ws: string, which: Launch, env: Record<strin
   });
 }
 
-// the settings every run's workspace has: no trust prompt, no local history
-function workspaceSettings(ws: string): void {
+// the settings every run's workspace has: no trust prompt, no local history, and `more`
+function workspaceSettings(ws: string, more: Record<string, unknown> = {}): void {
   write(join(ws, '.vscode', 'settings.json'), JSON.stringify({
     'security.workspace.trust.enabled': false,
     'workbench.localHistory.enabled': false,
+    ...more,
   }, null, 2));
 }
 
@@ -126,7 +130,8 @@ function userDirs(home: string): Record<string, string> {
 }
 
 // A project (a folder with .git) holding a.py, served by the fake `scry lsp`, which answers
-// every save with one bug on line 2 of the file (the finding in replies/diagnostics.json).
+// every save with one bug on line 2 of the file (the finding in replies/diagnostics.json). The
+// user's settings name the fake by the old `scry.path`: a setting under its old name still works.
 async function scrySuite(base: string): Promise<void> {
   const ws = join(base, 'ws');
   const replies = join(base, 'replies');
@@ -136,7 +141,7 @@ async function scrySuite(base: string): Promise<void> {
     { line: 1, code: 'bug', statement: 'f adds two, not one. The caller expects one.', rule: 'r1', id: 'f1' },
   ]));
   workspaceSettings(ws);
-  await launch(base, ws, { tool: 'scry', testFile: 'scry', binary: join(ROOT, 'test/fake-lsp/fake-lsp') },
+  await launch(base, ws, { testFile: 'scry', binaries: { scry: join(ROOT, 'test/fake-lsp/fake-lsp') }, binaryUnderOldName: true },
     { SCRY_E2E_WS: ws, FAKE_LSP_LOG: join(base, 'fake.log'), FAKE_LSP_REPLIES: replies });
 }
 
@@ -158,14 +163,10 @@ async function scryDownloadSuite(base: string): Promise<void> {
   git(ws, 'commit', '-q', '-m', 'start');
   // a workspace's scry.path is ignored: were it read, the extension would run node and never
   // offer the download
-  write(join(ws, '.vscode/settings.json'), JSON.stringify({
-    'scry.path': process.execPath,
-    'security.workspace.trust.enabled': false,
-    'workbench.localHistory.enabled': false,
-  }, null, 2));
+  workspaceSettings(ws, { 'sorcerer.scry.path': process.execPath, 'scry.path': process.execPath });
   const server = await serveDirectory(packRelease(join(base, 'release'), version));
   try {
-    await launch(base, ws, { tool: 'scry', testFile: 'download' }, {
+    await launch(base, ws, { testFile: 'download', binaries: { scry: undefined } }, {
       SCRY_E2E_WS: ws,
       SCRY_RELEASES_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
       SCRY_E2E_BINARY_AT: join(base, 'ud', 'User', 'globalStorage', 'sorcererdev.sorcerer', 'bin', version, SCRY_EXE),
@@ -177,13 +178,20 @@ async function scryDownloadSuite(base: string): Promise<void> {
 }
 
 // conjure's suite: VS Code on a small project, with the real `conjure lsp` and a fake `claude`
-// that answers every call with one canned change (see conjure.test.ts).
+// that answers every call with one canned change (see conjure.test.ts), and the real
+// `spellbook lsp` with one generator, `note`, which adds a line to b.py: the two tools' changes
+// are taken back by one `ctrl+m u`. The workspace's settings name node as both binaries, which
+// would start neither: a workspace cannot choose the program the extension runs.
 async function conjureSuite(base: string): Promise<void> {
   const conjure = binaryFor('CONJURE_E2E_BINARY', 'conjure', 'cargo build -p sorcerer-conjure');
+  const spellbook = binaryFor('SPELLBOOK_E2E_BINARY', 'spellbook', 'cargo build -p sorcerer-spellbook');
   const fake = binaryFor('CONJURE_E2E_FAKE_CLAUDE', 'fake-claude', 'cargo build -p sorcerer-models --bin fake-claude');
   const ws = join(base, 'ws');
   write(join(ws, 'a.py'), 'def f(x):\n    pass\n');
-  workspaceSettings(ws);
+  write(join(ws, 'b.py'), 'notes = []\n');
+  write(join(ws, '.sorcerer/spellbook/generators/note/generator.toml'), NOTE_GENERATOR);
+  workspaceSettings(ws, Object.fromEntries(['sorcerer.conjure.path', 'conjure.path', 'sorcerer.spellbook.path', 'spellbook.path']
+    .map(setting => [setting, process.execPath])));
   git(ws, 'init', '-q');
   git(ws, 'add', '.');
   git(ws, 'commit', '-q', '-m', 'start');
@@ -197,13 +205,29 @@ async function conjureSuite(base: string): Promise<void> {
   write(join(ws, '.sorcerer/config.toml'), `[model.providers.claude]\nrunner = '${fake}'\n`);
   const dirs = userDirs(join(base, 'home'));
   execFileSync(conjure, ['trust'], { cwd: ws, env: { ...process.env, ...dirs } });
-  await launch(base, ws, { tool: 'conjure', testFile: 'conjure', binary: conjure }, {
+  execFileSync(spellbook, ['trust'], { cwd: ws, env: { ...process.env, ...dirs } });
+  await launch(base, ws, { testFile: 'conjure', binaries: { conjure, spellbook } }, {
     CONJURE_E2E_WS: ws,
     FAKE_CLAUDE_REPLY: conjureReply(),
     PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`,
     ...dirs,
   });
 }
+
+// spellbook's generator in conjure's suite: one input, a line added at the end of b.py
+const NOTE_GENERATOR = `name     = "Note"
+summary  = "A note at the end of b.py"
+language = "python"
+
+[inputs.note]
+type   = "ident"
+prompt = "The note"
+
+[[edits]]
+insert = "b.py"
+at     = "end of file"
+text   = 'notes.append("{= note =}")'
+`;
 
 // The reply the fake claude gives conjure: a goal, the changed file and a new test file.
 function conjureReply(): string {
@@ -223,7 +247,7 @@ async function spellbookSuite(base: string): Promise<void> {
   const dirs = userDirs(join(base, 'home'));
   warmUp(spellbook, ws, dirs);
   // the corpus's commands/__init__.py with its region markers, for the sync-on-save case
-  await launch(base, ws, { tool: 'spellbook', testFile: 'spellbook', binary: spellbook },
+  await launch(base, ws, { testFile: 'spellbook', binaries: { spellbook } },
     { SPELLBOOK_E2E_WS: ws, SPELLBOOK_E2E_REGION_FILE: REGION_FILE, ...dirs });
 }
 
@@ -269,7 +293,7 @@ async function lackeySuite(base: string): Promise<void> {
   write(join(ws, '.sorcerer/config.toml'), `[model.providers.claude]\nrunner = '${fake}'\n`);
   const dirs = userDirs(join(base, 'home'));
   execFileSync(lackey, ['trust'], { cwd: ws, env: { ...process.env, ...dirs } });
-  await launch(base, ws, { tool: 'lackey', testFile: 'lackey', binary: lackey }, {
+  await launch(base, ws, { testFile: 'lackey', binaries: { lackey } }, {
     LACKEY_E2E_WS: ws,
     LACKEY_E2E_SCRIPT: join(base, 'script.json'),
     FAKE_LACKEY_SCRIPT: join(base, 'script.json'),
