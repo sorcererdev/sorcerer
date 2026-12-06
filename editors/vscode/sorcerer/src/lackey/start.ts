@@ -167,8 +167,7 @@ async function stopFor(folder: vscode.WorkspaceFolder): Promise<void> {
 
 // startLackey starts `lackey lsp` for each workspace folder with `binary`, the one activate found
 // (see binaryOf in extension.ts); with none, it offers to download this extension's version of
-// lackey (no release has it yet, so the offer says the install line) and starts once one is in
-// place. The offer is not awaited: VS Code need not wait for the user.
+// lackey, as the other tools do, and starts once one is in place. The offer is not awaited: VS Code need not wait for the user.
 export function startLackey(context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): LackeyTestApi {
   registerKeys(context);
   registerTaskMarks(context);

@@ -4,9 +4,9 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } fr
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-// The download of a product's (scry's, conjure's) own release: which archive fits this machine, fetching it and its
-// sum, and unpacking the checked binary into the extension's storage. Nothing here asks the
-// user; extension.ts does that.
+// The download of a product's (scry's, conjure's, spellbook's, lackey's) own release: which
+// archive fits this machine, fetching it and its sum, and unpacking the checked binary into the
+// extension's storage. Nothing here asks the user; each tool's `src/<tool>/start.ts` does that.
 
 const RELEASES = 'https://github.com/sorcererdev/sorcerer/releases/download';
 
@@ -36,7 +36,8 @@ export function assetFor(product: string, target: string): string {
 }
 
 // releaseBase is where the releases are downloaded from: GitHub, or the product's variable
-// (SCRY_RELEASES_URL, CONJURE_RELEASES_URL) when it is set (the end-to-end test serves a local
+// (SCRY_RELEASES_URL, CONJURE_RELEASES_URL, SPELLBOOK_RELEASES_URL, LACKEY_RELEASES_URL) when it
+// is set (the end-to-end test serves a local
 // release there).
 export function releaseBase(product: string, env: NodeJS.ProcessEnv): string {
   return (env[`${product.toUpperCase()}_RELEASES_URL`] ?? RELEASES).replace(/\/+$/, '');

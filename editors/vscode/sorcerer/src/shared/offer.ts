@@ -1,6 +1,6 @@
-// How an offer to download a product's binary (scry's, conjure's) ended. extension.ts makes
-// the offer; this says which endings it remembers for the extension's version, so that the offer is not made again until the
-// next version.
+// How an offer to download a product's binary (scry's, conjure's, spellbook's, lackey's) ended.
+// Each tool's `src/<tool>/start.ts` makes the offer; this says which endings it remembers for the
+// extension's version, so that the offer is not made again until the next version.
 export type OfferEnding =
   | 'no target' // the release has no binary for this machine
   | 'no release' // the release answered 404: this version was never released
