@@ -33,7 +33,7 @@ declare module 'jsdom' {
       querySelectorAll(selectors: string): ArrayLike<PageElement> & Iterable<PageElement>;
     };
     Event: new (type: string, init?: { bubbles?: boolean }) => unknown;
-    KeyboardEvent: new (type: string, init?: { key?: string; bubbles?: boolean }) => unknown;
+    KeyboardEvent: new (type: string, init?: { key?: string; bubbles?: boolean; isComposing?: boolean }) => unknown;
     MessageEvent: new (type: string, init?: { data?: unknown }) => unknown;
     dispatchEvent(event: unknown): boolean;
     eval(script: string): unknown;

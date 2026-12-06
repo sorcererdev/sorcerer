@@ -69,10 +69,11 @@
   });
 
   // Esc closes the window. An open <select> list takes its own Esc (the browser does not pass
-  // it to the page), so the list closes and the window stays. ctrl+s is not handled here: the
-  // page passes it on, and the workbench's key binding applies.
+  // it to the page), so the list closes and the window stays; so does an input method's Esc,
+  // which cancels what is being composed. ctrl+s is not handled here: the page passes it on,
+  // and the workbench's key binding applies.
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.defaultPrevented) post({ close: true });
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) post({ close: true });
     else if (event.key === 'Enter' && event.target.dataset && event.target.dataset.filter !== undefined) {
       const first = main.querySelector('[data-pick]');
       if (first) first.click();

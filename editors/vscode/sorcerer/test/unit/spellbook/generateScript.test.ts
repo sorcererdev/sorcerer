@@ -213,6 +213,14 @@ test('escape_posts_close', () => {
   assert.deepEqual(posted.at(-1), { close: true });
 });
 
+test('escape_during_a_composition_does_not_close', () => {
+  // an input method (Japanese, Chinese) takes Esc to cancel what is being composed
+  const { window, posted } = page();
+  const count = posted.length;
+  field(window, 'model').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true }));
+  assert.equal(posted.length, count);
+});
+
 test('clicking_a_plan_file_posts_show_file', () => {
   const { window, posted } = page();
   window.document.querySelector('[data-show-file]')!.click();
