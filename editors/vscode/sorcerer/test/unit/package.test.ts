@@ -210,10 +210,10 @@ test('scry_draws_its_signs_and_its_text_unless_told_not_to', () => {
   }
 });
 
-test('the_key_list_is_on_ctrl_m_h_and_ctrl_m_shift_slash_in_any_editor', () => {
+test('the_key_list_is_on_ctrl_m_h_and_ctrl_m_shift_slash_in_an_editor', () => {
   assert.deepEqual(bindings('sorcerer.keys'), [
-    { command: 'sorcerer.keys', key: 'ctrl+m shift+/' },
-    { command: 'sorcerer.keys', key: 'ctrl+m h' },
+    { command: 'sorcerer.keys', key: 'ctrl+m shift+/', when: 'editorTextFocus' },
+    { command: 'sorcerer.keys', key: 'ctrl+m h', when: 'editorTextFocus' },
   ]);
   assert.equal(commands.find((c: { command: string }) => c.command === 'sorcerer.keys').title, 'Show the keys');
 });

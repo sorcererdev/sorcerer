@@ -231,7 +231,7 @@ The run is drawn in a read-only document, `spellbook-tests:results`, that opens 
 colours, failure messages in bold, and the output of a failure folded under it. A line that has a
 place in the code is a link (`ctrl+click`). Failures are also in Problems. The last line lists
 the keys, which work in the results: `enter` goes to the line's place, `r` runs again, `f` the
-failures only, `x` stops, `q` closes (the same are buttons in the title bar).
+failures only, `x` stops, `q` closes (`r`, `f`, `x` and `enter` are also buttons in the title bar; `q` is key-only).
 
 `sorcerer.spellbook.saveBeforeTest` (on) saves the file you are in before **Test here** or **Test this
 file**, since the tests run on what is on disk.

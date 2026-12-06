@@ -668,11 +668,13 @@
       },
       {
         "command": "sorcerer.keys",
-        "key": "ctrl+m shift+/"
+        "key": "ctrl+m shift+/",
+        "when": "editorTextFocus"
       },
       {
         "command": "sorcerer.keys",
-        "key": "ctrl+m h"
+        "key": "ctrl+m h",
+        "when": "editorTextFocus"
       },
       {
         "command": "spellbook.testAgain",

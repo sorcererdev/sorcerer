@@ -286,7 +286,7 @@ VS Code draws the server's keys line (`⏎ go to   r run again …`) as it is an
 in `package.json` with `when: resourceScheme == 'spellbook-tests' && editorTextFocus`: `r`
 `spellbook.testAgain`, `f` `spellbook.testFailed`, `x` `spellbook.stopTests`, `q`
 `workbench.action.closeActiveEditor`, `enter` `sorcerer.tests.goTo` (`ResultsDocument.goToLine`,
-which opens `linkOnLine` of `testView.ts`), the four commands also being `editor/title` buttons.
+which opens `linkOnLine` of `testView.ts`), `r`, `f`, `x` and `enter` also being `editor/title` buttons (`q` has none).
 The server's line is fixed, so the extension tells it nothing; an editor that rebinds them keeps
 the server's letters in the line.
 

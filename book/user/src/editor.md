@@ -152,7 +152,7 @@ theme's `editorCodeLens.foreground` colour, italic, so a theme can change it), w
 
 **The looks of scry's findings.** Each line with a scry finding has a small icon in the gutter by
 its kind (`!` a bug, `?` an assumption, `§` a convention, `~` a design remark, `•` anything
-else; the same icon, dimmed, when the code changed since the review) and, after the line, the
+else; a small grey dot instead, whatever the kind, when the code changed since the review) and, after the line, the
 finding's first sentence in the theme's own colour for its kind (error for a bug, warning for an
 assumption or a design remark, information for a convention), cut to 60 characters with `…`.
 A gutter icon is an image and cannot take a theme colour, so each icon comes in a light and a
@@ -226,7 +226,7 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 In VS Code `ctrl+m h` (also `ctrl+m shift+/`, which is `ctrl+m ?` on a US keyboard; `ctrl+m h` is
 the one that works on every layout) is **Sorcerer: Show the keys**: a quick pick of every key of
 the extension, grouped by tool, each with what it does and, for a key that works in one place only,
-where (`in the test results`). Choosing one runs it. The list is built from the extension's own
+where (`in the test results`). Choosing one runs it, except a key that works in one place only, which says where to press it. The key list works while the cursor is in an editor, like the other `ctrl+m` chords. The list is built from the extension's own
 table of keys, so it never disagrees with the keys. **Sorcerer: Check the setup** writes to the
 `Sorcerer` output channel which program each tool runs, or why it does not (off, not found,
 blocked by an old extension), and what `scry doctor`, `conjure doctor`, `spellbook doctor` and

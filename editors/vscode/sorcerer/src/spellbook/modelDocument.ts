@@ -14,17 +14,22 @@ const SCHEME = 'spellbook-model';
 export function registerModelDocument(context: vscode.ExtensionContext, clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined): void {
   const documents = new Map<string, string>();
   const problems = vscode.window.createTextEditorDecorationType({ color: new vscode.ThemeColor('editorWarning.foreground') });
-  const provider: vscode.TextDocumentContentProvider = { provideTextDocumentContent: uri => documents.get(uri.toString()) ?? '' };
+  const changed = new vscode.EventEmitter<vscode.Uri>();
+  const provider: vscode.TextDocumentContentProvider = {
+    onDidChange: changed.event,
+    provideTextDocumentContent: uri => documents.get(uri.toString()) ?? '',
+  };
   context.subscriptions.push(
     problems,
+    changed,
     vscode.workspace.registerTextDocumentContentProvider(SCHEME, provider),
-    vscode.commands.registerCommand('spellbook.model', (asked?: string) => showModel(asked, clientFor, documents, problems)),
+    vscode.commands.registerCommand('spellbook.model', (asked?: string) => showModel(asked, clientFor, documents, changed, problems)),
   );
 }
 
 // showModel asks the server what it read and shows the answer
 async function showModel(asked: string | undefined, clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined,
-  documents: Map<string, string>, problems: vscode.TextEditorDecorationType): Promise<void> {
+  documents: Map<string, string>, changed: vscode.EventEmitter<vscode.Uri>, problems: vscode.TextEditorDecorationType): Promise<void> {
   const found = askedOf(asked, clientFor);
   if (typeof found === 'string') {
     void vscode.window.showWarningMessage(found);
@@ -40,8 +45,16 @@ async function showModel(asked: string | undefined, clientFor: (folder: vscode.W
   const uri = vscode.Uri.from({ scheme: SCHEME, path: `/${view.title}` });
   documents.set(uri.toString(), view.text);
   const document = await vscode.workspace.openTextDocument(uri);
+  // a document already open keeps its old text until the provider says it changed
+  changed.fire(uri);
+  await textIs(document, view.text);
   const editor = await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preview: false });
   editor.setDecorations(problems, view.problemLines.map(line => document.lineAt(line).range));
+}
+
+// textIs waits (at most 5 s) until the document holds the text, so the problem lines are drawn on the new lines.
+async function textIs(document: vscode.TextDocument, text: string): Promise<void> {
+  for (let waited = 0; document.getText() !== text && waited < 5000; waited += 50) await new Promise(r => setTimeout(r, 50));
 }
 
 // askedOf is what to ask and the server to ask: the argument, else the file of the active editor

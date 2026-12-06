@@ -13,5 +13,10 @@ async function showKeys(context: vscode.ExtensionContext): Promise<void> {
     ? { label: item.separator, kind: vscode.QuickPickItemKind.Separator }
     : item);
   const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Sorcerer keys: choose one to run it', matchOnDescription: true });
-  if (picked && 'command' in picked) await vscode.commands.executeCommand(picked.command);
+  if (!picked || !('command' in picked)) return;
+  // a key that works in one place only (its description ends `(in the test results)`) would
+  // run on whatever editor is active here, so it is explained instead
+  const where = /\((in [^)]*|when [^)]*)\)$/.exec(picked.description)?.[1];
+  if (where) void vscode.window.showInformationMessage(`${picked.label} works ${where}: press it there.`);
+  else await vscode.commands.executeCommand(picked.command);
 }

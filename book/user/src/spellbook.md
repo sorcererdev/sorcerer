@@ -3606,8 +3606,8 @@ saved first (`sorcerer.spellbook.saveBeforeTest`, on by default).
 
 The last line of the results lists the keys, and they work while the cursor is in the results:
 `enter` goes to the place of the line (as a click on its link does), `r` runs the last run again,
-`f` the failures only, `x` stops the run and `q` closes the document. The same four, and
-`enter`'s go-to, are buttons in the document's title bar. These keys are plain letters, so
+`f` the failures only, `x` stops the run and `q` closes the document. Test again, Test the failed
+tests again, Stop the tests and Go to the place of the line are also buttons in the document's title bar (`q` has none). These keys are plain letters, so
 they act only in the results document; elsewhere nothing changes (`ctrl+m r` still shows or
 hides the results).
 
