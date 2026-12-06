@@ -17,6 +17,16 @@ export interface Generator {
   name: string;
   summary: string;
   inputs: Input[];
+  // The sequence step this generator is, in the server's words (`Aggregate step 2`, `starts Aggregate (3 steps)`), when it
+  // is one.
+  in_sequence?: string | null;
+}
+
+// generatorDescription is the line after a generator's name in the pick: its summary, then the
+// sequence step it is, when it is one.
+// Example: `A command of a service · Aggregate step 2`.
+export function generatorDescription(generator: Generator): string {
+  return generator.in_sequence ? `${generator.summary} · ${generator.in_sequence}` : generator.summary;
 }
 
 // The answers so far, by input name; the server reads them as an object of text.

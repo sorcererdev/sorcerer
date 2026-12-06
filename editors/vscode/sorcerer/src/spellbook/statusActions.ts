@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { endText } from './holes';
+import { finish } from './newCommand';
 import type { ApplyReply } from './newFlow';
 import type { Shown, StatusPane } from './statusView';
 import { checksTo, type Enter, rootChoices, type StatusNode, type StatusReply } from './statusTree';
@@ -9,17 +10,35 @@ import { checksTo, type Enter, rootChoices, type StatusNode, type StatusReply } 
 
 const SAY_MS = 4000;
 
-// enterRow does what the server says Enter does on a step (`form` runs the generator with the
-// root given, `file` opens the file, `say` says the sentence for 4 seconds); on a hole it opens
-// the file with the placeholder selected.
+type FormEnter = { generator: string; given: Record<string, string> };
+
+// enterRow does what the server says Enter does on a step's row (see runEnter); on a hole it
+// opens the file with the placeholder selected.
 export async function enterRow(pane: StatusPane, node: StatusNode | undefined): Promise<void> {
   const shown = pane.shown();
   if (!node || !shown) return;
   if (node.open) return openAt(shown.folder, node.open);
   const enter = node.enter as Enter | undefined;
-  if (enter && 'form' in enter) return generate(pane, shown, node, enter.form);
-  if (enter && 'file' in enter) return openAt(shown.folder, { file: enter.file.path, line: enter.file.line, column: 1, endColumn: 1 });
-  if (enter && 'say' in enter) vscode.window.setStatusBarMessage(enter.say, SAY_MS);
+  if (enter) await runEnter(pane, shown, enter, { by: 'view', node });
+}
+
+// Where an Enter comes from: a row of the status view, or code (the lens, the lightbulb, the
+// key), which opens the first hole of a generator's files and has its own hole session.
+export type EnterFrom = { by: 'view'; node: StatusNode } | { by: 'code' };
+
+// runEnter does what the server says to do, from the view's row or from code:
+// - `form` runs the generator with the root given (what apply did is the answer);
+// - `file` opens the file, `hole` the file with the placeholder selected;
+// - `check` runs the step's check, `status` shows the root in the status view;
+// - `say` says the sentence for 4 seconds.
+export async function runEnter(pane: StatusPane, shown: Shown, enter: Enter, from: EnterFrom): Promise<ApplyReply | undefined> {
+  if ('form' in enter) return from.by === 'view' ? generate(pane, shown, from.node, enter.form) : generateFromCode(pane, shown, enter.form);
+  if ('file' in enter) await openAt(shown.folder, { file: enter.file.path, line: enter.file.line, column: 1, endColumn: 1 });
+  else if ('hole' in enter) await openAt(shown.folder, holePlace(shown.reply, enter.hole));
+  else if ('check' in enter) await pane.runChecks(shown.folder, enter.check.sequence, [enter.check.step], enter.check.root);
+  else if ('status' in enter) await pane.showRoot(shown.folder, enter.status.root);
+  else vscode.window.setStatusBarMessage(enter.say, SAY_MS);
+  return undefined;
 }
 
 // runCheckOf runs the check of the step the row belongs to, after the stale checks before it
@@ -34,6 +53,15 @@ export async function runCheckOf(pane: StatusPane, node: StatusNode | undefined)
   if (!flow || !line) return;
   if (line.status === 'done') return void vscode.window.setStatusBarMessage(sayOf(row) ?? '', SAY_MS);
   await pane.runChecks(shown.folder, flow.id, checksTo(flow, line.number));
+}
+
+// holePlace is the place of the hole `next` points at, with the columns of its placeholder (the
+// status lists the hole under its step); the whole placeholder is selected when it is listed, else
+// only the cursor is put there.
+function holePlace(reply: StatusReply, hole: { path: string; line: number; column: number }): { file: string; line: number; column: number; endColumn: number } {
+  const listed = reply.flows.flatMap(flow => flow.steps).flatMap(step => step.holes)
+    .find(each => each.file === hole.path && each.line === hole.line && each.column === hole.column);
+  return { file: hole.path, line: hole.line, column: hole.column, endColumn: listed?.end_column ?? hole.column };
 }
 
 // switchRoot asks which root to show, among the roots with their progress.
@@ -57,13 +85,27 @@ export async function newRoot(pane: StatusPane): Promise<void> {
 // generate runs the step's generator with the root given, in the generator window when it can.
 // The apply leaves the first hole's file closed, so the focus stays in the view; then the status
 // is asked again.
-async function generate(pane: StatusPane, shown: Shown, node: StatusNode, form: { generator: string; given: Record<string, string> }): Promise<void> {
-  if (!pane.serverOf(shown.folder)) return;
+async function generate(pane: StatusPane, shown: Shown, node: StatusNode, form: FormEnter): Promise<ApplyReply | undefined> {
+  if (!pane.serverOf(shown.folder)) return undefined;
   const reply = await pane.generate(shown.folder, { generator: form.generator, inputs: form.given, openFirstHole: false });
-  if (!reply) return;
+  if (!reply) return undefined;
   vscode.window.setStatusBarMessage(endText(reply.written.length, placeholderHoles(reply), pane.shared.isRunning('conjure')), 10_000);
   const fresh = await pane.ask(shown.folder, [shown.reply.root, null]);
   if (fresh && node.step) await settle(pane, shown.folder, fresh, node.step, placeholderHoles(reply));
+  return reply;
+}
+
+// generateFromCode runs the generator with the root given, in the generator window when it can,
+// as Spellbook: New does: the first hole
+// is shown, and its file becomes a hole session. The status view asks again once files are
+// written.
+async function generateFromCode(pane: StatusPane, shown: Shown, form: FormEnter): Promise<ApplyReply | undefined> {
+  if (!pane.serverOf(shown.folder)) return undefined;
+  const reply = await pane.generate(shown.folder, { generator: form.generator, inputs: form.given });
+  if (!reply) return undefined;
+  pane.askSoon();
+  await finish(shown.folder, reply, pane.askerFor(shown.folder), (written, holes) => endText(written, holes, pane.shared.isRunning('conjure')), pane.shared);
+  return reply;
 }
 
 function placeholderHoles(reply: ApplyReply): number {

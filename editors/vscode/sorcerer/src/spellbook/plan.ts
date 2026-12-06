@@ -96,6 +96,12 @@ export function planTitle(plan: Plan, taken: Values = {}, settled: Values = {}):
   return `spellbook: ${plan.generator} · ${counted(newFiles(plan).length, 'file')} · ${holes} to fill${takenText(taken)}`;
 }
 
+// planNotes is the plan's one-line hints, to show above its files: a region not set up, or what a
+// start begins (`This starts Aggregate: 3 steps. After this: Domain model, then Persistence.`).
+export function planNotes(plan: Plan): string[] {
+  return (plan.notes ?? []).filter(note => note.trim() !== '');
+}
+
 // `2 files changed`, then ` · 4 new` when the plan writes new files too.
 function fixCounts(plan: Plan): string {
   const changed = `${counted(changedFiles(plan).length, 'file')} changed`;

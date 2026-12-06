@@ -138,6 +138,12 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
     await this.ask(folder, [null, fileInHand(folder)]);
   }
 
+  // showRoot reveals the view and shows this root.
+  async showRoot(folder: vscode.WorkspaceFolder, root: string): Promise<void> {
+    await vscode.commands.executeCommand(`${VIEW}.focus`);
+    await this.ask(folder, [root, null]);
+  }
+
   // refreshNow asks for the root shown again, or for the file in hand's when none is shown yet.
   async refreshNow(by: AskedBy = 'person'): Promise<void> {
     const now = this.current;
@@ -178,12 +184,12 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
     }
   }
 
-  // runChecks runs the checks of these steps (numbers) of a sequence one after the other: after
-  // each, the status is asked and drawn, and a check that did not pass ends the run. A refusal
-  // (the project is not trusted) or a problem is the server's sentence, said as a warning.
-  async runChecks(folder: vscode.WorkspaceFolder, sequence: string, numbers: number[]): Promise<void> {
+  // runChecks runs the checks of these steps (numbers) of a sequence of `root` (the root shown, by
+  // default) one after the other: after each, the status is asked and drawn, and a check that did
+  // not pass ends the run. A refusal (the project is not trusted) or a problem is the server's
+  // sentence, said as a warning.
+  async runChecks(folder: vscode.WorkspaceFolder, sequence: string, numbers: number[], root: string | null = this.current?.reply.root ?? null): Promise<void> {
     const [number, ...rest] = numbers;
-    const root = this.current?.reply.root ?? null;
     if (number === undefined || this.checking.size > 0) return;
     const key = stepKey(root, sequence, number);
     this.startChecking(key);
@@ -192,7 +198,7 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
     this.keepOutput(key, answer);
     const reply = await this.ask(folder, [root, null]);
     if (!reply) this.redraw();
-    if (reply && !didNotPass(answer, reply, sequence, number)) await this.runChecks(folder, sequence, rest);
+    if (reply && !didNotPass(answer, reply, sequence, number)) await this.runChecks(folder, sequence, rest, root);
   }
 
   // drawnByNewer is the reply the later asks draw, once no ask is out or waiting.

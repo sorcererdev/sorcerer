@@ -71,3 +71,8 @@ test('the_generator_windows_apply_key_is_spellbooks_and_says_where', () => {
   const at = items.indexOf(apply!);
   assert.ok(spellbook < at && at < lackey, 'listed under spellbook');
 });
+
+test('the_key_list_shows_ctrl_m_b_n_with_its_title', () => {
+  const next = keyListItems(manifest).find(item => 'label' in item && item.label === 'ctrl+m b n');
+  assert.deepEqual(next, { label: 'ctrl+m b n', description: 'Next step', command: 'spellbook.next' });
+});

@@ -3163,10 +3163,10 @@ generator picker's order, such as `Spellbook: Verbs for Workout`. Picking a step
 given, as `:Spellbook new persistence root=Workout` does, so the tables are the first thing you
 see. On a screen under 110 columns, or with `spellbook.window = false`, it asks the generator's
 remaining prompts instead, the root filled in. A name two features share shows as the root input's
-problem in the form. In VS Code, Enter on a step of the [status view](#the-status-view-in-vs-code)
-opens the Generate window on that generator with the root given; the lightbulb's step still
-shows the command line (`run spellbook new persistence --set root=Workout`). A file that is not an
-aggregate offers no step.
+problem in the form. In VS Code, picking it (the lightbulb's step, the code lens, `ctrl+m b n`, or
+Enter on a step of the [status view](#the-status-view-in-vs-code)) opens the Generate window on
+that generator with the root given, or asks the remaining prompts one at a time when the window is
+off or the server is older. A file that is not an aggregate offers no step.
 
 With sorcerer.nvim 0.17 the code lens is on: Neovim draws it at the end of the root's line, and
 running it (or picking the lightbulb's first line) does the next step. Before 0.17 no lens is
@@ -3585,8 +3585,28 @@ The next step is drawn above the root's type as a code lens, as in
 sequence's steps after `what I read`, the next one first. VS Code draws the lens by itself
 whenever the server offers one; with the 0.17 extension a click on it does the step, and with an
 older extension the server answers the click (it shows the command line to run, opens the file or
-the hole, or says the sentence). Pick the lens or the lightbulb's first line to run the next
-step; in a terminal, `spellbook status` says the same.
+the hole, or says the sentence). Pick the lens or the lightbulb's first line, or press `ctrl+m b n`
+(**spellbook: Next step**, for the root of the file you are in), to run the next step; in a
+terminal, `spellbook status` says the same.
+
+What the next step does, in VS Code:
+
+- a **form** opens the Generate window on the generator with the root given (nothing else asked
+  of the root; the plan's notes, such as `This starts Aggregate: 4 steps…`, show with the plan),
+  or, with the window off or an older server, asks the remaining prompts as **spellbook:
+  Generate…** does; after the apply the first hole's file opens and becomes a hole session when
+  the setting is on;
+- a **hole** opens its file with the placeholder selected; a **file** opens the file; the `steps`
+  lens (and a finished root) shows the root in the status view; a **check** runs the step's check
+  (only in a trusted project); a **sentence** is shown in the status bar;
+- when the form you started here leaves holes, spellbook remembers the step (per folder and
+  root). The first save of one of the step's hole files (none of them left unsaved) after which the next
+  step is that step's check runs the check, once, and forgets it. If the next step moves on (you did the rest by hand) or points at a hole of
+  another step, it is forgotten without running anything. A save of any other file never runs a
+  check, and an apply that leaves no hole runs the check at once.
+
+The generator pick of **spellbook: Generate…** says where a generator stands in a sequence
+(`Aggregate step 2`, or `starts Aggregate (4 steps)`) after its summary.
 
 `ctrl+m b k` (or **spellbook: Check the project's rules**) runs `spellbook check --json` in the folder's root and puts
 the findings in Problems, each on its line with VS Code's error, warning or hint squiggle (source

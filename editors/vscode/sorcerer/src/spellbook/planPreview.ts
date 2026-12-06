@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { Values } from './inputs';
-import { changedFiles, type FileItem, fileItems, type LineRange, newFiles, type Plan, placeholderRanges, planTitle, planUriPath } from './plan';
+import { changedFiles, type FileItem, fileItems, type LineRange, newFiles, type Plan, placeholderRanges, planNotes, planTitle, planUriPath } from './plan';
 
 // The scheme of the plan's preview documents: virtual, so they are read-only, and each path
 // ends in the planned file's name, so VS Code colours it as that file's language.
@@ -118,6 +118,7 @@ export class PlanPreviews implements vscode.TextDocumentContentProvider {
 
 function pickItems(plan: Plan): PickItem[] {
   return [
+    ...planNotes(plan).map(note => ({ label: note, kind: vscode.QuickPickItemKind.Separator })),
     { label: '$(check) Apply', description: plan.fix ? 'change and write the files' : 'write the files', choice: 'apply' },
     { label: '$(close) Cancel', choice: 'cancel' },
     { label: 'files', kind: vscode.QuickPickItemKind.Separator },

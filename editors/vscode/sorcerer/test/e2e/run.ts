@@ -311,7 +311,7 @@ async function statusSuite(base: string): Promise<void> {
   git(ws, 'commit', '-q', '-m', 'start');
   const dirs = userDirs(join(base, 'home'));
   execFileSync(spellbook, ['trust'], { cwd: ws, env: { ...process.env, ...dirs } });
-  await launch(base, ws, { testFile: 'status', binaries: { spellbook } }, { STATUS_E2E_WS: ws, ...dirs });
+  await launch(base, ws, { testFile: 'status', binaries: { spellbook } }, { STATUS_E2E_WS: ws, STATUS_E2E_SPELLBOOK: spellbook, ...dirs });
 }
 
 // makeBistro copies the corpus into WS as one commit, then plants the check case (a command

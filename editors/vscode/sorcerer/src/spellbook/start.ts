@@ -7,6 +7,7 @@ import { type GenerateTestApi, GenerateWindow } from './generatePanel';
 import { holeStatus } from './holeSession';
 import { registerHoles } from './holesCommand';
 import { messagePlace } from './messages';
+import { registerNext } from './nextCommand';
 import { registerModelDocument } from './modelDocument';
 import { type AskerOverrides, Askers, registerNew } from './newCommand';
 import { type OfferEnding, remembered } from '../shared/offer';
@@ -87,7 +88,9 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder, shared: Shared
 // keepOwnCommands stops the client from registering a server command under an id the extension
 // registers itself. The client registers every command the server lists (a code action's
 // `spellbook.open` runs through VS Code's registry); the server's `spellbook.check` (a sequence
-// step's check) has the id of the extension's own Spellbook: Check, and a second registration
+// step's check) has the id of the extension's own Spellbook: Check, and `spellbook.next` (the
+// lens) and `spellbook.open` (a generator's code action) the ids of the extension's own Next step
+// and generator; a second registration
 // of an id throws, which ended the client before it served anything.
 function keepOwnCommands(lc: LanguageClient): void {
   const feature = lc.getFeature(ExecuteCommandRequest.method) as unknown as CommandRegistry;
@@ -108,7 +111,7 @@ const HANDLED = [TEST_RUN_NOTIFICATION];
 
 // the ids the extension registers that the server also lists (`spellbook.model`: the code action
 // "what I read" runs it, and the extension shows the answer as a document)
-const OWN_COMMANDS = ['spellbook.check', 'spellbook.model'];
+const OWN_COMMANDS = ['spellbook.check', 'spellbook.model', 'spellbook.next', 'spellbook.open'];
 
 // showMessagesInPlace takes over the server's `window/showMessage` from the language client: the
 // line a save's sync says for each region file goes to the status bar (a save is not a moment
@@ -143,6 +146,7 @@ export function startSpellbook(context: vscode.ExtensionContext, shared: Shared,
   const window = new GenerateWindow(context, previews);
   const status = registerStatusView(context, clientFor, askers, shared, clientStarted.event, window);
   registerNew(context, clientFor, previews, askers, shared, () => status.pane.askSoon(), window);
+  registerNext(context, clientFor, status.pane);
   registerCheck(context, binaryFound, installText);
   registerHoles(context, binaryFound, installText);
   tests = registerTests(context, clientFor);

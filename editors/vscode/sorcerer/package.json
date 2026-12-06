@@ -292,6 +292,11 @@
         "category": "spellbook"
       },
       {
+        "command": "spellbook.next",
+        "title": "Next step",
+        "category": "spellbook"
+      },
+      {
         "command": "spellbook.check",
         "title": "Check the project's rules",
         "category": "spellbook"
@@ -589,6 +594,11 @@
       {
         "command": "spellbook.fixHere",
         "key": "ctrl+m b f",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "spellbook.next",
+        "key": "ctrl+m b n",
         "when": "editorTextFocus"
       },
       {
