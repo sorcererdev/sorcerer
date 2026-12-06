@@ -96,13 +96,14 @@ describe('status', () => {
     const edit = new vscode.WorkspaceEdit();
     edit.replace(doc.uri, new vscode.Range(1, 0, 1, doc.lineAt(1).text.length), 'let remember = 1;');
     await vscode.workspace.applyEdit(edit);
-    await doc.save();
-    // the save asks again within a second (the view waits 300 ms for more saves); how long the
-    // server then takes is the machine's, so the answer is waited for after that
+    // counted before the save: the view's 300 ms wait starts at the save event, before save()
+    // resolves, so a count read after it could already hold the ask
     const asksBefore = api.status.asksSent();
-    const saved = Date.now();
+    await doc.save();
+    // the save asks again within a second (the view waits 300 ms for more saves): the bound is
+    // the client's own timer; how long the server then takes is the machine's, so the answer is
+    // waited for after that
     await until('the ask after the save', () => api.status.asksSent() > asksBefore ? true : undefined, 1000);
-    assert.ok(Date.now() - saved <= 1000);
     await api.status.ready();
     const drawn = api.status.rows();
     assert.ok(!drawn[0].children.some(child => child.icon === 'hole'), JSON.stringify(drawn.map(shape)));

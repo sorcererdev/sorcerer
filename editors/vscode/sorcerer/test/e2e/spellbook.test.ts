@@ -260,7 +260,12 @@ describe('spellbook', () => {
     // opened with (no value typed yet); the page it is given on coming back has the value, the
     // plan and the focus (what the page script puts on screen from it is covered in jsdom,
     // generateScript.test.ts)
-    const page = api.generate.html() ?? '';
+    // the tab and the panel's view state reach the extension as two messages: the page is set
+    // anew on the second, which may come after the tab is seen as active
+    const page = await until('the page drawn anew', () => {
+      const html = api.generate.html() ?? '';
+      return html.includes('value="void_booking"') ? html : undefined;
+    });
     assert.match(page, /data-input="command"[^>]* value="void_booking"/);
     assert.match(page, /<main id="generate" data-focus="command" data-focus-cell="">/);
     assert.match(page, /data-show-file="src\/bistro\/booking\/commands\/void_booking.py"/);
