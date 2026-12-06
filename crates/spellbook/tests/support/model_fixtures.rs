@@ -580,3 +580,17 @@ pub fn kept_project() -> TempDir {
     .unwrap();
     dir
 }
+
+/// The stash project with 300 more roots, `Thing0` to `Thing299`, each in a feature of its own
+/// (`src/features/f299/domain/thing299.rs`).
+pub fn model_project_with_hundreds_of_roots() -> TempDir {
+    let dir = model_project_with_stash();
+    for number in 0..300 {
+        write_file(
+            dir.path(),
+            &format!("src/features/f{number}/domain/thing{number}.rs"),
+            &format!("pub struct Thing{number} {{\n    id: Thing{number}Id,\n}}\n"),
+        );
+    }
+    dir
+}

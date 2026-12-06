@@ -141,13 +141,15 @@ impl Server {
     /// The editor saved a file: (1) its disk text is the editor's now, so its marks come from
     /// the disk again; (2) the owned files and regions are synced (`sync_on_save.rs`); (3) the file's
     /// marks are published, then those of every other open file a region keeps, since the save
-    /// may have made its block stale or fresh.
+    /// may have made its block stale or fresh; (4) the editor is asked to draw its code lenses
+    /// again.
     pub(super) fn saved(self: &Arc<Self>, path: &Path) {
         self.forget_landing(path);
         self.forget_changed_failures(path);
         self.sync_on_save(path);
         self.republish(path);
         self.republish_region_files(path);
+        self.client.refresh_code_lenses();
     }
 
     /// Forgets the planned text of a file that was saved or closed.

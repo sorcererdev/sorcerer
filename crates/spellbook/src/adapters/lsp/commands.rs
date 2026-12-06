@@ -45,8 +45,8 @@ use std::sync::Arc;
 
 use lsp_server::{ErrorCode, ResponseError};
 use lsp_types::{
-    CodeActionProviderCapability, ExecuteCommandOptions, ExecuteCommandParams, MessageType,
-    ServerCapabilities,
+    CodeActionProviderCapability, CodeLensOptions, ExecuteCommandOptions, ExecuteCommandParams,
+    MessageType, ServerCapabilities,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -136,6 +136,9 @@ const PLAN_GONE: &str = "that plan is gone (plans last ten minutes); make it aga
 pub(super) fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+        code_lens_provider: Some(CodeLensOptions {
+            resolve_provider: Some(false),
+        }),
         execute_command_provider: Some(ExecuteCommandOptions {
             commands: COMMANDS.map(String::from).to_vec(),
             ..ExecuteCommandOptions::default()
@@ -499,6 +502,7 @@ impl Server {
                 serde_json::from_value(first["range"].clone()).ok(),
             );
         }
+        self.client.refresh_code_lenses();
         applied_reply(&applied, stops)
     }
 

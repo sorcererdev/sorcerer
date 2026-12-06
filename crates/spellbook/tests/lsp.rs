@@ -22,11 +22,12 @@ use spellbook::ports::clock::Clock;
 use spellbook::ports::sequences::Sequences;
 use spellbook::usecases::sequence_status::sequence_status;
 use support::{
-    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_FILE,
-    PEEK_TOML, PEEK_TXT, PlanRig, ROWS_PATH, ROWS_RS, STOW_FILE, TEMPLATE_PATH, TWO_ROOTS_PATH,
-    TWO_ROOTS_RS, WORKOUT_RECORD, WORKOUT_RECORD_PATH, WORKOUT_RS, bistro_project,
-    bistro_rs_project, bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix,
-    kept_project, model_project, model_project_with_peek, model_project_with_stash,
+    CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS, CLOSE_TABLE_PATH, CLOSE_TABLE_TEST,
+    CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_FILE, PEEK_TOML, PEEK_TXT, PlanRig, ROWS_PATH,
+    ROWS_RS, STOW_FILE, TEMPLATE_PATH, TWO_ROOTS_PATH, TWO_ROOTS_RS, WORKOUT_RECORD,
+    WORKOUT_RECORD_PATH, WORKOUT_RS, bistro_project, bistro_rs_project, bistro_rs_with_regions,
+    bistro_with_listing, bistro_with_the_fix, kept_project, model_project,
+    model_project_with_hundreds_of_roots, model_project_with_peek, model_project_with_stash,
     model_project_with_stow, model_project_with_verbs, stash_checked_by, test_cache,
     use_corpus_rules, vendored_project, wired_at, workout_record_with, write_file, write_generator,
 };
@@ -339,6 +340,7 @@ fn the_handshake_announces_the_commands_code_actions_and_full_text_sync() {
     assert_eq!(caps["textDocumentSync"]["change"], json!(1));
     assert_eq!(caps["textDocumentSync"]["openClose"], json!(true));
     assert_eq!(caps["codeActionProvider"], json!(true));
+    assert_eq!(caps["codeLensProvider"]["resolveProvider"], json!(false));
     s.stop();
 }
 
@@ -3042,6 +3044,166 @@ fn code_action_outside_an_aggregate_offers_no_step() {
         ["Spellbook: why workout.rs is not read as an aggregate"]
     );
     assert!(action_titles(&s, "src/main.rs").is_empty());
+    s.stop();
+}
+
+// ---- the code lens over a root ----
+
+/// The code lenses the server offers in a file.
+fn code_lenses(s: &Served, relative: &str) -> Vec<Value> {
+    let id = s.request(
+        "textDocument/codeLens",
+        json!({ "textDocument": { "uri": s.uri(relative) } }),
+    );
+    let reply = s.response(id).response_result.expect("a reply");
+    serde_json::from_value(reply).expect("a list of lenses")
+}
+
+/// The row (from 0) of the first line of a text that starts with `pub struct <name>`.
+fn row_of_struct(text: &str, name: &str) -> u32 {
+    let wanted = format!("pub struct {name}");
+    let row = text.lines().position(|line| line.starts_with(&wanted));
+    u32::try_from(row.expect("the struct is in the text")).unwrap()
+}
+
+/// What the status says to do next on a root, as the lens must show it.
+fn next_text_of(s: &Served, root: &str) -> String {
+    let status = s.command("spellbook.status", json!([root, null]));
+    status["next"]["text"]
+        .as_str()
+        .expect("a next step")
+        .to_string()
+}
+
+#[test]
+fn the_root_line_has_the_next_step_lens() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    let lenses = code_lenses(&s, WORKOUT);
+    let row = row_of_struct(WORKOUT_RS, "Workout");
+    let at = json!({ "start": { "line": row, "character": 0 },
+                     "end": { "line": row, "character": 0 } });
+    assert_eq!(
+        lenses,
+        [
+            json!({ "range": at, "command": {
+                "title": next_text_of(&s, "Workout"),
+                "command": "spellbook.next",
+                "arguments": ["Workout"] } }),
+            json!({ "range": at, "command": {
+                "title": "steps",
+                "command": "spellbook.next",
+                "arguments": ["Workout", "status"] } }),
+        ]
+    );
+    s.stop();
+}
+
+#[test]
+fn a_file_that_is_not_an_aggregate_has_no_lens() {
+    let dir = model_project_with_stow();
+    write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
+    write_file(dir.path(), "src/main.rs", "fn main() {}\n");
+    let s = served(dir.path());
+    assert_eq!(code_lenses(&s, TWO_ROOTS_PATH), Vec::<Value>::new());
+    assert_eq!(code_lenses(&s, "src/main.rs"), Vec::<Value>::new());
+    s.stop();
+}
+
+#[test]
+fn the_lens_of_a_shared_name_names_its_feature() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    let s = served(dir.path());
+    for (file, root) in [
+        (CATALOG_EXERCISE_PATH, "catalog::Exercise"),
+        (
+            "src/features/exercises/domain/exercise.rs",
+            "exercises::Exercise",
+        ),
+    ] {
+        let lenses = code_lenses(&s, file);
+        assert_eq!(lenses.len(), 2, "{file}");
+        assert_eq!(lenses[0]["command"]["arguments"], json!([root]));
+        assert_eq!(lenses[1]["command"]["arguments"], json!([root, "status"]));
+    }
+    s.stop();
+}
+
+#[test]
+fn the_lens_reads_the_buffer_not_the_disk() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    s.open(WORKOUT);
+    let before = "pub struct Note {\n    text: String,\n}\n\n";
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(WORKOUT), "version": 2 },
+                "contentChanges": [{ "text": format!("{before}{WORKOUT_RS}") }] }),
+    );
+    let lenses = code_lenses(&s, WORKOUT);
+    let moved = u32::try_from(before.lines().count()).unwrap();
+    let row = row_of_struct(WORKOUT_RS, "Workout") + moved;
+    assert_eq!(lenses.len(), 2);
+    assert_eq!(lenses[0]["range"]["start"]["line"], json!(row));
+    s.stop();
+}
+
+#[test]
+fn a_project_with_spellbook_off_has_no_lens() {
+    let dir = model_project_with_stash();
+    write_file(
+        dir.path(),
+        ".sorcerer/config.toml",
+        "[spellbook]\nenabled = false\n",
+    );
+    let s = served(dir.path());
+    assert_eq!(code_lenses(&s, WORKOUT), Vec::<Value>::new());
+    s.stop();
+}
+
+const REFRESH_SUPPORTED: fn() -> Value = || {
+    json!({ "window": { "showDocument": { "support": true } },
+            "workspace": { "codeLens": { "refreshSupport": true } } })
+};
+
+fn is_lens_refresh(message: &Message) -> bool {
+    matches!(message, Message::Request(r) if r.method == "workspace/codeLens/refresh")
+}
+
+#[test]
+fn a_save_asks_the_editor_to_redraw_lenses() {
+    let dir = model_project_with_stash();
+    let s = served_with(dir.path(), REFRESH_SUPPORTED());
+    s.open(WORKOUT);
+    s.save(WORKOUT);
+    assert!(s.wait_for(WAIT, is_lens_refresh).is_some());
+    s.stop();
+}
+
+#[test]
+fn no_refresh_is_sent_to_an_editor_that_cannot_take_it() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    s.open(WORKOUT);
+    s.save(WORKOUT);
+    let sent = s.all_before_an_answer(WORKOUT);
+    assert!(!sent.iter().any(is_lens_refresh), "{sent:?}");
+    assert!(s.wait_for(QUIET, is_lens_refresh).is_none());
+    s.stop();
+}
+
+#[test]
+fn the_lens_of_one_root_among_hundreds_is_quick() {
+    let dir = model_project_with_hundreds_of_roots();
+    let s = served(dir.path());
+    let started = Instant::now();
+    let lenses = code_lenses(&s, "src/features/f299/domain/thing299.rs");
+    let took = started.elapsed();
+    assert_eq!(lenses.len(), 2);
+    assert_eq!(lenses[0]["command"]["arguments"], json!(["Thing299"]));
+    // the bound of status.rs::a_project_of_hundreds_of_roots_is_answered_quickly
+    assert!(took < Duration::from_secs(20), "took {took:?}");
     s.stop();
 }
 

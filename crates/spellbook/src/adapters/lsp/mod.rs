@@ -11,6 +11,7 @@
 //! - `commands.rs`: the capabilities and the commands; `steps.rs`: a sequence's checklist and
 //!   its checks (run on a thread, only in a trusted project).
 //! - `code_actions.rs`: a finding's fixes as quick fixes.
+//! - `lenses.rs`: the code lens over a root's line: what to do next, and its steps.
 //! - `plans.rs`: the plans made and not yet applied.
 //! - `landing.rs`: who lands each file of a plan (the editor its open files, the disk the rest),
 //!   and the editor's one undoable edit.
@@ -25,6 +26,7 @@ mod commands;
 mod diagnostics;
 mod findings;
 mod landing;
+mod lenses;
 mod marks;
 mod plans;
 mod project_paths;

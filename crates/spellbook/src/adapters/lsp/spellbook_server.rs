@@ -73,6 +73,7 @@ impl Product for SpellbookServer {
     fn request(&mut self, method: &str, params: Value) -> Result<Value, ResponseError> {
         match method {
             "textDocument/codeAction" => self.server.code_actions(params),
+            "textDocument/codeLens" => self.server.code_lenses(params),
             _ => Err(unknown_method(method)),
         }
     }

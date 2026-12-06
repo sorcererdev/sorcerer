@@ -21,7 +21,7 @@ use crate::adapters::sequence_dir::checks_trusted;
 use crate::adapters::wiring::Wired;
 use crate::domain::aggregate_record::CheckResult;
 use crate::domain::sequence::{Sequence, no_sequence_text};
-use crate::domain::step_status::{Checklist, Trusted};
+use crate::domain::step_status::{Checklist, RootStatus, Trusted};
 use crate::ports::sequences::Sequences;
 use crate::usecases::choices_for::InputSources;
 use crate::usecases::root_status::{StatusAsked, root_status};
@@ -61,17 +61,24 @@ impl Server {
             file: optional_text_argument(arguments, 1)?
                 .map(|file| from_the_project_root(&wired.project, &file)),
         };
+        Ok(match self.status_asked(wired, &asked) {
+            Ok(status) => json!(status),
+            Err(sentence) => stop(&sentence),
+        })
+    }
+
+    /// The status asked for, over the files and records as the editor has them.
+    pub(super) fn status_asked(
+        &self,
+        wired: &Wired,
+        asked: &StatusAsked,
+    ) -> Result<RootStatus, String> {
         let view = self.view_as_edited(wired);
         let records = self.records_as_edited(wired);
         let sources = InputSources::new(&view, &wired.shapes, &records);
         let deps = wired.status_deps(&sources);
         let sequences = wired.sequences.all();
-        Ok(
-            match root_status(&deps, &sequences, &asked, self.checks_trusted(wired)) {
-                Ok(status) => json!(status),
-                Err(sentence) => stop(&sentence),
-            },
-        )
+        root_status(&deps, &sequences, asked, self.checks_trusted(wired))
     }
 
     /// `[sequence, root, step]`: runs the step's check (its number from 1) on a thread, then
@@ -89,10 +96,12 @@ impl Server {
         if !lock(&self.checking).insert(asked.root.clone()) {
             return reply.send(Ok(stop(&already_checking_text(&asked.root))));
         }
+        self.client.refresh_code_lenses();
         let server = Arc::clone(self);
         std::thread::spawn(move || {
             let answer = server.checked(&asked);
             lock(&server.checking).remove(&asked.root);
+            server.client.refresh_code_lenses();
             reply.send(Ok(answer));
         });
     }

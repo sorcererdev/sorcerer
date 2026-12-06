@@ -511,14 +511,7 @@ fn two_holes_with_one_placeholder_on_a_line_each_have_their_columns() {
 
 #[test]
 fn a_project_of_hundreds_of_roots_is_answered_quickly() {
-    let dir = model_project_with_stash();
-    for number in 0..300 {
-        write_file(
-            dir.path(),
-            &format!("src/features/f{number}/domain/thing{number}.rs"),
-            &format!("pub struct Thing{number} {{\n    id: Thing{number}Id,\n}}\n"),
-        );
-    }
+    let dir = model_project_with_hundreds_of_roots();
     let wired = wired_at(dir.path());
     let started = std::time::Instant::now();
     let status = status_of(&wired, None, Some("src/features/f299/domain/thing299.rs"));
