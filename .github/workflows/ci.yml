@@ -151,21 +151,19 @@ jobs:
         run: npm run test:e2e
         env:
           SORCERER_E2E_SUITES: scry-download,conjure,spellbook,model,status,lackey
+      # the extension and each retired stub, packed as publish-vscode.yml packs them (one script);
+      # a stub is a manifest that only depends on sorcererdev.sorcerer, and packing it catches a
+      # manifest the registries would refuse
       - if: matrix.os == 'ubuntu-latest'
-        run: npm run package
+        working-directory: .
+        env:
+          VSCE: ${{ github.workspace }}/editors/vscode/sorcerer/node_modules/.bin/vsce
+          VSIX: ${{ runner.temp }}/vsix
+        run: |
+          PACKAGES="sorcerer $(ls editors/vscode/retired)" scripts/pack-vscode
       - if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v4
         with:
           name: sorcerer-vsix
-          path: editors/vscode/sorcerer/*.vsix
+          path: ${{ runner.temp }}/vsix/sorcerer/*.vsix
           if-no-files-found: error
-      # each retired extension is a manifest that only depends on sorcererdev.sorcerer; packing it,
-      # with the extension's own vsce, catches a manifest the registries would refuse
-      - if: matrix.os == 'ubuntu-latest'
-        working-directory: editors/vscode/retired
-        env:
-          VSCE: ${{ github.workspace }}/editors/vscode/sorcerer/node_modules/.bin/vsce
-        run: |
-          for stub in */; do
-            (cd "$stub" && "$VSCE" package --no-dependencies)
-          done

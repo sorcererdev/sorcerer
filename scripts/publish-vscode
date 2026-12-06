@@ -3,8 +3,8 @@
 # Usage: publish-vscode marketplace|openvsx
 #
 # Reads PACKAGES (the packages in the order they publish, sorcerer first), VSIX (each package's
-# .vsix in $VSIX/<package>/; a package with no folder did not pack and is passed over), VSCE and
-# OVSX (the programs) and VSCE_PAT or OVSX_PAT.
+# .vsix in $VSIX/<package>/, as scripts/pack-vscode writes it; a package with no .vsix in its
+# folder did not pack and is passed over), VSCE and OVSX (the programs) and VSCE_PAT or OVSX_PAT.
 #
 # One package's failure does not stop the others: it is said and the script exits 1 at the end.
 # The one exception is Sorcerer itself. Each stub depends on sorcererdev.sorcerer, so a stub
@@ -30,7 +30,7 @@ main() {
     if [ "$name" != sorcerer ] && [ "$sorcerer_there" = no ]; then
       say_error "$name not published: sorcerer is not there"
       failed=1
-    elif [ ! -d "$VSIX/$name" ]; then
+    elif ! packed "$name"; then
       say_error "$name did not pack"
       failed=1
       if [ "$name" = sorcerer ]; then sorcerer_there=no; fi
@@ -47,6 +47,10 @@ main() {
 sorcerer_there_at_start() {
   case " $PACKAGES " in *" sorcerer "*) echo yes; return ;; esac
   if listed; then echo yes; else echo no; fi
+}
+
+packed() {
+  compgen -G "$VSIX/$1/*.vsix" > /dev/null
 }
 
 publish() {

@@ -3,9 +3,11 @@
 A release is a tag `v<version>` on main; everything after the tag is GitHub Actions. All seven
 crates, the VS Code extension `sorcererdev.sorcerer` and its four retired stubs carry the
 workspace's one version (`Cargo.toml`, `[workspace.package] version`; `test/unit/package.test.ts`
-and `test/unit/retired.test.ts` pin it). CI's `vscode` job also uploads the extension's `.vsix`
-as the `sorcerer-vsix` artifact, to try a branch before its release (`code --install-extension
-sorcerer-<version>.vsix`), and packs each stub to catch a manifest the registries would refuse.
+and `test/unit/retired.test.ts` pin it). CI's `vscode` job packs the extension and each stub
+with **`scripts/pack-vscode`**, the script the release packs with, so a release never packs in a
+way CI has not run; a stub's pack catches a manifest the registries would refuse. It uploads the
+extension's `.vsix` as the `sorcerer-vsix` artifact, to try a branch before its release (`code
+--install-extension sorcerer-<version>.vsix`).
 
 The files:
 
@@ -70,7 +72,10 @@ The files:
   `editors/vscode/sorcerer` and uses that lockfile's `vsce` and `ovsx` (a pinned devDependency)
   for every package. "Choose the packages" lists them, sorcerer first, and fails before anything
   is packed on a name the tag does not have or a package whose `version` is not the tag's. Then
-  `vsce package` packs each into a folder of its own, and every `.vsix` is attached to the
+  `scripts/pack-vscode` packs each into a folder of its own, `$VSIX/<package>/`, which it makes
+  first (vsce takes `--out` for a folder only when the folder exists; a package that does not pack
+  leaves its folder with no `.vsix`, which `scripts/publish-vscode` reads as "did not pack"), and
+  every `.vsix` is attached to the
   release (`gh release upload --clobber`) before any publish, so VS Code forks always get them.
   Then `scripts/publish-vscode marketplace` (`vsce publish --packagePath … -p $VSCE_PAT`, the
   Marketplace, publisher `sorcererdev`) and `scripts/publish-vscode openvsx` (`ovsx publish … -p
@@ -81,8 +86,8 @@ The files:
   there (`<stub> not published: sorcerer is not there`), since an old install would update to a
   stub whose dependency the registry lacks. When sorcerer is not chosen (a run for the stubs
   alone), the stubs go only if the registry already lists it (`vsce show sorcererdev.sorcerer`, or
-  Open VSX's `api/sorcererdev/sorcerer`). `scripts/publish-vscode-test` runs the script over
-  stand-ins for `vsce` and `ovsx` (CI runs it). The attach runs after a failed pack, with the
+  Open VSX's `api/sorcererdev/sorcerer`). `scripts/publish-vscode-test` runs both scripts over
+  stand-ins for `vsce` and `ovsx` (CI runs it); its `vsce` treats `--out` as vsce 4.1.1 does. The attach runs after a failed pack, with the
   packages that packed, but not when choosing failed; the publishes need the attach. The two
   secrets are `VSCE_PAT` and `OVSX_PAT`; a missing one fails this job alone and the release
   stands. Both registries refuse a version they already hold, so a re-run after a half-done
