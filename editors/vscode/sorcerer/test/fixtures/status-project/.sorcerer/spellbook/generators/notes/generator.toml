@@ -1,0 +1,11 @@
+name     = "Notes"
+language = "rust"
+
+[inputs.root]
+type   = "enum"
+one_of = "roots"
+label  = "Root"
+
+[[edits]]
+create   = "notes/{= root|snake =}.rs"
+template = "notes.rs.dt"

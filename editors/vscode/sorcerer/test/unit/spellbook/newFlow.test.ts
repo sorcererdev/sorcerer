@@ -253,3 +253,10 @@ test('a_sequence_row_is_not_offered_and_cannot_be_named_since_vs_code_has_no_che
   assert.equal(await newFlow(bistro({ 'spellbook.generators': [sequence, command] }), named, { generator: 'aggregate' }), undefined);
   assert.deepEqual(named.said, [['warn', 'spellbook: no generator named aggregate']]);
 });
+
+test('an_apply_that_leaves_the_first_hole_closed_says_so_to_the_server', async () => {
+  const server = bistro();
+  const asker = fakeAsker({ texts: ['x'] });
+  await newFlow(server, asker, { generator: 'command', inputs: { service: 'web' }, openFirstHole: false });
+  assert.deepEqual(server.calls.at(-1), ['spellbook.apply', ['p1', { open_first_hole: false }]]);
+});

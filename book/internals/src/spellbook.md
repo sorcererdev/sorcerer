@@ -1712,9 +1712,55 @@ whose files do not read as a root, say nothing. `steps_text` writes `1 step`, `3
 `loaded_sequences` keeps the sequences that load and `as_refs` hands them over as the slice
 these functions take.
 
-### The checklist in Neovim
+### The status in VS Code
 
-In sorcerer.nvim, `lua/sorcerer/spellbook_steps.lua` draws the `spellbook.steps` reply and sends `spellbook.check` (`open`, `after_apply`). `spellbook_window.lua`'s list Enter hands a `kind = "sequence"` row to it. The checklist's Enter goes through `spellbook.open_step` (the code action path) with a `checklist` in its ctx, which `apply` in `spellbook.lua` reports back to `after_apply`. Roots are sent by name, or `feature::Name` when two features share a name (`root_key`).
+The view is `editors/vscode/sorcerer/src/spellbook/statusTree.ts` (pure, covered by node's test
+runner), `statusView.ts` (the tree and when it asks) and `statusActions.ts` (what each key does),
+with `Latest` in `src/shared/latest.ts`.
+
+`statusTree(reply, checking, outputs)` turns a `StatusReply` (typed after `RootStatus`, with
+the fixtures under `test/fixtures/status/`, sorcerer.nvim's, extended with `next`, `end_column`
+and a second sequence) into `StatusNode` rows: `sentenceRow` (the problem, or for a project with
+no root the headline), then one `stepRow` per step (a `flowRow` above them only when there are
+several sequences), each with `holeRow`s, a dimmed row per note and `failedCheckRow` (the lines of
+the failed check, kept by `stepKey` = `root/sequence/number`, folded). A row's `id` is made from
+the step's key, number and name, so VS Code keeps the selection and the folding across a redraw.
+`enter` is the server's own and is sent back unread. `statusHeading` is the view's title and
+description, `rootChoices` the `s` pick (`feature::Name` when two roots share a name) and
+`checksTo` the steps `r` checks (each earlier stale step, then the target).
+
+`StatusPane` (`statusView.ts`) is the `TreeDataProvider`. `ask` sends `spellbook.status
+[root, file]` straight to the folder's client (`serverOf` in `newCommand.ts`: the id
+`spellbook.check` is the extension's own, so the server's must not go through VS Code's command
+registry) and draws the answer only when its `Latest` ticket is still the newest; a `{ stop }`
+reply is shown as a warning. It asks again on `showHere` (`ctrl+m m`), `refreshNow` (`Shift+R`,
+and when the view becomes visible), `askSoon` (300 ms after a save in the folder while the view
+is visible, and after `spellbook.new` applies, through the `afterApply` argument of
+`registerNew`), and after each check (`runChecks`, one step at a time, stopping at the first that
+does not pass: `didNotPass`). `statusActions.ts` has `enterRow` (`form` runs `newFlow` with
+`openFirstHole: false`, which the flow sends as `spellbook.apply [id, { open_first_hole: false
+}]`; `file` opens; `say` is a 4 s status bar message; a hole row opens its file with the
+placeholder selected), `runCheckOf`, `switchRoot` and `newRoot`. `Askers` in `newCommand.ts` is
+the Asker of both this view and `spellbook.new`, so a test answers for both. The test hook is
+`api.spellbook.status: { rows(), ready() }`; its e2e suite is `test/e2e/status.test.ts`, on the
+project in `test/fixtures/status-project/`.
+
+### The status in Neovim
+
+sorcerer.nvim's `lua/sorcerer/spellbook_status.lua` draws the same reply into one scratch buffer,
+`spellbook://status`. `M.open(client, o)` shows it (`M.command` is `:Spellbook status` and the
+key): `buffer_of` makes or reuses the state, `show_window` opens it where the `spellbook.status`
+setting says, and `ask_status` sends `spellbook.status` and drops an answer a later ask has
+overtaken (the same rule as `Latest`). `layout_of` builds the lines (`header_text`,
+`add_step`, `key_line_text`) with a `rows` table saying what each line is, and `draw` keeps the
+cursor on the same step by number and name (`whereabouts`, `row_for`). Keys are bound in
+`bind_keys`: `enter_here` (`enter_step` opens the form through `spellbook.open_step`, or a
+file, or says; `open_hole` opens the hole and starts a hole session), `check_here` (with
+`checks_to`, `is_stale`, `run_checks`, `did_not_pass`, `keep_answer`), `switch_root`, `new_root`
+and `M.redraw`. A save redraws after `debounce_ms` (`redraw_soon`, `saved_a_file`), entering the
+window redraws (`entered_a_window`), and `M.after_apply` is told by `spellbook.lua`'s `apply`
+when an apply started from the window ends (`settle` puts the cursor on the step or its first
+hole and checks a step that left no hole).
 
 `lua/sorcerer/spellbook_next.lua` handles the server's `spellbook.next [root, what?]` (the code lens, the first code action, `<leader>mbn`): `run` asks `spellbook.status` again and does `next.do`: a form with only the root given, a file, a hole at its character column turned into a byte column, a check, a sentence or the status. A form opened from code that leaves holes is remembered per client and root (`after_apply`); on a save in its project (`saved`) the step's check runs once when `next.do` is that check, the entry stays while `next.do` is one of that step's own holes, and anything else forgets it. On Neovim 0.12 the lenses are on through `vim.lsp.codelens.enable`; on 0.10 and 0.11 they are refreshed on `BufEnter`, `BufWritePost` and `InsertLeave`.
 

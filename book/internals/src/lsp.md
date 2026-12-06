@@ -231,6 +231,15 @@ what a line offers.
   scry's two keys that are no code action are `src/scry/reviewKeys.ts`: review this file now
   sends `scry.review` to the folder's client, list findings opens Problems.
 
+**The view container.** `package.json` `contributes.viewsContainers.activitybar` has one container,
+`sorcerer` (icon `media/sorcerer.svg`), and `contributes.views.sorcerer` has two views: the spellbook
+status, `sorcerer.spellbookStatus` (`src/spellbook/statusView.ts`, see *The status in VS Code* in the
+spellbook chapter) and lackey's task, `lackey.task` (the id it had in the Explorer, so `lackey.task.focus` and
+the status bar's click still work). The status view's keys are `contributes.keybindings` entries
+whose `when` is `focusedView == 'sorcerer.spellbookStatus'`, so they act only there; the `sorcerer.status.canStart`
+context key, set on each draw, shows the `n` button only when the status offers a start. `test/unit/package.test.ts`
+pins the container, the views, the keys and their `when`.
+
 **The extension's layout.** `src/extension.ts` `activate` is the whole start, in three steps:
 `turnOnToolsOfOldExtensionsOnce` (the first activation, guarded by the globalState key
 `sorcerer.migrated`, writes `sorcerer.<tool>.enabled: "on"` to the user's settings for each tool

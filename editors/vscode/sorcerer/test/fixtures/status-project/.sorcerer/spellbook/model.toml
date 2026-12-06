@@ -1,0 +1,28 @@
+roots     = "src/features/{feature}/domain/*.rs"
+exclude   = ["src/features/accounts/**", "**/mod.rs", "**/*_test.rs"]
+id        = "{= name =}Id"
+reference = "{= target =}Id"
+owner     = "UserId"
+kinds     = { table = "kinds", type = "rust", also = "accepts", suffix = "suffix" }
+rebuild   = "from_parts"
+stored    = "src/features/{= feature =}/ports/{= name|snake =}_repo.rs"
+constructor = "new"
+edit        = "edit"
+
+[tables]
+table    = "{= name|snake|plural =}"
+list     = "{= parent|snake =}_{= field =}"
+id       = "id"
+parent   = "{= parent|snake =}_id"
+position = "position"
+column   = "{= field =}{= suffix =}"
+inline   = "{= field =}_{= part =}"
+tag      = "{= field|snake =}_kind"
+variant  = "{= variant|snake =}_{= part =}"
+value    = "value"
+names    = "snake"
+kinds    = { id = "ref", position = "int", variant = "text", owner = "user" }
+judgement     = "inline"
+owner_on      = "root"
+child_key     = "surrogate"
+ordered_lists = true
