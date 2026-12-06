@@ -257,7 +257,7 @@ whose `when` is `focusedView == 'sorcerer.spellbookStatus'`, so they act only th
 context key, set on each draw, shows the `n` button only when the status offers a start. `test/unit/package.test.ts`
 pins the container, the views, the keys and their `when`.
 
-**The extension's layout.** `src/extension.ts` `activate` is the whole start, in three steps:
+**The extension's layout.** `src/extension.ts` `activate` is the whole start, in four steps:
 `turnOnToolsOfOldExtensionsOnce` (the first activation, guarded by the globalState key
 `sorcerer.migrated`, writes `sorcerer.<tool>.enabled: "on"` to the user's settings for each tool
 whose old extension, `sorcererdev.<tool>`, is installed); then the plan, `toolsToStart` in
@@ -268,7 +268,13 @@ the old extension still runs (its `packageJSON` has a `main`; a retired stub has
 (`startedStep`): a blocked tool shows `oldExtensionRunningText` with an **Uninstall** button and
 registers none of its commands (VS Code throws on an id registered twice, which would fail the
 whole activation), and a started one goes through `startedOnItsOwn`, so a start that throws is
-said and the tools after it still start. Each tool's code is `src/<tool>/`, and its entry point is
+said and the tools after it still start; last, `registerNotStarted` registers each id of
+`notStartedCommands(plan, contributed)` (`tools.ts`: the ids of every `skip` tool, by
+`commandsOf`'s prefixes, spellbook's including `sorcerer.status.`, `sorcerer.generate.` and
+`sorcerer.tests.`; never a blocked tool's, whose old extension owns them, nor the `ctrl+m u` ids,
+registered whatever starts) with a handler that shows `notStartedText(tool, enabled)`, so a key
+of a tool that is off or not installed says so where VS Code would say `command 'spellbook.new'
+not found`. Each tool's code is `src/<tool>/`, and its entry point is
 `start<Tool>(context, shared, binary)` in `src/<tool>/start.ts` (`startScry(context, binary)`:
 scry shares nothing); `binary` is what `binaryOf` found, or undefined to offer the download.
 `src/shared/` holds the code the tools share, once each: `binary.ts` (`candidates`, `find`),

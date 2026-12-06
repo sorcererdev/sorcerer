@@ -73,7 +73,8 @@ A root's own line says what to do next, and a start says it begins a sequence.
   command id and key is kept. Settings move to `sorcerer.<tool>.<key>` (`scry.path` is
   `sorcerer.scry.path`); the old names are still read while the new one is unset.
   `sorcerer.<tool>.enabled` says which tools run: `whenInstalled` (the default: each tool whose
-  program is found), `on` (also offers the download) or `off`. The first start sets `on` for each
+  program is found), `on` (also offers the download) or `off`; a key or command of a tool that
+  is not running says why, and how to turn it on. The first start sets `on` for each
   tool whose old extension was installed. An old extension that has not updated yet keeps its
   tool from starting in Sorcerer, with a warning (each time a window opens, until it is gone) and an
   **Uninstall** button. `ctrl+m u` is one chord: it undoes the latest change of any tool, and

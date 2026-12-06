@@ -137,7 +137,10 @@ and `ANTHROPIC_API_KEY` in your shell's profile and restart VS Code completely.
 | `off` | does not start |
 
 A change applies after a reload (**Developer: Reload Window**). So with nothing set, the
-extension runs exactly the tools whose programs you have installed.
+extension runs exactly the tools whose programs you have installed. The keys and commands of a
+tool that is not running are still there, and say why it is not running and how to turn it on
+(for instance `spellbook is not running because its program was not found; install it, or set
+sorcerer.spellbook.enabled to "on" to be offered the download, then reload the window.`).
 
 **Where it finds each program.** The extension looks for `scry` (`scry.exe` on Windows) in the
 setting `sorcerer.scry.path`, then your PATH, then `~/.cargo/bin`, then `~/.local/bin` (where the
