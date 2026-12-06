@@ -21,9 +21,10 @@ const REGION_FILE = join(REPO, 'corpus', 'spellbook', 'bistro', 'base', 'src', '
 // The suites, each in a VS Code of its own (a tool finds its binary once, when it starts), with
 // only its own tools on: `scry` against the fake server, `scry-download` against the real scry
 // served as a local release, `conjure` (with spellbook on too, for `ctrl+m u`) and `lackey` against the real
-// servers with a fake `claude`, `spellbook` against the real server on spellbook's bistro corpus, `status`
+// servers with a fake `claude`, `spellbook` against the real server on spellbook's bistro corpus, `model` on
+// test/fixtures/model-project, `status`
 // against the real server on a small project with a sequence (test/fixtures/status-project). SORCERER_E2E_SUITES
-// picks some (comma-separated); the default is all six. Binaries that are not the workspace's
+// picks some (comma-separated); the default is all seven. Binaries that are not the workspace's
 // target/debug builds are named by SCRY_E2E_BINARY, CONJURE_E2E_BINARY, CONJURE_E2E_FAKE_CLAUDE,
 // SPELLBOOK_E2E_BINARY, LACKEY_E2E_BINARY and LACKEY_E2E_FAKE_CLAUDE.
 const SUITES: Record<string, (base: string) => Promise<void>> = {
@@ -31,6 +32,7 @@ const SUITES: Record<string, (base: string) => Promise<void>> = {
   'scry-download': scryDownloadSuite,
   conjure: conjureSuite,
   spellbook: spellbookSuite,
+  model: modelSuite,
   status: statusSuite,
   lackey: lackeySuite,
 };
@@ -277,6 +279,23 @@ async function spellbookSuite(base: string): Promise<void> {
   // the corpus's commands/__init__.py with its region markers, for the sync-on-save case
   await launch(base, ws, { testFile: 'spellbook', binaries: { spellbook } },
     { SPELLBOOK_E2E_WS: ws, SPELLBOOK_E2E_REGION_FILE: REGION_FILE, ...dirs });
+}
+
+// the model suite's project: a model.toml and one aggregate, `Workout` (see model.test.ts)
+const MODEL_PROJECT = join(ROOT, 'test', 'fixtures', 'model-project');
+
+// The model suite: VS Code on a small project whose model.toml reads `Workout` as an aggregate,
+// with the real `spellbook lsp`, for what spellbook read shown as a document.
+async function modelSuite(base: string): Promise<void> {
+  const spellbook = binaryFor('SPELLBOOK_E2E_BINARY', 'spellbook', 'cargo build -p sorcerer-spellbook');
+  const ws = join(base, 'ws');
+  cpSync(MODEL_PROJECT, ws, { recursive: true });
+  workspaceSettings(ws);
+  git(ws, 'init', '-q');
+  git(ws, 'add', '.');
+  git(ws, 'commit', '-q', '-m', 'start');
+  const dirs = userDirs(join(base, 'home'));
+  await launch(base, ws, { testFile: 'model', binaries: { spellbook } }, { ...dirs });
 }
 
 // the status suite: VS Code on a small project whose one sequence has two steps (a generator

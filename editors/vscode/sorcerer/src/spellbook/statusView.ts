@@ -21,10 +21,11 @@ const SAVE_WAIT_MS = 300;
 // the project's root with `/`), each or neither.
 export type StatusRequest = [root: string | null, file: string | null];
 
-// What the end-to-end tests read: the rows drawn now, and a promise that ends once no ask is out
-// and none is waiting for a save's quiet.
+// What the end-to-end tests read: the rows drawn now, how many asks were sent so far, and a
+// promise that ends once no ask is out and none is waiting for a save's quiet.
 export interface StatusTestApi {
   rows(): StatusNode[];
+  asksSent(): number;
   ready(): Promise<void>;
 }
 
@@ -51,7 +52,7 @@ export function registerStatusView(context: vscode.ExtensionContext, clientFor: 
   command('newRoot', () => newRoot(pane));
   command('refresh', () => pane.refreshNow('person'));
   context.subscriptions.push(pane);
-  return { pane, test: { rows: () => pane.drawn(), ready: () => pane.ready() } };
+  return { pane, test: { rows: () => pane.drawn(), asksSent: () => pane.asksSent(), ready: () => pane.ready() } };
 }
 
 // The status view: the tree of the last status the server sent, redrawn on each answer.
@@ -67,6 +68,7 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
   private readonly outputs = new Map<string, string[]>();
   private readonly tickets = new Latest();
   private out = 0;
+  private sentCount = 0;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly changed = new vscode.EventEmitter<StatusNode | undefined>();
   readonly onDidChangeTreeData = this.changed.event;
@@ -85,6 +87,11 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
   dispose(): void {
     clearTimeout(this.saveTimer);
     for (const listener of this.listeners) listener.dispose();
+  }
+
+  // how many `spellbook.status` asks were sent, for the tests
+  asksSent(): number {
+    return this.sentCount;
   }
 
   // what is drawn, for the tests
@@ -160,6 +167,7 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
   // sent runs the ask and counts it as out until it answers; a failure is said.
   private async sent(server: Server, request: StatusRequest): Promise<{ reply: unknown } | undefined> {
     this.out += 1;
+    this.sentCount += 1;
     try {
       return { reply: await server.run('spellbook.status', request) };
     } catch (err) {

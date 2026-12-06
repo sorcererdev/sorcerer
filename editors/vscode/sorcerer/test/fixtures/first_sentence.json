@@ -1,0 +1,62 @@
+[
+  {
+    "message": "f adds two, not one. The caller expects one.\nrule: r1",
+    "width": 60,
+    "expected": "f adds two, not one."
+  },
+  {
+    "message": "g assumes y is set.",
+    "width": 60,
+    "expected": "g assumes y is set."
+  },
+  {
+    "message": "Use the clock. It is faked.",
+    "width": 60,
+    "expected": "Use the clock."
+  },
+  {
+    "message": "Split this.",
+    "width": 60,
+    "expected": "Split this."
+  },
+  {
+    "message": "  Why?! Because it is.  ",
+    "width": 60,
+    "expected": "Why?!"
+  },
+  {
+    "message": "no full stop here",
+    "width": 60,
+    "expected": "no full stop here"
+  },
+  {
+    "message": "Version 1.2 is wrong, it matters.",
+    "width": 60,
+    "expected": "Version 1.2 is wrong, it matters."
+  },
+  {
+    "message": "",
+    "width": 60,
+    "expected": ""
+  },
+  {
+    "message": "\nsecond line only. Not first.",
+    "width": 60,
+    "expected": ""
+  },
+  {
+    "message": "the test never checks the booking was removed never checks the booking was removed never checks the booking was removed never checks the booking was removed from the store.",
+    "width": 60,
+    "expected": "the test never checks the booking was removed never checks …"
+  },
+  {
+    "message": "abcdefghij. more",
+    "width": 5,
+    "expected": "abcd…"
+  },
+  {
+    "message": "héllo wörld ünïcode text",
+    "width": 8,
+    "expected": "héllo w…"
+  }
+]
