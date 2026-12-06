@@ -64,7 +64,7 @@ A root's own line says what to do next, and a start says it begins a sequence.
   files, notes and holes, and a failed check's last lines. `ctrl+m m` (or `ctrl+m b m`) shows it;
   a click or `Enter` opens the step's form, file or hole, `r` checks the selected step, `s` switches the
   root, `n` starts a new root and `Shift+R` asks again. The single-letter keys act only while the
-  view has the focus, and then win over the tree's type-to-find. It asks again after a save, an
+  view has the focus (not in its find box), and then win over the tree's type-to-find. It asks again after a save, an
   apply, and a check.
 - **One extension, Sorcerer (`sorcererdev.sorcerer`), in place of four.** Scry, Conjure,
   Spellbook and Lackey are one extension now, on the Marketplace and on Open VSX. The four old

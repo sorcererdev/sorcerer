@@ -289,9 +289,9 @@ const STATUS_KEYS: [string, string][] = [
   ['sorcerer.status.refresh', 'shift+r'],
 ];
 
-test('the_status_keys_act_only_in_the_status_view', () => {
+test('the_status_keys_act_only_in_the_status_view_and_not_in_its_find_box', () => {
   for (const [command, key] of STATUS_KEYS) {
-    assert.deepEqual(bindings(command), [{ command, key, when: "focusedView == 'sorcerer.spellbookStatus'" }], command);
+    assert.deepEqual(bindings(command), [{ command, key, when: "focusedView == 'sorcerer.spellbookStatus' && !inputFocus" }], command);
   }
 });
 

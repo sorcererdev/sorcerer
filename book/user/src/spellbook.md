@@ -3701,7 +3701,8 @@ hole is checked at once. When the keyboard focus is in the view, these single ke
 
 These keys act only while the view has the focus, and then they win over the tree's own
 type-to-find: you cannot type `r`, `s` or `n` to jump to a row starting with that letter (the
-Neovim buffer makes the same trade). Click into the view and use the arrow keys instead.
+Neovim buffer makes the same trade). Click into the view and use the arrow keys instead. In the
+view's find box the letters type as usual.
 
 The view stays on its root while you save files of other roots; run **Show the spellbook status**
 from another root's file, or press `s`, to change root. It asks again 300 ms after a save in the

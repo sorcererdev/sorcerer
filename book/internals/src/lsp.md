@@ -255,7 +255,8 @@ draw, and holds no state: the extension posts it the form as HTML, escaped in
 status, `sorcerer.spellbookStatus` (`src/spellbook/statusView.ts`, see *The status in VS Code* in the
 spellbook chapter) and lackey's task, `lackey.task` (the id it had in the Explorer, so `lackey.task.focus` and
 the status bar's click still work). The status view's keys are `contributes.keybindings` entries
-whose `when` is `focusedView == 'sorcerer.spellbookStatus'`, so they act only there. `Enter` has
+whose `when` is `focusedView == 'sorcerer.spellbookStatus' && !inputFocus`, so they act only
+there and not while typing in the tree's find box. `Enter` has
 no binding: the tree's own (`list.select`) selects the focused row and runs its `TreeItem.command`,
 `sorcerer.status.enter` with that row. A key binding gets no row, so `r` acts on
 `TreeView.selection`, which the arrow keys do not move (the focused row, `activeItem`, is still a

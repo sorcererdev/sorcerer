@@ -772,22 +772,22 @@
       {
         "command": "sorcerer.status.check",
         "key": "r",
-        "when": "focusedView == 'sorcerer.spellbookStatus'"
+        "when": "focusedView == 'sorcerer.spellbookStatus' && !inputFocus"
       },
       {
         "command": "sorcerer.status.switchRoot",
         "key": "s",
-        "when": "focusedView == 'sorcerer.spellbookStatus'"
+        "when": "focusedView == 'sorcerer.spellbookStatus' && !inputFocus"
       },
       {
         "command": "sorcerer.status.newRoot",
         "key": "n",
-        "when": "focusedView == 'sorcerer.spellbookStatus'"
+        "when": "focusedView == 'sorcerer.spellbookStatus' && !inputFocus"
       },
       {
         "command": "sorcerer.status.refresh",
         "key": "shift+r",
-        "when": "focusedView == 'sorcerer.spellbookStatus'"
+        "when": "focusedView == 'sorcerer.spellbookStatus' && !inputFocus"
       }
     ],
     "menus": {
