@@ -125,10 +125,17 @@ export class LastChange {
 // had, which stay so a keybinding of a person's own that names one keeps working.
 export const UNDO_LAST_COMMANDS = ['sorcerer.undoLast', 'conjure.keys.undoLast', 'spellbook.undoLast', 'lackey.keys.undoLast'];
 
-// registerUndoLast makes the commands that take back whichever tool changed the code last.
+// registerUndoLast makes the commands that take back whichever tool changed the code last. An id
+// that is taken already is left to its owner: an old extension that still runs (0.16.x conjure,
+// say) has registered its own `conjure.keys.undoLast`, and VS Code throws on a second
+// registration, which would stop this activation.
 export function registerUndoLast(context: vscode.ExtensionContext, last: LastChange): void {
   for (const command of UNDO_LAST_COMMANDS) {
-    context.subscriptions.push(vscode.commands.registerCommand(command, () => last.undo()));
+    try {
+      context.subscriptions.push(vscode.commands.registerCommand(command, () => last.undo()));
+    } catch {
+      // the old extension's command stays; `sorcerer.undoLast` (ctrl+m u) is this one's
+    }
   }
 }
 
