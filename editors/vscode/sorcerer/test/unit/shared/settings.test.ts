@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type SettingsReader, settingOf } from '../../../src/shared/settings';
+import { newSettingOf, type SettingsReader, settingOf } from '../../../src/shared/settings';
 
 type Levels = { globalValue?: unknown; workspaceValue?: unknown; workspaceFolderValue?: unknown };
 
@@ -34,4 +34,10 @@ test('the_most_specific_level_of_a_name_wins', () => {
 test('both_names_unset_give_undefined', () => {
   assert.equal(settingOf(reader({}), 'scry', 'path'), undefined);
   assert.equal(settingOf(reader({ 'scry.path': {} }), 'scry', 'path'), undefined);
+});
+
+test('a_setting_with_no_old_name_is_read_under_its_new_name_only', () => {
+  const settings = reader({ 'scry.enabled': { globalValue: 'off' } });
+  assert.equal(newSettingOf(settings, 'scry', 'enabled'), undefined);
+  assert.equal(newSettingOf(reader({ 'sorcerer.scry.enabled': { workspaceValue: 'on' } }), 'scry', 'enabled'), 'on');
 });

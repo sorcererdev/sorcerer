@@ -16,7 +16,13 @@ export interface SettingsReader {
 // `settingOf(reader, 'scry', 'path')`; once `"sorcerer.scry.path": "/usr/bin/scry"` is set, at
 // any level, that wins.
 export function settingOf<T>(reader: SettingsReader, tool: Tool, key: string): T | undefined {
-  return valueOf<T>(reader, `sorcerer.${tool}.${key}`) ?? valueOf<T>(reader, `${tool}.${key}`);
+  return newSettingOf<T>(reader, tool, key) ?? valueOf<T>(reader, `${tool}.${key}`);
+}
+
+// newSettingOf is a setting that only ever had its new name, `sorcerer.<tool>.<key>`
+// (`sorcerer.scry.enabled`): a `scry.enabled` that something else wrote is not read.
+export function newSettingOf<T>(reader: SettingsReader, tool: Tool, key: string): T | undefined {
+  return valueOf<T>(reader, `sorcerer.${tool}.${key}`);
 }
 
 function valueOf<T>(reader: SettingsReader, section: string): T | undefined {

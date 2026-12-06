@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { nearestLine, placesOf, undoneText, withLanded } from '../../../src/shared/lastChange';
+import { nearestLine, placesOf, undoLastCommands, undoneText, withLanded } from '../../../src/shared/lastChange';
 
 const at = (line: number) => ({ range: { start: { line } } });
 
@@ -27,4 +27,13 @@ test('each_tool_keeps_its_latest_change_and_the_latest_of_all_is_last', () => {
   const landed = [change('conjure', 'a.py'), change('spellbook', 'b.py'), change('conjure', 'c.py')]
     .reduce(withLanded, [] as { by: { tool: string }; file: string }[]);
   assert.deepEqual(landed, [change('spellbook', 'b.py'), change('conjure', 'c.py')]);
+});
+
+test('ctrl_m_u_takes_every_old_id_whose_old_extension_does_not_run', () => {
+  const none = { scry: false, conjure: false, spellbook: false, lackey: false };
+  assert.deepEqual(undoLastCommands(none), ['sorcerer.undoLast', 'conjure.keys.undoLast', 'spellbook.undoLast', 'lackey.keys.undoLast']);
+  // a 0.16.x conjure still running registers conjure.keys.undoLast itself, before or after this one
+  assert.deepEqual(undoLastCommands({ ...none, conjure: true }), ['sorcerer.undoLast', 'spellbook.undoLast', 'lackey.keys.undoLast']);
+  // scry had no undo
+  assert.deepEqual(undoLastCommands({ scry: true, conjure: true, spellbook: true, lackey: true }), ['sorcerer.undoLast']);
 });

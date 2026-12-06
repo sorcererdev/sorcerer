@@ -3,6 +3,8 @@
 // lackey and spellbook each land changes, and the `sorcerer.lastChange` context says whose is the
 // latest, so `ctrl+m u` takes back the change of the tool that changed the code last.
 
+import type { Tool } from './tools';
+
 // LAST_CHANGE is the context key naming the tool whose change is the latest (`conjure`,
 // `lackey` or `spellbook`); unset, nothing is left to take back.
 export const LAST_CHANGE = 'sorcerer.lastChange';
@@ -44,6 +46,27 @@ export function placesOf(edit: WorkspaceEditLike | undefined): Place[] {
     else if (change.kind === 'create') note(change.uri, 0);
   }
   return [...first].map(([uri, line]) => ({ uri, line }));
+}
+
+// the id `ctrl+m u` had in each tool's own extension; scry had none
+const OLD_UNDO_LAST: Partial<Record<Tool, string>> = {
+  conjure: 'conjure.keys.undoLast',
+  spellbook: 'spellbook.undoLast',
+  lackey: 'lackey.keys.undoLast',
+};
+
+// undoLastCommands is the ids this extension registers for `ctrl+m u`: `sorcerer.undoLast`, and
+// the id each tool's own extension had, so a keybinding of a person's own that names one keeps
+// working, except where that old extension still runs. It registers the id itself, and VS Code
+// throws on a second registration in whichever extension comes second, which would stop that
+// one's activation; the tool is not started here then (see toolsToStart), so the old extension
+// is left whole.
+//
+// Example: conjure's old extension still running gives `sorcerer.undoLast`, `spellbook.undoLast`
+// and `lackey.keys.undoLast`.
+export function undoLastCommands(oldRunning: Record<Tool, boolean>): string[] {
+  const old = Object.entries(OLD_UNDO_LAST).filter(([tool]) => !oldRunning[tool as Tool]).map(([, id]) => id);
+  return ['sorcerer.undoLast', ...old];
 }
 
 // withLanded is the changes `ctrl+m u` can take back, oldest first, once `change` has landed: it

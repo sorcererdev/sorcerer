@@ -5,19 +5,25 @@ import { type LackeyTestApi, startLackey, stopLackey } from './lackey/start';
 import { type ScryTestApi, startScry, stopScry } from './scry/start';
 import { candidates, find, isExecutable } from './shared/binary';
 import { binDir } from './shared/download';
-import { settingOf } from './shared/settings';
+import { newSettingOf, settingOf } from './shared/settings';
 import type { Shared } from './shared/shared';
-import { byTool, type Enabled, firstActivationSettings, oldExtensionRunning, type Tool, toolsToStart } from './shared/tools';
+import { undoLastCommands } from './shared/lastChange';
+import { byTool, type Enabled, firstActivationSettings, oldExtensionRunning, type Start, type Tool, toolsToStart } from './shared/tools';
 import { LastChange, registerUndoLast } from './shared/undoLast';
 import { type SpellbookTestApi, startSpellbook, stopSpellbook } from './spellbook/start';
 
-// What the end-to-end tests read: each tool's hooks, for the tools that started.
+// What the end-to-end tests read: each tool's hooks, for the tools that started, and what each
+// `ctrl+m u` said (see LastChange.said).
 export interface SorcererTestApi {
   scry?: ScryTestApi;
   conjure?: ConjureTestApi;
   spellbook?: SpellbookTestApi;
   lackey?: LackeyTestApi;
+  undoSaid(): string[];
 }
+
+// the hooks of the tools that started
+type ToolHooks = Omit<SorcererTestApi, 'undoSaid'>;
 
 // the globalState key set once the first activation has turned on the tools of the old
 // extensions (see turnOnToolsOfOldExtensionsOnce)
@@ -33,20 +39,18 @@ const UNINSTALL = 'Uninstall';
 //    start; one whose old extension still runs starts nothing (its commands would be registered
 //    twice) and says to uninstall the old one.
 //
-// `ctrl+m u` (`sorcerer.undoLast` and the three old ids) is registered whatever starts: it belongs
-// to no one tool, and with none started it says there is nothing to undo.
+// `ctrl+m u` (`sorcerer.undoLast`, and the old ids of the tools whose old extension does not run;
+// see undoLastCommands) is registered whatever starts: it belongs to no one tool, and with none
+// started it says there is nothing to undo.
 export async function activate(context: vscode.ExtensionContext): Promise<SorcererTestApi> {
   await turnOnToolsOfOldExtensionsOnce(context);
-  const api: SorcererTestApi = {};
-  const shared: Shared = { lastChange: new LastChange(), isRunning: tool => api[tool] !== undefined };
-  registerUndoLast(context, shared.lastChange);
   const binaries = byTool(tool => binaryOf(tool, context));
-  const plan = toolsToStart(byTool(enabledOf), byTool(tool => binaries[tool] !== undefined), byTool(oldOneRunning));
-  for (const { tool, start } of plan) {
-    if (start === 'blockedByOldExtension') void sayOldExtensionRunning(tool);
-    else if (start !== 'skip') Object.assign(api, { [tool]: startedOnItsOwn(tool, context, shared, binaries[tool]) });
-  }
-  return api;
+  const oldRunning = byTool(oldOneRunning);
+  const plan = toolsToStart(byTool(enabledOf), byTool(tool => binaries[tool] !== undefined), oldRunning);
+  const shared: Shared = { lastChange: new LastChange(), isRunning: tool => startsHere(plan, tool) };
+  registerUndoLast(context, shared.lastChange, undoLastCommands(oldRunning));
+  const hooks = plan.reduce((started, step) => ({ ...started, ...startedStep(step, context, shared, binaries[step.tool]) }), {});
+  return { ...hooks, undoSaid: () => shared.lastChange.said() };
 }
 
 export async function deactivate(): Promise<void> {
@@ -83,8 +87,9 @@ function binaryOf(tool: Tool, context: vscode.ExtensionContext): string | undefi
   return find(candidates(tool, setting, process.env, homedir(), process.platform, storage), isExecutable);
 }
 
+// `sorcerer.<tool>.enabled` had no old name: only the new one is read
 function enabledOf(tool: Tool): Enabled {
-  return settingOf<Enabled>(vscode.workspace.getConfiguration(), tool, 'enabled') ?? 'whenInstalled';
+  return newSettingOf<Enabled>(vscode.workspace.getConfiguration(), tool, 'enabled') ?? 'whenInstalled';
 }
 
 function oldOneRunning(tool: Tool): boolean {
@@ -96,6 +101,22 @@ function oldExtensionOf(tool: Tool): vscode.Extension<unknown> | undefined {
   return vscode.extensions.getExtension(`sorcererdev.${tool}`);
 }
 
+// startsHere says whether the plan starts the tool in this window (it runs, or offers its
+// download).
+function startsHere(plan: { tool: Tool; start: Start }[], tool: Tool): boolean {
+  const start = plan.find(step => step.tool === tool)?.start;
+  return start === 'run' || start === 'offerDownload';
+}
+
+// startedStep carries out one step of the plan and gives the hooks of the tool it started: a
+// blocked tool says to uninstall its old extension, a skipped one does nothing.
+function startedStep({ tool, start }: { tool: Tool; start: Start }, context: vscode.ExtensionContext, shared: Shared,
+  binary: string | undefined): ToolHooks {
+  if (start === 'blockedByOldExtension') void sayOldExtensionRunning(tool);
+  if (start !== 'run' && start !== 'offerDownload') return {};
+  return { [tool]: startedOnItsOwn(tool, context, shared, binary) };
+}
+
 // sayOldExtensionRunning says once that the old extension still runs, with a button that
 // uninstalls it.
 async function sayOldExtensionRunning(tool: Tool): Promise<void> {
@@ -105,7 +126,7 @@ async function sayOldExtensionRunning(tool: Tool): Promise<void> {
 
 // startedOnItsOwn starts the tool and returns its hooks; a start that throws is said, and gives
 // undefined, so the tools after it still start.
-function startedOnItsOwn(tool: Tool, context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): SorcererTestApi[Tool] {
+function startedOnItsOwn(tool: Tool, context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): ToolHooks[Tool] {
   try {
     return start(tool, context, shared, binary);
   } catch (err) {
@@ -114,7 +135,7 @@ function startedOnItsOwn(tool: Tool, context: vscode.ExtensionContext, shared: S
   }
 }
 
-function start(tool: Tool, context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): SorcererTestApi[Tool] {
+function start(tool: Tool, context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): ToolHooks[Tool] {
   switch (tool) {
     case 'scry': return startScry(context, binary);
     case 'conjure': return startConjure(context, shared, binary);

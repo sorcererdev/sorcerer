@@ -132,25 +132,35 @@ describe('conjure (fake claude)', () => {
 
   it('one_ctrl_m_u_undoes_the_latest_change_whichever_tool_made_it', async () => {
     const said = messagesSaid();
-    const api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).spellbook!;
+    const sorcerer = await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi;
     const ws = process.env.CONJURE_E2E_WS!;
     const a = vscode.Uri.file(join(ws, 'a.py'));
     const b = vscode.Uri.file(join(ws, 'b.py'));
     await conjureFills(a, said);
-    await spellbookNotes(api, b);
+    await spellbookNotes(sorcerer.spellbook!, b);
 
+    // the first ctrl+m u takes back spellbook's change: it says so, and b.py loses the note
     await vscode.commands.executeCommand('sorcerer.undoLast');
-    // `undo` acts on the focused window; a test window without the keyboard (a locked screen)
-    // ignores it, and spellbook's own e2e covers that step
-    if (vscode.window.state.focused) {
-      await until('b.py back without the note', () => (textOf(b) === 'notes = []\n' ? true : undefined), 5000);
-    } else {
-      console.log('the window has no keyboard focus: spellbook\'s undo is not checked');
-    }
+    assert.deepEqual(sorcerer.undoSaid().map(line => line.replace(/:\d+\)$/, ')')), ["undo: spellbook's last change (b.py)"]);
+    await spellbooksUndoLanded(b);
     assert.ok(textOf(a)?.includes('return x + 1'), 'the first ctrl+m u leaves conjure\'s change');
 
+    // the second takes back conjure's
     await vscode.commands.executeCommand('sorcerer.undoLast');
     await until('a.py back at pass', () => (textOf(a) === 'def f(x):\n    pass\n' ? true : undefined), 20_000)
       .catch(err => { throw new Error(`${String(err)}\na.py: ${JSON.stringify(textOf(a))}\nsaid: ${JSON.stringify(said)}`); });
+    assert.deepEqual(sorcerer.undoSaid().slice(1), ["undo: conjure's last change (a.py:2)"]);
   });
 });
+
+// spellbooksUndoLanded waits for b.py's buffer to lose the note. Spellbook's change is taken back
+// by VS Code's own `undo`, which acts on the focused window only: CI's windows have the keyboard,
+// and there a window without it fails; a window on a locked screen by hand logs it instead.
+async function spellbooksUndoLanded(b: vscode.Uri): Promise<void> {
+  if (!vscode.window.state.focused && !process.env.CI) {
+    console.log('the window has no keyboard focus: b.py is not checked (CI checks it)');
+    return;
+  }
+  assert.ok(vscode.window.state.focused, 'the CI window has the keyboard, so VS Code\'s undo can act');
+  await until('b.py back without the note', () => (textOf(b) === 'notes = []\n' ? true : undefined), 5000);
+}
