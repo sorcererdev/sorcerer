@@ -200,6 +200,7 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 | `<leader>mbs` | `ctrl+m b s` | sync regions | spellbook |
 | `<leader>mbh` | `ctrl+m b h` | list holes (Neovim: the quickfix list; VS Code: a picker) | spellbook |
 | `<leader>mbm` | | the status buffer, as `<leader>mm` (Neovim only) | spellbook |
+| `<leader>mbn` | | the next step of the aggregate in this file, as the code lens's first line says it (Neovim only; needs the 0.17 server) | spellbook |
 | `<leader>mla` | `ctrl+m l a` | do this; on your answer under lackey's question, send it | lackey |
 | `<leader>mlq` | `ctrl+m l q` | stop the task | lackey |
 | `<leader>mld` | `ctrl+m l d` | show the diff of the task in this file | lackey |

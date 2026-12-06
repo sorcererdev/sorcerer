@@ -1675,6 +1675,8 @@ these functions take.
 
 In sorcerer.nvim, `lua/sorcerer/spellbook_steps.lua` draws the `spellbook.steps` reply and sends `spellbook.check` (`open`, `after_apply`). `spellbook_window.lua`'s list Enter hands a `kind = "sequence"` row to it. The checklist's Enter goes through `spellbook.open_step` (the code action path) with a `checklist` in its ctx, which `apply` in `spellbook.lua` reports back to `after_apply`. Roots are sent by name, or `feature::Name` when two features share a name (`root_key`).
 
+`lua/sorcerer/spellbook_next.lua` handles the server's `spellbook.next [root, what?]` (the code lens, the first code action, `<leader>mbn`): `run` asks `spellbook.status` again and does `next.do`: a form with only the root given, a file, a hole at its character column turned into a byte column, a check, a sentence or the status. A form opened from code that leaves holes is remembered per client and root (`after_apply`); on a save in its project (`saved`) the step's check runs once when `next.do` is that check, the entry stays while `next.do` is one of that step's own holes, and anything else forgets it. On Neovim 0.12 the lenses are on through `vim.lsp.codelens.enable`; on 0.10 and 0.11 they are refreshed on `BufEnter`, `BufWritePost` and `InsertLeave`.
+
 ### Tick boxes in Neovim
 
 The form's `Control::Picks` (see "The server") is drawn by sorcerer.nvim's
