@@ -3071,12 +3071,27 @@ fn an_index_past_the_end_answers_a_stop_sentence() {
         json!({ "input": "fields", "remove_row": 5 }),
     );
     assert_eq!(removed["stop"], "Fields has no row 6: it has 2.");
+    let far = edited(
+        &s,
+        "table",
+        &given,
+        json!({ "input": "fields", "row": usize::MAX, "flag": "unique", "on": true }),
+    );
+    assert_eq!(
+        far["stop"],
+        format!("Fields has no row {}: it has 2.", usize::MAX)
+    );
     s.stop();
 
     let dir = model_project_with_verbs();
     let s = served(dir.path());
     let reply = pick(&s, &verbs_given(&s), 2, true);
     assert_eq!(reply["stop"], "Methods has no box 3: it has 2.");
+    let far = pick(&s, &verbs_given(&s), usize::MAX, true);
+    assert_eq!(
+        far["stop"],
+        format!("Methods has no box {}: it has 2.", usize::MAX)
+    );
     s.stop();
 }
 

@@ -204,7 +204,10 @@ impl TickBoxes {
 pub fn tick_stop_text(stop: &TickStop, label: &str) -> String {
     match stop {
         TickStop::NoSuchBox { index, boxes } => {
-            format!("{label} has no box {}: it has {boxes}.", index + 1)
+            format!(
+                "{label} has no box {}: it has {boxes}.",
+                index.saturating_add(1)
+            )
         }
         TickStop::Made { name } => format!("\"{name}\" is made already, so it cannot be ticked."),
     }
@@ -282,6 +285,11 @@ mod tests {
         assert_eq!(
             boxes().ticked("", 3, true),
             Err(TickStop::NoSuchBox { index: 3, boxes: 3 })
+        );
+        let past_any_end = boxes().ticked("", usize::MAX, true).unwrap_err();
+        assert_eq!(
+            tick_stop_text(&past_any_end, "Methods"),
+            format!("Methods has no box {}: it has 3.", usize::MAX)
         );
     }
 }

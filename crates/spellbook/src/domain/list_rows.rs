@@ -237,7 +237,10 @@ fn without_what_stopped_applying(
 pub fn row_stop_text(stop: &RowStop, input: &str, label: &str) -> String {
     match stop {
         RowStop::NoSuchRow { row, rows } => {
-            format!("{label} has no row {}: it has {rows}.", row + 1)
+            format!(
+                "{label} has no row {}: it has {rows}.",
+                row.saturating_add(1)
+            )
         }
         RowStop::NoSuchPart(part) => format!("the list {input} has no part {part}"),
         RowStop::NoSuchFlag(flag) => format!("the list {input} has no flag {flag}"),
@@ -358,6 +361,11 @@ mod tests {
         assert_eq!(
             edited("a:text", RowEdit::Remove { row: 1 }),
             Err(RowStop::NoSuchRow { row: 1, rows: 1 })
+        );
+        let past_any_end = edited("a:text", part(usize::MAX, "name", "b")).unwrap_err();
+        assert_eq!(
+            row_stop_text(&past_any_end, "fields", "Fields"),
+            format!("Fields has no row {}: it has 1.", usize::MAX)
         );
         assert_eq!(
             edited("a:text", part(0, "colour", "red")),
