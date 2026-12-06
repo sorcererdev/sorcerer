@@ -62,7 +62,7 @@ A root's own line says what to do next, and a start says it begins a sequence.
   bar icon; lackey's **Lackey task** view moved there from the Explorer, and can be dragged back)
   shows where a root's steps stand, as sorcerer.nvim's status buffer does: the steps with their
   files, notes and holes, and a failed check's last lines. `ctrl+m m` (or `ctrl+m b m`) shows it;
-  a click or `Enter` opens the step's form, file or hole, `r` checks the step, `s` switches the
+  a click or `Enter` opens the step's form, file or hole, `r` checks the selected step, `s` switches the
   root, `n` starts a new root and `Shift+R` asks again. The single-letter keys act only while the
   view has the focus, and then win over the tree's type-to-find. It asks again after a save, an
   apply, and a check.

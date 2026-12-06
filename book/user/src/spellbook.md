@@ -3693,8 +3693,8 @@ hole is checked at once. When the keyboard focus is in the view, these single ke
 
 | key | does |
 |---|---|
-| `Enter` | open the step or hole, as a click |
-| `r` | check the step under the selection (a note or hole counts as its step; the row has a button too). Earlier steps whose check has not run, or whose files changed, are checked first, skipping any with a hole still open; the run stops at the first failure. In a project you have not trusted (`spellbook trust`) the check does not run, and the server's sentence is shown as a warning |
+| `Enter` | open the focused step or hole, as a click (the tree's own `Enter`: it also selects the row) |
+| `r` | check the step of the **selected** row: the one you last clicked or pressed `Enter` on, or the step an apply started here selected. The arrow keys move only the focus outline, not the selection, so after moving with them press `Enter` first, or use the row's button; with no row selected `r` does nothing. A note or hole counts as its step. Earlier steps whose check has not run, or whose files changed, are checked first, skipping any with a hole still open; the run stops at the first failure. In a project you have not trusted (`spellbook trust`) the check does not run, and the server's sentence is shown as a warning |
 | `s` | pick another root from the list, each with its mark, label and progress (the button in the title bar) |
 | `n` | the form that makes a new root, when the project's sequence names a start (the `+` button in the title bar) |
 | `Shift+R` | ask again (the title bar's refresh button) |

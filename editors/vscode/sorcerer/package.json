@@ -770,11 +770,6 @@
         "key": "ctrl+m b m"
       },
       {
-        "command": "sorcerer.status.enter",
-        "key": "enter",
-        "when": "focusedView == 'sorcerer.spellbookStatus'"
-      },
-      {
         "command": "sorcerer.status.check",
         "key": "r",
         "when": "focusedView == 'sorcerer.spellbookStatus'"

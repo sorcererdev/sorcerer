@@ -283,7 +283,6 @@ test('ctrl_m_m_and_ctrl_m_b_m_show_the_status', () => {
 
 // the keys of the status view, by command
 const STATUS_KEYS: [string, string][] = [
-  ['sorcerer.status.enter', 'enter'],
   ['sorcerer.status.check', 'r'],
   ['sorcerer.status.switchRoot', 's'],
   ['sorcerer.status.newRoot', 'n'],
@@ -294,6 +293,12 @@ test('the_status_keys_act_only_in_the_status_view', () => {
   for (const [command, key] of STATUS_KEYS) {
     assert.deepEqual(bindings(command), [{ command, key, when: "focusedView == 'sorcerer.spellbookStatus'" }], command);
   }
+});
+
+test('enter_is_the_trees_own_in_the_status_view', () => {
+  // the tree's own Enter selects the focused row and runs its command (sorcerer.status.enter with
+  // that row); a key binding would replace it and act on the selection, which the arrows do not move
+  assert.deepEqual(bindings('sorcerer.status.enter'), []);
 });
 
 test('the_status_buttons_sit_where_the_view_draws_them', () => {
