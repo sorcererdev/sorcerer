@@ -3693,8 +3693,9 @@ A click, or `Enter`, does what the server says Enter does on that row: on a step
 form with the root filled in (the Generate window, as **spellbook: Generate…** opens it, on that
 generator with the root given; quick picks without the window), the step's file for a step you do by hand, or a sentence in the status bar for four
 seconds (a step that waits, or is done); on a hole, its file with the placeholder selected. After
-an apply started here no file is opened and no hole session starts by itself: the selection goes
-to the step that was applied, or to its first hole, and in a trusted project a step that left no
+an apply started here no file is opened and no hole session starts by itself: the focus comes
+back to the view (also when you close the window without applying), the selection goes to the
+step that was applied, or to its first hole, and in a trusted project a step that left no
 hole is checked at once. When the keyboard focus is in the view, these single keys work:
 
 | key | does |

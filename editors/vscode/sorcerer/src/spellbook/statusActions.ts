@@ -9,6 +9,8 @@ import { checksTo, type Enter, rootChoices, type StatusNode, type StatusReply } 
 // server) and the row the key was pressed on.
 
 const SAY_MS = 4000;
+// the command VS Code makes for each view, which shows the view and focuses it
+const FOCUS_THE_VIEW = 'sorcerer.spellbookStatus.focus';
 
 type FormEnter = { generator: string; given: Record<string, string> };
 
@@ -72,22 +74,25 @@ export async function switchRoot(pane: StatusPane): Promise<void> {
   if (picked) await pane.ask(shown.folder, [picked.root, null]);
 }
 
-// newRoot runs the generator that makes a new root, then shows the root of the first file it
-// wrote.
+// newRoot runs the generator that makes a new root, gives the focus back to the view (see
+// generate), then shows the root of the first file it wrote.
 export async function newRoot(pane: StatusPane): Promise<void> {
   const shown = pane.shown();
   const start = shown?.reply.start;
   if (!shown || !start || !pane.serverOf(shown.folder)) return;
   const reply = await pane.generate(shown.folder, { generator: start.generator, inputs: {}, openFirstHole: false });
+  await vscode.commands.executeCommand(FOCUS_THE_VIEW);
   if (reply) await pane.ask(shown.folder, [null, reply.written[0] ?? null]);
 }
 
 // generate runs the step's generator with the root given, in the generator window when it can.
-// The apply leaves the first hole's file closed, so the focus stays in the view; then the status
-// is asked again.
+// The apply leaves the first hole's file closed; the window took the focus, and closing it gives
+// the focus to the editor behind, so the focus is given back to the view, applied or not, where
+// `r`, `s` and `n` work. Then the status is asked again.
 async function generate(pane: StatusPane, shown: Shown, node: StatusNode, form: FormEnter): Promise<ApplyReply | undefined> {
   if (!pane.serverOf(shown.folder)) return undefined;
   const reply = await pane.generate(shown.folder, { generator: form.generator, inputs: form.given, openFirstHole: false });
+  await vscode.commands.executeCommand(FOCUS_THE_VIEW);
   if (!reply) return undefined;
   vscode.window.setStatusBarMessage(endText(reply.written.length, placeholderHoles(reply), pane.shared.isRunning('conjure')), 10_000);
   const fresh = await pane.ask(shown.folder, [shown.reply.root, null]);

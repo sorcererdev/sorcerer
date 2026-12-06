@@ -1929,7 +1929,9 @@ is visible, and after `spellbook.new` applies, through the `afterApply` argument
 does not pass: `didNotPass`). `statusActions.ts` has `enterRow` (`form` runs `StatusPane.generate` with
 `openFirstHole: false`, which the window or the flow sends as `spellbook.apply [id, { open_first_hole: false
 }]`, through `StatusPane.generate`, which is `generateIn`: the generator window when it can,
-see "The window in VS Code"; `file` opens; `say` is a 4 s status bar message; a hole row opens its
+see "The window in VS Code"; once it ends, applied or not, `generate` and `newRoot` focus the
+view again (`sorcerer.spellbookStatus.focus`: closing the window gives the focus to the editor
+behind it); `file` opens; `say` is a 4 s status bar message; a hole row opens its
 file with the placeholder selected), `runCheckOf`, `switchRoot` and `newRoot` (the start's
 generator, the same way).
 `runEnter` is the same dispatcher for anything the server says to do (`Enter` in `statusTree.ts`,
