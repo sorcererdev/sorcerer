@@ -239,3 +239,8 @@ test('the_status_buttons_sit_where_the_view_draws_them', () => {
   const hidden = menus.commandPalette.filter((m: { when: string }) => m.when === 'false').map((m: { command: string }) => m.command);
   assert.ok(hidden.includes('sorcerer.status.enter') && hidden.includes('sorcerer.status.check'));
 });
+
+test('ctrl_m_b_n_runs_the_next_step', () => {
+  assert.deepEqual(bindings('spellbook.next'), [{ command: 'spellbook.next', key: 'ctrl+m b n', when: 'editorTextFocus' }]);
+  assert.equal(commands.find((c: { command: string }) => c.command === 'spellbook.next').title, 'Next step');
+});

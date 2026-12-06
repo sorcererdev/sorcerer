@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { changedFiles, fileItems, newFiles, type Plan, placeholderRanges, planTitle, planUriPath, syncedText } from '../../../src/spellbook/plan';
+import { changedFiles, fileItems, newFiles, type Plan, placeholderRanges, planNotes, planTitle, planUriPath, syncedText } from '../../../src/spellbook/plan';
 
 const plan: Plan = {
   id: '1a2b3c4d',
@@ -109,4 +109,9 @@ test('the_sync_end_line_counts_the_files_or_says_the_regions_are_up_to_date', ()
   assert.equal(syncedText(0), 'spellbook: regions up to date');
   assert.equal(syncedText(0, ['region ports is not set up in a (run spellbook sync --init ports)']),
     'spellbook: regions up to date · region ports is not set up in a (run spellbook sync --init ports)');
+});
+
+test('the_plans_notes_are_its_non_empty_hints_in_order', () => {
+  assert.deepEqual(planNotes(plan), []);
+  assert.deepEqual(planNotes({ ...plan, notes: ['This starts Aggregate: 3 steps.', ' ', 'region not set up'] }), ['This starts Aggregate: 3 steps.', 'region not set up']);
 });
