@@ -1,0 +1,58 @@
+import * as assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+// the tests run from out/test/unit: the extension's folder is three up, `retired/` is beside it
+const EXTENSION = join(__dirname, '..', '..', '..');
+const RETIRED = join(EXTENSION, '..', 'retired');
+const OLD_NAMES: Record<string, string> = { scry: 'Scry', conjure: 'Conjure', spellbook: 'Spellbook', lackey: 'Lackey' };
+
+function stubs(): string[] {
+  return readdirSync(RETIRED).sort();
+}
+
+function manifestOf(stub: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(join(RETIRED, stub, 'package.json'), 'utf8'));
+}
+
+// workspaceVersion is the `version = "…"` line of the workspace's Cargo.toml
+function workspaceVersion(): string {
+  const cargo = readFileSync(join(EXTENSION, '..', '..', '..', 'Cargo.toml'), 'utf8');
+  const found = /^version\s*=\s*"([^"]+)"/m.exec(cargo);
+  assert.ok(found, 'the workspace Cargo.toml names a version');
+  return found[1];
+}
+
+test('each_stub_has_the_workspace_version_and_its_old_name', () => {
+  assert.deepEqual(stubs(), Object.keys(OLD_NAMES).sort());
+  for (const stub of stubs()) {
+    const manifest = manifestOf(stub);
+    assert.equal(manifest.version, workspaceVersion(), stub);
+    assert.equal(manifest.name, stub);
+    assert.equal(manifest.publisher, 'sorcererdev');
+    assert.equal(manifest.displayName, `${OLD_NAMES[stub]} (moved to Sorcerer)`);
+  }
+});
+
+test('each_stub_has_no_main_and_no_activation_events', () => {
+  for (const stub of stubs()) {
+    const manifest = manifestOf(stub);
+    assert.equal(manifest.main, undefined, stub);
+    assert.equal(manifest.activationEvents, undefined, stub);
+  }
+});
+
+test('each_stub_packs_sorcererdev_sorcerer', () => {
+  for (const stub of stubs()) {
+    assert.deepEqual(manifestOf(stub).extensionPack, ['sorcererdev.sorcerer'], stub);
+  }
+});
+
+test('each_stub_readme_says_to_install_sorcererdev_sorcerer', () => {
+  for (const stub of stubs()) {
+    const readme = readFileSync(join(RETIRED, stub, 'README.md'), 'utf8');
+    assert.match(readme, /sorcererdev\.sorcerer/, stub);
+    assert.match(readme, /uninstall/i, stub);
+  }
+});

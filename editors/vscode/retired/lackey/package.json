@@ -1,0 +1,22 @@
+{
+  "name": "lackey",
+  "displayName": "Lackey (moved to Sorcerer)",
+  "description": "Lackey now ships in Sorcerer (sorcererdev.sorcerer). This update installs it; uninstall this extension.",
+  "publisher": "sorcererdev",
+  "version": "0.16.3",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sorcererdev/sorcerer",
+    "directory": "editors/vscode/retired/lackey"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionPack": [
+    "sorcererdev.sorcerer"
+  ]
+}
