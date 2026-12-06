@@ -71,17 +71,18 @@ A root's own line says what to do next, and a start says it begins a sequence.
   ones update to empty extensions that depend on Sorcerer, so it is installed with them; they run
   nothing, and uninstalling one keeps Sorcerer. Every
   command id and key is kept. Settings move to `sorcerer.<tool>.<key>` (`scry.path` is
-  `sorcerer.scry.path`); the old names are still read while the new one is unset.
+  `sorcerer.scry.path`); the old names are still read while the new one is unset, until 0.19.
   `sorcerer.<tool>.enabled` says which tools run: `whenInstalled` (the default: each tool whose
   program is found), `on` (also offers the download) or `off`; a key or command of a tool that
   is not running says why, and how to turn it on. The first start sets `on` for each
-  tool whose old extension was installed. An old extension that has not updated yet keeps its
+  tool whose old extension was installed. A program an old extension downloaded is not carried
+  over, so the first start offers this version's download again. An old extension that has not updated yet keeps its
   tool from starting in Sorcerer, with a warning (each time a window opens, until it is gone) and an
   **Uninstall** button. `ctrl+m u` is one chord: it undoes the latest change of any tool, and
   pressed again the change of the tool before. The release attaches `sorcerer-<version>.vsix`,
   and CI uploads it as the `sorcerer-vsix` artifact.
-- **Scry's findings are drawn.** A gutter icon by kind (bug, assumption, convention, design, a
-  dimmed one when stale) and the finding's first sentence after the line, in the theme's colour;
+- **Scry's findings are drawn.** A gutter icon by kind (bug, assumption, convention, design; a
+  small grey dot when stale, whatever the kind) and the finding's first sentence after the line, in the theme's colour;
   a spellbook rule finding has a `≡` in the gutter. `sorcerer.scry.signs` and
   `sorcerer.scry.text` switch them (turn the text off when Error Lens shows findings too).
 - **The key list.** **Sorcerer: Show the keys** (`ctrl+m h`, `ctrl+m shift+/`) lists every key

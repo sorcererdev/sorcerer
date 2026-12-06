@@ -178,7 +178,11 @@ does not uninstall an extension another one depends on.)
 - Your settings keep working. The old names (`scry.path`, `spellbook.conjureHoles`, …) are read
   while the new one (`sorcerer.scry.path`, `sorcerer.spellbook.conjureHoles`) is unset; once the
   new name is set, at any level (user, workspace or folder), it wins. VS Code marks the old names
-  as deprecated in the Settings editor.
+  as deprecated in the Settings editor. They are read until 0.19; move to the new names before
+  then.
+- A program an old extension downloaded for you is not carried over: Sorcerer keeps its own, so
+  the first start offers that version's download again (a program on your PATH, or installed with
+  the installers or `cargo install`, is found as before).
 - The first time Sorcerer starts, it sets `sorcerer.<tool>.enabled` to `on` in your user settings
   for each tool whose old extension is installed (a value you set already is left alone), so a
   tool you used keeps running and offers its program if none is found. This happens once.
