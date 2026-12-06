@@ -3534,8 +3534,10 @@ The fields each task has, one per row.               │
    the rules propose (typing that name back does the same); a value that may stay inline or have
    its own table has a menu for the judgement, and choosing `inline` forgets the name you gave
    its table. A name the tables cannot take (not snake_case, or another table's) is refused with
-   its sentence, and the box shows the name it had. Each change is one edit sent to spellbook, which writes the comma text, so
-   a row it could not read stays as you typed it. Tab moves between the
+   its sentence and not kept: the box keeps what you typed, while the form and the plan keep the
+   last name spellbook took (each letter is an edit, so typing `workouts` where `workouts` is
+   another table's name leaves `workout`). Each change is one edit sent to spellbook, which
+   writes the comma text, so a row it could not read stays as you typed it. Tab moves between the
    inputs. A value you have not typed follows its default; an input you empty is sent empty.
 3. **Read the plan**, beside the form (under it when the tab is narrower than 900 pixels), made
    again 250 ms after each change: each file as `+ path (31 lines)`, `~ path (+3 −1)` or `= path
