@@ -82,6 +82,10 @@ interface Decorations {
 
 // decorationFor is the look of one kind: its two gutter icons (when `icons`) and the colour of
 // its words. A stale finding is one look for every kind, dimmed throughout.
+//
+// VS Code has no opacity for `after` text; the value is appended to `text-decoration`, the usual
+// way round it, so the words are dimmed by CSS VS Code passes through. If a VS Code release stops
+// that, the words lose only the dimming.
 function decorationFor(context: vscode.ExtensionContext, kind: IssueType | 'stale', icons: boolean): vscode.TextEditorDecorationType {
   const icon = (theme: 'light' | 'dark') => vscode.Uri.joinPath(context.extensionUri, 'media', `scry-${kind}-${theme}.svg`);
   return vscode.window.createTextEditorDecorationType({
