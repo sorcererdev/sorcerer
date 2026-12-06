@@ -24,6 +24,7 @@ fn status_of(wired: &Wired, root: Option<&str>, file: Option<&str>) -> Value {
     let asked = StatusAsked {
         root: root.map(str::to_string),
         file: file.map(str::to_string),
+        only_the_files_root: false,
     };
     let status = root_status(&deps, &wired.sequences.all(), &asked, Trusted::Yes).unwrap();
     serde_json::to_value(status).unwrap()
@@ -36,6 +37,7 @@ fn status_of_untrusted(wired: &Wired, root: &str) -> Value {
     let asked = StatusAsked {
         root: Some(root.to_string()),
         file: None,
+        only_the_files_root: false,
     };
     let status = root_status(&deps, &wired.sequences.all(), &asked, Trusted::No).unwrap();
     serde_json::to_value(status).unwrap()
@@ -432,6 +434,7 @@ fn the_status_drawn_as_lines() {
     let asked = StatusAsked {
         root: None,
         file: None,
+        only_the_files_root: false,
     };
     let status = root_status(&deps, &wired.sequences.all(), &asked, Trusted::Yes).unwrap();
     assert_eq!(
@@ -534,6 +537,7 @@ fn the_status_drawn_says_its_problem() {
     let asked = StatusAsked {
         root: Some("Workout".into()),
         file: None,
+        only_the_files_root: false,
     };
     let status = root_status(&deps, &wired.sequences.all(), &asked, Trusted::Yes).unwrap();
     let lines = status_text(&status);

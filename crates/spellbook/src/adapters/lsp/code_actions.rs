@@ -1,7 +1,13 @@
 //! The code actions: a finding's fixes as quick fixes, what the lightbulb (VS Code) and
 //! `vim.lsp.buf.code_action()` (Neovim) list on a line with a spellbook finding; then, anywhere
 //! in a file `model.toml`'s `roots` matches, "what I read" in its aggregate, and for an
-//! aggregate the next steps over it: each generator that takes a root, opened with this one.
+//! aggregate the sequence over it: what to do next first, then each step of each flow with
+//! where it stands, then each other generator that takes a root. All opened with this one.
+//!
+//! The sequence's lines need the status of every root in the project, so they are built only
+//! when the person opens the menu (or the editor sends no trigger kind). An editor that asks
+//! on its own, on every cursor move, gets "what I read" and a plain line for each generator
+//! that takes a root, read from the file alone.
 //!
 //! The server only offers and carries the facts. A fix's command, `spellbook.fix`, is the
 //! editor's own (it is not in `executeCommandProvider`): the editor asks for the inputs still
@@ -13,7 +19,8 @@
 
 use lsp_server::ResponseError;
 use lsp_types::{
-    CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, Command, Range,
+    CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, CodeActionTriggerKind,
+    Command, Range,
 };
 use serde_json::{Value, json};
 use sorcerer_lsp::path_of;
@@ -76,7 +83,9 @@ impl Server {
         };
         let fixes = fix_actions(&wired, &findings);
         let reading = model_file
-            .map(|(file, conventions)| self.model_actions_of(&wired, &file, &conventions))
+            .map(|(file, conventions)| {
+                self.model_actions_of(&wired, &file, &conventions, person_asked(&params))
+            })
             .unwrap_or_default();
         Ok(json!([fixes, reading, tests].concat()))
     }
@@ -118,9 +127,9 @@ impl Server {
             Role::Code { .. } | Role::Both => GO_TO_TESTS,
         };
         vec![
-            command_action(TEST_HERE, TEST, with(json!({ "scope": "here" }))),
-            command_action(TEST_THIS_FILE, TEST, with(json!({ "scope": "file" }))),
-            command_action(go_to, TESTS_FOR, at.clone()),
+            command_action(TEST_HERE, TEST, vec![with(json!({ "scope": "here" }))]),
+            command_action(TEST_THIS_FILE, TEST, vec![with(json!({ "scope": "file" }))]),
+            command_action(go_to, TESTS_FOR, vec![at.clone()]),
         ]
     }
 
@@ -135,12 +144,14 @@ impl Server {
 
     /// "What I read" in the aggregate of a file `roots` matches, or "why it is not read as an
     /// aggregate", read from the files as the editor has them; for an aggregate, the next step
-    /// before it and the sequence's steps after it.
+    /// before it and the sequence's steps after it when the person asked (`with_the_sequence`),
+    /// else, or when no status can be made, a plain line for each generator that takes a root.
     fn model_actions_of(
         &self,
         wired: &Wired,
         file: &Path,
         conventions: &ModelConventions,
+        with_the_sequence: bool,
     ) -> Vec<CodeActionOrCommand> {
         let documents = self.editor_documents(wired);
         let view = PlannedView::new(&wired.view, documents.texts);
@@ -150,8 +161,14 @@ impl Server {
         let Ok(root) = &read else {
             return vec![model_action(file, read)];
         };
-        let Some((_, status)) = self.status_of_root_file(wired, file) else {
-            return vec![model_action(file, read)];
+        let status = with_the_sequence
+            .then(|| self.status_of_root_file(wired, file))
+            .flatten();
+        let Some((_, status)) = status else {
+            let plain = generator_actions(wired, &root.name, &root.name, |_| false);
+            return std::iter::once(model_action(file, read))
+                .chain(plain)
+                .collect();
         };
         let next = next_action(&status);
         let steps = step_actions(wired, &root.name, &status);
@@ -176,6 +193,12 @@ fn model_file_to_read(
     let file = project_relative(project, path)?;
     let conventions = project_model_conventions(&project.root).ok()??;
     is_under_roots(&conventions, &file).then_some((file, conventions))
+}
+
+/// Whether the person opened the menu, rather than the editor asking on its own after a cursor
+/// move: the trigger kind is `Invoked`, or the editor sent none (an old one).
+fn person_asked(params: &CodeActionParams) -> bool {
+    params.context.trigger_kind != Some(CodeActionTriggerKind::AUTOMATIC)
 }
 
 /// Whether the editor wants the model action: it named no kinds, or the empty kind or `source`.
@@ -206,11 +229,23 @@ fn model_action(file: &Path, read: Result<RootInFile, NotAnAggregate>) -> CodeAc
     })
 }
 
-/// What to do next on the root: the status's sentence, running `spellbook.next` for the root.
+/// What to do next on the root, titled with the status's sentence. When it is a form, the
+/// action opens the form with `spellbook.open [generator, given, true]`, so an editor older
+/// than `spellbook.next` still opens its window; anything else runs `spellbook.next [root]`.
 /// None when the status names no next step.
+///
+/// Example: `Stash: step 1 of 2 · next: Peek` runs `spellbook.open ["peek", { "root":
+/// "Workout" }, true]`; `Stash: 1 of 2 · Peek: 1 hole open` runs `spellbook.next ["Workout"]`.
 fn next_action(status: &RootStatus) -> Option<CodeActionOrCommand> {
     let (next, root) = (status.next.as_ref()?, status.root.as_ref()?);
-    Some(command_action(&next.text, NEXT, json!(root)))
+    Some(match &next.action {
+        Enter::Form { generator, given } => command_action(
+            &next.text,
+            OPEN,
+            vec![json!(generator), json!(given), json!(true)],
+        ),
+        _ => command_action(&next.text, NEXT, vec![json!(root)]),
+    })
 }
 
 /// The steps over a root, after the next action and what was read: each step of each flow with
@@ -232,18 +267,30 @@ fn step_actions(wired: &Wired, root: &str, status: &RootStatus) -> Vec<CodeActio
             (!is_next).then(|| open_action(&title, generator, &flow.input, given))
         })
     });
-    let outside_flows = wired
+    let outside_flows = generator_actions(wired, root, given, |id| is_step_of_a_flow(status, id));
+    in_flows.chain(outside_flows).collect()
+}
+
+/// A line for each generator that takes a root, but those `left_out` names by id, as
+/// `Spellbook: Verbs for Workout`; each opens the generator with `given` as the root.
+fn generator_actions(
+    wired: &Wired,
+    root: &str,
+    given: &str,
+    left_out: impl Fn(&str) -> bool,
+) -> Vec<CodeActionOrCommand> {
+    wired
         .generators
         .all()
         .into_iter()
         .flatten()
-        .filter(|generator| !is_step_of_a_flow(status, &generator.id))
+        .filter(|generator| !left_out(&generator.id))
         .filter_map(|generator| {
             let (input, _) = generator.inputs.iter().find(|(_, input)| input.is_root())?;
             let title = step_title(&generator.name, root);
             Some(open_action(&title, &generator.id, input, given))
-        });
-    in_flows.chain(outside_flows).collect()
+        })
+        .collect()
 }
 
 fn is_step_of_a_flow(status: &RootStatus, generator: &str) -> bool {
@@ -269,15 +316,15 @@ fn open_action(title: &str, generator: &str, input: &str, root: &str) -> CodeAct
     })
 }
 
-/// An action that runs one of the server's commands with one argument.
-fn command_action(title: &str, command: &str, argument: Value) -> CodeActionOrCommand {
+/// An action that runs one of the server's commands with these arguments.
+fn command_action(title: &str, command: &str, arguments: Vec<Value>) -> CodeActionOrCommand {
     CodeActionOrCommand::CodeAction(CodeAction {
         title: title.to_string(),
         kind: Some(CodeActionKind::EMPTY),
         command: Some(Command {
             title: title.to_string(),
             command: command.into(),
-            arguments: Some(vec![argument]),
+            arguments: Some(arguments),
         }),
         ..CodeAction::default()
     })

@@ -1052,15 +1052,24 @@ fn is_test_action(action: &Value) -> bool {
     title.starts_with("spellbook: Test ") || title.starts_with("spellbook: Go to ")
 }
 
+/// Every code action on a row, asked as the editor does on its own (a cursor move).
+fn automatic_code_actions(s: &Served, relative: &str, row: u32) -> Vec<Value> {
+    asked_code_actions(s, relative, row, json!({ "diagnostics": [], "triggerKind": 2 }))
+}
+
 /// Every code action on a row.
 fn every_code_action(s: &Served, relative: &str, row: u32) -> Vec<Value> {
+    asked_code_actions(s, relative, row, json!({ "diagnostics": [] }))
+}
+
+fn asked_code_actions(s: &Served, relative: &str, row: u32, context: Value) -> Vec<Value> {
     let id = s.request(
         "textDocument/codeAction",
         json!({
             "textDocument": { "uri": s.uri(relative) },
             "range": { "start": { "line": row, "character": 0 },
                        "end": { "line": row, "character": 0 } },
-            "context": { "diagnostics": [] },
+            "context": context,
         }),
     );
     let reply = s.response(id).response_result.expect("a reply");
@@ -3000,8 +3009,12 @@ fn the_lightbulb_puts_the_next_step_first() {
             "Stash: Stow for Workout (step 2 of 2) \u{b7} waits for step 1",
         ]
     );
-    assert_eq!(actions[0]["command"]["command"], "spellbook.next");
-    assert_eq!(actions[0]["command"]["arguments"], json!(["Workout"]));
+    // a form is opened by `spellbook.open`, which an old sorcerer.nvim handles
+    assert_eq!(actions[0]["command"]["command"], "spellbook.open");
+    assert_eq!(
+        actions[0]["command"]["arguments"],
+        json!(["peek", { "root": "Workout" }, true])
+    );
     assert_eq!(actions[2]["kind"], "");
     assert_eq!(actions[2]["command"]["command"], "spellbook.open");
     assert_eq!(
@@ -3020,6 +3033,47 @@ fn the_lightbulb_puts_the_next_step_first() {
             "Stash: Peek for Workout (step 1 of 2) \u{b7} done",
         ]
     );
+    s.stop();
+}
+
+#[test]
+fn a_cursor_move_gets_no_status_in_the_lightbulb() {
+    let dir = model_project_with_stash();
+    write_generator(
+        dir.path(),
+        "verbs",
+        VERBS_TOML,
+        &[("verb.txt.dt", VERB_TXT)],
+    );
+    let s = served(dir.path());
+    let titles = |actions: Vec<Value>| -> Vec<String> {
+        actions
+            .iter()
+            .filter(|action| !is_test_action(action))
+            .map(|action| action["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    // asked on its own: what I read, then the plain line of each generator that takes a root
+    let on_its_own = titles(automatic_code_actions(&s, WORKOUT, 12));
+    assert_eq!(
+        on_its_own,
+        [
+            "Spellbook: what I read in Workout",
+            "Spellbook: Peek for Workout",
+            "Spellbook: Stow for Workout",
+            "Spellbook: Verbs for Workout",
+        ]
+    );
+    // asked by the person, or by an editor that sends no kind: the sequence's lines
+    let invoked = titles(every_code_action(&s, WORKOUT, 12));
+    assert_eq!(invoked[0], "Stash: step 1 of 2 \u{b7} next: Peek");
+    let explicit = titles(asked_code_actions(
+        &s,
+        WORKOUT,
+        12,
+        json!({ "diagnostics": [], "triggerKind": 1 }),
+    ));
+    assert_eq!(explicit, invoked);
     s.stop();
 }
 
@@ -3243,6 +3297,34 @@ fn a_file_that_is_not_an_aggregate_has_no_lens() {
     let s = served(dir.path());
     assert_eq!(code_lenses(&s, TWO_ROOTS_PATH), Vec::<Value>::new());
     assert_eq!(code_lenses(&s, "src/main.rs"), Vec::<Value>::new());
+    s.stop();
+}
+
+#[test]
+fn a_root_the_project_rejects_has_no_lens_and_no_steps_of_another_root() {
+    // the same root in two files of one feature: the file alone reads, the project does not
+    let dir = model_project_with_stash();
+    write_file(
+        dir.path(),
+        "src/features/workouts/domain/workout_again.rs",
+        WORKOUT_RS,
+    );
+    let s = served(dir.path());
+    assert_eq!(code_lenses(&s, WORKOUT), Vec::<Value>::new());
+    let titles = action_titles(&s, WORKOUT);
+    // no status can be made for it: the plain lines, which name this file's own root
+    assert_eq!(
+        titles,
+        [
+            "Spellbook: what I read in Workout",
+            "Spellbook: Peek for Workout",
+            "Spellbook: Stow for Workout",
+        ]
+    );
+    for action in code_actions(&s, WORKOUT, 12).iter().skip(1) {
+        let argument = &action["command"]["arguments"];
+        assert!(argument.to_string().contains("Workout"), "{argument}");
+    }
     s.stop();
 }
 

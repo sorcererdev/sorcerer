@@ -32,10 +32,15 @@ use crate::usecases::sequence_status::{
 
 /// What the status is asked for: a root by name (`Workout`, or `workouts::Workout`), and the
 /// file the person is in, as a path from the project's root. Either may be missing.
+///
+/// `only_the_files_root` is for a caller that acts on the root (a lens, a lightbulb line): when
+/// no root belongs to the file, it gets a stop instead of the root worked on last or the first
+/// not done, so it never acts on a root the person is not looking at.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StatusAsked {
     pub root: Option<String>,
     pub file: Option<String>,
+    pub only_the_files_root: bool,
 }
 
 /// The status of the root asked for, over every sequence that loads. `trusted` says whether the
@@ -459,12 +464,19 @@ fn root_shown(
             .filter(|(_, root)| root.covers(file));
         worked_on_last(covering.clone()).or_else(|| covering.map(|(place, _)| place).next())
     });
+    if asked.only_the_files_root && of_the_file.is_none() {
+        return Err(no_root_in_file_text(asked.file.as_deref().unwrap_or_default()));
+    }
     let worked_on_last = || worked_on_last(roots.iter().enumerate());
     let first_not_done = || roots.iter().position(|root| !root.all_done());
     Ok(of_the_file
         .or_else(worked_on_last)
         .or_else(first_not_done)
         .unwrap_or(0))
+}
+
+fn no_root_in_file_text(file: &str) -> String {
+    format!("no root belongs to {file}")
 }
 
 /// Among these roots (each with its place), the place of the one whose record holds the latest

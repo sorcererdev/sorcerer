@@ -73,6 +73,7 @@ impl Server {
         let asked = StatusAsked {
             root: None,
             file: Some(forward_slashes(file)),
+            only_the_files_root: true,
         };
         let status = self.status_asked(wired, &asked).ok()?;
         Some((root, status))

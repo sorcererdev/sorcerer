@@ -61,6 +61,7 @@ impl Server {
             root: optional_text_argument(arguments, 0)?,
             file: optional_text_argument(arguments, 1)?
                 .map(|file| from_the_project_root(&wired.project, &file)),
+            only_the_files_root: false,
         };
         Ok(match self.status_asked(wired, &asked) {
             Ok(status) => json!(status),
@@ -98,6 +99,7 @@ impl Server {
         let status = StatusAsked {
             root: Some(asked.root.clone()),
             file: None,
+            only_the_files_root: false,
         };
         let status = match self.status_asked(wired, &status) {
             Ok(status) => status,

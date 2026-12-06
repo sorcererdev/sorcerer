@@ -29,6 +29,7 @@ pub(super) fn status(
     let asked_for = StatusAsked {
         root: asked.root.clone(),
         file: None,
+        only_the_files_root: false,
     };
     let status = match root_status(&deps, &wired.sequences.all(), &asked_for, Trusted::Yes) {
         Ok(status) => status,
