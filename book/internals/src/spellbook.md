@@ -544,11 +544,17 @@ one. A list
    `still_saved`: each open hole at its new line, a filled hole as it was (it is judged again on
    every look, so undoing a fill opens it again, wherever the text has drifted to) and a hole
    whose file is missing as it was (a stash or branch switch may bring the file back; it is not
-   listed meanwhile). Rows leave only when a generation writes their file whole
-   (`holes_after_generation`). A generation that inserts a hole of a name already saved in that
-   file keeps the earlier row: an insert leaves the earlier placeholder in the file, so both stay
-   open until each is filled, and an earlier row that was filled loses the new placeholder's line
-   to the new row, which is recorded on it (`lines_kept`).
+   listed meanwhile). A generation's apply (`holes_after_generation`, over
+   `HolesOfTheGeneration` from `apply_plan.rs::holes_of_the_generation`) first moves each saved
+   row of a file it changed to where its line is now (`LinesMoved`, over `change::kept_lines`
+   of the file before and after; a line the change replaced, or one past the end of the text
+   before, stays). Rows then leave only when the generation writes their file whole, or when the
+   generation records a place with the same file, name, placeholder and line (`is_the_place_of`:
+   the same place, as when a generation is applied, discarded and applied again). A generation
+   that inserts a hole of a name already saved in that file keeps the earlier row: an insert
+   leaves the earlier placeholder in the file, and the row moves with it when the insert lands
+   above, so both stay open until each is filled. An earlier row that was filled loses the new
+   placeholder's line to the new row, which is recorded on it (`lines_kept`).
 
 ## A fix, end to end
 

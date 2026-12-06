@@ -9,8 +9,8 @@ use sorcerer_core::domain::unit::units_of;
 
 use crate::domain::plan::{FileStatus, Plan, PlannedFile};
 use crate::domain::record::{
-    RecordedUnit, UnitsOfText, UnitsWritten, WrittenEarlier, holes_after_generation, open_holes_of,
-    record_of, units_written,
+    HolesOfTheGeneration, LinesMoved, RecordedUnit, UnitsOfText, UnitsWritten, WrittenEarlier,
+    holes_after_generation, open_holes_of, record_of, units_written,
 };
 use crate::ports::clock::Clock;
 use crate::ports::generation_store::GenerationStore;
@@ -133,10 +133,9 @@ pub fn apply_plan(
     if let Some(issued) = plan.issued_timestamp {
         deps.timestamps.keep(issued)?;
     }
-    let with_holes: Vec<String> = changed.iter().chain(&written).cloned().collect();
-    let placed = open_holes_of(&plan, &with_holes);
+    let generation = holes_of_the_generation(&plan, &written, &changed);
     deps.holes
-        .change(&mut |saved| holes_after_generation(saved, &written, &placed))?;
+        .change(&mut |saved| holes_after_generation(saved, &generation))?;
     Ok(AppliedGeneration {
         plan,
         changed,
@@ -145,6 +144,26 @@ pub fn apply_plan(
         skipped,
         refused,
     })
+}
+
+/// What the saved holes follow after the generation: the files written whole, how the lines of
+/// the files changed moved, and the hole places in the files written or changed.
+fn holes_of_the_generation(
+    plan: &Plan,
+    written: &[String],
+    changed: &[String],
+) -> HolesOfTheGeneration {
+    let with_holes: Vec<String> = changed.iter().chain(written).cloned().collect();
+    let changed_files: Vec<&PlannedFile> = plan
+        .files
+        .iter()
+        .filter(|file| changed.contains(&file.path))
+        .collect();
+    HolesOfTheGeneration {
+        written: written.to_vec(),
+        lines_moved: LinesMoved::of(&changed_files),
+        placed: open_holes_of(plan, &with_holes),
+    }
 }
 
 /// The units the generation wrote whole in each kept file it wrote or changed, by path (see
