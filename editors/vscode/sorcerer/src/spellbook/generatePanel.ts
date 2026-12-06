@@ -27,6 +27,8 @@ const PLAN_WAIT_MS = 250;
 export interface GenerateTestApi {
   post(event: PageEvent): Promise<void>;
   viewModel(): ViewModel | undefined;
+  // the page the panel was last given whole (when it opened, and each time it was shown again)
+  html(): string | undefined;
   settled(): Promise<void>;
   reveal(): void;
 }
@@ -78,6 +80,7 @@ export class GenerateWindow implements vscode.Disposable {
   readonly test: GenerateTestApi = {
     post: async event => this.open?.handle(event),
     viewModel: () => this.open?.view(),
+    html: () => this.open?.html(),
     settled: async () => {
       while (!this.open?.isSettled()) await new Promise(resolve => setTimeout(resolve, 20));
     },
@@ -103,6 +106,8 @@ class OpenWindow {
   // the calls out and the plan's wait, for the tests' `settled`
   private busy = 0;
   private visible = true;
+  // the form the page shows, as last posted or set
+  private posted: string | undefined;
   private closed = false;
   private readonly planTickets = new Latest();
   // the plans whose files were shown, whose previews close with the window
@@ -116,6 +121,7 @@ class OpenWindow {
     this.state = startState(generators, context.workspaceState.get<string[]>(RECENT) ?? [], request.given.openFirstHole);
     this.panel = vscode.window.createWebviewPanel(PANEL, 'Generate', vscode.ViewColumn.Active,
       { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'media')] });
+    this.posted = formHtml(this.view());
     this.panel.webview.html = this.page();
     this.panel.webview.onDidReceiveMessage(message => {
       const event = pageEventOf(message);
@@ -152,10 +158,11 @@ class OpenWindow {
     this.panel.dispose();
   }
 
-  // dispatch takes the model's new state, draws it, and sends its call.
+  // dispatch takes the model's new state, draws it when it changed, and sends its call.
   private dispatch(change: { state: GenerateState; call?: ServerCall }): void {
+    const changed = change.state !== this.state;
     this.state = change.state;
-    this.draw();
+    if (changed) this.draw();
     if (change.call) void this.send(change.call);
   }
 
@@ -217,11 +224,14 @@ class OpenWindow {
   }
 
   // draw posts the form to the page while it is on screen (a hidden page has no DOM; it is
-  // drawn anew when shown).
+  // drawn anew when shown), unless the page has that form already.
   private draw(): void {
     if (this.closed || !this.visible) return;
     const view = this.view();
-    void this.panel.webview.postMessage({ form: formHtml(view), focus: view.focus });
+    const form = formHtml(view);
+    if (form === this.posted) return;
+    this.posted = form;
+    void this.panel.webview.postMessage({ form, focus: view.focus });
   }
 
   // shownAgain draws the whole page from the state when the panel comes back on screen: the
@@ -229,7 +239,14 @@ class OpenWindow {
   private shownAgain(visible: boolean): void {
     const cameBack = visible && !this.visible;
     this.visible = visible;
-    if (cameBack && !this.closed) this.panel.webview.html = this.page();
+    if (!cameBack || this.closed) return;
+    this.posted = formHtml(this.view());
+    this.panel.webview.html = this.page();
+  }
+
+  // the page as last set on the panel (the tests check what a panel shown again is drawn from)
+  html(): string {
+    return this.panel.webview.html;
   }
 
   private page(): string {
@@ -243,17 +260,26 @@ class OpenWindow {
 const OLDER_SERVER = Symbol('older server');
 
 // replyTo is the server's reply to the call. A failed request, or no reply, is a stop that says
-// so; a form edit the server fails, or answers without a form, means a spellbook older than
-// `spellbook.formEdit` (the handshake said otherwise, so this is only a safety net).
+// so, and the window keeps its form. A form edit the server does not know (an unknown method),
+// or answers with neither a form nor a stop, means a spellbook older than `spellbook.formEdit`
+// (the handshake said otherwise, so this is only a safety net).
 async function replyTo(server: Server, call: ServerCall): Promise<unknown> {
+  const formEdit = call.command === 'spellbook.formEdit';
   try {
     const reply = await server.run(call.command, call.arguments);
-    if (call.command === 'spellbook.formEdit' && !isStop(reply) && !isForm(reply)) return OLDER_SERVER;
+    if (formEdit && reply !== null && reply !== undefined && !isStop(reply) && !isForm(reply)) return OLDER_SERVER;
     return reply ?? { stop: failedText(call.command, 'no reply') };
   } catch (err) {
-    if (call.command === 'spellbook.formEdit') return OLDER_SERVER;
+    if (formEdit && isUnknownMethod(err)) return OLDER_SERVER;
     return { stop: failedText(call.command, err) };
   }
+}
+
+// the JSON-RPC error code of a method the server does not have
+const METHOD_NOT_FOUND = -32601;
+
+function isUnknownMethod(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === METHOD_NOT_FOUND;
 }
 
 function isStop(reply: unknown): reply is { stop: string } {

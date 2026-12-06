@@ -77,7 +77,7 @@ export interface GenerateState {
   planInputs: Record<string, string>;
   // the last plan reply: a plan, or the sentence it stopped with
   plan?: Plan | { stop: string };
-  // the generation of the form the plan was asked for
+  // the generation of the form the plan answers (set when its reply is taken)
   planFor?: number;
   focus?: string;
   generation: number;
@@ -166,17 +166,29 @@ export function openOn(state: GenerateState, generator: string, inputs: Record<s
 // 1. a pick asks the generator's form; `change` goes back to the list;
 // 2. an edit is sent with the `given` of the last reply, or waits while a form reply is out;
 // 3. Apply applies the plan when it is the plan of the form shown, else waits for it;
-// 4. the filter, the focus and `new…` only change what is drawn.
+// 4. the filter, the focus and `new…` only change what is drawn; a focus already held changes
+//    nothing, and the same state comes back (the panel then draws nothing);
+// 5. while an apply is out, only the filter and the focus are taken: the files are being
+//    written, and the window closes once they are.
 // Showing a file and closing are the panel's, and change nothing here.
 export function callFor(state: GenerateState, event: PageEvent, here: string | null): { state: GenerateState; call?: ServerCall } {
+  if ('focus' in event) return { state: focused(state, event.focus) };
+  if ('filter' in event) return { state: { ...state, filter: event.filter } };
+  if (state.asked === 'apply') return { state };
   if ('pick' in event) return openOn(state, event.pick, {}, here);
   if ('change' in event) return { state: { ...startState(state.generators, [], state.openFirstHole), generation: state.generation + 1 } };
   if ('edit' in event) return edited(state, event.edit, here);
   if ('apply' in event) return applied(state);
-  if ('filter' in event) return { state: { ...state, filter: event.filter } };
-  if ('focus' in event) return { state: { ...state, focus: event.focus, typingNew: state.typingNew === event.focus ? state.typingNew : undefined } };
   if ('typeNew' in event) return { state: { ...state, typingNew: event.typeNew, focus: event.typeNew } };
   return { state };
+}
+
+// focused is the state with the focus on `input`; leaving the menu whose `new…` is typed draws
+// it as a menu again. The same focus gives the same state back.
+function focused(state: GenerateState, input: string): GenerateState {
+  const typingNew = state.typingNew === input ? state.typingNew : undefined;
+  if (state.focus === input && state.typingNew === typingNew) return state;
+  return { ...state, focus: input, typingNew };
 }
 
 // edited sends the edit, or keeps it for after the form reply that is out (that reply carries
@@ -197,9 +209,10 @@ function formEditCall(state: GenerateState, edit: TextEdit, here: string | null)
 }
 
 // applied asks `spellbook.apply` when the plan shown is the plan of the form shown; a plan that
-// stopped applies nothing (its sentence is on screen); otherwise Apply waits for the plan.
+// stopped, or a form that stopped, applies nothing (its sentence is on screen); otherwise Apply
+// waits for the plan.
 function applied(state: GenerateState): { state: GenerateState; call?: ServerCall } {
-  if (state.asked === 'apply' || !state.picked) return { state };
+  if (state.asked === 'apply' || !state.picked || state.formStop !== undefined) return { state };
   if (!planIsCurrent(state)) return { state: { ...state, applyWanted: true } };
   if (!state.plan || 'stop' in state.plan) return { state };
   const options = state.openFirstHole === false ? [{ open_first_hole: false }] : [];
@@ -238,7 +251,7 @@ export function planDue(state: GenerateState): boolean {
 export function planCall(state: GenerateState): { state: GenerateState; call: ServerCall } | undefined {
   if (!planDue(state)) return undefined;
   return {
-    state: { ...state, generation: state.generation + 1, asked: 'plan', planFor: state.formDrawn },
+    state: { ...state, generation: state.generation + 1, asked: 'plan' },
     call: { command: 'spellbook.plan', arguments: [state.picked, state.planInputs] },
   };
 }
@@ -254,7 +267,8 @@ export function afterReply(state: GenerateState, generation: number, reply: unkn
   if (generation !== state.generation || !state.asked) return state;
   const answered = { ...state, asked: undefined };
   if (state.asked === 'form') return formAfter(answered, generation, reply);
-  if (state.asked === 'plan') return { ...answered, plan: isStop(reply) ? reply : reply as Plan };
+  // a plan reply that counts was asked of the form drawn now: nothing was asked since
+  if (state.asked === 'plan') return { ...answered, plan: isStop(reply) ? reply : reply as Plan, planFor: state.formDrawn };
   return isStop(reply) ? { ...answered, plan: reply } : answered;
 }
 

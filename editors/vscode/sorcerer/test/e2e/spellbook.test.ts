@@ -219,6 +219,7 @@ describe('spellbook', () => {
     await api.generate.settled();
     const before = api.generate.viewModel();
     assert.ok(planLines(before).length > 0, 'the plan is drawn');
+    assert.doesNotMatch(api.generate.html() ?? '', /void_booking/, 'the page given at the start had no value yet');
     // another editor in the panel's column hides the page (and its DOM)
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(PLANTED)), { viewColumn: vscode.ViewColumn.Active });
     await until('the panel hidden', () => (vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputWebview ? undefined : true));
@@ -226,6 +227,14 @@ describe('spellbook', () => {
     await until('the panel shown', () => (vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputWebview ? true : undefined));
     await api.generate.settled();
     assert.deepEqual(api.generate.viewModel(), before);
+    // the page itself is drawn anew from that state: before, the panel held only the page it
+    // opened with (no value typed yet); the page it is given on coming back has the value, the
+    // plan and the focus (what the page script puts on screen from it is covered in jsdom,
+    // generateScript.test.ts)
+    const page = api.generate.html() ?? '';
+    assert.match(page, /data-input="command"[^>]* value="void_booking"/);
+    assert.match(page, /<main id="generate" data-focus="command">/);
+    assert.match(page, /data-show-file="src\/bistro\/booking\/commands\/void_booking.py"/);
     await api.generate.post({ close: true });
     assert.equal(await done, undefined);
     assert.ok(!existsSync(join(COMMANDS, 'void_booking.py')), 'closing writes nothing');

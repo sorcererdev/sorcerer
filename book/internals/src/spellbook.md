@@ -1794,7 +1794,9 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   reply is out waits in `unsent` (a later text of the same input replaces it), and when the
   reply comes its `given` is taken, its form is not drawn (the person has typed since), and
   `nextCall` sends the waiting edit with that `given`. An Apply before the plan of the form shown
-  waits (`applyWanted`) and an edit drops it. `viewModel(state)` is what the page draws
+  waits (`applyWanted`) and an edit drops it; a form that stopped applies nothing, and `planFor`
+  is set only when a plan reply is taken, so an overtaken plan never counts as the form's. While an
+  apply is out only the filter and the focus are taken. `viewModel(state)` is what the page draws
   (`follows <uses>` while an input is not in `edited`, the menu's `(none)` and `new…`, a root's
   `read.lines`, `Problem: …` or the help, the plan worded by `fileItems` in `plan.ts`), and
   `pageEventOf` is the only door for the page's messages: any shape but the nine events is
@@ -1807,9 +1809,13 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   control carries `data-edit`, the JSON of its edit without the value, and `data-input`, the
   input it shows; the script posts `data-edit` with `text` filled from the control, so a new kind
   of control (4b's rows and tick boxes) needs no new script code.
-- `media/generate.js` only wires DOM events to messages and swaps in the form it is sent,
-  keeping the focus and, in the text box being typed in, the person's text and caret (the reply
-  may answer an earlier keystroke). It posts `{ close: true }` on `Esc`; `ctrl+s` is the
+- `media/generate.js` only wires DOM events to messages and patches the form it is sent into
+  the page in place (`patch`): a node of the same kind, and for a field the same input, is kept,
+  so the control a person is using is never replaced (a menu stays open, a composition goes on),
+  and the focused field keeps the person's text and caret (the reply may answer an earlier
+  keystroke). A focus the script gives itself (on load, or when a menu became a text box) is not
+  posted (`focusQuietly`); with `callFor` giving the same state back for a focus already held, and
+  the panel posting only a form that differs from the last, a draw never asks for another. It posts `{ close: true }` on `Esc`; `ctrl+s` is the
   workbench's binding of `sorcerer.generate.apply` (`when: activeWebviewPanelId ==
   'sorcerer.generate'`). Its test runs it in jsdom (`test/unit/spellbook/generateScript.test.ts`).
 - `generatePanel.ts` (`GenerateWindow`, one window at a time) opens the panel with no
@@ -1818,11 +1824,13 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   plan 250 ms after a form is drawn (a `Latest` ticket from `src/shared/latest.ts`), shows a
   planned file beside it (`PlanPreviews.showOneFile`), keeps the recent generators in the
   workspaceState key `sorcerer.spellbook.recentGenerators` (`recentGenerators.ts`, no cap), and
-  ends with the apply's reply. A form edit the server fails, or answers with no form, hands the
-  window to the prompts (a spellbook older than `formEdit`, should the handshake be wrong).
+  ends with the apply's reply. A form edit the server does not know (`MethodNotFound`), or answers
+  with neither a form nor a stop, hands the window to the prompts (a spellbook older than
+  `formEdit`, should the handshake be wrong); any other failure is shown as the form's stop, and
+  the form stays.
 - `newCommand.ts` (`generateIn`) is the one door: `spellbook.new` and the status view's Enter and
   `n` go through it; a fix and a sync keep `flowIn`'s prompts. The test hook is
-  `api.spellbook.generate: { post(event), viewModel(), settled(), reveal() }`; the e2e cases are
+  `api.spellbook.generate: { post(event), viewModel(), html(), settled(), reveal() }`; the e2e cases are
   in `test/e2e/spellbook.test.ts` and `status.test.ts`.
 
 ### The status in VS Code

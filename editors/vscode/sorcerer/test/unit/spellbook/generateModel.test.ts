@@ -218,3 +218,37 @@ test('windowOrPrompts_is_prompts_without_form_edit_or_with_the_setting_off', () 
   assert.equal(windowOrPrompts(['spellbook.form', 'spellbook.plan'], true), 'prompts', 'a spellbook older than formEdit');
   assert.equal(windowOrPrompts(undefined, true), 'prompts');
 });
+
+test('a_focus_already_held_gives_the_same_state_back', () => {
+  const state = callFor(drawn(), { focus: 'model' }, HERE).state;
+  assert.equal(callFor(state, { focus: 'model' }, HERE).state, state, 'nothing changed: the panel draws nothing');
+  assert.notEqual(callFor(state, { focus: 'plural' }, HERE).state, state);
+});
+
+test('after_a_form_stop_apply_does_not_apply_an_older_plan', () => {
+  // the plan of the form drawn is shown; an edit then stops (an edit the server refused)
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  const sent = callFor(planned, { edit: { input: 'model', text: 'task' } }, HERE).state;
+  const stopped = afterReply(sent, sent.generation, { stop: 'Fields has no row 3: it has 2.' });
+  assert.equal(callFor(stopped, { apply: true }, HERE).call, undefined);
+  // a plan asked, then overtaken and dropped, does not count as the plan of the form drawn
+  const overtaken = planCall(afterReply(callFor(drawn(), { edit: { input: 'model', text: 'task' } }, HERE).state, 2, formReply(GIVEN_1, [text('model', { value: 'task' })])))!;
+  const next = callFor(overtaken.state, { edit: { input: 'model', text: 'tasks' } }, HERE).state;
+  const refused = afterReply(afterReply(next, overtaken.state.generation, PLAN), next.generation, { stop: 'Model is wrong' });
+  assert.equal(refused.plan, undefined);
+  assert.equal(callFor(refused, { apply: true }, HERE).call, undefined);
+});
+
+test('while_an_apply_is_out_only_the_filter_and_the_focus_are_taken', () => {
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  const applying = callFor(planned, { apply: true }, HERE).state;
+  assert.equal(applying.asked, 'apply');
+  for (const event of [{ pick: 'query' }, { change: true as const }, { edit: { input: 'model', text: 'x' } }, { typeNew: 'model' }, { apply: true as const }]) {
+    const after = callFor(applying, event, HERE);
+    assert.equal(after.state, applying, JSON.stringify(event));
+    assert.equal(after.call, undefined, JSON.stringify(event));
+  }
+  assert.equal(callFor(applying, { focus: 'plural' }, HERE).state.focus, 'plural');
+});

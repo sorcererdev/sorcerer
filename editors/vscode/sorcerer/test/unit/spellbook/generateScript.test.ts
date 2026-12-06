@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { JSDOM, type PageElement, type PageWindow } from 'jsdom';
-import type { ViewModel } from '../../../src/spellbook/generateModel';
+import { afterReply, callFor, type GenerateState, pageEventOf, startState, viewModel, type ViewModel } from '../../../src/spellbook/generateModel';
 import { formHtml, pageHtml } from '../../../src/spellbook/generatePage';
 
 // the tests run from out/test/unit/spellbook: the script is in the extension's media folder
@@ -72,22 +72,82 @@ test('focus_posts_focus', () => {
   assert.deepEqual(posted.at(-1), { focus: 'plural' });
 });
 
-test('a_form_message_swaps_the_form_and_restores_focus_and_caret', () => {
+test('a_form_message_keeps_the_field_being_typed_in_with_its_text_and_caret', () => {
   const { window } = page();
   const plural = field(window, 'plural');
   plural.focus();
   // the person has typed `taskses` and the caret sits after `task`; the reply of an earlier
-  // keystroke comes back with `tasks`
+  // keystroke comes back with `tasks`, and model's value changed
   plural.value = 'taskses';
   plural.setSelectionRange(4, 4);
   const reply = { ...VIEW, form: VIEW.form.map(input => (input.name === 'model' ? { ...input, value: 'tag' } : input)) };
   window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml(reply), focus: 'plural' } }));
-  const swapped = field(window, 'plural');
-  assert.notEqual(swapped, plural, 'the form was swapped');
+  assert.equal(field(window, 'plural'), plural, 'the field being typed in is the same element');
   assert.equal(field(window, 'model').value, 'tag');
-  assert.equal(window.document.activeElement, swapped);
-  assert.equal(swapped.value, 'taskses', 'what the person is typing is kept');
-  assert.deepEqual([swapped.selectionStart, swapped.selectionEnd], [4, 4]);
+  assert.equal(window.document.activeElement, plural);
+  assert.equal(plural.value, 'taskses', 'what the person is typing is kept');
+  assert.deepEqual([plural.selectionStart, plural.selectionEnd], [4, 4]);
+});
+
+test('a_draw_caused_by_its_own_edit_keeps_the_text_box_and_a_select_the_same_element', () => {
+  const { window } = page();
+  const model = field(window, 'model');
+  model.focus();
+  model.value = 'project';
+  model.dispatchEvent(new window.Event('input', { bubbles: true }));
+  // the reply: the value, a new hint after plural, the help line
+  const after = { ...VIEW, form: VIEW.form.map(input => (input.name === 'model' ? { ...input, value: 'project' } : input.name === 'plural' ? { ...input, value: 'projects' } : input)), help: 'The model' };
+  window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml(after), focus: 'model' } }));
+  assert.equal(field(window, 'model'), model);
+  assert.equal(window.document.activeElement, model);
+  assert.equal(field(window, 'plural').value, 'projects');
+  // a menu being opened is not replaced by the draw its focus causes
+  const feature = field(window, 'feature');
+  feature.focus();
+  window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml({ ...after, focus: 'feature', help: 'The feature' }), focus: 'feature' } }));
+  assert.equal(field(window, 'feature'), feature);
+  assert.equal(window.document.activeElement, feature);
+});
+
+test('a_menu_turned_text_box_gets_the_focus_without_telling_it', () => {
+  const { window, posted } = page();
+  field(window, 'feature').focus();
+  const count = posted.length;
+  const typing = { ...VIEW, form: VIEW.form.map(input => (input.name === 'feature' ? { ...input, control: 'text' as const, value: '', choices: undefined } : input)), focus: 'feature' };
+  window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml(typing), focus: 'feature' } }));
+  assert.equal(window.document.activeElement, field(window, 'feature'));
+  assert.equal(posted.length, count, 'a focus the script gives is not a person\'s');
+});
+
+test('the_page_and_a_host_that_draws_on_every_message_settle', async () => {
+  // a stand-in host: the real model and page; it draws after every message the page posts,
+  // even when nothing changed, which is the worst a host can do
+  const { window, posted } = page();
+  const empty = { name: 'model', label: 'Model', help: 'The model', control: 'text', value: '', default_uses: [], optional: false, problem: null };
+  const opened = callFor(startState([{ id: 'crud', name: 'CRUD', summary: '' }], []), { pick: 'crud' }, null).state;
+  let state: GenerateState = afterReply(opened, opened.generation, { given: {}, inputs: [empty, { ...empty, name: 'plural', label: 'Plural' }], plan_inputs: {} });
+  let draws = 0;
+  let answered = 0;
+  const answer = async () => {
+    while (answered < posted.length && draws < 100) {
+      const event = pageEventOf(posted[answered++]);
+      if (event) state = callFor(state, event, null).state;
+      const view = viewModel(state);
+      draws += 1;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml(view), focus: view.focus } }));
+    }
+  };
+  window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml(viewModel(state)), focus: undefined } }));
+  field(window, 'model').focus();
+  field(window, 'plural').focus();
+  await answer();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await answer();
+  // the page loads with the focus on model (where the extension holds it); the person's one
+  // move, to plural, is the only message
+  assert.deepEqual(posted, [{ focus: 'plural' }]);
+  assert.ok(draws < 10, `${draws} draws`);
 });
 
 test('escape_posts_close', () => {

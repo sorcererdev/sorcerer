@@ -1,5 +1,5 @@
 // The generator window's page script: it only wires the page's events to messages for the
-// extension, and swaps in the form the extension posts back. Every decision (what an edit sends,
+// extension, and patches the form the extension posts back into the page. Every decision (what an edit sends,
 // which reply counts, what is drawn) is the extension's (src/spellbook/generateModel.ts).
 //
 // What it posts: { edit: { input, text } } from a control's `data-edit`, { pick }, { filter },
@@ -36,8 +36,16 @@
     else post(editOf(target, target.value));
   });
 
+  // The person's moves of the focus are told; a focus the script gives itself (on load, or after
+  // a draw replaced the control) is not, or each draw would ask for the next one without end.
+  let focusingQuietly = false;
+  const focusQuietly = element => {
+    focusingQuietly = true;
+    try { element.focus(); } finally { focusingQuietly = false; }
+  };
   main.addEventListener('focusin', event => {
-    if (event.target.dataset && event.target.dataset.input !== undefined) post({ focus: event.target.dataset.input });
+    if (focusingQuietly || !event.target.dataset || event.target.dataset.input === undefined) return;
+    post({ focus: event.target.dataset.input });
   });
 
   main.addEventListener('click', event => {
@@ -60,29 +68,54 @@
     }
   });
 
-  // swap puts the new form in, then the focus back where it was. What the person is typing in
-  // the focused text box is kept, caret and all: the reply may answer an earlier keystroke, and
+  // patch turns the page's node into the new one in place: a node of the same kind (and, for a
+  // field, of the same input) is kept and only its attributes, text and children change, so the
+  // control a person is using is never replaced (a menu stays open, a composition goes on). The
+  // focused field keeps what the person is typing: the draw may answer an earlier keystroke, and
   // the edit of the latest one is on its way.
-  const swap = (html, focus) => {
-    const active = document.activeElement;
-    const key = keyOf(active);
-    const typing = key && active.tagName === 'INPUT' ? { value: active.value, start: active.selectionStart, end: active.selectionEnd } : undefined;
-    main.innerHTML = html;
-    const field = (key && fieldOf(key)) || (focus !== undefined && fieldOf(`input:${focus}`)) || fieldOf('filter');
-    if (!field) return;
-    field.focus();
-    if (typing && keyOf(field) === key) {
-      field.value = typing.value;
-      field.setSelectionRange(typing.start, typing.end);
+  const patch = (node, fresh) => {
+    if (node.nodeType !== fresh.nodeType || node.nodeName !== fresh.nodeName || keyOf(node) !== keyOf(fresh)) return void node.replaceWith(fresh);
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.nodeValue !== fresh.nodeValue) node.nodeValue = fresh.nodeValue;
+      return;
     }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    // `value` and `selected` are set below as what the control shows, not as attributes
+    const drawn = name => name !== 'value' && name !== 'selected';
+    for (const { name } of [...node.attributes]) if (drawn(name) && !fresh.hasAttribute(name)) node.removeAttribute(name);
+    for (const { name, value } of [...fresh.attributes]) if (drawn(name) && node.getAttribute(name) !== value) node.setAttribute(name, value);
+    patchChildren(node, fresh);
+    const using = node === document.activeElement || (node.tagName === 'OPTION' && node.parentElement === document.activeElement);
+    if (using) return;
+    if (node.tagName === 'INPUT' && node.value !== (fresh.getAttribute('value') || '')) node.value = fresh.getAttribute('value') || '';
+    if (node.tagName === 'OPTION' && node.selected !== fresh.hasAttribute('selected')) node.selected = fresh.hasAttribute('selected');
+  };
+  const patchChildren = (node, fresh) => {
+    const now = [...node.childNodes];
+    const wanted = [...fresh.childNodes];
+    wanted.forEach((child, index) => (now[index] ? patch(now[index], child) : node.appendChild(child)));
+    now.slice(wanted.length).forEach(child => child.remove());
+  };
+
+  // draw patches the new form in; when that replaced the focused field (a menu that became a
+  // text box), the focus goes to the field of the same input, else to the one the extension holds.
+  const draw = (html, focus) => {
+    const fresh = document.createElement('main');
+    fresh.innerHTML = html;
+    patchChildren(main, fresh);
+    if (main.contains(document.activeElement)) return;
+    const field = fieldOf(`input:${focus}`) || fieldOf('filter');
+    if (field) focusQuietly(field);
   };
 
   window.addEventListener('message', event => {
     const message = event.data;
-    if (message && typeof message.form === 'string') swap(message.form, message.focus);
+    if (message && typeof message.form === 'string') draw(message.form, message.focus);
   });
 
-  // on load (the first draw, and each time the panel is shown again): the focus the extension kept
+  // On load (the first draw, and each time the panel is shown again) the focus goes where the
+  // extension kept it; when it held none, the field focused is told once.
   const first = fieldOf(`input:${main.dataset.focus}`) || fieldOf('filter') || main.querySelector('[data-input]');
-  if (first) first.focus();
+  if (first) focusQuietly(first);
+  if (first && first.dataset.input !== undefined && first.dataset.input !== main.dataset.focus) post({ focus: first.dataset.input });
 })();
