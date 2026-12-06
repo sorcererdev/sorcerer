@@ -548,7 +548,11 @@ one. A list
    `HolesOfTheGeneration` from `apply_plan.rs::holes_of_the_generation`) first moves each saved
    row of a file it changed to where its line is now (`LinesMoved`, over `change::kept_lines`
    of the file before and after; a line the change replaced, or one past the end of the text
-   before, stays). Rows then leave only when the generation writes their file whole, or when the
+   before, stays). The moves are a diff's, not the inserts' own: the same text inserted directly
+   above an identical block (one generation applied twice with the same inputs at `start of
+   file`) is aligned the other way, the earlier row is dropped as the same place as the new
+   one, and the lower placeholder goes unlisted. Below an identical block the diff is right.
+   Fixing it means carrying each file's insert changes in the plan to the apply. Rows then leave only when the generation writes their file whole, or when the
    generation records a place with the same file, name, placeholder and line (`is_the_place_of`:
    the same place, as when a generation is applied, discarded and applied again). A generation
    that inserts a hole of a name already saved in that file keeps the earlier row: an insert

@@ -443,6 +443,15 @@ pub struct HolesOfTheGeneration {
 /// is on after it (lines from 1). A line the change replaced, or one past the end of the text
 /// before, is not there and does not move.
 ///
+/// The moves come from a diff of the text before and after, not from where the generation's
+/// inserts landed, so they are right whenever the inserted text differs from the lines around
+/// it. One case they get wrong: the same text inserted directly above an identical block (a
+/// generation applied twice with the same inputs at `start of file`). The diff then keeps the
+/// old block as the top one, the earlier row stays on the new placeholder's line and is dropped
+/// as the same place, and the lower placeholder is not listed until the next generation
+/// records it. Below an identical block the diff is right. Moving rows by the inserts' own
+/// changes would need the plan to carry them to the apply.
+///
 /// Example: 4 lines inserted at the top of a file move its line 1 to 5 and its line 5 to 9.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LinesMoved(Vec<(String, BTreeMap<u32, u32>)>);

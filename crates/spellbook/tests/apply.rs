@@ -577,3 +577,25 @@ fn an_insert_above_an_earlier_open_hole_keeps_both_open() {
         .collect();
     assert_eq!(lines, [2, 4], "{text}");
 }
+
+/// The open lines after the method generator inserts `cancel` twice, with identical text.
+fn open_lines_after_the_same_insert_twice(at: &str, text: &str) -> (Vec<u32>, String) {
+    let (dir, rig) = service_with_a_method_inserted_at(at, text);
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    let lines = open_names_and_lines(&rig)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    (lines, read(dir.path(), SERVICE))
+}
+
+#[test]
+fn the_same_insert_twice_below_its_own_block_keeps_both_holes_open() {
+    let (lines, text) = open_lines_after_the_same_insert_twice(
+        "end of file",
+        "\\n\\ndef {= name =}():\\n    {= ? body: block | the body =}",
+    );
+    assert_eq!(text.matches("hole body:").count(), 2, "{text}");
+    assert_eq!(lines.len(), 2, "{lines:?}\n{text}");
+}
