@@ -55,7 +55,8 @@ The files:
   `sorcerer-lackey` in dependency order.
   A missing token fails this job alone; the release stands. If it fails after some crates are
   up, re-run it; should cargo refuse the ones already on crates.io, publish the rest with
-  `cargo publish -p <crate>` in the same order. CI's
+  `cargo publish -p <crate>` in the same order. It also runs by hand (`workflow_dispatch`,
+  input `tag`, which it checks out) for a release whose `host` job failed. CI's
   `cargo publish --workspace --dry-run` checks the packages build from what they include.
 - **`.github/workflows/publish-vscode.yml`**: dist's other `post-announce-jobs` entry
   (`on: workflow_call`, plus `workflow_dispatch` to publish again by hand). For each of
@@ -88,3 +89,20 @@ The files:
 
 A rehearsal without a tag: `dist plan` lists every file; `dist build --artifacts=local
 --target <this machine>` builds this machine's archive in `target/distrib/`.
+
+**When `host` fails at "Create GitHub Release" with `HTTP 403: You have exceeded a secondary
+rate limit`:** `gh release create … artifacts/*` uploads the 360-odd files (most of them the
+grammar libraries) in one burst, and GitHub limits how many it accepts a minute. Re-running the
+job sends the same burst, so it fails again (0.16.3 failed five times, the last after three
+hours). Publish the release by hand from the run's files instead:
+
+1. `gh run download <run id> --pattern 'artifacts-*'`, and set aside every
+   `*dist-manifest.json`; the release notes and title are `announcement_github_body` and
+   `announcement_title` in `dist-manifest.json`.
+2. `gh release create v<version> --verify-tag --draft --title … --notes-file …`, then
+   `gh release upload` the files one at a time, a second or two apart, retrying a refused one
+   after two minutes.
+3. Once every file is on it, `gh release edit v<version> --draft=false --latest`.
+4. `announce` and the publish jobs were skipped, so run them by hand:
+   `gh workflow run publish-crates.yml -f tag=v<version>` and
+   `gh workflow run publish-vscode.yml -f tag=v<version>`.
