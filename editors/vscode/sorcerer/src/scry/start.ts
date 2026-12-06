@@ -5,6 +5,7 @@ import { Working } from '../shared/inline';
 import { registerKeys } from './keyActions';
 import { type OfferEnding, remembered } from '../shared/offer';
 import { registerReviewKeys } from './reviewKeys';
+import { type DrawnLooks, registerScryMarks } from './scryMarks';
 import { parseWorking, spelledAs, type WorkingUnit } from '../shared/working';
 
 const INSTALL_LINE =
@@ -61,6 +62,8 @@ async function stopFor(folder: vscode.WorkspaceFolder): Promise<void> {
 export interface ScryTestApi {
   drawn(): WorkingUnit[];
   everDrawn(): WorkingUnit[];
+  // looks is what is drawn on the findings of each visible file: the kind and the words
+  looks(): DrawnLooks[];
 }
 
 // startScry starts `scry lsp` for each workspace folder with `binary`, the one activate found (see
@@ -69,6 +72,7 @@ export interface ScryTestApi {
 export function startScry(context: vscode.ExtensionContext, binary: string | undefined): ScryTestApi {
   registerKeys(context);
   registerReviewKeys(context, folder => clients.get(folder.uri.toString()));
+  const marks = registerScryMarks(context);
   const version = String(context.extension.packageJSON.version);
   const storage = context.globalStorageUri.fsPath;
   if (binary) serve(context, binary);
@@ -77,6 +81,7 @@ export function startScry(context: vscode.ExtensionContext, binary: string | und
   return {
     drawn: () => [...workings.values()].flatMap(working => working.drawn()),
     everDrawn: () => [...workings.values()].flatMap(working => working.everDrawn()),
+    looks: () => marks.drawn(),
   };
 }
 

@@ -203,3 +203,9 @@ test('the_task_view_is_in_the_explorer_and_ctrl_m_l_t_and_the_status_bar_reveal_
   assert.deepEqual(hidden.filter((command: string) => command.startsWith('lackey.task.')),
     ['lackey.task.open', 'lackey.task.goToQuestion', 'lackey.task.diff', 'lackey.task.save']);
 });
+
+test('scry_draws_its_signs_and_its_text_unless_told_not_to', () => {
+  for (const name of ['sorcerer.scry.signs', 'sorcerer.scry.text']) {
+    assert.deepEqual([settings[name].type, settings[name].default], ['boolean', true], name);
+  }
+});

@@ -9,6 +9,7 @@ import { messagePlace } from './messages';
 import { type AskerOverrides, registerNew } from './newCommand';
 import { type OfferEnding, remembered } from '../shared/offer';
 import { PlanPreviews } from './planPreview';
+import { registerRuleMarks } from './ruleMarks';
 import { registerTests, TEST_RUN_NOTIFICATION, type TestSupport } from './testCommands';
 import type { Shared } from '../shared/shared';
 import type { UndoBy } from '../shared/undoLast';
@@ -126,6 +127,7 @@ async function stopFor(folder: vscode.WorkspaceFolder): Promise<void> {
 export function startSpellbook(context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): SpellbookTestApi {
   const look = holeDecoration(context);
   registerHoleMarks(context, look);
+  registerRuleMarks(context);
   const useAsker = registerNew(context, clientFor, new PlanPreviews(placeholderLook(look)), shared);
   registerCheck(context, binaryFound, installText);
   registerHoles(context, binaryFound, installText);

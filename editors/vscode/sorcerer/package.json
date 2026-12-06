@@ -63,6 +63,16 @@
             "scope": "machine",
             "markdownDescription": "The `scry` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `scry` (`scry.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
           },
+          "sorcerer.scry.signs": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "Draw a gutter icon on each line with a scry finding, by its kind (bug, assumption, convention, design). Changes apply at once."
+          },
+          "sorcerer.scry.text": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "Show a finding's first sentence after its line, in the theme's colour for its kind. Turn it off when another extension (Error Lens) shows the finding there too. Changes apply at once."
+          },
           "sorcerer.conjure.enabled": {
             "type": "string",
             "enum": [
