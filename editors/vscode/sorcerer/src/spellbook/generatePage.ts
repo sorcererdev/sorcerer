@@ -44,7 +44,7 @@ export function pageHtml(view: ViewModel, nonce: string, cspSource: string, scri
 // the plan side by side. The panel posts it after each change and the script swaps it in.
 export function formHtml(view: ViewModel): string {
   if (view.generators) return generatorsHtml(view.filter, view.generators);
-  return `<div class="window"><section class="form">${formPartHtml(view)}</section><section class="plan">${planHtml(view.plan)}</section></div>`;
+  return `<div class="window"><section class="form">${formPartHtml(view)}</section><section class="plan">${planHtml(view.plan, view.stop)}</section></div>`;
 }
 
 function generatorsHtml(filter: string, generators: NonNullable<ViewModel['generators']>): string {
@@ -201,9 +201,10 @@ function optionHtml(choice: ChoiceView): string {
 
 // planHtml is the plan: a button per file (a click shows it beside), the holes to fill, the
 // notes and Apply; or the sentence the plan stopped with and a button that makes it again (it
-// posts Apply, which on a stopped plan asks for the plan); or a word while it is made.
-function planHtml(plan: PlanView | undefined): string {
-  if (!plan) return '<p class="waiting">Making the plan…</p>';
+// posts Apply, which on a stopped plan asks for the plan); or a word while it is made. Beside a
+// form that stopped (`formStop`, its sentence) no plan is made, so nothing is said.
+function planHtml(plan: PlanView | undefined, formStop: string | undefined): string {
+  if (!plan) return formStop === undefined ? '<p class="waiting">Making the plan…</p>' : '';
   if ('stop' in plan) return `<p class="problem" data-key="stop">${escaped(plan.stop)}</p><button type="button" class="link" data-apply>Make the plan again</button>`;
   const files = plan.files.map(file => `<li data-key="file:${escaped(file.path)}"><button type="button" class="file" data-show-file="${escaped(file.path)}">${escaped(file.line)}</button></li>`);
   const notes = plan.notes.map(note => `<p class="note">${escaped(note)}</p>`).join('');

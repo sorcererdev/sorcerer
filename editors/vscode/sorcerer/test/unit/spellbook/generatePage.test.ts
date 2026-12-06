@@ -81,6 +81,13 @@ test('a_plan_that_stopped_offers_to_make_it_again', () => {
   assert.match(html, /<p class="problem" data-key="stop">that plan is gone \(plans last ten minutes\); make it again<\/p><button type="button" class="link" data-apply>Make the plan again<\/button>/);
 });
 
+test('a_form_that_stopped_shows_no_plan_being_made', () => {
+  // no plan is asked of a form that stopped (a generator that does not load)
+  const html = formHtml({ ...VIEW, plan: undefined, stop: 'no generator nope' });
+  assert.doesNotMatch(html, /Making the plan/);
+  assert.match(formHtml({ ...VIEW, plan: undefined }), /<p class="waiting">Making the plan…<\/p>/);
+});
+
 test('the_generator_list_has_the_filter_and_a_button_each', () => {
   const html = formHtml({ filter: 'cr', generators: [{ id: 'crud', name: 'CRUD', summary: 'A whole resource' }], form: [], help: '' });
   assert.match(html, /<input id="filter" type="text" data-filter value="cr"/);
