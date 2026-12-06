@@ -7,7 +7,9 @@ import type { Shared } from '../shared/shared';
 import { enterRow, newRoot, runCheckOf, switchRoot } from './statusActions';
 import { type StatusIcon, type StatusNode, type StatusReply, statusHeading, statusTree, stepKey } from './statusTree';
 import { type Asker, type Server } from './newFlow';
-import { type Askers, serverOf } from './newCommand';
+import { type Askers, generateIn, serverOf } from './newCommand';
+import type { ApplyReply, Given } from './newFlow';
+import type { GenerateWindow } from './generatePanel';
 
 const VIEW = 'sorcerer.spellbookStatus';
 const DEFAULT_TITLE = 'Spellbook status';
@@ -38,8 +40,8 @@ export interface Shown {
 // asks again). It returns the pane (the New flow tells it when it wrote files) and the hook the
 // end-to-end tests read.
 export function registerStatusView(context: vscode.ExtensionContext, clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined,
-  askers: Askers, shared: Shared, clientStarted: vscode.Event<vscode.WorkspaceFolder>): { pane: StatusPane; test: StatusTestApi } {
-  const pane = new StatusPane(clientFor, askers, shared);
+  askers: Askers, shared: Shared, clientStarted: vscode.Event<vscode.WorkspaceFolder>, window: GenerateWindow): { pane: StatusPane; test: StatusTestApi } {
+  const pane = new StatusPane(clientFor, askers, shared, window);
   context.subscriptions.push(clientStarted(() => pane.serverStarted()));
   const command = (name: string, run: (node?: StatusNode) => unknown) =>
     context.subscriptions.push(vscode.commands.registerCommand(`sorcerer.status.${name}`, run));
@@ -73,7 +75,8 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
   private readonly view = vscode.window.createTreeView<StatusNode>(VIEW, { treeDataProvider: this, showCollapseAll: true });
   private readonly listeners: vscode.Disposable[] = [];
 
-  constructor(private readonly clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined, private readonly askers: Askers, readonly shared: Shared) {
+  constructor(private readonly clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined, private readonly askers: Askers, readonly shared: Shared,
+    private readonly window: GenerateWindow) {
     this.listeners.push(
       this.view,
       this.view.onDidChangeVisibility(e => e.visible && void this.refreshNow('view')),
@@ -108,6 +111,11 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
 
   askerFor(folder: vscode.WorkspaceFolder): Asker {
     return this.askers.for(folder);
+  }
+
+  // generate runs a generator in the folder, in the generator window when it can (generateIn).
+  generate(folder: vscode.WorkspaceFolder, given: Given): Promise<ApplyReply | undefined> {
+    return generateIn(this.clientFor, folder, this.askerFor(folder), this.window, given);
   }
 
   // serverOf is the folder's spellbook server, or undefined (and said) when none runs there.
@@ -319,7 +327,7 @@ async function folderOfEditor(): Promise<vscode.WorkspaceFolder | undefined> {
 
 // fileInHand is the editor's file as a path from the folder's root with `/`, when it is a file
 // of that folder.
-function fileInHand(folder: vscode.WorkspaceFolder): string | null {
+export function fileInHand(folder: vscode.WorkspaceFolder): string | null {
   const doc = vscode.window.activeTextEditor?.document;
   if (!doc || doc.uri.scheme !== 'file' || vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.toString() !== folder.uri.toString()) return null;
   return relative(folder.uri.fsPath, doc.uri.fsPath).split(sep).join('/');

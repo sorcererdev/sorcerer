@@ -241,6 +241,13 @@ what a line offers.
   `<tool> doctor` to run with `execFile` in the folder, into the `Sorcerer` output channel; both
   read the plan and the binaries `activate` made.
 
+**The webview.** The spellbook generator window is the extension's one webview (`sorcerer.generate`,
+`src/spellbook/generatePanel.ts`; see *The window in VS Code* in the spellbook chapter). Its page
+loads only `media/generate.js` and `media/generate.css` (`localResourceRoots` is `media/`), under a
+content security policy of `default-src 'none'` with the script allowed by a fresh nonce on each
+draw, and holds no state: the extension posts it the form as HTML, escaped in
+`src/spellbook/generatePage.ts`, and takes back only the event shapes `pageEventOf` accepts.
+
 **The view container.** `package.json` `contributes.viewsContainers.activitybar` has one container,
 `sorcerer` (icon `media/sorcerer.svg`), and `contributes.views.sorcerer` has two views: the spellbook
 status, `sorcerer.spellbookStatus` (`src/spellbook/statusView.ts`, see *The status in VS Code* in the

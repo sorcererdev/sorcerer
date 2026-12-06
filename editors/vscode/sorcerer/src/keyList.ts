@@ -20,6 +20,8 @@ type Group = (typeof GROUPS)[number];
 
 // The document of the test results, which its own keys (`r`, `f`, `x`, `q`, `⏎`) act in.
 const RESULTS_SCHEME = 'spellbook-tests';
+// The spellbook generator window, a webview panel, which its own key (`ctrl+s`, Apply) acts in.
+const GENERATOR_WINDOW = 'sorcerer.generate';
 
 // keyListItems is the list, a heading for each tool in the order general, scry, conjure,
 // spellbook, lackey, and under it that tool's keys in the order the manifest has them. A tool
@@ -42,11 +44,11 @@ export function keyListItems(manifest: Manifest): KeyListItem[] {
 }
 
 // groupOf is the tool a key belongs to: the one its command's id starts with, else the one
-// whose results document it acts in, else `general`.
+// whose results document or window it acts in, else `general`.
 function groupOf(binding: { command: string; when?: string }): Group {
   const owner = GROUPS.find(group => group !== 'general' && binding.command.startsWith(`${group}.`));
   if (owner) return owner;
-  return binding.when?.includes(RESULTS_SCHEME) ? 'spellbook' : 'general';
+  return binding.when?.includes(RESULTS_SCHEME) || binding.when?.includes(GENERATOR_WINDOW) ? 'spellbook' : 'general';
 }
 
 // describing is the title, with where the key works after it when it works in one place only.
@@ -69,6 +71,7 @@ function lastWord(id: string): string {
 function whereText(when: string | undefined): string {
   if (when === undefined || when === 'editorTextFocus') return '';
   if (when.includes(RESULTS_SCHEME)) return 'in the test results';
+  if (when.includes(`activeWebviewPanelId == '${GENERATOR_WINDOW}'`)) return 'in the generator window';
   const view = /(?:focusedView|view) == '?([\w.]+)'?/.exec(when)?.[1];
   if (view) return `in the ${lastWord(view)} view`;
   return `when ${when}`;

@@ -115,6 +115,11 @@
             "scope": "machine",
             "markdownDescription": "The `spellbook` binary: an absolute path, read from your user settings only (a workspace's settings cannot choose the program the extension runs). Empty: `spellbook` (`spellbook.exe` on Windows) is looked up on `PATH`, then in `~/.cargo/bin`, `~/.local/bin` and the binary this extension downloaded."
           },
+          "sorcerer.spellbook.window": {
+            "type": "boolean",
+            "default": true,
+            "markdownDescription": "**Spellbook: New** (`ctrl+m g`) and a status step open the generator window: the form, and the plan made again as you type. Off: the questions come one at a time, as quick picks and input boxes. A spellbook older than 0.17 (without `spellbook.formEdit`) always asks one at a time."
+          },
           "sorcerer.spellbook.conjureHoles": {
             "type": "boolean",
             "default": false,
@@ -455,6 +460,11 @@
         "category": "sorcerer"
       },
       {
+        "command": "sorcerer.generate.apply",
+        "title": "Apply the generator's plan",
+        "category": "sorcerer"
+      },
+      {
         "command": "sorcerer.keys",
         "title": "Show the keys",
         "category": "sorcerer"
@@ -701,6 +711,12 @@
         "when": "editorTextFocus"
       },
       {
+        "command": "sorcerer.generate.apply",
+        "key": "ctrl+s",
+        "mac": "cmd+s",
+        "when": "activeWebviewPanelId == 'sorcerer.generate'"
+      },
+      {
         "command": "sorcerer.keys",
         "key": "ctrl+m shift+/",
         "when": "editorTextFocus"
@@ -734,8 +750,8 @@
         "command": "sorcerer.tests.goTo",
         "key": "enter",
         "when": "resourceScheme == 'spellbook-tests' && editorTextFocus"
-        },
-        {
+      },
+      {
         "command": "sorcerer.status.show",
         "key": "ctrl+m m"
       },
@@ -810,6 +826,10 @@
         {
           "command": "sorcerer.status.check",
           "when": "false"
+        },
+        {
+          "command": "sorcerer.generate.apply",
+          "when": "activeWebviewPanelId == 'sorcerer.generate'"
         }
       ],
       "view/title": [
@@ -946,6 +966,7 @@
     "@vscode/vsce": "^4.1.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.14.0",
+    "jsdom": "^30.1.3",
     "mocha": "^11.8.0",
     "ovsx": "1.4.0",
     "typescript": "^5.9.3",

@@ -4,6 +4,10 @@ import { folderHere, vscodeAsker } from './asker';
 import { endText, holesOnEndLine, stopsInFile } from './holes';
 import { startHoleSession } from './holeSession';
 import { type ApplyReply, type Asker, type Given, newFlow, type Server, type Stop } from './newFlow';
+import { windowOrPrompts } from './generateModel';
+import type { GenerateWindow } from './generatePanel';
+import { fileInHand } from './statusView';
+import { SYNC } from './plan';
 import { registerFix } from './fixCommand';
 import { registerSync } from './syncCommand';
 import { settingOf } from '../shared/settings';
@@ -36,28 +40,48 @@ export type AskerFor = (folder: vscode.WorkspaceFolder | undefined) => Asker;
 // registerNew makes Spellbook: New (`spellbook.new`, `ctrl+m g`), the commands that run its flow
 // from a later step (a finding's fix, Spellbook: Sync) and the provider of the plan's preview
 // documents. The command takes an optional `{ generator, inputs }` (a keybinding's
-// args) that skips those questions. `shared` says whether conjure runs; `afterApply` is told
-// when New has written files (the status view asks again).
+// args) that skips those questions. New opens the generator window (`window`) when it can (see
+// generateIn). `shared` says whether conjure runs; `afterApply` is told when New has written
+// files (the status view asks again).
 export function registerNew(context: vscode.ExtensionContext, clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined,
-  previews: PlanPreviews, askers: Askers, shared: Shared, afterApply: () => void): void {
+  previews: PlanPreviews, askers: Askers, shared: Shared, afterApply: () => void, window: GenerateWindow): void {
   context.subscriptions.push(
     vscode.workspace.registerTextDocumentContentProvider(PLAN_SCHEME, previews),
     vscode.workspace.registerTextDocumentContentProvider(BEFORE_SCHEME, previews),
-    vscode.commands.registerCommand('spellbook.new', (given?: Given) => newHere(clientFor, askers.for, shared, afterApply, given)),
+    vscode.commands.registerCommand('spellbook.new', (given?: Given) => newHere(clientFor, askers.for, shared, afterApply, window, given)),
   );
   registerFix(context, clientFor, askers.for, shared);
   registerSync(context, clientFor, askers.for, shared);
 }
 
-// newHere runs the New flow against the spellbook server of the folder here, then finishes.
-async function newHere(clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined, askerFor: AskerFor, shared: Shared, afterApply: () => void, given?: Given): Promise<void> {
+// newHere runs New against the spellbook server of the folder here, then finishes.
+async function newHere(clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined, askerFor: AskerFor, shared: Shared,
+  afterApply: () => void, window: GenerateWindow, given?: Given): Promise<void> {
   const folder = await folderHere();
   if (!folder) return;
   const asker = askerFor(folder);
-  const reply = await flowIn(clientFor, folder, asker, given);
+  const reply = await generateIn(clientFor, folder, asker, window, given);
   if (!reply) return;
   afterApply();
   await finish(folder, reply, asker, (written, holes) => endText(written, holes, shared.isRunning('conjure')), shared);
+}
+
+// generateIn runs a generator in the folder and answers what the apply did (undefined when
+// nothing was applied). It opens the generator window when the folder's server answers
+// `spellbook.formEdit` and `sorcerer.spellbook.window` is on; otherwise, and for a fix or a
+// sync (which keep their prompts), the questions come one at a time (flowIn).
+export async function generateIn(clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined,
+  folder: vscode.WorkspaceFolder, asker: Asker, window: GenerateWindow, given: Given = {}): Promise<ApplyReply | undefined> {
+  const client = clientFor(folder);
+  const prompts = () => flowIn(clientFor, folder, asker, given);
+  if (!client || !windowWanted(client, given)) return prompts();
+  return window.run({ folder, server: serverOf(client), given, here: fileInHand(folder), say: asker.say, fallBack: prompts });
+}
+
+function windowWanted(client: LanguageClient, given: Given): boolean {
+  if (given.fix || given.generator === SYNC) return false;
+  const setting = settingOf<boolean>(vscode.workspace.getConfiguration(), 'spellbook', 'window') ?? true;
+  return windowOrPrompts(client.initializeResult?.capabilities.executeCommandProvider?.commands, setting) === 'window';
 }
 
 // flowIn runs the New flow against the spellbook server of the folder, or says it is not

@@ -277,3 +277,19 @@ test('the_status_buttons_sit_where_the_view_draws_them', () => {
   const hidden = menus.commandPalette.filter((m: { when: string }) => m.when === 'false').map((m: { command: string }) => m.command);
   assert.ok(hidden.includes('sorcerer.status.enter') && hidden.includes('sorcerer.status.check'));
 });
+
+test('the_generator_window_is_on_by_default_and_ctrl_s_applies_only_in_its_panel', () => {
+  const window = settings['sorcerer.spellbook.window'];
+  assert.deepEqual([window.type, window.default], ['boolean', true]);
+  assert.equal(settings['spellbook.window'], undefined, 'a new setting has no old name');
+  assert.deepEqual(bindings('sorcerer.generate.apply'),
+    [{ command: 'sorcerer.generate.apply', key: 'ctrl+s', mac: 'cmd+s', when: "activeWebviewPanelId == 'sorcerer.generate'" }]);
+  const palette = menus.commandPalette.find((m: { command: string }) => m.command === 'sorcerer.generate.apply');
+  assert.equal(palette?.when, "activeWebviewPanelId == 'sorcerer.generate'");
+});
+
+test('the_page_script_and_style_are_packaged', () => {
+  const ignored = readFileSync(join(EXTENSION, '.vscodeignore'), 'utf8');
+  assert.match(ignored, /^!media\/\*\*$/m);
+  assert.doesNotMatch(JSON.stringify(manifest.dependencies), /jsdom/, 'jsdom is for the tests only');
+});

@@ -61,3 +61,13 @@ test('a_when_limited_key_says_where', () => {
   assert.ok(status.length > 0, 'the status keys are listed');
   for (const item of status) assert.match((item as { description: string }).description, /\(in the status view\)$/, JSON.stringify(item));
 });
+
+test('the_generator_windows_apply_key_is_spellbooks_and_says_where', () => {
+  const items = keyListItems(manifest);
+  const apply = items.find(item => 'command' in item && item.command === 'sorcerer.generate.apply');
+  assert.deepEqual(apply, { label: 'ctrl+s', description: 'Apply the generator\'s plan (in the generator window)', command: 'sorcerer.generate.apply' });
+  const spellbook = items.findIndex(item => 'separator' in item && item.separator === 'spellbook');
+  const lackey = items.findIndex(item => 'separator' in item && item.separator === 'lackey');
+  const at = items.indexOf(apply!);
+  assert.ok(spellbook < at && at < lackey, 'listed under spellbook');
+});

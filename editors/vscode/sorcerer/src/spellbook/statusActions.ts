@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { endText } from './holes';
-import { type ApplyReply, newFlow } from './newFlow';
+import type { ApplyReply } from './newFlow';
 import type { Shown, StatusPane } from './statusView';
 import { checksTo, type Enter, rootChoices, type StatusNode, type StatusReply } from './statusTree';
 
@@ -49,18 +49,17 @@ export async function switchRoot(pane: StatusPane): Promise<void> {
 export async function newRoot(pane: StatusPane): Promise<void> {
   const shown = pane.shown();
   const start = shown?.reply.start;
-  const server = shown && pane.serverOf(shown.folder);
-  if (!shown || !start || !server) return;
-  const reply = await newFlow(server, pane.askerFor(shown.folder), { generator: start.generator, inputs: {}, openFirstHole: false });
+  if (!shown || !start || !pane.serverOf(shown.folder)) return;
+  const reply = await pane.generate(shown.folder, { generator: start.generator, inputs: {}, openFirstHole: false });
   if (reply) await pane.ask(shown.folder, [null, reply.written[0] ?? null]);
 }
 
-// generate runs the step's generator with the root given. The apply leaves the first hole's file
-// closed, so the focus stays in the view; then the status is asked again.
+// generate runs the step's generator with the root given, in the generator window when it can.
+// The apply leaves the first hole's file closed, so the focus stays in the view; then the status
+// is asked again.
 async function generate(pane: StatusPane, shown: Shown, node: StatusNode, form: { generator: string; given: Record<string, string> }): Promise<void> {
-  const server = pane.serverOf(shown.folder);
-  if (!server) return;
-  const reply = await newFlow(server, pane.askerFor(shown.folder), { generator: form.generator, inputs: form.given, openFirstHole: false });
+  if (!pane.serverOf(shown.folder)) return;
+  const reply = await pane.generate(shown.folder, { generator: form.generator, inputs: form.given, openFirstHole: false });
   if (!reply) return;
   vscode.window.setStatusBarMessage(endText(reply.written.length, placeholderHoles(reply), pane.shared.isRunning('conjure')), 10_000);
   const fresh = await pane.ask(shown.folder, [shown.reply.root, null]);

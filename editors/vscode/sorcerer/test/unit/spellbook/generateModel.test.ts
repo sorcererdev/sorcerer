@@ -1,0 +1,254 @@
+import * as assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  afterReply, callFor, type FormInput, type GenerateState, nextCall, openOn, pageEventOf, planCall, planDue, startState, viewModel, windowOrPrompts,
+} from '../../../src/spellbook/generateModel';
+import type { Plan } from '../../../src/spellbook/plan';
+
+const GENERATORS = [
+  { id: 'command', name: 'Command', summary: 'A command of a service' },
+  { id: 'query', name: 'Query', summary: 'A query of a service' },
+];
+const HERE = 'src/bistro/booking/commands/create_booking.py';
+
+function text(name: string, more: Partial<FormInput> = {}): FormInput {
+  return { name, label: name[0].toUpperCase() + name.slice(1), help: `The ${name}`, control: 'text', value: '', default_uses: [], optional: false, problem: null, ...more };
+}
+
+const GIVEN_0 = { version: 1, values: {} };
+const GIVEN_1 = { version: 1, values: { model: 'task' } };
+
+// the form reply of `spellbook.form` or `spellbook.formEdit`
+function formReply(given: unknown, inputs: FormInput[], planInputs: Record<string, string> = {}): unknown {
+  return { given, inputs, plan_inputs: planInputs };
+}
+
+const PLAN: Plan = {
+  id: 'p1', generator: 'command',
+  files: [
+    { path: 'src/a.py', status: 'new', text: 'x\n', lines: 31 },
+    { path: 'src/b.py', status: 'changed', text: 'y\n', lines: 4, added: 3, removed: 1 },
+  ],
+  holes: [{ name: 'h', kind: 'k', instruction: 'i', source: 'placeholder', places: [] }],
+};
+
+// a state with `command` picked and its form drawn from GIVEN_0, nothing out
+function drawn(inputs: FormInput[] = [text('model'), text('plural', { value: 'tasks', default_uses: ['model'] })]): GenerateState {
+  const { state } = callFor(startState(GENERATORS, []), { pick: 'command' }, HERE);
+  return afterReply(state, state.generation, formReply(GIVEN_0, inputs, { plural: 'tasks' }));
+}
+
+test('picking_a_generator_asks_spellbook_form_with_here', () => {
+  const { state, call } = callFor(startState(GENERATORS, []), { pick: 'command' }, HERE);
+  assert.deepEqual(call, { command: 'spellbook.form', arguments: ['command', {}, HERE] });
+  assert.equal(state.picked, 'command');
+  assert.equal(viewModel(state).generators, undefined, 'the list is hidden once a generator is picked');
+});
+
+test('opening_on_a_generator_with_inputs_asks_the_form_with_them_and_counts_them_as_typed', () => {
+  const { state, call } = openOn(startState(GENERATORS, []), 'command', { root: 'Workout' }, null);
+  assert.deepEqual(call, { command: 'spellbook.form', arguments: ['command', { root: 'Workout' }, null] });
+  assert.deepEqual(state.edited, ['root']);
+});
+
+test('an_edit_asks_form_edit_with_the_given_kept_opaque', () => {
+  const state = drawn();
+  const { call } = callFor(state, { edit: { input: 'model', text: 'task' } }, HERE);
+  assert.equal(call?.command, 'spellbook.formEdit');
+  const [generator, given, here, edit] = call!.arguments;
+  assert.equal(generator, 'command');
+  assert.ok(given === state.given, 'the given of the last reply is passed through as it came');
+  assert.equal(here, HERE);
+  assert.deepEqual(edit, { input: 'model', text: 'task' });
+});
+
+test('a_reply_overtaken_by_a_later_edit_is_dropped', () => {
+  // the plan is asked, then an edit is sent before the plan answers
+  const asked = planCall(drawn())!;
+  const edited = callFor(asked.state, { edit: { input: 'model', text: 'task' } }, HERE).state;
+  assert.equal(afterReply(edited, asked.state.generation, PLAN), edited, 'the older plan reply leaves the state as it was');
+  // a form reply for a generator no longer picked is dropped the same way
+  const first = callFor(drawn(), { edit: { input: 'model', text: 'task' } }, HERE).state;
+  const changed = callFor(first, { pick: 'query' }, HERE).state;
+  assert.equal(afterReply(changed, first.generation, formReply(GIVEN_1, [text('model', { value: 'task' })])), changed);
+});
+
+test('edits_made_while_a_form_reply_is_out_wait_for_its_given', () => {
+  const out = callFor(drawn(), { edit: { input: 'model', text: 'task' } }, HERE).state;
+  const typed = callFor(callFor(out, { edit: { input: 'plural', text: 'ta' } }, HERE).state, { edit: { input: 'plural', text: 'tas' } }, HERE);
+  assert.equal(typed.call, undefined, 'nothing is sent while a form reply is out');
+  assert.deepEqual(typed.state.unsent, [{ input: 'plural', text: 'tas' }], 'a later text of the same input replaces the earlier');
+  // the reply's given is taken, its form is not drawn (the person has typed since), and the
+  // waiting edit goes out with that given
+  const replied = afterReply(typed.state, typed.state.generation, formReply(GIVEN_1, [text('model', { value: 'task' })]));
+  assert.ok(replied.given === GIVEN_1);
+  assert.deepEqual(replied.inputs, drawn().inputs);
+  const next = nextCall(replied, HERE);
+  assert.deepEqual(next.call, { command: 'spellbook.formEdit', arguments: ['command', GIVEN_1, HERE, { input: 'plural', text: 'tas' }] });
+  assert.deepEqual(next.state.unsent, []);
+});
+
+test('the_plan_is_asked_with_plan_inputs_only', () => {
+  const state = drawn();
+  assert.equal(planDue(state), true);
+  const { call } = planCall(state)!;
+  assert.deepEqual(call, { command: 'spellbook.plan', arguments: ['command', { plural: 'tasks' }] });
+});
+
+test('apply_asks_spellbook_apply_with_the_plan_id', () => {
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  assert.equal(planDue(planned), false);
+  assert.deepEqual(callFor(planned, { apply: true }, HERE).call, { command: 'spellbook.apply', arguments: ['p1'] });
+  // the status view's window leaves the first hole's file closed
+  const status = { ...planned, openFirstHole: false as const };
+  assert.deepEqual(callFor(status, { apply: true }, HERE).call, { command: 'spellbook.apply', arguments: ['p1', { open_first_hole: false }] });
+});
+
+test('apply_before_the_plan_of_the_last_edit_waits_for_it_and_a_later_edit_drops_it', () => {
+  const edited = callFor(drawn(), { edit: { input: 'model', text: 'task' } }, HERE).state;
+  const waiting = callFor(edited, { apply: true }, HERE);
+  assert.equal(waiting.call, undefined);
+  const replied = afterReply(waiting.state, waiting.state.generation, formReply(GIVEN_1, [text('model', { value: 'task' })]));
+  const asked = planCall(replied)!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  assert.deepEqual(nextCall(planned, HERE).call, { command: 'spellbook.apply', arguments: ['p1'] });
+  // an edit made while the apply waits drops it: nothing is applied the person has not seen
+  const again = callFor(waiting.state, { edit: { input: 'model', text: 'tasks' } }, HERE).state;
+  assert.equal(again.applyWanted, false);
+});
+
+test('a_plan_that_stops_shows_its_sentence_and_apply_does_nothing', () => {
+  const asked = planCall(drawn())!;
+  const stopped = afterReply(asked.state, asked.state.generation, { stop: 'Model is missing' });
+  assert.deepEqual(viewModel(stopped).plan, { stop: 'Model is missing' });
+  assert.equal(callFor(stopped, { apply: true }, HERE).call, undefined);
+});
+
+test('the_plan_lists_each_file_as_the_plan_preview_words_it', () => {
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  assert.deepEqual(viewModel(planned).plan, {
+    files: [{ line: '+ src/a.py (31 lines)', path: 'src/a.py' }, { line: '~ src/b.py (+3 −1)', path: 'src/b.py' }],
+    holes: '1 hole to fill',
+    notes: [],
+  });
+});
+
+test('follows_model_is_shown_as_hint_until_typed_over', () => {
+  const state = drawn();
+  assert.deepEqual(viewModel(state).form.find(input => input.name === 'plural')?.hints, ['follows model']);
+  const typed = callFor(state, { edit: { input: 'plural', text: 'taskses' } }, HERE).state;
+  assert.deepEqual(viewModel(typed).form.find(input => input.name === 'plural')?.hints, []);
+  // an empty value says so
+  assert.deepEqual(viewModel(state).form.find(input => input.name === 'model')?.hints, ['(empty)']);
+});
+
+test('a_menu_with_allow_new_offers_new_and_marks_new_values', () => {
+  const feature = text('feature', {
+    control: 'menu', value: 'projects', optional: true, allow_new: true, new: true,
+    choices: [{ value: 'accounts' }, { value: 'billing', label: 'billing · Billing' }],
+  });
+  const [input] = viewModel(drawn([feature])).form;
+  assert.equal(input.control, 'menu');
+  assert.deepEqual(input.choices, [
+    { value: '', text: '(none)', selected: false },
+    { value: 'accounts', text: 'accounts', selected: false },
+    { value: 'billing', text: 'billing · Billing', selected: false },
+    { value: 'projects', text: 'projects', selected: true },
+    { value: '', text: 'new…', selected: false, typeNew: true },
+  ]);
+  assert.deepEqual(input.hints, ['new · will be created']);
+  // picking `new…` turns the menu into a text box until the focus leaves it
+  const typing = callFor(drawn([feature]), { typeNew: 'feature' }, HERE).state;
+  assert.equal(viewModel(typing).form[0].control, 'text');
+  assert.equal(viewModel(callFor(typing, { focus: 'other' }, HERE).state).form[0].control, 'menu');
+});
+
+test('a_root_menu_shows_read_lines_dimmed_and_not_read_as_problem', () => {
+  const root = text('root', {
+    control: 'menu', value: 'Workout', choices: [{ value: 'Workout', label: 'workouts · Workout' }],
+    read: { lines: ['Root        Workout', '  fields    performed_on: Date'], problems: [] },
+  });
+  const missing = text('root', { control: 'menu', value: 'Gone', choices: [], not_read: 'No aggregate is named Gone.' });
+  assert.deepEqual(viewModel(drawn([root])).form[0].read, ['Root        Workout', '  fields    performed_on: Date']);
+  const view = viewModel(callFor(drawn([missing]), { focus: 'root' }, HERE).state);
+  assert.equal(view.form[0].problem, 'No aggregate is named Gone.');
+  assert.equal(view.help, 'Problem: No aggregate is named Gone.');
+});
+
+test('a_rows_picks_or_tables_input_is_a_text_box_with_format_as_help', () => {
+  const fields = text('fields', { control: 'rows', value: 'title:text', format: 'Write each as name:kind[?], separated by commas.' });
+  const methods = text('methods', { control: 'picks', value: 'add_entry' });
+  const tables = text('tables', { control: 'tables', value: 'Workout=workouts' });
+  const state = drawn([fields, methods, tables]);
+  const view = viewModel(state);
+  assert.deepEqual(view.form.map(input => [input.control, input.value]), [['text', 'title:text'], ['text', 'add_entry'], ['text', 'Workout=workouts']]);
+  assert.equal(viewModel(callFor(state, { focus: 'fields' }, HERE).state).help, 'Write each as name:kind[?], separated by commas.');
+  assert.equal(viewModel(callFor(state, { focus: 'methods' }, HERE).state).help, 'The methods');
+});
+
+test('the_generators_come_recent_first_and_narrow_with_the_filter', () => {
+  const state = startState(GENERATORS, ['query']);
+  assert.deepEqual(viewModel(state).generators?.map(g => g.id), ['query', 'command']);
+  const narrowed = callFor(state, { filter: 'COMM' }, HERE).state;
+  assert.deepEqual(viewModel(narrowed).generators?.map(g => g.id), ['command']);
+});
+
+test('a_form_stop_is_shown_and_no_plan_is_asked', () => {
+  const sent = callFor(drawn(), { edit: { input: 'model', text: 'task' } }, HERE).state;
+  const stopped = afterReply(sent, sent.generation, { stop: 'Open the form again: it was made by another spellbook.' });
+  assert.equal(viewModel(stopped).stop, 'Open the form again: it was made by another spellbook.');
+  assert.equal(planDue(stopped), false);
+});
+
+test('only_the_page_events_the_window_knows_are_taken', () => {
+  assert.deepEqual(pageEventOf({ edit: { input: 'model', text: 'task' } }), { edit: { input: 'model', text: 'task' } });
+  assert.deepEqual(pageEventOf({ pick: 'command' }), { pick: 'command' });
+  assert.deepEqual(pageEventOf({ apply: true }), { apply: true });
+  for (const wrong of [null, 'apply', { edit: { input: 'model' } }, { edit: { input: 1, text: '' } }, { pick: 3 }, { apply: false }, { run: 'rm' }, { focus: 'a', pick: 'b' }]) {
+    assert.equal(pageEventOf(wrong), undefined, JSON.stringify(wrong));
+  }
+});
+
+test('windowOrPrompts_is_prompts_without_form_edit_or_with_the_setting_off', () => {
+  const commands = ['spellbook.form', 'spellbook.formEdit', 'spellbook.plan'];
+  assert.equal(windowOrPrompts(commands, true), 'window');
+  assert.equal(windowOrPrompts(commands, false), 'prompts');
+  assert.equal(windowOrPrompts(['spellbook.form', 'spellbook.plan'], true), 'prompts', 'a spellbook older than formEdit');
+  assert.equal(windowOrPrompts(undefined, true), 'prompts');
+});
+
+test('a_focus_already_held_gives_the_same_state_back', () => {
+  const state = callFor(drawn(), { focus: 'model' }, HERE).state;
+  assert.equal(callFor(state, { focus: 'model' }, HERE).state, state, 'nothing changed: the panel draws nothing');
+  assert.notEqual(callFor(state, { focus: 'plural' }, HERE).state, state);
+});
+
+test('after_a_form_stop_apply_does_not_apply_an_older_plan', () => {
+  // the plan of the form drawn is shown; an edit then stops (an edit the server refused)
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  const sent = callFor(planned, { edit: { input: 'model', text: 'task' } }, HERE).state;
+  const stopped = afterReply(sent, sent.generation, { stop: 'Fields has no row 3: it has 2.' });
+  assert.equal(callFor(stopped, { apply: true }, HERE).call, undefined);
+  // a plan asked, then overtaken and dropped, does not count as the plan of the form drawn
+  const overtaken = planCall(afterReply(callFor(drawn(), { edit: { input: 'model', text: 'task' } }, HERE).state, 2, formReply(GIVEN_1, [text('model', { value: 'task' })])))!;
+  const next = callFor(overtaken.state, { edit: { input: 'model', text: 'tasks' } }, HERE).state;
+  const refused = afterReply(afterReply(next, overtaken.state.generation, PLAN), next.generation, { stop: 'Model is wrong' });
+  assert.equal(refused.plan, undefined);
+  assert.equal(callFor(refused, { apply: true }, HERE).call, undefined);
+});
+
+test('while_an_apply_is_out_only_the_filter_and_the_focus_are_taken', () => {
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  const applying = callFor(planned, { apply: true }, HERE).state;
+  assert.equal(applying.asked, 'apply');
+  for (const event of [{ pick: 'query' }, { change: true as const }, { edit: { input: 'model', text: 'x' } }, { typeNew: 'model' }, { apply: true as const }]) {
+    const after = callFor(applying, event, HERE);
+    assert.equal(after.state, applying, JSON.stringify(event));
+    assert.equal(after.call, undefined, JSON.stringify(event));
+  }
+  assert.equal(callFor(applying, { focus: 'plural' }, HERE).state.focus, 'plural');
+});
