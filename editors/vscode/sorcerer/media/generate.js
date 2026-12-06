@@ -92,7 +92,9 @@
       return node;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return node;
-    // a text box's `value` and an option's `selected` are set below as what the control shows
+    // a menu's value is read before its options are patched: patching moves options out of `fresh`
+    const menu = node.tagName === 'SELECT' ? { held: node.value, server: fresh.value } : undefined;
+    // a text box's `value` and a menu's selection are set below as what the control shows
     const drawn = name => name !== 'selected' && name !== 'checked' && !(name === 'value' && node.tagName === 'INPUT');
     for (const { name } of [...node.attributes]) if (drawn(name) && !fresh.hasAttribute(name)) node.removeAttribute(name);
     for (const { name, value } of [...fresh.attributes]) if (drawn(name) && node.getAttribute(name) !== value) node.setAttribute(name, value);
@@ -105,10 +107,16 @@
     // a control drawn disabled is not in use, whatever the browser says of its focus: the edits
     // typed in it were refused (the rows are being shifted), so it shows what the server has
     const inUse = element => element === document.activeElement && !element.matches(':disabled');
-    const using = inUse(node) || (node.tagName === 'OPTION' && inUse(node.parentElement));
-    if (using) return node;
+    // a menu in use keeps the value the person holds in it while it is still offered (its options
+    // are matched by place, so they may have moved under it); any other menu shows the server's
+    if (menu) {
+      const stillOffered = [...node.options].some(option => option.value === menu.held);
+      const value = inUse(node) && stillOffered ? menu.held : menu.server;
+      if (node.value !== value) node.value = value;
+      return node;
+    }
+    if (inUse(node)) return node;
     if (node.tagName === 'INPUT' && node.value !== (fresh.getAttribute('value') || '')) node.value = fresh.getAttribute('value') || '';
-    if (node.tagName === 'OPTION' && node.selected !== fresh.hasAttribute('selected')) node.selected = fresh.hasAttribute('selected');
     return node;
   };
 

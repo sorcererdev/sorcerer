@@ -20,6 +20,7 @@ declare module 'jsdom' {
     querySelector(selectors: string): PageElement | null;
     querySelectorAll(selectors: string): ArrayLike<PageElement> & Iterable<PageElement>;
     focus(): void;
+    blur(): void;
     click(): void;
     setSelectionRange(start: number, end: number): void;
     dispatchEvent(event: unknown): boolean;

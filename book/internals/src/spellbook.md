@@ -1863,7 +1863,11 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   file and a generator, else the field's input), and a node of the same kind, and for a field the same input, is kept,
   so the control a person is using is never replaced (a menu stays open, a composition goes on),
   and the focused field keeps the person's text and caret (the reply may answer an earlier
-  keystroke); a tick box takes the server's state even while it is in use. A focus the script gives itself (on load, or when a menu became a text box) is not
+  keystroke); a tick box takes the server's state even while it is in use. A menu's options are
+  matched by place, so they can move under it (`choose…` goes once a required menu is filled):
+  a menu in use keeps the value it holds, read before its options are patched, while that value
+  is still offered, and any other menu is set to the server's value (no option's `selected` is
+  patched). A focus the script gives itself (on load, or when a menu became a text box) is not
   posted (`focusQuietly`); with `callFor` giving the same state back for a focus already held, and
   the panel posting only a form that differs from the last, a draw never asks for another. It posts `{ close: true }` on `Esc`; `ctrl+s` is the
   workbench's binding of `sorcerer.generate.apply` (`when: activeWebviewPanelId ==
