@@ -28,6 +28,7 @@ pub mod list_items;
 pub mod model_conventions;
 pub mod model_input_checks;
 pub mod model_schema;
+pub mod next_step;
 pub mod open_hole_places;
 pub mod owned_files;
 pub mod pack;

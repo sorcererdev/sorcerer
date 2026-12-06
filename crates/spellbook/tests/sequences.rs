@@ -20,6 +20,7 @@ use spellbook::ports::generation_store::GenerationStore;
 use spellbook::ports::holes_store::HolesStore;
 use spellbook::ports::sequences::Sequences;
 use spellbook::usecases::run_check::{CheckRan, CheckStop, run_check};
+use spellbook::usecases::sequence_places::{begun_text, in_sequence_text, start_note_text};
 use spellbook::usecases::sequence_status::sequence_status;
 use support::*;
 
@@ -1279,5 +1280,76 @@ fn hand_written_root_without_tests_reads_missing() {
     assert_eq!(
         checklist.steps[0].notes[0],
         "missing src/features/workouts/domain/workout_test.rs"
+    );
+}
+
+#[test]
+fn a_start_and_a_step_say_their_place() {
+    let dir = model_project_with_begin();
+    let wired = wired_at(dir.path());
+    let loaded: Vec<Sequence> = wired
+        .sequences
+        .all()
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect();
+    let sequences: Vec<&Sequence> = loaded.iter().collect();
+    assert_eq!(
+        in_sequence_text(&sequences, "begin").as_deref(),
+        Some("starts Stash (2 steps)")
+    );
+    assert_eq!(
+        in_sequence_text(&sequences, "stow").as_deref(),
+        Some("Stash step 2")
+    );
+    assert_eq!(
+        in_sequence_text(&sequences, "peek").as_deref(),
+        Some("Stash step 1")
+    );
+    assert_eq!(in_sequence_text(&sequences, "elsewhere"), None);
+    assert_eq!(
+        start_note_text(&sequences, "begin").as_deref(),
+        Some("This starts Stash: 2 steps. After this: Peek, then Stow.")
+    );
+    assert_eq!(start_note_text(&sequences, "stow"), None);
+    assert_eq!(
+        begun_text("Stash", 2, "Routine", "Peek"),
+        "Routine starts Stash (2 steps). Next: Peek."
+    );
+}
+
+#[test]
+fn a_one_step_sequence_says_step_not_steps() {
+    let dir = model_project_with_begin();
+    let one = STASH_TOML
+        .replace(
+            "input   = \"root\"\n",
+            "input   = \"root\"\nstart   = \"begin\"\n",
+        )
+        .split("[[steps]]")
+        .take(2)
+        .collect::<Vec<_>>()
+        .join("[[steps]]");
+    write_file(dir.path(), STASH_PATH, &one);
+    let wired = wired_at(dir.path());
+    let loaded: Vec<Sequence> = wired
+        .sequences
+        .all()
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect();
+    let sequences: Vec<&Sequence> = loaded.iter().collect();
+    assert_eq!(sequences.len(), 1);
+    assert_eq!(
+        in_sequence_text(&sequences, "begin").as_deref(),
+        Some("starts Stash (1 step)")
+    );
+    assert_eq!(
+        start_note_text(&sequences, "begin").as_deref(),
+        Some("This starts Stash: 1 step. After this: Peek.")
+    );
+    assert_eq!(
+        begun_text("Stash", 1, "Routine", "Peek"),
+        "Routine starts Stash (1 step). Next: Peek."
     );
 }

@@ -1755,7 +1755,9 @@ open` lines: the holes are listed one by one, each with its file, line, columns 
 draw) and what Enter does on it: open the generator's form with the root given, open the
 first file of a step done by hand, or only say a sentence (a done step, one that waits). `roots`
 lists every root (not done and worked on first, latest first; then not done; then done), and
-`start` the generator that makes a new one. The generator picker no longer lists sequences.
+`start` the generator that makes a new one. Each status of a root also carries `next`, the
+sentence of "The next step, above the root" below and what doing it means (`{ text, do }`);
+it is null when the root has no step. The generator picker no longer lists sequences.
 An apply asked with `{ "open_first_hole": false }` after the plan's id opens no file, so the
 status keeps the focus. The server's `spellbook.steps` gives one sequence's checklist, every line of text built on the server; its `trusted`
 says whether the editor may run checks, and its `roots` (`[{name, feature}]`, in the order
@@ -1772,6 +1774,85 @@ Aggregate   workouts · Workout
   ◐ 2  Persistence   workout_repo.rs
          1 hole open in src/features/workouts/adapters/sqlite_workout_repo.rs
 ```
+
+### The next step, above the root
+
+You do not have to know that a sequence exists, or open the status, to see where a root stands.
+In the file of an aggregate, spellbook says it on the line of the root's type, as a code lens (a
+line of small text the editor draws on that line). For `Workout` in the `Aggregate` sequence
+of four steps:
+
+```
+Aggregate: 1 of 4 done · next: Persistence
+pub struct Workout {
+```
+
+Next to it is a second, quiet lens, `steps`, which shows the root's status. Every sentence comes
+from spellbook and from the names in your sequence file (its `name`, each step's `name`), and
+nothing about it costs anything: no model is asked and nothing is written. The lens is about the
+first step that is not done, and says one of these:
+
+| the lens says | when | clicking it |
+|---|---|---|
+| `Aggregate: step 1 of 4 · next: Domain model` | no step is done and its files are not there yet | opens the step's form with the root filled in |
+| `Aggregate: step 1 of 4 · Domain model: missing workout_test.rs` | some of the step's files are there | opens the step's form, or a file you write by hand |
+| `Aggregate: 1 of 4 done · next: Persistence` | the steps before it are done | opens the form of Persistence with `Workout` already chosen (only the root is filled in; nothing else is) |
+| `Aggregate: 2 of 4 done · Service: 2 holes open` | the step's files are there with holes in them | opens the first hole |
+| `Aggregate: 2 of 4 done · Service: Verbs new` | an item of the step's picks was added to the model and is neither made nor left out | opens the step's form |
+| `Aggregate: 1 of 4 done · Persistence: the model changed, run it again` | the tables of the step were approved for the model as it was | opens the step's form |
+| `Aggregate: 1 of 4 done · Persistence: run the check` | files and holes are done and the check has not run for them | runs the check |
+| `Aggregate: 1 of 4 done · Persistence: the check failed, run it again` | the last check failed for the files as they are | runs the check again |
+| `Aggregate: 1 of 4 done · Persistence: run "spellbook trust" to check` | the project is not trusted with its checks | says the sentence `the checks run only in a trusted project: run "spellbook trust" in it`; nothing runs |
+| `Aggregate: checking…` | a check of this root is running | says that a check of this root is running already, and starts nothing |
+| `Aggregate: done` | every step of every sequence is done | shows the status |
+
+With two sequences the sentence is about the first one that has a step left, and `done` names
+both (`Aggregate, Billing: done`). The lens asks the status when you click it, not when it was
+drawn, so a click after more edits never does an old action. The second lens, `steps`, always
+shows the status.
+
+A file gets the lens as soon as `model.toml` reads it as one root: nothing has to "start" the
+sequence, and a root written by hand has it too. While you type and the file does not read, or
+reads as two roots, there is no lens and no error; it comes back when the file reads again.
+Two features that share a root name (`Exercise` in `catalog` and in `exercises`) each get the
+lens of their own root. No lens is shown in a project spellbook may not run in (one not on your trust list, or with spellbook turned off). A project that is trusted but whose checks are not (the `run "spellbook trust" to check` row) still has its lens. A file whose root the project as a whole does not accept (the same root in two files of one feature) has no lens, and the lightbulb offers no step for another root there.
+
+The editor redraws its lenses after a save, after a plan is applied, and when a check starts and
+ends (an editor that does not say it can take that request is never sent it, and draws them as
+it likes). The lens is drawn in Neovim once sorcerer.nvim 0.17 turns lenses on; VS Code draws
+what the server offers by itself, and clicking one needs the 0.17 extension. Until then the
+server answers the click itself (`spellbook.next`): for a form it shows the command line to run
+(`run spellbook new persistence --set root=Workout`), for a file or a hole it opens it, for a
+check it runs it as the status's check does (and only in a trusted project), and otherwise it says
+the sentence.
+
+**The lightbulb knows the sequence.** When you open the menu in a file of an aggregate (`ctrl+.`,
+`<leader>ca`), it lists the next step first, with the lens's own sentence (when that is a form,
+it opens the form, so an older sorcerer.nvim keeps its window), then `Spellbook: what I read in Workout`, then the other
+steps with where they stand, then the generators that belong to no sequence:
+
+```
+Aggregate: 1 of 4 done · next: Persistence
+Spellbook: what I read in Workout
+Aggregate: Domain model for Workout (step 1 of 4) · done
+Aggregate: Service for Workout (step 3 of 4) · waits for step 2
+Spellbook: Verbs for Workout
+```
+
+The step the first line opens is not listed twice. The editor also asks for the menu on its own
+whenever the cursor moves (VS Code's lightbulb); then it lists only `Spellbook: what I read in
+Workout` and one plain line for each generator that takes a root, without the sequence, because
+working out where every root stands costs more than a cursor move should. Open the menu to see
+it. When no status can be made for the file, the plain lines are all you get.
+
+**A start says it is one.** A generator that starts a sequence, or is one of its steps, says so
+where you meet it. In `spellbook list` it follows the id (`aggregate-root · starts Aggregate (4
+steps)`, `persistence · Aggregate step 2`; the server sends the same words with the generator list, as `in_sequence`). Its plan
+begins with a note, `This starts Aggregate: 4 steps. After this: Domain model, then Persistence.`
+(the command line prints it; the editors draw plan notes with the 0.17 plugin and extension),
+and after you apply it and a file it wrote reads as a root, spellbook says `Workout starts
+Aggregate (4 steps). Next: Domain model.` (`spellbook new` prints it, the editor shows it as a
+message). A start whose file does not read as a root yet, or a fix, says nothing.
 
 ## Holes and who fills them
 
@@ -3048,15 +3129,23 @@ spellbook could not understand under `problems:`, one line each as `Type.field: 
 `<Esc>` closes it. The float is read-only: fix the code and ask again. The reason a file is not an
 aggregate is said on the message line instead of a float.
 
-In an aggregate's file the same menu then offers the next steps over it: one action a generator
-that takes a root, in the generator picker's order, such as `Spellbook: Persistence for Workout`.
-Picking one opens [the spellbook window](#the-spellbook-window) on that generator with the root
+In an aggregate's file the same menu first offers the next step, in the words of the lens above
+the root (`Aggregate: 1 of 4 done · next: Persistence`; see
+"[The next step, above the root](#the-next-step-above-the-root)"), then `what I read`, then the
+other steps of its sequences in order with where each stands (`Aggregate: Service for Workout (step
+3 of 4) · waits for step 2`), then each generator that takes a root and is in no sequence, in the
+generator picker's order, such as `Spellbook: Verbs for Workout`. Picking a step opens [the spellbook window](#the-spellbook-window) on that generator with the root
 given, as `:Spellbook new persistence root=Workout` does, so the tables are the first thing you
 see. On a screen under 110 columns, or with `spellbook.window = false`, it asks the generator's
 remaining prompts instead, the root filled in. A name two features share shows as the root input's
 problem in the form. In VS Code, which has no window of its own for it yet, picking it shows the
 command line instead (`run spellbook new persistence --set root=Workout`). A file that is not an
 aggregate offers no step.
+
+With sorcerer.nvim 0.17 the code lens is on: Neovim draws it at the end of the root's line, and
+running it (or picking the lightbulb's first line) does the next step. Before 0.17 no lens is
+drawn, and the code action reaches the server, which shows the command line to run, opens the
+file or the hole, runs the check or says the sentence.
 
 `:Spellbook model` does the same for the file you are in. `:Spellbook model Workout` reads an
 aggregate by name, from any file; write `workouts::Workout` when two features have a `Workout`.
@@ -3419,6 +3508,14 @@ In a file where aggregates live, the lightbulb offers `Spellbook: what I read in
 (or `Spellbook: why workout.rs is not read as an aggregate`). Picking it shows what was read as
 a message, the screen's lines then any problems; the server sends it, so the extension needs
 nothing for it.
+
+The next step is drawn above the root's type as a code lens, as in
+"[The next step, above the root](#the-next-step-above-the-root)", and the lightbulb lists the
+sequence's steps after `what I read`, the next one first. VS Code draws the lens by itself
+whenever the server offers one; with the 0.17 extension a click on it does the step, and with an
+older extension the server answers the click (it shows the command line to run, opens the file or
+the hole, or says the sentence). Pick the lens or the lightbulb's first line to run the next
+step; in a terminal, `spellbook status` says the same.
 
 `ctrl+m b k` (or **spellbook: Check the project's rules**) runs `spellbook check --json` in the folder's root and puts
 the findings in Problems, each on its line with VS Code's error, warning or hint squiggle (source

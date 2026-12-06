@@ -1646,3 +1646,32 @@ fn spellbook_status_with_a_problem_prints_it_and_exits_1() {
         "{out}"
     );
 }
+
+#[test]
+fn new_says_what_it_began() {
+    let dir = model_project_with_begin();
+    let (code, out, err) = run(dir.path(), &["new", "begin", "--set", "name=Routine"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("This starts Stash: 2 steps."), "{out}");
+    assert!(
+        out.contains("Routine starts Stash (2 steps). Next: Peek.\n"),
+        "{out}"
+    );
+    let (_, out, _) = run(dir.path(), &["list"]);
+    assert!(out.contains("begin · starts Stash (2 steps)"), "{out}");
+    assert!(out.contains("peek · Stash step 1"), "{out}");
+}
+
+#[test]
+fn a_start_whose_file_reads_as_no_root_says_nothing_after() {
+    let dir = model_project_with_begin();
+    write_generator(
+        dir.path(),
+        "begin",
+        BEGIN_TOML,
+        &[("begin.rs.dt", "pub fn {= name|snake =}() {}\n")],
+    );
+    let (code, out, err) = run(dir.path(), &["new", "begin", "--set", "name=Routine"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!out.contains("starts Stash ("), "{out}");
+}

@@ -580,3 +580,53 @@ pub fn kept_project() -> TempDir {
     .unwrap();
     dir
 }
+
+/// The stash project with 300 more roots, `Thing0` to `Thing299`, each in a feature of its own
+/// (`src/features/f299/domain/thing299.rs`).
+pub fn model_project_with_hundreds_of_roots() -> TempDir {
+    let dir = model_project_with_stash();
+    for number in 0..300 {
+        write_file(
+            dir.path(),
+            &format!("src/features/f{number}/domain/thing{number}.rs"),
+            &format!("pub struct Thing{number} {{\n    id: Thing{number}Id,\n}}\n"),
+        );
+    }
+    dir
+}
+
+/// A generator that makes a new root: its one input names it, its one file is the root's type.
+pub const BEGIN_TOML: &str = r#"name     = "Begin"
+language = "rust"
+
+[inputs.name]
+type   = "ident"
+prompt = "The new root"
+
+[[edits]]
+create   = "src/features/routines/domain/{= name|snake =}.rs"
+template = "begin.rs.dt"
+"#;
+
+pub const BEGIN_RS: &str =
+    "pub struct {= name|pascal =} {\n    id: {= name|pascal =}Id,\n    name: String,\n}\n";
+
+/// The stash project with a `begin` generator that the stash sequence names as its `start`.
+pub fn model_project_with_begin() -> TempDir {
+    let dir = model_project_with_stash();
+    write_generator(
+        dir.path(),
+        "begin",
+        BEGIN_TOML,
+        &[("begin.rs.dt", BEGIN_RS)],
+    );
+    write_file(
+        dir.path(),
+        STASH_PATH,
+        &STASH_TOML.replace(
+            "input   = \"root\"\n",
+            "input   = \"root\"\nstart   = \"begin\"\n",
+        ),
+    );
+    dir
+}

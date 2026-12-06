@@ -741,7 +741,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 - `server_config.rs`: `ServerConfig { open, cache, trust, clock }` (`live(env)`; tests give the
   vendored grammars and a clock they move; there is no `wire`, spellbook has no writer).
   `server_state.rs`: `Server` (`publish`, `republish`, `closed`, `trusted`) and `NOT_TRUSTED`.
-- `commands.rs`: the fourteen commands (`spellbook.steps`, `spellbook.check` and `spellbook.status` in `steps.rs`; the four test commands in `test_runs.rs`, see "Tests" below), all through `workspace/executeCommand`, which the product
+- `commands.rs`: the fifteen commands (`spellbook.steps`, `spellbook.check`, `spellbook.status` and `spellbook.next` in `steps.rs`; the four test commands in `test_runs.rs`, see "Tests" below), all through `workspace/executeCommand`, which the product
   takes through `Product::request_later` so an apply can answer once the editor has landed its
   changes (`Server::execute(params, reply)`). Each opens the project
   afresh (config edits need no restart), refuses an untrusted one with a `{ "stop": … }` reply,
@@ -749,14 +749,15 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 
   | command | arguments | reply |
   |---|---|---|
-  | `spellbook.generators` | none | `[GeneratorSummary]`, each input with its `name`, `type`, `prompt`, `label`, `optional`, `allow_new: true` for an enum that takes new names (left out otherwise; the prompt chain offers `new…`) and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
+  | `spellbook.generators` | none | `[GeneratorSummary]` (with `in_sequence`, a sentence or null, from `sequence_places::in_sequence_text`), each input with its `name`, `type`, `prompt`, `label`, `optional`, `allow_new: true` for an enum that takes new names (left out otherwise; the prompt chain offers `new…`) and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
   | `spellbook.form` | generator, inputs given or edited, `here` (the current file relative to the root, or null) | `FormDescription` (`usecases/describe_form.rs`), below; `{ stop }` only for a generator that does not load |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
   | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_sentence`, which names the file of a root that is not read) |
   | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given), so only an editor with no window (VS Code) reaches the server |
+  | `spellbook.next` | root (as a root input takes it: `Workout`, or `catalog::Exercise` when two features share a name), and optionally `"status"` | what the editor's own handler would do, for an editor with none (`Server::next` in `steps.rs`): it asks the status for the root, then does `next.do` through `to_do_next` and `entered`. A form is `open_step` (`{ message }`: the command line, shown); a file or a hole is shown with `window/showDocument` (`shown_file`, `{}`); a check goes to `Server::check`, which keeps the trust gate and the one-check-per-root rule of `spellbook.check`; a sentence is said and answered `{ message }`; the status (always for `"status"`) is said as `status_text` and answered `{ status }`. A root that does not read, has no next step, or is checking already is `{ stop }` (`nothing to do next on Workout`), also said with `window/showMessage` (`Server::stopped`) since an editor with no handler ignores a command's reply. A hole's `column` is in characters; `shown_file` converts it to UTF-16 units (`editor_column`, from the line as edited) for the LSP position The editors register their own handler first, which asks `spellbook.status` again and does `next.do`, as `spellbook.open` does |
   | `spellbook.apply` | plan id, then optionally `{ "open_first_hole": false }` (`FirstHole::asked`; the status buffer applies so, and `Server::applied` then sends no `window/showDocument`; `land_generation`, `land_in_the_editor` and `generation_landed` carry the `FirstHole` through) | `{ changed, saved_to_disk, written, skipped, refused: null or {path, why}, holes, first: null or {file, line}, stops: [{ file, generation, name, kind, instruction, range }] }` (the holes this plan wrote only), or `{ stop }` for a plan that is gone or a changed file that moved on (`close_table.py changed since the plan; nothing was applied: fix again`) |
-  | `spellbook.status` | root (a name, or null) and file (absolute or from the root, or null; `from_the_project_root` makes it relative through `project_relative`) | the `RootStatus` (`domain/step_status.rs`) from `usecases/root_status.rs` over the editor's buffers and records (`view_as_edited`, `records_as_edited`): `{ root, feature, label, headline, done, trusted, problem, flows: [{ id, name, input, steps: [{ number, name, key, generator, status, mark, line, notes, holes: [{ name, kind, file, line, column, end_column, text }], check, enter }] }], roots: [{ name, feature, label, mark, progress, shown }], start? }`; `enter` is one of `{ form: { generator, given } }`, `{ file: { path, line } }`, `{ say }`; `{ stop }` for an unknown root. Sequences are no longer rows of `spellbook.generators` (`list_sequences` is only `spellbook steps`'s list) |
+  | `spellbook.status` | root (a name, or null) and file (absolute or from the root, or null; `from_the_project_root` makes it relative through `project_relative`) | the `RootStatus` (`domain/step_status.rs`) from `usecases/root_status.rs` over the editor's buffers and records (`view_as_edited`, `records_as_edited`): `{ root, feature, label, headline, done, trusted, problem, flows: [{ id, name, input, steps: [{ number, name, key, generator, status, mark, line, notes, holes: [{ name, kind, file, line, column, end_column, text }], check, enter }] }], roots: [{ name, feature, label, mark, progress, shown }], start? }`; `enter` is one of `{ form: { generator, given } }`, `{ file: { path, line } }`, `{ say }`; `RootStatus` also has `next`, `{ text, do }` or null (see "The next step" under Sequences), where `do` is an `Enter` that may also be `{ hole: { path, line, column } }`, `{ check: { sequence, root, step } }` or `{ status: { root } }`; `{ stop }` for an unknown root. Sequences are no longer rows of `spellbook.generators` (`list_sequences` is only `spellbook steps`'s list) |
   | `spellbook.steps` | sequence id, and the root (`Workout`, or `feature::Name` when two features share it) or nothing for the first root | the `Checklist` (`domain/step_status.rs`) over the editor's buffers: `{ sequence, name, input, roots: [{name, feature}], root, trusted, steps: [{ number, name, generator, status, mark, line, notes, check: null or { state, at?, command } }], output_tail: null, problem: null }`; `roots` in the order `model.toml` finds them, `root` the one answered for; `trusted` is whether the project is on the trust list with its check commands as they are now (`Server::checks_trusted`, `sequence_dir::checks_trusted`); `{ stop }` for an unknown sequence or root |
   | `spellbook.check` | sequence id, root, step number (from 1) | `{ stop: NOT_TRUSTED }` at once when the project is not on the trust list (with these check commands), and nothing runs; `{ stop: "a check for Workout is running already: wait for it to end" }` while `Server::checking` holds the root; otherwise `Server::check` answers from a thread of its own (`std::thread::spawn`, the `Reply` moved in) once `run_check` is done, its runner listing the process in `Server::checks` so `shutdown` stops it: the checklist again, with `output_tail` the check's last lines (a list, at most 40) when it failed, or `problem` the `CheckStop` sentence (`check waits: …`, `the step Peek names no check`) when it did not run |
 
@@ -851,15 +852,41 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 
   A hole's location is `file` everywhere (it is `HolePlace::file`, and `holes.json`'s key);
   `path` is a planned or written file.
+- `lenses.rs`: `Server::code_lenses` answers `textDocument/codeLens` (`capabilities()` offers
+  `code_lens_provider` with no resolve; `spellbook_server.rs` routes the request). `lenses_in`
+  first checks without wiring that the file is under `roots` (`file_under_roots`, as the code
+  actions do), then `status_of_root_file(wired, file)` reads the root of the file from the
+  buffers (`root_in_file`, which gives a `RootInFile { name, line }`) and its status **asked by
+  the file**, not the root's bare name, so two features sharing a name each get their own root
+  (`status.root`, the menu value `catalog::Exercise`, is the command's argument). `lenses_of`
+  gives two lenses on row `line - 1`: titled `next.text` (or `checking_text` while
+  `Server::checking` holds the root; `flow_checked` picks the flow) with arguments `[root]`, and
+  `steps` with `[root, "status"]`, both running `spellbook.next`. The status is asked with `IfNoRootInFile::Stop`, so when the project rejects the
+  file's root (the same root in two files of one feature) `root_shown` stops instead of falling
+  back to another root, and the lens and the lightbulb act on no other root. A file that is not one root,
+  a project that is untrusted or has spellbook off, and a status with no `next` give `[]`, never
+  an error. The lens carries only the root: the editor, or the server's `Server::next`, asks the
+  status again on a click. After a save (`saved`), an apply (`applied`) and at the start and end
+  of a check (`check`), the server calls `Client::refresh_code_lenses` (see `lsp.md`).
 - `plans.rs`: `PlanCache`, the plans made and not applied (`KeptPlan { plan, versions }`, the
   version of each open document it was planned against: a fix's document, a sync's or a
   generation's open files), dropped after ten minutes by the clock; `take`
   removes the plan, so a plan is applied once.
 - `code_actions.rs`: `Server::code_actions`, a finding's fixes as quick fixes (below), then the
-  model actions (`model_actions_of`): "what I read", then, when the file is an aggregate, one
-  step a generator with a root input (`step_actions`, in `Generators::all`'s order, the picker's:
-  `Spellbook: <generator name> for Workout`, kind `""`, command `spellbook.open [id, { <root
-  input>: "Workout" }, true]`). The generators are read only when the file is under `roots`. Editors ask on every cursor move, so it first looks without
+  model actions (`model_actions_of`). In an aggregate's file it takes the status of the file's root
+  from `status_of_root_file` (`lenses.rs`) and lists `next_action` (the status's `next.text`,
+  command `spellbook.next [root]`; when `next.do` is a form it is `spellbook.open [generator,
+  given, true]` instead, titled the same, so an old sorcerer.nvim keeps its window), then "what I read", then `step_actions`: each step with a
+  generator of each flow, in the flows' order, as `Aggregate: Persistence for Workout (step 2 of
+  4)` plus ` · done` or ` · waits for step 1` (`flow_step_title`, the step the next action opens
+  as a form left out), then each generator with a root input that is no flow's step, in
+  `Generators::all`'s order, as `Spellbook: <generator name> for Workout` (`step_title`); all
+  with kind `""` and command `spellbook.open [id, { <root input>: "Workout" }, true]`. The sequence lines are built only when the person opened the menu (`person_asked`: the
+  request's `context.triggerKind` is not `Automatic`, and absent counts as invoked), because the
+  status works out every root (about 0.3 s at 300 roots in release) and VS Code asks on every
+  cursor move. An automatic request, or a file whose status cannot be made, gets "what I read"
+  and `generator_actions`, the plain line of each generator with a root input. In a file
+  that is not an aggregate, only "what I read" or the reason. The generators are read only when the file is under `roots`. Editors ask on every cursor move, so it first looks without
   the wiring: the findings published on the lines (`findings_to_fix`) and, from the opened
   project and its `model.toml`, whether the file is under `roots` (`model_file_to_read`,
   `is_under_roots`); with neither it answers `[]`, else it builds the wiring once
@@ -1606,6 +1633,43 @@ head; `spellbook status` then exits 1). Every root is worked out on each request
 (two roots, one sequence of four steps) `spellbook status --json` takes about 0.2 s, the whole
 program included; the status itself takes about 0.33 s at 300 roots and 0.66 s at 600 (release
 build, `a_project_of_hundreds_of_roots_is_answered_quickly`).
+
+### The next step
+
+`domain/next_step.rs` is the wording and the type. `NextStep { text, action: Enter }` serialises as
+`{ text, do }` and is `RootStatus.next` (`domain/step_status.rs`, null when the root has no
+step). `NextWhy` says why the first step not done is not done (`NotStarted`, `Missing(path)`,
+`TablesStale`, `HolesOpen(n)`, `PickNew(name)`, `RunCheck`, `CheckFailed`, `NotTrusted`), `NextPlace`
+says where it is (flow, step, its number, the flow's steps, how many are done), and `next_text`
+turns the two into the sentence. `all_done_next_text`, `checking_text` and
+`checks_not_trusted_text` are the other three sentences. No wording lives in the use case.
+
+`usecases/root_status.rs` chooses. `next_of` takes the flows of the root shown: with a step not
+done, `RootProgress::first_not_done` gives the step, `why_of` its reason (the first
+reason the step's status lists: a missing file, stale tables, open holes (counted over every
+holes reason), a new pick or the check, which is `NotTrusted` when the project is not trusted)
+and `place_of` its place; `enter_of`, or `first_hole_of` for open holes, or `check_of` for a check,
+gives the `Enter` that becomes `next.do`; with every step done, `all_done_next` says done and `Enter::Status` shows the
+status. `Enter` has three variants that appear only in `next.do`, never on a step row, so an
+older status buffer never meets them: `Hole`, `Check` and `Status`. The reply is for the root
+shown only (`RootStatus`), not for each `RootSummary`.
+
+The lens and `spellbook.next` are in `adapters/lsp/lenses.rs` and `steps.rs` (see "The
+server"). The fallback in `Server::next` is where the trust gate sits: a check goes through
+`Server::check`, which refuses an untrusted project, and the untrusted `next.do` is only a
+sentence (`checks_not_trusted_text`), so a click in an untrusted project starts no process.
+
+`usecases/sequence_places.rs` says where a generator stands, for the person who is about to
+run it: `in_sequence_text` (`starts Aggregate (4 steps)` or `Aggregate step 2`, the first
+sequence in file order that names it; `list_generators` puts it on `GeneratorSummary.in_sequence`
+and `cli/list.rs` prints it after the id), `start_note_text` (the first note of a start's plan,
+added by `with_start_note` in the LSP's `planned_generation` and in `cli/new.rs`) and
+`begun_after_apply` (after the apply, the first written file that `root_in_file` reads as a root
+gives `begun_text`: `Workout starts Aggregate (4 steps). Next: Domain model.`; `Server::say_begun`
+shows it as an information message, `cli/new.rs` prints it unless `--json`). A fix, and a start
+whose files do not read as a root, say nothing. `steps_text` writes `1 step`, `3 steps`.
+`loaded_sequences` keeps the sequences that load and `as_refs` hands them over as the slice
+these functions take.
 
 ### The checklist in Neovim
 

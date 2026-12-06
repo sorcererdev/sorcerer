@@ -11,7 +11,9 @@ use spellbook::adapters::generator_dir::{
 };
 use spellbook::domain::aggregate::{Aggregate, NotAnAggregate};
 use spellbook::domain::aggregate_text::{not_an_aggregate_text, read_back_text};
-use spellbook::usecases::find_aggregates::{FoundAggregates, NameStop, find_aggregates};
+use spellbook::usecases::find_aggregates::{
+    FoundAggregates, NameStop, find_aggregates, root_in_file,
+};
 use support::*;
 
 fn found_in(root: &Path) -> FoundAggregates {
@@ -2159,4 +2161,28 @@ fn a_language_naming_no_position_type_has_no_positions() {
     assert_eq!(drop_set["counts"], "");
     assert_eq!(method_named(&model, "log_set")["acts_on"], "Entry");
     assert_eq!(method_named(&model, "log_set")["one_path"], true);
+}
+
+#[test]
+fn root_in_file_gives_the_root_line() {
+    let dir = model_project();
+    let wired = wired_at(dir.path());
+    let conventions = project_model_conventions(dir.path()).unwrap().unwrap();
+    let text = std::fs::read_to_string(dir.path().join(WORKOUT_PATH)).unwrap();
+    let expected = text
+        .lines()
+        .position(|line| line.starts_with("pub struct Workout "))
+        .unwrap() as u32
+        + 1;
+
+    let root = root_in_file(
+        &wired.view,
+        &wired.shapes,
+        &conventions,
+        Path::new(WORKOUT_PATH),
+    )
+    .expect("roots matches the file")
+    .expect("the file is an aggregate");
+
+    assert_eq!((root.name.as_str(), root.line), ("Workout", expected));
 }

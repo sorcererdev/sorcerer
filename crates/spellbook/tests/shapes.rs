@@ -423,3 +423,11 @@ pub struct Pair(pub u32, String, #[allow(dead_code)] pub(crate) i64, #[allow(dea
         ]
     );
 }
+
+#[test]
+fn a_type_knows_its_line() {
+    let shape = read_rust(
+        "// the workout\n\n#[derive(Debug)]\npub struct Workout {\n    id: WorkoutId,\n}\n",
+    );
+    assert_eq!(type_named(&shape, "Workout").line, 4);
+}

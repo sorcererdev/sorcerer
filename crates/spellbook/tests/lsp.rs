@@ -17,18 +17,22 @@ use sorcerer_core::adapters::platform::paths::canonical;
 use sorcerer_core::adapters::trust_list::TrustList;
 use sorcerer_lsp::uri_of;
 use spellbook::adapters::lsp::{ServerConfig, serve};
+use spellbook::domain::record::OpenHole;
 use spellbook::domain::step_status::Trusted;
 use spellbook::ports::clock::Clock;
+use spellbook::ports::holes_store::HolesStore;
 use spellbook::ports::sequences::Sequences;
 use spellbook::usecases::sequence_status::sequence_status;
 use support::{
-    CLOSE_TABLE_PATH, CLOSE_TABLE_TEST, CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_FILE,
-    PEEK_TOML, PEEK_TXT, PlanRig, ROWS_PATH, ROWS_RS, STOW_FILE, TEMPLATE_PATH, TWO_ROOTS_PATH,
-    TWO_ROOTS_RS, WORKOUT_RECORD, WORKOUT_RECORD_PATH, WORKOUT_RS, bistro_project,
-    bistro_rs_project, bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix,
-    kept_project, model_project, model_project_with_peek, model_project_with_stash,
-    model_project_with_stow, model_project_with_verbs, stash_checked_by, test_cache,
-    use_corpus_rules, vendored_project, wired_at, workout_record_with, write_file, write_generator,
+    CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS, CLOSE_TABLE_PATH, CLOSE_TABLE_TEST,
+    CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_FILE, PlanRig, ROWS_PATH, ROWS_RS, STOW_FILE,
+    TEMPLATE_PATH, TWO_ROOTS_PATH, TWO_ROOTS_RS, VERB_TXT, VERBS_TOML, WORKOUT_RECORD,
+    WORKOUT_RECORD_PATH, WORKOUT_RS, WORKOUT_TEST_FILE, bistro_project, bistro_rs_project,
+    bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix, kept_project, model_project,
+    model_project_with_begin, model_project_with_hand_stash, model_project_with_hundreds_of_roots,
+    model_project_with_peek, model_project_with_stash, model_project_with_stow,
+    model_project_with_verbs, stash_checked_by, test_cache, use_corpus_rules, vendored_project,
+    wired_at, workout_record_with, write_file, write_generator,
 };
 use tempfile::TempDir;
 
@@ -307,7 +311,7 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 14] = [
+const COMMANDS: [&str; 15] = [
     "spellbook.generators",
     "spellbook.choices",
     "spellbook.form",
@@ -318,6 +322,7 @@ const COMMANDS: [&str; 14] = [
     "spellbook.steps",
     "spellbook.check",
     "spellbook.status",
+    "spellbook.next",
     "spellbook.test",
     "spellbook.testStop",
     "spellbook.testResults",
@@ -339,6 +344,7 @@ fn the_handshake_announces_the_commands_code_actions_and_full_text_sync() {
     assert_eq!(caps["textDocumentSync"]["change"], json!(1));
     assert_eq!(caps["textDocumentSync"]["openClose"], json!(true));
     assert_eq!(caps["codeActionProvider"], json!(true));
+    assert_eq!(caps["codeLensProvider"]["resolveProvider"], json!(false));
     s.stop();
 }
 
@@ -1046,15 +1052,29 @@ fn is_test_action(action: &Value) -> bool {
     title.starts_with("spellbook: Test ") || title.starts_with("spellbook: Go to ")
 }
 
+/// Every code action on a row, asked as the editor does on its own (a cursor move).
+fn automatic_code_actions(s: &Served, relative: &str, row: u32) -> Vec<Value> {
+    asked_code_actions(
+        s,
+        relative,
+        row,
+        json!({ "diagnostics": [], "triggerKind": 2 }),
+    )
+}
+
 /// Every code action on a row.
 fn every_code_action(s: &Served, relative: &str, row: u32) -> Vec<Value> {
+    asked_code_actions(s, relative, row, json!({ "diagnostics": [] }))
+}
+
+fn asked_code_actions(s: &Served, relative: &str, row: u32, context: Value) -> Vec<Value> {
     let id = s.request(
         "textDocument/codeAction",
         json!({
             "textDocument": { "uri": s.uri(relative) },
             "range": { "start": { "line": row, "character": 0 },
                        "end": { "line": row, "character": 0 } },
-            "context": { "diagnostics": [] },
+            "context": context,
         }),
     );
     let reply = s.response(id).response_result.expect("a reply");
@@ -2978,9 +2998,8 @@ fn form_stop_for_a_reference_without_repository() {
 // ---- the next step over a root ----
 
 #[test]
-fn code_action_offers_each_root_generator_for_the_root() {
-    let dir = model_project_with_stow();
-    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+fn the_lightbulb_puts_the_next_step_first() {
+    let dir = model_project_with_stash();
     let s = served(dir.path());
     let actions = code_actions(&s, WORKOUT, 12);
     let titles: Vec<&str> = actions
@@ -2990,10 +3009,16 @@ fn code_action_offers_each_root_generator_for_the_root() {
     assert_eq!(
         titles,
         [
+            "Stash: step 1 of 2 \u{b7} next: Peek",
             "Spellbook: what I read in Workout",
-            "Spellbook: Peek for Workout",
-            "Spellbook: Stow for Workout",
+            "Stash: Stow for Workout (step 2 of 2) \u{b7} waits for step 1",
         ]
+    );
+    // a form is opened by `spellbook.open`, which an old sorcerer.nvim handles
+    assert_eq!(actions[0]["command"]["command"], "spellbook.open");
+    assert_eq!(
+        actions[0]["command"]["arguments"],
+        json!(["peek", { "root": "Workout" }, true])
     );
     assert_eq!(actions[2]["kind"], "");
     assert_eq!(actions[2]["command"]["command"], "spellbook.open");
@@ -3002,6 +3027,86 @@ fn code_action_offers_each_root_generator_for_the_root() {
         json!(["stow", { "root": "Workout" }, true])
     );
 
+    // as the sequence moves on, the suffix follows and the form of the next step is left out
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let titles = action_titles(&s, WORKOUT);
+    assert_eq!(
+        titles,
+        [
+            "Stash: 1 of 2 done \u{b7} next: Stow",
+            "Spellbook: what I read in Workout",
+            "Stash: Peek for Workout (step 1 of 2) \u{b7} done",
+        ]
+    );
+    s.stop();
+}
+
+#[test]
+fn a_cursor_move_gets_no_status_in_the_lightbulb() {
+    let dir = model_project_with_stash();
+    write_generator(
+        dir.path(),
+        "verbs",
+        VERBS_TOML,
+        &[("verb.txt.dt", VERB_TXT)],
+    );
+    let s = served(dir.path());
+    let titles = |actions: Vec<Value>| -> Vec<String> {
+        actions
+            .iter()
+            .filter(|action| !is_test_action(action))
+            .map(|action| action["title"].as_str().unwrap().to_string())
+            .collect()
+    };
+    // asked on its own: what I read, then the plain line of each generator that takes a root
+    let on_its_own = titles(automatic_code_actions(&s, WORKOUT, 12));
+    assert_eq!(
+        on_its_own,
+        [
+            "Spellbook: what I read in Workout",
+            "Spellbook: Peek for Workout",
+            "Spellbook: Stow for Workout",
+            "Spellbook: Verbs for Workout",
+        ]
+    );
+    // asked by the person, or by an editor that sends no kind: the sequence's lines
+    let invoked = titles(every_code_action(&s, WORKOUT, 12));
+    assert_eq!(invoked[0], "Stash: step 1 of 2 \u{b7} next: Peek");
+    let explicit = titles(asked_code_actions(
+        &s,
+        WORKOUT,
+        12,
+        json!({ "diagnostics": [], "triggerKind": 1 }),
+    ));
+    assert_eq!(explicit, invoked);
+    s.stop();
+}
+
+#[test]
+fn a_generator_outside_any_sequence_keeps_its_title() {
+    let dir = model_project_with_stash();
+    write_generator(
+        dir.path(),
+        "verbs",
+        VERBS_TOML,
+        &[("verb.txt.dt", VERB_TXT)],
+    );
+    let s = served(dir.path());
+    let titles = action_titles(&s, WORKOUT);
+    assert_eq!(
+        titles.last().map(String::as_str),
+        Some("Spellbook: Verbs for Workout")
+    );
+    assert_eq!(titles.len(), 4, "{titles:?}");
+    s.stop();
+}
+
+#[test]
+fn code_action_offers_each_root_generator_for_the_root() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    let actions = code_actions(&s, WORKOUT, 12);
+    assert_eq!(actions[2]["command"]["command"], "spellbook.open");
     // VS Code has no command of its own: the server says what to run
     let reply = s.command(
         "spellbook.open",
@@ -3027,6 +3132,132 @@ fn code_action_offers_each_root_generator_for_the_root() {
     s.stop();
 }
 
+/// The message the server showed the editor last (`window/showMessage`).
+fn shown_message(s: &Served) -> String {
+    let shown = s
+        .wait_for(
+            WAIT,
+            |m| matches!(m, Message::Notification(n) if n.method == "window/showMessage"),
+        )
+        .expect("a message shown");
+    let Message::Notification(note) = shown else {
+        unreachable!()
+    };
+    note.params["message"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn the_server_answers_next_for_every_kind() {
+    // a form: the command line, shown
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let s = served(dir.path());
+    let reply = s.command("spellbook.next", json!(["Workout"]));
+    assert_eq!(
+        reply["message"],
+        "run spellbook new stow --set root=Workout"
+    );
+    assert_eq!(
+        shown_message(&s),
+        "run spellbook new stow --set root=Workout"
+    );
+
+    // the status, as one message and as the reply
+    let reply = s.command("spellbook.next", json!(["Workout", "status"]));
+    assert_eq!(reply["status"]["root"], "Workout", "{reply}");
+    assert!(shown_message(&s).starts_with("workouts \u{b7} Workout"));
+
+    // a root that does not read
+    let reply = s.command("spellbook.next", json!(["Nope"]));
+    assert!(reply["stop"].as_str().unwrap().contains("Nope"), "{reply}");
+    // an editor with no handler ignores the reply: the stop is said too
+    assert!(shown_message(&s).contains("Nope"));
+    s.stop();
+
+    // a hole: the file, with the hole's place selected
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    write_file(dir.path(), STOW_FILE, "workouts: id\nrows: TODO_BODY\n");
+    wired_at(dir.path())
+        .holes
+        .replace(vec![OpenHole {
+            generation: "g1".into(),
+            generator: "stow".into(),
+            file: STOW_FILE.into(),
+            line: 2,
+            name: "body".into(),
+            kind: "block".into(),
+            instruction: "fill it".into(),
+            guide: None,
+            placeholder: "TODO_BODY".into(),
+            edges: String::new(),
+            frame: Vec::new(),
+        }])
+        .unwrap();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.next", json!(["Workout"]));
+    assert_eq!(reply, json!({}));
+    let shown = s.shown_document();
+    assert_eq!(shown["uri"], s.uri(STOW_FILE));
+    let at = json!({ "line": 1, "character": 6 });
+    assert_eq!(shown["selection"], json!({ "start": at, "end": at }));
+    s.stop();
+
+    // a character outside the BMP before the hole counts as two units of the editor's column
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    write_file(
+        dir.path(),
+        STOW_FILE,
+        "workouts: id\nrows: \"\u{1F3CB}\" TODO_BODY\n",
+    );
+    wired_at(dir.path())
+        .holes
+        .replace(vec![OpenHole {
+            generation: "g1".into(),
+            generator: "stow".into(),
+            file: STOW_FILE.into(),
+            line: 2,
+            name: "body".into(),
+            kind: "block".into(),
+            instruction: "fill it".into(),
+            guide: None,
+            placeholder: "TODO_BODY".into(),
+            edges: String::new(),
+            frame: Vec::new(),
+        }])
+        .unwrap();
+    let s = served(dir.path());
+    s.command("spellbook.next", json!(["Workout"]));
+    let shown = s.shown_document();
+    // `rows: "` is 7 units, the emoji 2, `" ` 2
+    let at = json!({ "line": 1, "character": 11 });
+    assert_eq!(shown["selection"], json!({ "start": at, "end": at }));
+    s.stop();
+
+    // a check in an untrusted project: said, and none started
+    let dir = model_project_with_hand_stash(&passing_check());
+    write_file(dir.path(), WORKOUT_TEST_FILE, "// tests\n");
+    let s = served(dir.path());
+    let said = "the checks run only in a trusted project: run \"spellbook trust\" in it";
+    for _ in 0..2 {
+        let reply = s.command("spellbook.next", json!(["Workout"]));
+        assert_eq!(reply["message"], said, "{reply}");
+        assert_eq!(shown_message(&s), said);
+    }
+    s.stop();
+
+    // a check in a trusted one: run as `spellbook.check` runs it
+    let dir = model_project_with_hand_stash(&passing_check());
+    write_file(dir.path(), WORKOUT_TEST_FILE, "// tests\n");
+    let s = served(dir.path());
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
+    let reply = s.command("spellbook.next", json!(["Workout"]));
+    assert_eq!(reply["trusted"], true, "{reply}");
+    assert_eq!(reply["steps"][0]["status"], "done", "{reply}");
+    s.stop();
+}
+
 #[test]
 fn code_action_outside_an_aggregate_offers_no_step() {
     let dir = model_project_with_stow();
@@ -3042,6 +3273,194 @@ fn code_action_outside_an_aggregate_offers_no_step() {
         ["Spellbook: why workout.rs is not read as an aggregate"]
     );
     assert!(action_titles(&s, "src/main.rs").is_empty());
+    s.stop();
+}
+
+// ---- the code lens over a root ----
+
+/// The code lenses the server offers in a file.
+fn code_lenses(s: &Served, relative: &str) -> Vec<Value> {
+    let id = s.request(
+        "textDocument/codeLens",
+        json!({ "textDocument": { "uri": s.uri(relative) } }),
+    );
+    let reply = s.response(id).response_result.expect("a reply");
+    serde_json::from_value(reply).expect("a list of lenses")
+}
+
+/// The row (from 0) of the first line of a text that starts with `pub struct <name>`.
+fn row_of_struct(text: &str, name: &str) -> u32 {
+    let wanted = format!("pub struct {name}");
+    let row = text.lines().position(|line| line.starts_with(&wanted));
+    u32::try_from(row.expect("the struct is in the text")).unwrap()
+}
+
+/// What the status says to do next on a root, as the lens must show it.
+fn next_text_of(s: &Served, root: &str) -> String {
+    let status = s.command("spellbook.status", json!([root, null]));
+    status["next"]["text"]
+        .as_str()
+        .expect("a next step")
+        .to_string()
+}
+
+#[test]
+fn the_root_line_has_the_next_step_lens() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    let lenses = code_lenses(&s, WORKOUT);
+    let row = row_of_struct(WORKOUT_RS, "Workout");
+    let at = json!({ "start": { "line": row, "character": 0 },
+                     "end": { "line": row, "character": 0 } });
+    assert_eq!(
+        lenses,
+        [
+            json!({ "range": at, "command": {
+                "title": next_text_of(&s, "Workout"),
+                "command": "spellbook.next",
+                "arguments": ["Workout"] } }),
+            json!({ "range": at, "command": {
+                "title": "steps",
+                "command": "spellbook.next",
+                "arguments": ["Workout", "status"] } }),
+        ]
+    );
+    s.stop();
+}
+
+#[test]
+fn a_file_that_is_not_an_aggregate_has_no_lens() {
+    let dir = model_project_with_stow();
+    write_file(dir.path(), TWO_ROOTS_PATH, TWO_ROOTS_RS);
+    write_file(dir.path(), "src/main.rs", "fn main() {}\n");
+    let s = served(dir.path());
+    assert_eq!(code_lenses(&s, TWO_ROOTS_PATH), Vec::<Value>::new());
+    assert_eq!(code_lenses(&s, "src/main.rs"), Vec::<Value>::new());
+    s.stop();
+}
+
+#[test]
+fn a_root_the_project_rejects_has_no_lens_and_no_steps_of_another_root() {
+    // the same root in two files of one feature: the file alone reads, the project does not
+    let dir = model_project_with_stash();
+    write_file(
+        dir.path(),
+        "src/features/workouts/domain/workout_again.rs",
+        WORKOUT_RS,
+    );
+    let s = served(dir.path());
+    assert_eq!(code_lenses(&s, WORKOUT), Vec::<Value>::new());
+    let titles = action_titles(&s, WORKOUT);
+    // no status can be made for it: the plain lines, which name this file's own root
+    assert_eq!(
+        titles,
+        [
+            "Spellbook: what I read in Workout",
+            "Spellbook: Peek for Workout",
+            "Spellbook: Stow for Workout",
+        ]
+    );
+    for action in code_actions(&s, WORKOUT, 12).iter().skip(1) {
+        let argument = &action["command"]["arguments"];
+        assert!(argument.to_string().contains("Workout"), "{argument}");
+    }
+    s.stop();
+}
+
+#[test]
+fn the_lens_of_a_shared_name_names_its_feature() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS);
+    let s = served(dir.path());
+    for (file, root) in [
+        (CATALOG_EXERCISE_PATH, "catalog::Exercise"),
+        (
+            "src/features/exercises/domain/exercise.rs",
+            "exercises::Exercise",
+        ),
+    ] {
+        let lenses = code_lenses(&s, file);
+        assert_eq!(lenses.len(), 2, "{file}");
+        assert_eq!(lenses[0]["command"]["arguments"], json!([root]));
+        assert_eq!(lenses[1]["command"]["arguments"], json!([root, "status"]));
+    }
+    s.stop();
+}
+
+#[test]
+fn the_lens_reads_the_buffer_not_the_disk() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    s.open(WORKOUT);
+    let before = "pub struct Note {\n    text: String,\n}\n\n";
+    s.notify(
+        "textDocument/didChange",
+        json!({ "textDocument": { "uri": s.uri(WORKOUT), "version": 2 },
+                "contentChanges": [{ "text": format!("{before}{WORKOUT_RS}") }] }),
+    );
+    let lenses = code_lenses(&s, WORKOUT);
+    let moved = u32::try_from(before.lines().count()).unwrap();
+    let row = row_of_struct(WORKOUT_RS, "Workout") + moved;
+    assert_eq!(lenses.len(), 2);
+    assert_eq!(lenses[0]["range"]["start"]["line"], json!(row));
+    s.stop();
+}
+
+#[test]
+fn a_project_with_spellbook_off_has_no_lens() {
+    let dir = model_project_with_stash();
+    write_file(
+        dir.path(),
+        ".sorcerer/config.toml",
+        "[spellbook]\nenabled = false\n",
+    );
+    let s = served(dir.path());
+    assert_eq!(code_lenses(&s, WORKOUT), Vec::<Value>::new());
+    s.stop();
+}
+
+const REFRESH_SUPPORTED: fn() -> Value = || {
+    json!({ "window": { "showDocument": { "support": true } },
+            "workspace": { "codeLens": { "refreshSupport": true } } })
+};
+
+fn is_lens_refresh(message: &Message) -> bool {
+    matches!(message, Message::Request(r) if r.method == "workspace/codeLens/refresh")
+}
+
+#[test]
+fn a_save_asks_the_editor_to_redraw_lenses() {
+    let dir = model_project_with_stash();
+    let s = served_with(dir.path(), REFRESH_SUPPORTED());
+    s.open(WORKOUT);
+    s.save(WORKOUT);
+    assert!(s.wait_for(WAIT, is_lens_refresh).is_some());
+    s.stop();
+}
+
+#[test]
+fn no_refresh_is_sent_to_an_editor_that_cannot_take_it() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    s.open(WORKOUT);
+    s.save(WORKOUT);
+    let sent = s.all_before_an_answer(WORKOUT);
+    assert!(!sent.iter().any(is_lens_refresh), "{sent:?}");
+    assert!(s.wait_for(QUIET, is_lens_refresh).is_none());
+    s.stop();
+}
+
+#[test]
+fn the_lens_of_one_root_among_hundreds_is_quick() {
+    let dir = model_project_with_hundreds_of_roots();
+    let s = served(dir.path());
+    let started = Instant::now();
+    let lenses = code_lenses(&s, "src/features/f299/domain/thing299.rs");
+    let took = started.elapsed();
+    assert_eq!(lenses.len(), 2);
+    assert_eq!(lenses[0]["command"]["arguments"], json!(["Thing299"]));
+    // the bound of status.rs::a_project_of_hundreds_of_roots_is_answered_quickly
+    assert!(took < Duration::from_secs(20), "took {took:?}");
     s.stop();
 }
 
@@ -3111,6 +3530,51 @@ fn generators_list_has_no_sequence_rows() {
     assert!(rows.iter().all(|row| row["kind"].is_null()), "{reply}");
     assert!(rows.iter().all(|row| row["id"] != "stash"), "{reply}");
     assert!(rows.iter().any(|row| row["id"] == "peek"));
+}
+
+#[test]
+fn generators_list_names_the_sequence() {
+    let dir = model_project_with_begin();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.generators", json!([]));
+    let place = |id: &str| {
+        let rows = reply.as_array().unwrap();
+        rows.iter().find(|row| row["id"] == id).unwrap()["in_sequence"].clone()
+    };
+    assert_eq!(place("begin"), "starts Stash (2 steps)", "{reply}");
+    assert_eq!(place("peek"), "Stash step 1", "{reply}");
+    assert_eq!(place("stow"), "Stash step 2", "{reply}");
+}
+
+#[test]
+fn a_start_plan_notes_what_it_begins() {
+    let dir = model_project_with_begin();
+    let s = served(dir.path());
+    let plan = s.command("spellbook.plan", json!(["begin", { "name": "Routine" }]));
+    assert_eq!(
+        plan["notes"][0], "This starts Stash: 2 steps. After this: Peek, then Stow.",
+        "{plan}"
+    );
+    let plan = s.command("spellbook.plan", json!(["peek", { "root": "Workout" }]));
+    assert!(plan["notes"].is_null(), "{plan}");
+}
+
+#[test]
+fn applying_a_start_says_what_it_began() {
+    let dir = model_project_with_begin();
+    let s = served(dir.path());
+    let plan = s.command("spellbook.plan", json!(["begin", { "name": "Routine" }]));
+    let applied = s.command("spellbook.apply", json!([plan["id"]]));
+    assert!(
+        applied["written"].as_array().unwrap().len() == 1,
+        "{applied}"
+    );
+    let said = said_within(&s, QUIET);
+    assert!(
+        said.iter()
+            .any(|text| text == "Routine starts Stash (2 steps). Next: Peek."),
+        "{said:?}"
+    );
 }
 
 #[test]

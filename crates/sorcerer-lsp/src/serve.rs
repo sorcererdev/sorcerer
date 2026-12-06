@@ -168,6 +168,7 @@ fn abilities_of(params: &Value) -> Abilities {
             "/capabilities/textDocument/publishDiagnostics/relatedInformation",
         ),
         apply_edit: says("/capabilities/workspace/applyEdit"),
+        code_lens_refresh: says("/capabilities/workspace/codeLens/refreshSupport"),
         // resource operations exist only inside documentChanges, so an editor that announces
         // one takes them (Neovim 0.12 announces those and not documentChanges itself)
         document_changes: says("/capabilities/workspace/workspaceEdit/documentChanges")

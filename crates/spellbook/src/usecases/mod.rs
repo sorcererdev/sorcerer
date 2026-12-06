@@ -22,6 +22,7 @@ pub mod propose_tables;
 pub mod record_step;
 pub mod root_status;
 pub mod run_check;
+pub mod sequence_places;
 pub mod sequence_status;
 pub mod sync_owned;
 pub mod sync_regions;

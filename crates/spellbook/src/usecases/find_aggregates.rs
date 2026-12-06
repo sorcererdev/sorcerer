@@ -233,24 +233,33 @@ pub fn is_under_roots(conventions: &ModelConventions, path: &Path) -> bool {
     feature_of(path, conventions).is_ok()
 }
 
+/// The root a file holds: its name, and the line its type starts on (from 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootInFile {
+    pub name: String,
+    pub line: u32,
+}
+
 /// What one file holds, read alone (the editor asks this of the file it shows): its root's
-/// name, or why it is not an aggregate. `None` when `roots` does not match the file or an
+/// name and line, or why it is not an aggregate. `None` when `roots` does not match the file or an
 /// `exclude` does. A reference is not resolved here; [`find_aggregates`] does that.
 ///
-/// Example: `src/features/workouts/domain/workout.rs` gives `Some(Ok("Workout"))`; `src/main.rs`
+/// Example: `src/features/workouts/domain/workout.rs` gives `Some(Ok(RootInFile { name: "Workout", line: 5 }))`; `src/main.rs`
 /// gives `None`.
 pub fn root_in_file(
     view: &dyn CodebaseView,
     shapes: &dyn Shapes,
     conventions: &ModelConventions,
     path: &Path,
-) -> Option<std::result::Result<String, NotAnAggregate>> {
+) -> Option<std::result::Result<RootInFile, NotAnAggregate>> {
     let feature = feature_of(path, conventions).ok()?;
     let file = shaped_file(view, shapes, path.to_path_buf(), feature);
-    Some(
-        file.shape
-            .and_then(|shape| root_of(path, &shape, conventions).map(|root| root.name.clone())),
-    )
+    Some(file.shape.and_then(|shape| {
+        root_of(path, &shape, conventions).map(|root| RootInFile {
+            name: root.name.clone(),
+            line: root.line,
+        })
+    }))
 }
 
 /// Why a name gives no single aggregate, as one sentence.

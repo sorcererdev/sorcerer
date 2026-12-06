@@ -37,6 +37,8 @@ pub(crate) struct Abilities {
     pub related_information: bool,
     /// `workspace.applyEdit`: it applies an edit the server sends.
     pub apply_edit: bool,
+    /// `workspace.codeLens.refreshSupport`: it redraws its code lenses when the server asks.
+    pub code_lens_refresh: bool,
     /// `workspace.workspaceEdit.documentChanges`: it takes edits tied to a document's version.
     /// Also true when it announces any `resourceOperations`, which exist only inside
     /// `documentChanges`.
@@ -360,6 +362,15 @@ impl Client {
             note_tool_edit(state_dir, &edit, std::time::SystemTime::now());
         }
         self.apply_edit(label, edit, on_reply);
+    }
+
+    /// Asks the editor to ask for its code lenses again, when it announced it takes the request
+    /// (`workspace.codeLens.refreshSupport`); an editor that did not is sent nothing. The
+    /// reply is ignored.
+    pub fn refresh_code_lenses(&self) {
+        if self.shared.abilities.code_lens_refresh {
+            self.request("workspace/codeLens/refresh", (), Box::new(|_| {}));
+        }
     }
 
     /// Whether the editor applies edits the server sends, tied to documents' versions
