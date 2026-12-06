@@ -88,7 +88,9 @@ use crate::ports::generators::Generators;
 use crate::ports::workspace::{WriteRefused, write_refused_text};
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::choices_for::{InputSources, choices_for};
-use crate::usecases::edit_form::{EditedForm, FormPlace, edit_form, form_reply};
+use crate::usecases::edit_form::{
+    EditedForm, FormPlace, edit_form, form_reply, unknown_input_text,
+};
 use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates};
 use crate::usecases::list_generators::list_generators;
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
@@ -276,19 +278,23 @@ impl Server {
     /// reads until the person edits it.
     fn form(&self, wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
         let name = text_argument(arguments, 0)?;
-        let given = FormGiven::from_given(&given_argument(arguments, 1));
+        let given = given_argument(arguments, 1);
         let here = here_argument(arguments, 2);
-        Ok(self.drawn_form(
+        self.drawn_form(
             wired,
             &name,
             here.as_deref(),
-            |sources, generator, place| form_reply(sources, generator, given, place),
-        ))
+            |sources, generator, place| {
+                let given = FormGiven::from_given(&given, generator);
+                Ok(form_reply(sources, generator, given, place))
+            },
+        )
     }
 
     /// `[generator, given, here, edit]`: the form after one edit, from the `given` the last
-    /// reply carried. A `given` of another version is a stop; one that is not a `given`, or an
-    /// edit of a shape this server does not know, is a malformed command.
+    /// reply carried. A `given` of another version is a stop; one that is not a `given`, an
+    /// edit of a shape this server does not know, or one of an input the generator lacks, is a
+    /// malformed command.
     fn form_edit(&self, wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
         let name = text_argument(arguments, 0)?;
         let given = match FormGiven::read(arguments.get(1).unwrap_or(&Value::Null)) {
@@ -298,26 +304,29 @@ impl Server {
         };
         let here = here_argument(arguments, 2);
         let edit = FormEdit::read(arguments.get(3).unwrap_or(&Value::Null)).map_err(invalid)?;
-        Ok(self.drawn_form(
+        self.drawn_form(
             wired,
             &name,
             here.as_deref(),
-            |sources, generator, place| edit_form(sources, generator, given, place, &edit),
-        ))
+            |sources, generator, place| {
+                edit_form(sources, generator, given, place, &edit)
+                    .map_err(|unknown| invalid(unknown_input_text(&unknown)))
+            },
+        )
     }
 
     /// The form `draw` makes for the generator, over the files and records as the editor has
-    /// them; a generator that does not load is a stop.
+    /// them; a generator that does not load is a stop, and an error `draw` meets is the reply's.
     fn drawn_form(
         &self,
         wired: &Wired,
         name: &str,
         here: Option<&Path>,
-        draw: impl FnOnce(&InputSources, &Generator, &FormPlace) -> EditedForm,
-    ) -> Value {
+        draw: impl FnOnce(&InputSources, &Generator, &FormPlace) -> Result<EditedForm, ResponseError>,
+    ) -> Result<Value, ResponseError> {
         let generator = match generator_named(wired, name) {
             Ok(generator) => generator,
-            Err(sentence) => return stop(&sentence),
+            Err(sentence) => return Ok(stop(&sentence)),
         };
         let view = self.view_as_edited(wired);
         let records = self.records_as_edited(wired);
@@ -326,7 +335,7 @@ impl Server {
             project_root: &wired.project.root,
             here,
         };
-        edited_form_reply(draw(&sources, &generator, &place))
+        draw(&sources, &generator, &place).map(edited_form_reply)
     }
 
     /// The project as the editor has it: an open file's unsaved text over the disk. What the

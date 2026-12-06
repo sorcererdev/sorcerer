@@ -79,6 +79,13 @@ pub struct Generator {
 }
 
 impl Generator {
+    /// Whether the generator declares an input of this name.
+    ///
+    /// Example: `shape` declares `model`, and not `modle` or the built-in `project`.
+    pub fn has_input(&self, name: &str) -> bool {
+        self.inputs.iter().any(|(input, _)| input == name)
+    }
+
     /// Whether the generator reads the aggregates: a root input, or a list part that must name
     /// one (`must_exist = { query = "roots" }`) or suggests them (`suggest = ["query:roots"]`).
     /// Only such a generator needs `model.toml` to load.

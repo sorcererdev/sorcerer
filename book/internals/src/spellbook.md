@@ -826,16 +826,28 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   `FormGivenStop::AnotherVersion`, which the server answers `{ "stop": "This form was drawn by
   another spellbook: open the generator again." }`, so a later spellbook can change the shape
   and an editor holding an old one is told to start over rather than misread. `plan_inputs`
-  (`plan_inputs` in `edit_form.rs`) is what to send to `spellbook.plan` as the form stands:
-  every input whose `value` is not empty, plus each input `FormGiven::emptied` names, as `""`
-  (so the plan does not fill its default again). The values the person did not type are ones
-  the plan would take anyway over the same inputs before them, with two differences the rule
-  handles: a choice preselected from `here` is sent, since `spellbook.plan` has no `here`; and a
-  default the form cannot fill (one over the `timestamp` the plan issues) has an empty value, so
-  it is left to the plan. Example: on `shape`, `model` typed `task` then `plural` emptied gives
-  `given` `{ "version": 1, "values": { "model": "task", "plural": "" } }` and `plan_inputs`
-  `{ "model": "task", "plural": "", "style": "plain" }`; `feature`, empty and not edited, is
-  left out.
+  (`plan_inputs` in `edit_form.rs`) is what to send to `spellbook.plan` as the form stands,
+  walked in the form's order: every input the person edited (`FormGiven::is_edited`; one
+  emptied goes as `""`, so the plan does not fill its default again), and every other input
+  with a value whose default reads only inputs sent before it (`is_the_plans_value`, over
+  `FormInput.default_uses`; `input_read_as` maps a root's own names such as `root_feature`
+  back to `root`). Everything else is left to the plan. The rule exists because the form
+  works defaults out over the same inputs as the plan but not always over the same values:
+  the form has no `timestamp` (the plan issues it), so a default over it cannot be filled and
+  is empty, and a default that reads *that* input is filled over the empty text. Sending only
+  what reads sent inputs leaves the whole chain to the plan. A choice preselected from `here`
+  has no default and is sent, since `spellbook.plan` has no `here`. Examples: on `shape`,
+  `model` typed `task` then `plural` emptied gives `given` `{ "version": 1, "values": {
+  "model": "task", "plural": "" } }` and `plan_inputs` `{ "model": "task", "plural": "",
+  "style": "plain" }` (`feature`, empty and not edited, is left out). With `stamp` defaulting
+  to `m{= timestamp =}`, `file` to `{= stamp =}_init` and `path` to `src/bistro/{= file =}.py`,
+  the form shows `stamp` empty and `file` as `_init`, and `plan_inputs` is `{}`; the plan makes
+  them `m20261122120000` and `m20261122120000_init`. Once `stamp` is typed `m1`, all three are
+  sent (`m1`, `m1_init`, `src/bistro/m1_init.py`). `spellbook.form`'s `inputs` keep only the
+  names the generator declares (`FormGiven::from_given(given, generator)`, `Generator::has_input`),
+  so a built-in sent there does not travel in `given`; a `formEdit` of an input the generator
+  lacks is a malformed command (`UnknownInput`, `unknown_input_text`: `the generator shape has
+  no input modle`).
 
   **A tables input** has `control: "tables"` (`Control::Tables(TablesShown)`, built by
   `FormContext::tables_read` and `usecases/tables_form.rs`). `value` is the changes as given

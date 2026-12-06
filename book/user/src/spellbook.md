@@ -302,10 +302,12 @@ never writes the syntax itself.
 The editor keeps no copy of these rules. Each edit in the window goes to the server
 (`spellbook.formEdit`), which answers with the form, a `given` (what you have edited so far,
 which the editor sends back with your next edit and never reads) and `plan_inputs` (what the
-plan is made from: every value the form shows, and an input you emptied as empty, so its default
-does not come back). A value you did not type keeps following the inputs it reads until you type
-over it; a feature or root preselected from the file you are in is sent to the plan as if you
-had chosen it. An editor that kept a `given` from another spellbook version is told to open the
+plan is made from: what you typed or chose, an input you emptied as empty so its default does
+not come back, and each other value the plan would come to itself). A value you did not type
+keeps following the inputs it reads until you type over it; a feature or root preselected from
+the file you are in is sent to the plan as if you had chosen it. A default over the `timestamp`,
+and any default that reads one, is left for the plan to fill: the form shows it empty or
+partly filled, and the plan writes the real stamp. An editor that kept a `given` from another spellbook version is told to open the
 generator again.
 
 ### Defaults

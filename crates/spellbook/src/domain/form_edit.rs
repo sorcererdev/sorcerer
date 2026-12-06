@@ -34,7 +34,7 @@ impl FormEdit {
                 input: edit.input,
                 text: edit.text,
             })
-            .map_err(|e| format!("the edit should be {{ input, text }}: {e}"))
+            .map_err(|why| format!("the edit should be {{ input, text }}: {why}"))
     }
 
     /// The input the edit changes.

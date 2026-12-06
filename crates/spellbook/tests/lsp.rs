@@ -2518,21 +2518,78 @@ fn a_root_preselected_from_here_is_in_plan_inputs() {
     s.stop();
 }
 
+/// A generator whose defaults lean on the timestamp the plan issues: `stamp` reads it, `file`
+/// reads `stamp`, `path` reads `file`.
+const STAMPED_TOML: &str = r#"name     = "Stamped"
+language = "python"
+
+[inputs.stamp]
+type    = "text"
+prompt  = "The stamp"
+default = "m{= timestamp =}"
+
+[inputs.file]
+type    = "text"
+prompt  = "The file"
+default = "{= stamp =}_init"
+
+[inputs.path]
+type    = "text"
+prompt  = "The path"
+default = "src/bistro/{= file =}.py"
+
+[[edits]]
+create = "{= path =}"
+text   = ""
+"#;
+
+/// bistro with the `stamped` generator, served.
+fn served_stamped(dir: &TempDir) -> Served {
+    support::write_generator(dir.path(), "stamped", STAMPED_TOML, &[]);
+    served(dir.path())
+}
+
 #[test]
 fn a_default_the_plan_fills_from_its_timestamp_is_left_to_the_plan() {
     let dir = bistro_project();
-    support::write_generator(
-        dir.path(),
-        "stamped",
-        "name = \"Stamped\"\nlanguage = \"python\"\n\n[inputs.stamp]\ntype = \"text\"\nprompt = \"The stamp\"\ndefault = \"m{= timestamp =}\"\n\n[[edits]]\ncreate = \"src/bistro/{= stamp =}.py\"\ntext = \"\"\n",
-        &[],
-    );
-    let s = served(dir.path());
+    let s = served_stamped(&dir);
     let reply = s.command("spellbook.form", json!(["stamped", {}, null]));
     // the form has no timestamp: the plan issues one, so the value is not frozen here
-    assert_eq!(reply["plan_inputs"], json!({}), "{reply}");
+    assert_eq!(reply["plan_inputs"].get("stamp"), None, "{reply}");
     let plan = s.command("spellbook.plan", json!(["stamped", reply["plan_inputs"]]));
     assert_eq!(plan["inputs"]["stamp"], "m20261122120000", "{plan}");
+    s.stop();
+}
+
+#[test]
+fn a_default_reading_a_timestamp_default_is_left_to_the_plan() {
+    let dir = bistro_project();
+    let s = served_stamped(&dir);
+    let reply = s.command("spellbook.form", json!(["stamped", {}, null]));
+    // file reads stamp, path reads file: the form fills both over an empty stamp
+    assert_eq!(reply["plan_inputs"], json!({}), "{reply}");
+    let from_form = s.command("spellbook.plan", json!(["stamped", reply["plan_inputs"]]));
+    let alone = s.command("spellbook.plan", json!(["stamped", {}]));
+    assert_eq!(
+        from_form["inputs"]["file"], "m20261122120000_init",
+        "{from_form}"
+    );
+    assert_eq!(without_id(from_form), without_id(alone));
+    s.stop();
+}
+
+#[test]
+fn a_default_reading_an_edited_input_is_sent() {
+    let dir = bistro_project();
+    let s = served_stamped(&dir);
+    let reply = s.command(
+        "spellbook.formEdit",
+        json!(["stamped", {}, null, { "input": "stamp", "text": "m1" }]),
+    );
+    assert_eq!(
+        reply["plan_inputs"],
+        json!({ "stamp": "m1", "file": "m1_init", "path": "src/bistro/m1_init.py" })
+    );
     s.stop();
 }
 
@@ -2561,6 +2618,37 @@ fn an_unknown_edit_is_a_malformed_command() {
     );
     let error = s.response(id).response_result.expect_err("an error");
     assert!(error.message.contains("edit"), "{}", error.message);
+    s.stop();
+}
+
+#[test]
+fn an_edit_of_an_input_the_generator_lacks_is_a_malformed_command() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let given = first_given(&s);
+    let id = s.request(
+        "workspace/executeCommand",
+        json!({ "command": "spellbook.formEdit",
+                "arguments": ["shape", given, null, { "input": "modle", "text": "x" }] }),
+    );
+    let error = s.response(id).response_result.expect_err("an error");
+    assert_eq!(error.message, "the generator shape has no input modle");
+    s.stop();
+}
+
+#[test]
+fn the_form_given_holds_only_the_generators_inputs() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = form(
+        &s,
+        json!({ "model": "task", "project": "other", "timestamp": "1" }),
+        Value::Null,
+    );
+    assert_eq!(
+        reply["given"],
+        json!({ "version": 1, "values": { "model": "task" } })
+    );
     s.stop();
 }
 

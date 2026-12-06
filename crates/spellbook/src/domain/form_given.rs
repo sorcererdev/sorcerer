@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
+use super::generator::Generator;
 use super::inputs::Given;
 
 /// The version of the `given` this spellbook writes and reads. A `given` written by another
@@ -37,10 +38,18 @@ pub enum FormGivenStop {
 
 impl FormGiven {
     /// The inputs given in a plain name-to-text map (`spellbook.form`'s `inputs`), each one as
-    /// edited.
-    pub fn from_given(given: &Given) -> FormGiven {
+    /// edited. A name the generator does not declare is left out: a built-in (`project`,
+    /// `timestamp`) is the plan's to set, and any other name is no input of the form.
+    ///
+    /// Example: for `shape`, `{ "model": "task", "project": "other" }` keeps only `model`.
+    pub fn from_given(given: &Given, generator: &Generator) -> FormGiven {
         FormGiven {
-            values: given.0.clone(),
+            values: given
+                .0
+                .iter()
+                .filter(|(name, _)| generator.has_input(name))
+                .map(|(name, text)| (name.clone(), text.clone()))
+                .collect(),
         }
     }
 
@@ -91,6 +100,11 @@ impl FormGiven {
     /// The edits as the inputs given to the form and the plan.
     pub fn given(&self) -> Given {
         Given(self.values.clone())
+    }
+
+    /// Whether the person edited this input (to empty or to some text).
+    pub fn is_edited(&self, input: &str) -> bool {
+        self.values.contains_key(input)
     }
 
     /// The inputs the person emptied, in name order.
@@ -167,5 +181,7 @@ mod tests {
             .with_value("plural", "")
             .with_value("feature", "");
         assert_eq!(given.emptied().collect::<Vec<_>>(), ["feature", "plural"]);
+        assert!(given.is_edited("plural"));
+        assert!(!given.is_edited("style"));
     }
 }
