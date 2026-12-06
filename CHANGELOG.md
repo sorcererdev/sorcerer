@@ -48,7 +48,11 @@ A root's own line says what to do next, and a start says it begins a sequence.
   filled stops nothing and is not sent to the plan; unticking every box sends `""`. A row or box
   past the end, a made box, or text a row cannot hold is answered with a sentence. A `given`
   sent back keeps only the generator's inputs, and an empty Lua table (`[]`) is taken as the
-  empty `given`.
+  empty `given`. A tables edit after which the tables would no longer lay out (a name that is
+  not snake_case or that another table has, an address no row has) is a stop and is not kept,
+  so the tables stay editable; choosing `inline` drops the name given to the value's table; a
+  judgement that is neither `inline` nor `table` is a malformed command; put back gives the
+  proposed name however often it is pressed, and a rename to the proposed name is a put back.
 - **A hole is found again in a file now shorter than its recorded line**, instead of reading as
   filled while its placeholder is still there, and two holes with the same placeholder found on
   one line no longer count as two. A generation that inserts a hole into a file where a hole of

@@ -783,7 +783,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.generators` | none | `[GeneratorSummary]` (with `in_sequence`, a sentence or null, from `sequence_places::in_sequence_text`), each input with its `name`, `type`, `prompt`, `label`, `optional`, `allow_new: true` for an enum that takes new names (left out otherwise; the prompt chain offers `new…`) and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
   | `spellbook.form` | generator, inputs given or edited (a plain name→text map, as `spellbook.open` gives them), `here` (the current file relative to the root, or null) | `{ inputs, given, plan_inputs }` (`form_reply` in `usecases/edit_form.rs`): `inputs` is `FormDescription`'s (`usecases/describe_form.rs`), below, `given` is built from the inputs sent (`FormGiven::from_given`); `{ stop }` only for a generator that does not load |
-  | `spellbook.formEdit` | generator, `given` (what the last reply carried), `here`, `edit` (one of the shapes in "The edits of `formEdit`" below; `FormEdit::read` in `domain/form_edit.rs`) | `{ given, inputs, plan_inputs }` (`edit_form`: the edited input's text worked out, added to `given` with `FormGiven::with_value`, then `form_reply`); `{ stop }` for a `given` of another version (`another_version_text`: open the generator again) or an edit that cannot be made (`EditRefused::Stop`: a row or box past the end, a made box, text a row or a change cannot hold); a malformed-command error for a `given` that is not one, an edit of another shape, or one that does not fit its input (`EditRefused::Malformed`) |
+  | `spellbook.formEdit` | generator, `given` (what the last reply carried), `here`, `edit` (one of the shapes in "The edits of `formEdit`" below; `FormEdit::read` in `domain/form_edit.rs`) | `{ given, inputs, plan_inputs }` (`edit_form`: the edited input's text worked out, added to `given` with `FormGiven::with_value`, then `form_reply`); `{ stop }` for a `given` of another version (`another_version_text`: open the generator again) or an edit that cannot be made (`EditRefused::Stop`: a row or box past the end, a made box, text a row or a change cannot hold, a tables edit after which the tables no longer lay out); a malformed-command error for a `given` that is not one, an edit of another shape, or one that does not fit its input (`EditRefused::Malformed`) |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
   | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_sentence`, which names the file of a root that is not read) |
   | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given). VS Code's generator window opens from `spellbook.new` and the status view's Enter (`generateIn`, below); the extension does not take this command yet, so VS Code's lightbulb step reaches the server |
@@ -896,7 +896,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | tick | `{ "input": "methods", "pick": 0, "on": true }` | `log_set` → `add_entry,log_set` |
   | rename | `{ "input": "tables", "rename": { "address": "Workout.entries", "name": "logs" } }` | `` → `Workout.entries=logs` |
   | put back | `{ "input": "tables", "put_back": "Workout.entries" }` | `Workout.entries=logs` → `` |
-  | judge | `{ "input": "tables", "judge": { "address": "Workout.entries.sets.weight", "value": "table" } }` | `` → `Workout.entries.sets.weight=table` |
+  | judge | `{ "input": "tables", "judge": { "address": "Workout.entries.sets.weight", "value": "table" } }` | `` → `Workout.entries.sets.weight=table`; `inline` over `…weight=table,…weight#table=set_weights` → `…weight=inline` |
 
   A row edit (`FormBeforeTheEdit::rows_after`) starts from the list's text as given, else the
   form's `value`, split into rows by `domain/list_rows.rs` (`ListRows::read`, over
@@ -924,10 +924,24 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 
   A tables edit (`changes_after`) reads the changes as given, else the form's `value`
   (`TableChanges::read`), and sets the pair in its place, else last (`TableChanges::with`, which
-  refuses a value with a `,` or `=` in it), or drops it (`without`). A put back of a name the
-  record renamed (a row `from the record`, which no given pair holds) gives the proposed name as
-  a pair instead, so it wins over the record (`proposed_over_the_record`); renaming to `""`
-  puts back too.
+  refuses a value with a `,` or `=` in it), or drops it (`without`). A put back
+  (`FormBeforeTheEdit::put_back`) is the same whatever is there: it drops the given pair, and
+  when the form described without it still has the row `from the record`, gives the proposed
+  name as a pair, so it wins over the record (`proposed_over_the_record`); put back twice is
+  put back once. A rename to `""`, or to the name the rules propose for the row
+  (`renamed`, `proposed_name`), is a put back, so no `Workout.entries=entries` is kept for a
+  name nobody changed. A judgement (`judged`) is `inline` or `table`, else a malformed command
+  (`a judgement is inline or table, not logs`); `inline` also drops what was given under the
+  value's own table (`TableChanges::without_under` over `judged_table_address`: its name and its
+  columns' names), which no row has once the value is inlined, as sorcerer.nvim did.
+
+  A tables edit after which the tables no longer lay out, where they did before, is a stop with
+  the layout's sentence (`tables_still_laid_out`, comparing `lays_out` before and after): a name
+  the pack's form refuses (`Workout.entries=Logs: a name is snake (logs)`), a name another table
+  has, an address no row has. Kept in `given`, it would leave the reply with `tables: null` and
+  no row to mend it from, for every later edit. A form whose tables did not lay out before the
+  edit (a project problem, or bad `inputs` given to `spellbook.form`) takes it, so a put back
+  can still mend it.
 
   A row or box past the end is a stop with the rows counted from 1 (`Fields has no row 3: it
   has 2.`, `row_stop_text`, `tick_stop_text`); an edit that does not fit its input (a row edit

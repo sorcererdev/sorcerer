@@ -1363,7 +1363,9 @@ and `spellbook tables` name what was dropped. The generator window, in Neovim an
 shows the tables at [the tables](#the-spellbook-window): a rename, putting the proposed name back
 and a judgement each become one `address=value` pair of the input's value, set by the server
 (putting back a name the record renamed gives the proposed name as a pair, so it wins over the
-record). The record is described under [The files it writes](#the-files-it-writes).
+record, and putting back twice is putting back once). An edit after which the tables would no
+longer lay out (a name that is not snake_case or that another table has) is refused with its
+sentence and not kept. The record is described under [The files it writes](#the-files-it-writes).
 
 A tables input is checked when the generator loads: `of` must name a root input before it
 (`[inputs.tables] of = "aggregate": no root input of that name comes before it (a tables input
@@ -3529,8 +3531,10 @@ The fields each task has, one per row.               │
    state (`new`, `left out`, `made`); a made item is ticked and cannot be changed. A **tables**
    input shows the record the names came from, then each table with its columns: every name is a
    text box, and a name you renamed (or the record gave) has **put back**, which returns the name
-   the rules propose; a value that may stay inline or have its own table has a menu for the
-   judgement. Each change is one edit sent to spellbook, which writes the comma text, so
+   the rules propose (typing that name back does the same); a value that may stay inline or have
+   its own table has a menu for the judgement, and choosing `inline` forgets the name you gave
+   its table. A name the tables cannot take (not snake_case, or another table's) is refused with
+   its sentence, and the box shows the name it had. Each change is one edit sent to spellbook, which writes the comma text, so
    a row it could not read stays as you typed it. Tab moves between the
    inputs. A value you have not typed follows its default; an input you empty is sent empty.
 3. **Read the plan**, beside the form (under it when the tab is narrower than 900 pixels), made

@@ -3072,6 +3072,49 @@ fn a_judgement_is_kept_as_an_address_pair() {
         renamed["given"]["values"]["tables"],
         "Workout.entries.sets.weight=table,Workout.entries.sets.weight#table=set_weights"
     );
+    let other_name = stow_edit(
+        &s,
+        &renamed["given"],
+        json!({ "input": "tables",
+                "rename": { "address": "Workout.entries", "name": "workout_entries" } }),
+    );
+    let table_again = stow_edit(
+        &s,
+        &other_name["given"],
+        json!({ "input": "tables",
+                "judge": { "address": "Workout.entries.sets.weight", "value": "table" } }),
+    );
+    assert_eq!(
+        table_again["given"]["values"]["tables"],
+        "Workout.entries.sets.weight=table,Workout.entries.sets.weight#table=set_weights,\
+         Workout.entries=workout_entries",
+        "a judgement changed again keeps its place"
+    );
+    s.stop();
+}
+
+/// The stow form after `Workout.entries.sets.weight` is judged `table` and that table renamed
+/// `set_weights`.
+fn weight_judged_a_table_and_renamed(s: &Served) -> Value {
+    let judged = stow_edit(
+        s,
+        &stow_given(s),
+        json!({ "input": "tables",
+                "judge": { "address": "Workout.entries.sets.weight", "value": "table" } }),
+    );
+    stow_edit(
+        s,
+        &judged["given"],
+        json!({ "input": "tables",
+                "rename": { "address": "Workout.entries.sets.weight#table", "name": "set_weights" } }),
+    )
+}
+
+#[test]
+fn a_judgement_put_back_to_inline_drops_the_name_given_its_table() {
+    let dir = model_project_with_stow();
+    let s = served(dir.path());
+    let renamed = weight_judged_a_table_and_renamed(&s);
     let inline = stow_edit(
         &s,
         &renamed["given"],
@@ -3079,9 +3122,150 @@ fn a_judgement_is_kept_as_an_address_pair() {
                 "judge": { "address": "Workout.entries.sets.weight", "value": "inline" } }),
     );
     assert_eq!(
-        inline["given"]["values"]["tables"],
-        "Workout.entries.sets.weight=inline,Workout.entries.sets.weight#table=set_weights",
-        "a judgement changed again keeps its place"
+        inline["given"]["values"]["tables"], "Workout.entries.sets.weight=inline",
+        "{inline}"
+    );
+    assert_eq!(
+        inline["plan_inputs"]["tables"],
+        "Workout.entries.sets.weight=inline"
+    );
+    let tables = form_input(&inline, "tables");
+    assert!(tables["tables"].is_array(), "{tables}");
+    s.stop();
+}
+
+/// The stow form after this rename of `Workout.entries`, from the form before any edit.
+fn entries_renamed(s: &Served, name: &str) -> Value {
+    stow_edit(
+        s,
+        &stow_given(s),
+        json!({ "input": "tables",
+                "rename": { "address": "Workout.entries", "name": name } }),
+    )
+}
+
+#[test]
+fn a_rename_the_layout_refuses_is_a_stop_and_the_given_is_unchanged() {
+    let dir = model_project_with_stow();
+    let s = served(dir.path());
+    for name in ["workout logs", "Logs", "workouts"] {
+        let reply = entries_renamed(&s, name);
+        assert!(reply["stop"].is_string(), "{name}: {reply}");
+        assert_eq!(reply.get("given"), None, "{name}: {reply}");
+    }
+    assert_eq!(
+        entries_renamed(&s, "workouts")["stop"],
+        "Workout.entries=workouts: Workout is already the table workouts; a table name is used once"
+    );
+    s.stop();
+}
+
+#[test]
+fn a_rename_of_an_address_no_row_has_is_a_stop() {
+    let dir = model_project_with_stow();
+    let s = served(dir.path());
+    let reply = stow_edit(
+        &s,
+        &stow_given(&s),
+        json!({ "input": "tables", "rename": { "address": "Nope.x", "name": "y" } }),
+    );
+    assert!(reply["stop"].is_string(), "{reply}");
+    assert_eq!(reply.get("given"), None, "{reply}");
+    s.stop();
+}
+
+#[test]
+fn a_judgement_that_is_no_choice_is_a_malformed_command() {
+    let dir = model_project_with_stow();
+    let s = served(dir.path());
+    let given = stow_given(&s);
+    let id = s.request(
+        "workspace/executeCommand",
+        json!({ "command": "spellbook.formEdit",
+                "arguments": ["stow", given, null,
+                              { "input": "tables",
+                                "judge": { "address": "Workout.entries.sets.weight",
+                                           "value": "logs" } }] }),
+    );
+    let error = s.response(id).response_result.expect_err("an error");
+    assert_eq!(error.message, "a judgement is inline or table, not logs");
+    s.stop();
+}
+
+#[test]
+fn put_back_twice_keeps_the_proposed_name() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "stow",
+            &[
+                ("root", "Workout"),
+                ("tables", "Workout.entries=workout_entries"),
+            ],
+        )
+        .unwrap();
+    rig.apply(plan);
+    let s = served(dir.path());
+    let put_back = json!({ "input": "tables", "put_back": "Workout.entries" });
+    let once = stow_edit(&s, &stow_given(&s), put_back.clone());
+    let twice = stow_edit(&s, &once["given"], put_back);
+    let entries = form_table(form_input(&twice, "tables"), "Workout.entries").clone();
+    assert_eq!(entries["name"], "entries", "{entries}");
+    assert_eq!(
+        twice["given"]["values"]["tables"],
+        "Workout.entries=entries"
+    );
+    s.stop();
+}
+
+#[test]
+fn put_back_of_a_rename_over_the_record_gives_the_proposed_name() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "stow",
+            &[
+                ("root", "Workout"),
+                ("tables", "Workout.entries=workout_entries"),
+            ],
+        )
+        .unwrap();
+    rig.apply(plan);
+    let s = served(dir.path());
+    let renamed = stow_edit(
+        &s,
+        &stow_given(&s),
+        json!({ "input": "tables",
+                "rename": { "address": "Workout.entries", "name": "logs" } }),
+    );
+    let back = stow_edit(
+        &s,
+        &renamed["given"],
+        json!({ "input": "tables", "put_back": "Workout.entries" }),
+    );
+    let entries = form_table(form_input(&back, "tables"), "Workout.entries").clone();
+    assert_eq!(entries["name"], "entries", "{entries}");
+    assert_eq!(back["given"]["values"]["tables"], "Workout.entries=entries");
+    s.stop();
+}
+
+#[test]
+fn a_rename_to_the_proposed_name_is_a_put_back() {
+    let dir = model_project_with_stow();
+    let s = served(dir.path());
+    let renamed = entries_renamed(&s, "workout_entries");
+    let same = stow_edit(
+        &s,
+        &renamed["given"],
+        json!({ "input": "tables",
+                "rename": { "address": "Workout.entries", "name": "entries" } }),
+    );
+    assert_eq!(same["given"]["values"]["tables"], "", "{same}");
+    assert_eq!(
+        form_table(form_input(&same, "tables"), "Workout.entries")["status"],
+        "rule"
     );
     s.stop();
 }
