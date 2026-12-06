@@ -465,7 +465,9 @@ fn root_shown(
         worked_on_last(covering.clone()).or_else(|| covering.map(|(place, _)| place).next())
     });
     if asked.only_the_files_root && of_the_file.is_none() {
-        return Err(no_root_in_file_text(asked.file.as_deref().unwrap_or_default()));
+        return Err(no_root_in_file_text(
+            asked.file.as_deref().unwrap_or_default(),
+        ));
     }
     let worked_on_last = || worked_on_last(roots.iter().enumerate());
     let first_not_done = || roots.iter().position(|root| !root.all_done());

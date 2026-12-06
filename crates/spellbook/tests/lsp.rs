@@ -1054,7 +1054,12 @@ fn is_test_action(action: &Value) -> bool {
 
 /// Every code action on a row, asked as the editor does on its own (a cursor move).
 fn automatic_code_actions(s: &Served, relative: &str, row: u32) -> Vec<Value> {
-    asked_code_actions(s, relative, row, json!({ "diagnostics": [], "triggerKind": 2 }))
+    asked_code_actions(
+        s,
+        relative,
+        row,
+        json!({ "diagnostics": [], "triggerKind": 2 }),
+    )
 }
 
 /// Every code action on a row.
@@ -3165,6 +3170,8 @@ fn the_server_answers_next_for_every_kind() {
     // a root that does not read
     let reply = s.command("spellbook.next", json!(["Nope"]));
     assert!(reply["stop"].as_str().unwrap().contains("Nope"), "{reply}");
+    // an editor with no handler ignores the reply: the stop is said too
+    assert!(shown_message(&s).contains("Nope"));
     s.stop();
 
     // a hole: the file, with the hole's place selected
@@ -3193,6 +3200,38 @@ fn the_server_answers_next_for_every_kind() {
     let shown = s.shown_document();
     assert_eq!(shown["uri"], s.uri(STOW_FILE));
     let at = json!({ "line": 1, "character": 6 });
+    assert_eq!(shown["selection"], json!({ "start": at, "end": at }));
+    s.stop();
+
+    // a character outside the BMP before the hole counts as two units of the editor's column
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    write_file(
+        dir.path(),
+        STOW_FILE,
+        "workouts: id\nrows: \"\u{1F3CB}\" TODO_BODY\n",
+    );
+    wired_at(dir.path())
+        .holes
+        .replace(vec![OpenHole {
+            generation: "g1".into(),
+            generator: "stow".into(),
+            file: STOW_FILE.into(),
+            line: 2,
+            name: "body".into(),
+            kind: "block".into(),
+            instruction: "fill it".into(),
+            guide: None,
+            placeholder: "TODO_BODY".into(),
+            edges: String::new(),
+            frame: Vec::new(),
+        }])
+        .unwrap();
+    let s = served(dir.path());
+    s.command("spellbook.next", json!(["Workout"]));
+    let shown = s.shown_document();
+    // `rows: "` is 7 units, the emoji 2, `" ` 2
+    let at = json!({ "line": 1, "character": 11 });
     assert_eq!(shown["selection"], json!({ "start": at, "end": at }));
     s.stop();
 

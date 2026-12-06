@@ -12,6 +12,7 @@ use lsp_types::{MessageType, Position, Range};
 use serde_json::{Value, json};
 use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project::Project;
+use sorcerer_core::ports::view::CodebaseView;
 use sorcerer_lsp::Reply;
 
 use super::commands::{invalid, stop, text_argument};
@@ -103,27 +104,43 @@ impl Server {
         };
         let status = match self.status_asked(wired, &status) {
             Ok(status) => status,
-            Err(sentence) => return reply.send(Ok(stop(&sentence))),
+            Err(sentence) => return reply.send(Ok(self.stopped(&sentence, MessageType::WARNING))),
         };
         match to_do_next(&asked, &status) {
+            Ok(Enter::Check { root, .. }) if lock(&self.checking).contains(&root) => {
+                let said = self.stopped(&already_checking_text(&root), MessageType::WARNING);
+                reply.send(Ok(said))
+            }
             Ok(Enter::Check {
                 sequence,
                 root,
                 step,
             }) => self.check(wired, &[json!(sequence), json!(root), json!(step)], reply),
-            Ok(enter) => reply.send(self.entered(enter, &status)),
-            Err(sentence) => reply.send(Ok(stop(&sentence))),
+            Ok(enter) => reply.send(self.entered(wired, enter, &status)),
+            Err(sentence) => reply.send(Ok(self.stopped(&sentence, MessageType::INFO))),
         }
     }
 
+    /// A stop, said to the editor as well as replied: an editor with no handler for
+    /// `spellbook.next` ignores the reply of a command.
+    fn stopped(&self, sentence: &str, kind: MessageType) -> Value {
+        self.client.say(kind, sentence);
+        stop(sentence)
+    }
+
     /// Does what the editor would, for every kind of `next.do` but a check.
-    fn entered(&self, enter: Enter, status: &RootStatus) -> Result<Value, ResponseError> {
+    fn entered(
+        &self,
+        wired: &Wired,
+        enter: Enter,
+        status: &RootStatus,
+    ) -> Result<Value, ResponseError> {
         match enter {
             Enter::Form { generator, given } => {
                 self.open_step(&[json!(generator), json!(given), json!(true)])
             }
-            Enter::File { path, line } => Ok(self.shown_file(&path, line, 1)),
-            Enter::Hole { path, line, column } => Ok(self.shown_file(&path, line, column)),
+            Enter::File { path, line } => Ok(self.shown_file(wired, &path, line, 1)),
+            Enter::Hole { path, line, column } => Ok(self.shown_file(wired, &path, line, column)),
             Enter::Say(sentence) => {
                 self.client.say(MessageType::INFO, &sentence);
                 Ok(json!({ "message": sentence }))
@@ -137,15 +154,40 @@ impl Server {
         }
     }
 
-    /// Opens the file with the cursor at the line and column (both from 1).
-    fn shown_file(&self, path: &str, line: u32, column: usize) -> Value {
+    /// Opens the file with the cursor at the line (from 1) and the column (characters, from 1;
+    /// the editor is told it in UTF-16 units, read from the line as edited).
+    fn shown_file(&self, wired: &Wired, path: &str, line: u32, column: usize) -> Value {
         let at = Position::new(
             line.saturating_sub(1),
-            u32::try_from(column.saturating_sub(1)).unwrap_or(0),
+            self.editor_column(wired, path, line, column),
         );
         self.client
             .show_document(&self.root.join(path), Some(Range::new(at, at)));
         json!({})
+    }
+
+    /// The column in UTF-16 units of the editor's protocol: the characters before `column`
+    /// (from 1) on the line, counted as the editor counts them. A line that cannot be read
+    /// counts one unit a character.
+    ///
+    /// Example: for `rows: "🏋" TODO` and the column of `TODO` in characters (12), 13, as the
+    /// emoji is two units.
+    fn editor_column(&self, wired: &Wired, path: &str, line: u32, column: usize) -> u32 {
+        let before = column.saturating_sub(1);
+        let row = self
+            .view_as_edited(wired)
+            .text(Path::new(path))
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .nth(usize::try_from(line.checked_sub(1)?).ok()?)
+                    .map(str::to_string)
+            });
+        let units = match row {
+            Some(row) => row.chars().take(before).map(char::len_utf16).sum(),
+            None => before,
+        };
+        u32::try_from(units).unwrap_or(0)
     }
 
     /// `[sequence, root, step]`: runs the step's check (its number from 1) on a thread, then
