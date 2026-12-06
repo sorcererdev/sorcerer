@@ -1803,7 +1803,7 @@ first step that is not done, and says one of these:
 | `Aggregate: 1 of 4 done · Persistence: run the check` | files and holes are done and the check has not run for them | runs the check |
 | `Aggregate: 1 of 4 done · Persistence: the check failed, run it again` | the last check failed for the files as they are | runs the check again |
 | `Aggregate: 1 of 4 done · Persistence: run "spellbook trust" to check` | the project is not trusted with its checks | says the sentence `the checks run only in a trusted project: run "spellbook trust" in it`; nothing runs |
-| `Aggregate: checking…` | a check of this root is running | nothing, until it ends |
+| `Aggregate: checking…` | a check of this root is running | says that a check of this root is running already, and starts nothing |
 | `Aggregate: done` | every step of every sequence is done | shows the status |
 
 With two sequences the sentence is about the first one that has a step left, and `done` names
@@ -1815,7 +1815,7 @@ A file gets the lens as soon as `model.toml` reads it as one root: nothing has t
 sequence, and a root written by hand has it too. While you type and the file does not read, or
 reads as two roots, there is no lens and no error; it comes back when the file reads again.
 Two features that share a root name (`Exercise` in `catalog` and in `exercises`) each get the
-lens of their own root. Nothing is shown in a project that is not trusted or has spellbook off.
+lens of their own root. No lens is shown in a project spellbook may not run in (one not on your trust list, or with spellbook turned off). A project that is trusted but whose checks are not (the `run "spellbook trust" to check` row) still has its lens. A file whose root the project as a whole does not accept (the same root in two files of one feature) has no lens, and the lightbulb offers no step for another root there.
 
 The editor redraws its lenses after a save, after a plan is applied, and when a check starts and
 ends (an editor that does not say it can take that request is never sent it, and draws them as
@@ -1826,8 +1826,9 @@ server answers the click itself (`spellbook.next`): for a form it shows the comm
 check it runs it as the status's check does (and only in a trusted project), and otherwise it says
 the sentence.
 
-**The lightbulb knows the sequence.** In a file of an aggregate the lightbulb lists the next step
-first, with the lens's own sentence, then `Spellbook: what I read in Workout`, then the other
+**The lightbulb knows the sequence.** When you open the menu in a file of an aggregate (`ctrl+.`,
+`<leader>ca`), it lists the next step first, with the lens's own sentence (when that is a form,
+it opens the form, so an older sorcerer.nvim keeps its window), then `Spellbook: what I read in Workout`, then the other
 steps with where they stand, then the generators that belong to no sequence:
 
 ```
@@ -1838,7 +1839,11 @@ Aggregate: Service for Workout (step 3 of 4) · waits for step 2
 Spellbook: Verbs for Workout
 ```
 
-The step the first line opens is not listed twice.
+The step the first line opens is not listed twice. The editor also asks for the menu on its own
+whenever the cursor moves (VS Code's lightbulb); then it lists only `Spellbook: what I read in
+Workout` and one plain line for each generator that takes a root, without the sequence, because
+working out where every root stands costs more than a cursor move should. Open the menu to see
+it. When no status can be made for the file, the plain lines are all you get.
 
 **A start says it is one.** A generator that starts a sequence, or is one of its steps, says so
 where you meet it. In `spellbook list` it follows the id (`aggregate-root · starts Aggregate (4

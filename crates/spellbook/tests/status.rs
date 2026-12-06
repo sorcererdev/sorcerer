@@ -658,6 +658,59 @@ fn next_says_what_is_missing() {
     );
 }
 
+/// The stash sequence under the name `Aggregate`, and a second one, `Billing`, of one step.
+fn two_sequences() -> tempfile::TempDir {
+    let dir = model_project_with_stash();
+    std::fs::remove_file(dir.path().join(STASH_PATH)).unwrap();
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/sequences/aggregate.toml",
+        &STASH_TOML.replace("Stash", "Aggregate"),
+    );
+    write_file(
+        dir.path(),
+        ".sorcerer/spellbook/sequences/billing.toml",
+        r#"name  = "Billing"
+over  = "roots"
+input = "root"
+
+[[steps]]
+name      = "Invoice"
+generator = "peek"
+done      = { exists = ["invoice/{= root|snake =}.txt"] }
+"#,
+    );
+    dir
+}
+
+#[test]
+fn each_step_counts_in_its_own_sequence() {
+    let dir = two_sequences();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let wired = wired_at(dir.path());
+    // the first sequence is half done: its next step names it, with its own counts
+    let status = status_of(&wired, Some("Workout"), None);
+    assert_eq!(
+        status["next"]["text"], "Aggregate: 1 of 2 done · next: Stow",
+        "{status}"
+    );
+    // the first is done: the next step is the second sequence's, counted in it alone
+    write_file(dir.path(), STOW_FILE, "workouts: id\n");
+    let status = status_of(&wired, Some("Workout"), None);
+    assert_eq!(
+        status["next"]["text"], "Billing: step 1 of 1 · next: Invoice",
+        "{status}"
+    );
+    // both are done
+    write_file(dir.path(), "invoice/workout.txt", "workout\n");
+    let status = status_of(&wired, Some("Workout"), None);
+    assert_eq!(
+        status["next"]["text"], "Aggregate, Billing: done",
+        "{status}"
+    );
+    assert_eq!(status["next"]["do"], json!({"status": {"root": "Workout"}}));
+}
+
 #[test]
 fn there_is_no_next_when_no_root_is_shown() {
     let dir = model_project_with_stash();
