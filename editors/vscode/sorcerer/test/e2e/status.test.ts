@@ -18,6 +18,12 @@ async function until<T>(what: string, look: () => T | undefined | Promise<T | un
 const ws = process.env.STATUS_E2E_WS!;
 const ROOT_FILE = join(ws, 'src', 'features', 'workouts', 'domain', 'workout.rs');
 const NOTES_FILE = join(ws, 'notes', 'workout.rs');
+
+// Whether the editor shows the file. Compared as VS Code spells the path: it writes a Windows
+// drive letter in lower case (`d:\\`), while a path made here has the letter as the system gives it.
+function shows(editor: vscode.TextEditor | undefined, file: string): boolean {
+  return editor?.document.uri.fsPath === vscode.Uri.file(file).fsPath;
+}
 const REVIEWED_FILE = join(ws, 'notes', 'workout.reviewed');
 const HOLE_LINE = 'todo!("hole remember: write down what to remember")\n';
 
@@ -65,14 +71,14 @@ describe('status', () => {
     assert.equal(first.icon, 'half', JSON.stringify(api.status.rows().map(shape)));
     assert.deepEqual(first.children.filter(child => child.icon === 'hole').length, 1);
     // the apply left the first hole's file closed
-    assert.notEqual(vscode.window.activeTextEditor?.document.uri.fsPath, NOTES_FILE);
+    assert.equal(shows(vscode.window.activeTextEditor, NOTES_FILE), false);
   });
 
   it('a_click_on_a_hole_opens_its_file_at_the_placeholder', async () => {
     const hole = api.status.rows()[0].children.find(child => child.open);
     assert.ok(hole, 'the step has a hole row');
     await vscode.commands.executeCommand('sorcerer.status.enter', hole);
-    const editor = await until('the notes file', () => vscode.window.activeTextEditor?.document.uri.fsPath === NOTES_FILE ? vscode.window.activeTextEditor : undefined);
+    const editor = await until('the notes file', () => shows(vscode.window.activeTextEditor, NOTES_FILE) ? vscode.window.activeTextEditor : undefined);
     const selected = editor.document.getText(editor.selection);
     assert.deepEqual([editor.selection.start.line, editor.selection.start.character], [1, 0]);
     assert.equal(selected, HOLE_LINE.trimEnd());
