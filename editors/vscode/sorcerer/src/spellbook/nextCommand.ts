@@ -1,7 +1,8 @@
+import { relative, sep } from 'node:path';
 import * as vscode from 'vscode';
 import type { LanguageClient } from 'vscode-languageclient/node';
 import { folderHere } from './asker';
-import { afterApplyFromCode, type PendingCheck, pendingOf } from './next';
+import { afterApplyFromCode, type PendingCheck, pendingOf, saveSettlesStep } from './next';
 import type { Server } from './newFlow';
 import { runEnter } from './statusActions';
 import { fileInHand, type Shown, type StatusPane } from './statusView';
@@ -91,12 +92,14 @@ class RememberedChecks {
     await this.looked(key);
   }
 
-  // saved looks at every step remembered in the folder of the saved file; a save elsewhere asks
-  // nothing.
+  // saved looks at the steps remembered in the folder of the saved file, those whose hole files
+  // include it and have none unsaved (see saveSettlesStep); a save elsewhere asks nothing.
   async saved(doc: vscode.TextDocument): Promise<void> {
     const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
     if (!folder) return;
-    const mine = [...this.entries].filter(([, entry]) => entry.folder.uri.toString() === folder.uri.toString());
+    const unsaved = vscode.workspace.textDocuments.filter(each => each.isDirty).map(each => relativeIn(folder, each.uri));
+    const mine = [...this.entries].filter(([, entry]) => entry.folder.uri.toString() === folder.uri.toString()
+      && saveSettlesStep(entry.pending, relativeIn(folder, doc.uri), unsaved));
     await Promise.all(mine.map(([key]) => this.looked(key)));
   }
 
@@ -114,6 +117,12 @@ class RememberedChecks {
     else this.entries.delete(key);
     if (run) await this.pane.runChecks(mine.folder, run.sequence, [run.step], run.root);
   }
+}
+
+// relativeIn is the file as a path from the folder's root with `/`, from both file system paths (so
+// the case of a Windows drive letter does not matter).
+function relativeIn(folder: vscode.WorkspaceFolder, uri: vscode.Uri): string {
+  return relative(folder.uri.fsPath, uri.fsPath).split(sep).join('/');
 }
 
 function keyOf(folder: vscode.WorkspaceFolder, root: string): string {

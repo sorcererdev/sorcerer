@@ -1,9 +1,9 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { afterApplyFromCode, type PendingCheck, pendingOf } from '../../../src/spellbook/next';
+import { afterApplyFromCode, type PendingCheck, pendingOf, saveSettlesStep } from '../../../src/spellbook/next';
 import type { Enter, StatusReply, StepShown } from '../../../src/spellbook/statusTree';
 
-const PENDING: PendingCheck = { root: 'Workout', sequence: 'notes', step: 1 };
+const PENDING: PendingCheck = { root: 'Workout', sequence: 'notes', step: 1, files: ['notes/workout.rs'] };
 const HOLE = { name: 'remember', kind: 'text', file: 'notes/workout.rs', line: 2, column: 1, end_column: 9, text: 'remember' };
 
 function step(number: number, over: Partial<StepShown> = {}): StepShown {
@@ -56,8 +56,26 @@ test('the_step_a_form_starts_is_the_one_not_done_that_opens_it', () => {
   const now = status(form);
   now.flows[0].steps[0].enter = form;
   now.flows[0].steps[1].generator = 'notes';
-  assert.deepEqual(pendingOf(now, form), PENDING);
+  assert.deepEqual(pendingOf(now, form), { ...PENDING, files: [] });
   now.flows[0].steps[0].status = 'done';
   assert.equal(pendingOf(now, form), undefined);
   assert.equal(pendingOf({ ...now, root: null }, form), undefined);
+});
+
+test('keeping_a_step_remembers_the_files_of_its_holes', () => {
+  const hole: Enter = { hole: { path: 'notes/workout.rs', line: 2, column: 1 } };
+  const started = { ...PENDING, files: [] };
+  assert.deepEqual(afterApplyFromCode(started, status(hole)), { keep: PENDING });
+});
+
+test('an_unrelated_save_with_the_hole_filled_but_unsaved_asks_nothing_and_keeps_the_memory', () => {
+  assert.equal(saveSettlesStep(PENDING, 'src/other.rs', ['notes/workout.rs']), false);
+  assert.equal(saveSettlesStep(PENDING, 'src/other.rs', []), false);
+});
+
+test('the_save_of_a_hole_file_asks_unless_a_hole_file_is_still_unsaved', () => {
+  assert.equal(saveSettlesStep(PENDING, 'notes/workout.rs', []), true);
+  assert.equal(saveSettlesStep(PENDING, 'notes/workout.rs', ['src/other.rs']), true);
+  const two = { ...PENDING, files: ['notes/a.rs', 'notes/b.rs'] };
+  assert.equal(saveSettlesStep(two, 'notes/a.rs', ['notes/b.rs']), false);
 });

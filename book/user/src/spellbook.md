@@ -3552,8 +3552,8 @@ What the next step does, in VS Code:
   lens (and a finished root) shows the root in the status view; a **check** runs the step's check
   (only in a trusted project); a **sentence** is shown in the status bar;
 - when the form you started here leaves holes, spellbook remembers the step (per folder and
-  root). The first save after which the next step is that step's check runs the check, once, and
-  forgets it. If the next step moves on (you did the rest by hand) or points at a hole of
+  root). The first save of one of the step's hole files (none of them left unsaved) after which the next
+  step is that step's check runs the check, once, and forgets it. If the next step moves on (you did the rest by hand) or points at a hole of
   another step, it is forgotten without running anything. A save of any other file never runs a
   check, and an apply that leaves no hole runs the check at once.
 

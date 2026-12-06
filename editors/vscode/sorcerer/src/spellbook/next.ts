@@ -3,11 +3,14 @@
 import type { Enter, StatusReply } from './statusTree';
 
 // A step started from code that the person has still to finish: the root, the sequence and the
-// step's number. When its last hole is filled and the file saved, the step's check runs once.
+// step's number, and the files (under the project's root, with `/`) that held the step's holes
+// the last time the status was looked at. When its last hole is filled and the file saved, the
+// step's check runs once.
 export interface PendingCheck {
   root: string;
   sequence: string;
   step: number;
+  files: string[];
 }
 
 // The arguments of the server's `spellbook.check`.
@@ -27,7 +30,7 @@ export function pendingOf(status: StatusReply, form: Enter): PendingCheck | unde
   const wanted = JSON.stringify(form);
   for (const flow of status.flows) {
     const step = flow.steps.find(each => each.status !== 'done' && JSON.stringify(each.enter) === wanted);
-    if (step) return { root: status.root, sequence: flow.id, step: step.number };
+    if (step) return { root: status.root, sequence: flow.id, step: step.number, files: [] };
   }
   return undefined;
 }
@@ -42,8 +45,23 @@ export function afterApplyFromCode(state: PendingCheck | undefined, status: Stat
   const next = status.next?.do;
   if (!state || !next) return { keep: undefined };
   if ('check' in next && isStep(state, next.check)) return { run: { ...next.check }, keep: undefined };
-  if ('hole' in next && holeOfStep(state, status, next.hole)) return { keep: state };
+  if ('hole' in next && holeOfStep(state, status, next.hole)) return { keep: { ...state, files: holeFilesOf(state, status) } };
   return { keep: undefined };
+}
+
+// saveSettlesStep says whether a save is worth asking the status for: the saved file is one of
+// the files that held the step's holes, and none of those files still has unsaved changes. The
+// server reads the status as edited, so a save of another file while the hole is filled but not
+// saved would find the step ready and check the file on disk, which still has its placeholder.
+// Example: holes in `notes/a.rs` and `notes/b.rs`; saving `a.rs` while `b.rs` is unsaved is not
+// worth asking; saving `src/other.rs` never is.
+export function saveSettlesStep(state: PendingCheck, saved: string, unsaved: readonly string[]): boolean {
+  return state.files.includes(saved) && !unsaved.some(file => state.files.includes(file));
+}
+
+function holeFilesOf(state: PendingCheck, status: StatusReply): string[] {
+  const step = status.flows.find(flow => flow.id === state.sequence)?.steps.find(each => each.number === state.step);
+  return [...new Set(step?.holes.map(hole => hole.file) ?? [])];
 }
 
 function isStep(state: PendingCheck, check: CheckArgs): boolean {
