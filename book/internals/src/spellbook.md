@@ -1810,11 +1810,14 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   a name put back) locks its input (`locked`, `lockedBy`) from the moment it is taken until a form
   is drawn: the input is drawn in a disabled `<fieldset>`, and any other edit of it is dropped
   (`isRefusedWhileLocked`), so a double click on Remove sends one edit and no edit carries a row
-  number the server no longer has. A text edit locks the tick boxes the same way (their items
-  follow the root). A cell or tick edit made before the shifting one stays queued ahead of it
+  number the server no longer has. The whole control is inert while locked, so a rename or a
+  judgement typed in the same window is lost too (it lasts one round trip, and nothing is applied
+  to a wrong name). A text edit locks the tick boxes the same way (their items follow the root),
+  and each list the person has not edited yet (its rows come from the root's record). A cell or tick edit made before the shifting one stays queued ahead of it
   with the numbers of the form shown. When the server refuses an edit (a stop), `refused` draws
   the last good form (`latest`, the last reply taken even when it was not drawn), shows the
-  sentence and keeps the edits waiting behind it, sent with the `given` of that reply. When the
+  sentence and keeps the edits waiting behind it, sent with the `given` of that reply; it locks
+  again what those waiting edits lock, so an input with a Remove still waiting stays inert. When the
   reply comes its `given` is taken, its form is not drawn (the person has typed since), and
   `nextCall` sends the waiting edit with that `given`. An Apply before the plan of the form shown
   waits (`applyWanted`) and an edit drops it; a form that stopped applies nothing, and `planFor`
@@ -1838,7 +1841,8 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   each judgement), from the view parts `generateControls.ts` makes of the server's `parts`,
   `flags`, `items`, `record` and `tables` (`rowsView`, `picksView`, `tablesView`; a pick is
   ticked when a name of the comma text has the same words as its name, `wordsOf`, as the server's
-  `same_name`). The focus is kept to the cell (`focusCell`, the control's `data-key`), so a panel
+  `same_name`). The focus is kept to the cell (`focusCell`, the control's `data-key`; the script's `patch` does not keep the text of a control
+  drawn disabled, since the edits typed in it were refused), so a panel
   shown again puts it back in the cell it was in. Their unit
   tests read the replies kept under `test/fixtures/spellbook_rows/`, `spellbook_picks/` and
   `spellbook_tables/` (captured from the 4a server; the tables are sorcerer.nvim's seven).

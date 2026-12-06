@@ -351,7 +351,7 @@ test('typing_in_a_cell_during_a_remove_is_not_taken_but_other_inputs_still_queue
 
 test('a_cell_or_a_tick_made_before_a_remove_keeps_its_place_and_the_reply_unlocks_the_table', () => {
   const cell: PageEdit = { input: 'fields', row: 2, part: 'name', text: 'x' };
-  const waiting = callFor(callFor(drawn(FIELDS()), { edit: { input: 'model', text: 'm' } }, HERE).state, { edit: cell }, HERE).state;
+  const waiting = callFor(callFor({ ...drawn(FIELDS()), edited: ['fields'] }, { edit: { input: 'model', text: 'm' } }, HERE).state, { edit: cell }, HERE).state;
   const removed = callFor(waiting, { edit: REMOVE }, HERE).state;
   assert.deepEqual(removed.unsent, [cell, REMOVE], 'the cell edit was made on the form shown, so it goes first');
   const out = callFor(drawn(FIELDS()), { edit: REMOVE }, HERE);
@@ -360,7 +360,7 @@ test('a_cell_or_a_tick_made_before_a_remove_keeps_its_place_and_the_reply_unlock
 });
 
 test('a_refused_edit_redraws_the_last_good_form_and_keeps_the_edits_waiting_behind_it', () => {
-  const picked = drawn(FIELDS());
+  const picked = { ...drawn(FIELDS()), edited: ['fields'] };
   const first = callFor(picked, { edit: { input: 'model', text: 'a' } }, HERE);
   const queued = callFor(callFor(first.state, { edit: REMOVE }, HERE).state, { edit: { input: 'model', text: 'ab' } }, HERE).state;
   // the first reply is not drawn (edits wait): its form is the last good one
@@ -392,4 +392,23 @@ test('the_cell_that_had_the_focus_is_kept_with_the_input', () => {
   assert.equal(viewModel(callFor(state, { focus: 'model' }, HERE).state).focusCell, undefined, 'another input drops it');
   assert.equal(callFor(state, { cell: 'box:2:name' }, HERE).state, state);
   assert.deepEqual(pageEventOf({ cell: 'box:2:name' }), { cell: 'box:2:name' });
+});
+
+test('a_refused_edit_leaves_the_input_locked_while_a_remove_still_waits', () => {
+  const cell: PageEdit = { input: 'fields', row: 0, part: 'name', text: 'a:' };
+  const out = callFor(drawn(FIELDS()), { edit: cell }, HERE).state;
+  const waiting = callFor(out, { edit: { input: 'fields', remove_row: 2 } }, HERE).state;
+  const refused = afterReply(waiting, waiting.generation, { stop: 'a row cannot hold a colon' });
+  assert.deepEqual(refused.unsent, [{ input: 'fields', remove_row: 2 }]);
+  assert.equal(viewModel(refused).form[1].locked, true, 'the table stays inert until the remove is drawn');
+  const sent = nextCall(refused, HERE).state;
+  assert.equal(callFor(sent, { edit: { input: 'fields', remove_row: 2 } }, HERE).call, undefined, 'a second Remove is not taken');
+});
+
+test('a_text_edit_locks_every_tick_box_input_and_each_list_not_edited_yet', () => {
+  const inputs = [text('model'), text('fields', { control: 'rows' }), text('methods', { control: 'picks' })];
+  const out = callFor(drawn(inputs), { edit: { input: 'model', text: 'x' } }, HERE).state;
+  assert.deepEqual(viewModel(out).form.map(input => input.locked === true), [false, true, true]);
+  const edited = callFor({ ...drawn(inputs), edited: ['fields'] }, { edit: { input: 'model', text: 'x' } }, HERE).state;
+  assert.deepEqual(viewModel(edited).form.map(input => input.locked === true), [false, false, true], 'a list the person has edited keeps its own rows');
 });

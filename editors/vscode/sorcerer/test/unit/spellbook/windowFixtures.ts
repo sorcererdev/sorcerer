@@ -14,6 +14,11 @@ export function fixtureInputs(name: string): FormInput[] {
 
 // fixtureView is the window after the reply in the file: a generator picked, its form drawn.
 export function fixtureView(name: string): ViewModel {
+  return viewOfInputs(fixtureInputs(name));
+}
+
+// viewOfInputs is the same for inputs the test changed (a row dropped from a captured reply).
+export function viewOfInputs(inputs: FormInput[]): ViewModel {
   const picked = callFor(startState([{ id: 'g', name: 'G', summary: '' }], []), { pick: 'g' }, null).state;
-  return viewModel(afterReply(picked, picked.generation, { given: { version: 1, values: {} }, inputs: fixtureInputs(name), plan_inputs: {} }));
+  return viewModel(afterReply(picked, picked.generation, { given: { version: 1, values: {} }, inputs, plan_inputs: {} }));
 }

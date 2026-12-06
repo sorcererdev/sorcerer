@@ -317,3 +317,16 @@ test('the_page_puts_the_focus_on_the_cell_the_view_model_names_and_tells_a_cell_
   first.focus();
   assert.deepEqual(posted.slice(-2), [{ focus: 'fields' }, { cell: 'box:0:name' }]);
 });
+
+test('a_focused_cell_drawn_disabled_shows_what_the_server_has_not_what_was_typed', () => {
+  const { window } = page(fixtureView('spellbook_rows/plain'));
+  const cell = boxOf(window, { input: 'fields', row: 1, part: 'name' });
+  cell.focus();
+  const before = cell.value;
+  cell.value = 'typed while a remove was out';
+  // the draw that locks the table (the browser may leave the box as the active element)
+  const view = fixtureView('spellbook_rows/plain');
+  view.form = view.form.map(input => (input.name === 'fields' ? { ...input, locked: true } : input));
+  window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml(view), focus: 'fields', cell: 'box:1:name' } }));
+  assert.equal(boxOf(window, { input: 'fields', row: 1, part: 'name' }).value, before, 'the refused typing is not kept');
+});

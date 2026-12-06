@@ -229,11 +229,12 @@ function isRefusedWhileLocked(state: GenerateState, edit: PageEdit): boolean {
 }
 
 // lockedBy is the inputs locked once the edit is taken: the input of an edit that shifts rows
-// (a row added or removed, a name put back), and every tick box input after a text, whose root
-// may change the items.
+// (a row added or removed, a name put back), and after a text every tick box input and every
+// list the person has not edited yet, since the root may change the items and the rows a list
+// takes from the root's record.
 function lockedBy(state: GenerateState, edit: PageEdit): string[] {
   const more = isTextEdit(edit)
-    ? state.inputs.filter(input => input.control === 'picks').map(input => input.name)
+    ? state.inputs.filter(input => input.control === 'picks' || (input.control === 'rows' && !state.edited.includes(input.name))).map(input => input.name)
     : 'add_row' in edit || 'remove_row' in edit || 'put_back' in edit ? [edit.input] : [];
   return [...new Set([...state.locked, ...more])];
 }
@@ -320,12 +321,15 @@ function formAfter(state: GenerateState, generation: number, reply: unknown): Ge
 // last good form is drawn (the last reply taken, drawn or not). The edit that was refused is
 // the one out; the edits waiting behind it stay and go next, with the `given` of that last good
 // reply (a refused edit changed nothing). An edit on a locked input never waits, so none of
-// them was made against the rows the refused edit would have shifted.
+// them was made against the rows the refused edit would have shifted. What still waits locks as
+// it did when it was taken: an input with a Remove waiting stays inert until that is drawn.
 function refused(state: GenerateState, sentence: string): GenerateState {
   const good = state.latest;
+  const drawnForm = { ...state, locked: [], ...(good ? { inputs: good.inputs } : {}) };
   return {
-    ...state, formStop: sentence, applyWanted: false, locked: [], latest: undefined,
-    ...(good ? { inputs: good.inputs, planInputs: good.planInputs, formDrawn: good.generation } : {}),
+    ...drawnForm, formStop: sentence, applyWanted: false, latest: undefined,
+    locked: state.unsent.reduce((locked, edit) => lockedBy({ ...drawnForm, locked }, edit), [] as string[]),
+    ...(good ? { planInputs: good.planInputs, formDrawn: good.generation } : {}),
   };
 }
 

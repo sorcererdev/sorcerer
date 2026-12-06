@@ -102,7 +102,10 @@
       if (node.checked !== fresh.hasAttribute('checked')) node.checked = fresh.hasAttribute('checked');
       return node;
     }
-    const using = node === document.activeElement || (node.tagName === 'OPTION' && node.parentElement === document.activeElement);
+    // a control drawn disabled is not in use, whatever the browser says of its focus: the edits
+    // typed in it were refused (the rows are being shifted), so it shows what the server has
+    const inUse = element => element === document.activeElement && !element.matches(':disabled');
+    const using = inUse(node) || (node.tagName === 'OPTION' && inUse(node.parentElement));
     if (using) return node;
     if (node.tagName === 'INPUT' && node.value !== (fresh.getAttribute('value') || '')) node.value = fresh.getAttribute('value') || '';
     if (node.tagName === 'OPTION' && node.selected !== fresh.hasAttribute('selected')) node.selected = fresh.hasAttribute('selected');
