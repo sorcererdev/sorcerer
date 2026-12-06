@@ -2,6 +2,9 @@
 # sorcerer-conjure, sorcerer-spellbook and sorcerer-lackey) to crates.io, in
 # dependency order. Called by the generated release.yml after the release is announced
 # (dist-workspace.toml, `post-announce-jobs`), so a missing token fails here alone.
+#
+# Run by hand (Actions, publish-crates) when the release job did not reach it: `tag` is the
+# release tag whose code is published.
 name: publish-crates
 on:
   workflow_call:
@@ -9,11 +12,20 @@ on:
       plan:
         required: true
         type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, e.g. v0.16.3
+        required: true
+        type: string
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # From a release the plan names the tag; by hand it is the `tag` input.
+          ref: ${{ inputs.plan != '' && fromJson(inputs.plan).announcement_tag || inputs.tag }}
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo publish --workspace
         env:
