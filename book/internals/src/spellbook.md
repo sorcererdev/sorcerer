@@ -534,10 +534,13 @@ one. A list
    `frame` (it must stand between the recorded `edges`; on the recorded line that is enough, so editing
    or wrapping the rest of the line keeps the hole open, and on any other line it also needs the
    pieces of the line it was written in, `HolePlace::frame`, so another method's `()` does not make a filled
-   hole open; a row with no frame, from an old `holes.json`, is looked for only within
-   `NEARBY_LINES`), nearest the recorded line first. `lines_kept` then gives a line found by two
-   rows of the same file, name and placeholder to the one recorded nearer to it, so neighbours
-   with the same text do not pull each other onto one line. `holes.json` is rewritten by
+   hole open; a row with no frame is looked for only within `NEARBY_LINES`: a row from an old
+   `holes.json`, and a placeholder alone on its line or on a line of holes only, whose line has
+   no other pieces), nearest the recorded line first (`Search`; a recorded line past the end of a
+   file that is now shorter starts from its last line, so the whole file is still tried).
+   `lines_kept` then gives a line found by two rows of the same file, name and placeholder to the
+   one recorded nearer to it (`outdoes`; as near, the one recorded further down), so neighbours
+   with the same text do not pull each other onto one line and one placeholder is never two holes. `holes.json` is rewritten by
    `still_saved`: each open hole at its new line, a filled hole as it was (it is judged again on
    every look, so undoing a fill opens it again, wherever the text has drifted to) and a hole
    whose file is missing as it was (a stash or branch switch may bring the file back; it is not

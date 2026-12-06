@@ -14,9 +14,10 @@ pub const NEARBY_LINES: u32 = 20;
 /// not close the hole; on any other line it must also stand in a line that still holds the pieces
 /// of the line it was written in (`OpenHole::frame`). With those pieces it is looked for
 /// anywhere in the file, nearest the recorded line first, so it is found again however far the
-/// lines moved. A hole recorded with no
-/// pieces (an old `holes.json`) is looked for only on the recorded line and the lines around it,
-/// at most [`NEARBY_LINES`] away.
+/// lines moved, and in a file now shorter than the recorded line too. A hole recorded with no
+/// pieces (from an old `holes.json`, or a placeholder alone on its line or on a line of holes
+/// only, which leaves nothing else on the line to recognise) is looked for only on the recorded
+/// line and the lines around it, at most [`NEARBY_LINES`] away.
 ///
 /// Example: `todo_field` recorded at line 10 and now on line 12 (two lines were added above) is
 /// open at 12; once someone writes `id: str` there, it is gone, and when they undo that after
@@ -25,11 +26,11 @@ pub fn still_open(hole: &OpenHole, text: &str) -> Option<u32> {
     let lines: Vec<&str> = text.lines().collect();
     let marker = format!("hole {}:", hole.name);
     let marked = hole.placeholder.contains(&marker);
-    let whole_file = u32::try_from(lines.len()).unwrap_or(u32::MAX);
-    let (needle, reach) = if marked {
+    let whole_file = Search::whole_file(hole.line, lines.len());
+    let (needle, search) = if marked {
         (marker.as_str(), whole_file)
     } else if hole.frame.is_empty() {
-        (hole.placeholder.as_str(), NEARBY_LINES)
+        (hole.placeholder.as_str(), Search::nearby(hole.line))
     } else {
         (hole.placeholder.as_str(), whole_file)
     };
@@ -39,8 +40,9 @@ pub fn still_open(hole: &OpenHole, text: &str) -> Option<u32> {
     if needle.trim().is_empty() {
         return None;
     }
-    lines_nearest(hole.line, reach).find(|line| {
-        lines.get((*line - 1) as usize).is_some_and(|row| {
+    search.lines_nearest().find(|line| {
+        let row = line.checked_sub(1).and_then(|at| lines.get(at as usize));
+        row.is_some_and(|row| {
             whole_match_at(row, needle, edges).is_some()
                 && (marked || *line == hole.line || row_has_the_pieces(row, &hole.frame))
         })
@@ -49,13 +51,13 @@ pub fn still_open(hole: &OpenHole, text: &str) -> Option<u32> {
 
 /// For each hole and the line it was found on (`None` when it was not), the line it keeps: a
 /// line two holes of the same file, name and placeholder were both found on belongs to the one
-/// whose recorded line is nearer, and the other keeps `None`. Two holes recorded on the same
-/// line keep it both.
+/// whose recorded line is nearer, and the other keeps `None`. When both are as near, the one
+/// recorded further down keeps it. Two holes recorded on the same line keep it both.
 ///
 /// Example: `field` recorded at lines 1 and 2, the first one filled in: both are found at line 2,
-/// and line 2 stays with the second, which was recorded there.
+/// and line 2 stays with the second, which was recorded there. Recorded at lines 10 and 12 and
+/// both found at line 11, line 11 stays with the one recorded at 12.
 pub fn lines_kept(found: &[(&OpenHole, Option<u32>)]) -> Vec<Option<u32>> {
-    let distance = |hole: &OpenHole, line: u32| hole.line.abs_diff(line);
     found
         .iter()
         .map(|(hole, line)| {
@@ -65,11 +67,21 @@ pub fn lines_kept(found: &[(&OpenHole, Option<u32>)]) -> Vec<Option<u32>> {
                     && other.file == hole.file
                     && other.name == hole.name
                     && other.placeholder == hole.placeholder
-                    && distance(other, line) < distance(hole, line)
+                    && outdoes(other, hole, line)
             });
             (!outdone).then_some(line)
         })
         .collect()
+}
+
+/// Whether `other` has a better claim than `hole` to the line both were found on: its recorded
+/// line is nearer, or as near and further down the file. The tie goes to one of the two, so one
+/// placeholder is never two open holes; rows recorded on the same line tie for good and keep it
+/// both.
+fn outdoes(other: &OpenHole, hole: &OpenHole, line: u32) -> bool {
+    let distance = |hole: &OpenHole| hole.line.abs_diff(line);
+    distance(other) < distance(hole)
+        || (distance(other) == distance(hole) && other.line > hole.line)
 }
 
 /// Whether the row holds the frame's pieces in order, spaces left out. A short placeholder found
@@ -88,14 +100,47 @@ fn row_has_the_pieces(row: &str, frame: &[String]) -> bool {
     })
 }
 
-/// The recorded line, then the lines one away, two away… up to `reach` away (lines from 1).
-fn lines_nearest(line: u32, reach: u32) -> impl Iterator<Item = u32> {
-    std::iter::once(line).chain((1..=reach).flat_map(move |distance| {
-        [line.checked_sub(distance), line.checked_add(distance)]
-            .into_iter()
-            .flatten()
-            .filter(|candidate| *candidate >= 1)
-    }))
+/// Which lines a placeholder is looked for on: those at most `reach` lines from `from`, nearest
+/// first.
+#[derive(Clone, Copy)]
+struct Search {
+    from: u32,
+    reach: u32,
+}
+
+impl Search {
+    /// The recorded line and the lines at most [`NEARBY_LINES`] away from it.
+    fn nearby(recorded: u32) -> Search {
+        Search {
+            from: recorded,
+            reach: NEARBY_LINES,
+        }
+    }
+
+    /// Every line of a file of `length` lines, nearest the recorded line first. A recorded line
+    /// past the end starts from the line after the last, which gives the same order (the last
+    /// line first, then upwards) and covers line 1 however short the file is now.
+    ///
+    /// Example: recorded at line 100 in a file now 40 lines long, the lines tried are 40, 39, …,
+    /// 1.
+    fn whole_file(recorded: u32, length: usize) -> Search {
+        let length = u32::try_from(length).unwrap_or(u32::MAX);
+        Search {
+            from: recorded.min(length.saturating_add(1)),
+            reach: length,
+        }
+    }
+
+    /// The start line, then the lines one away, two away… up to `reach` away (lines from 1).
+    fn lines_nearest(self) -> impl Iterator<Item = u32> {
+        let Search { from, reach } = self;
+        std::iter::once(from).chain((1..=reach).flat_map(move |distance| {
+            [from.checked_sub(distance), from.checked_add(distance)]
+                .into_iter()
+                .flatten()
+                .filter(|candidate| *candidate >= 1)
+        }))
+    }
 }
 
 /// Where on the row the needle first stands, not glued to a longer word (`todo_field` is not in
@@ -236,6 +281,36 @@ mod tests {
         let waiting =
             "trait T {\n    // x\n    // y\n    async fn list(&self) -> Result<(), E>;\n}\n";
         assert_eq!(still_open(&open, waiting), Some(4));
+    }
+
+    #[test]
+    fn a_placeholder_is_found_in_a_file_now_shorter_than_its_recorded_line() {
+        let text = format!("x\nx\nx\nx\n    todo_field: object,\n{}", "x\n".repeat(35));
+        let mut framed = hole("field", "todo_field", 100);
+        framed.frame = vec![":object,".into()];
+        assert_eq!(still_open(&framed, &text), Some(5));
+        let marked_text = format!("x\nx\nx\nx\nfail(\"hole handle: x\")\n{}", "x\n".repeat(35));
+        let marked = hole("handle", "fail(\"hole handle: x\")", 100);
+        assert_eq!(still_open(&marked, &marked_text), Some(5));
+    }
+
+    #[test]
+    fn a_recorded_line_of_0_is_no_line() {
+        assert_eq!(
+            still_open(&hole("field", "todo_field", 0), "todo_field\n"),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn two_holes_equally_far_from_one_line_do_not_both_keep_it() {
+        let earlier = hole("field", "todo_field", 10);
+        let later = hole("field", "todo_field", 12);
+        let kept = lines_kept(&[(&earlier, Some(11)), (&later, Some(11))]);
+        assert_eq!(kept, vec![None, Some(11)]);
+        let same_line = hole("field", "todo_field", 12);
+        let kept = lines_kept(&[(&later, Some(11)), (&same_line, Some(11))]);
+        assert_eq!(kept, vec![Some(11), Some(11)]);
     }
 
     #[test]

@@ -47,6 +47,10 @@ A root's own line says what to do next, and a start says it begins a sequence.
   edited row is rewritten, so an item it could not read survives; a blank row added and not yet
   filled stops nothing and is not sent to the plan; unticking every box sends `""`. A row or box
   past the end, a made box, or text a row cannot hold is answered with a sentence.
+- **A hole is found again in a file now shorter than its recorded line**, instead of reading as
+  filled while its placeholder is still there, and two holes with the same placeholder found on
+  one line no longer count as two. A damaged `holes.json` with a line 0 no longer stops a debug
+  build.
 
 ### VS Code
 

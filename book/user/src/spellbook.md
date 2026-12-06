@@ -2113,8 +2113,10 @@ to_rows  src/features/workouts/adapters/workout_rows.rs:41  block  the rows of o
 ```
 
 A hole stays open while its placeholder is in the file: a placeholder that says `hole <name>:`
-is found by that text anywhere in the file, a short one (`todo_field`) on its line or within 20
-lines of it. Fill it and it is gone. `spellbook holes FILE…` looks only at those files (`./path`, a path from where you stand or an absolute path inside the project all work; one outside it is refused);
+is found by that text anywhere in the file, a short one (`todo_field`) anywhere too while it
+stands in a line that still reads like the line it was written in (on its own line, between the
+same signs is enough). A short one alone on its line, with nothing else to recognise it by, is
+looked for on its line or within 20 lines of it. Fill it and it is gone. `spellbook holes FILE…` looks only at those files (`./path`, a path from where you stand or an absolute path inside the project all work; one outside it is refused);
 `--json` prints the rows.
 
 ## The other commands
@@ -3760,7 +3762,7 @@ whole output; any tool that runs the tests writes it):
 | file | what it holds |
 |---|---|
 | `generations.jsonl` | one line per generation applied: its id, time, generator, inputs, files and holes (each file `{ "path", "lines", "status", "units" }`, where `units` is `[{ "name", "fingerprint", "tokens" }]`, the units the generation wrote whole: every unit of a new file; in a changed file, each unit it added whole (a crud adding four more `impl From<…> for AppError` to a file that has four records the four new ones), and each unit an earlier generation wrote that it grew while nobody had edited it; none for a fix. `tokens` is a fingerprint of the unit's tokens alone, which `cargo fmt` and other formatters do not change. scry leaves a unit out of review while its name and either fingerprint are still these. A line from before spellbook kept units has no `units`, and one from before it kept token fingerprints has no `tokens`), and for a fix `"fix": { "rule", "file", "line", "fingerprint", "index" }` and `"changed": [{ "path", "added", "removed", "region" }]` (`region` when an owned region rewrote the file; a `spellbook sync` is a line whose generator is `"sync"`; each line has `"version": 1`) |
-| `holes.json` | the open holes, `{"version": 1, "data": {"holes": [...]}}`, refreshed by `new` and `holes` |
+| `holes.json` | every hole a generation left, open or filled (a filled one opens again when its placeholder comes back), `{"version": 1, "data": {"holes": [...]}}`, refreshed by `new` and `holes` |
 | `timestamp` | one line, the last `{= timestamp =}` spellbook gave a generation it applied (`20261128185719`), so the next one is later; delete it and the next is the clock's time again |
 | `report.json` | the findings of the last check (a baselined one with `"existing": true`), `{"version": 1, "data": {"checked": …, "findings": [...]}}`: rewritten whole by `spellbook check`, a file at a time by the editor's server |
 
