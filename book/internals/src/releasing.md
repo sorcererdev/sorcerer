@@ -73,6 +73,8 @@ The files:
   publish-vscode.yml -f tag=v<version> -f extensions=<comma list> -f registries=openvsx`
   (`registries` is `openvsx`, `marketplace` or `both`; `extensions` defaults to all four). It
   checks out and builds that tag, so the tag's `package.json` versions are what is published.
+  The workflow asks for `contents: write`: a run by hand otherwise gets a read-only token and
+  cannot attach the `.vsix`.
   Use it when one registry refused or lacked an extension, for instance after claiming the Open
   VSX namespace.
 - **`.github/workflows/smoke.yml`**: run by hand after a release (Actions, smoke, with the

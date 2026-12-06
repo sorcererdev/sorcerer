@@ -31,6 +31,10 @@ on:
         default: both
         type: choice
         options: [both, openvsx, marketplace]
+# Attaching the .vsix writes to the release. A release run passes its own write access down;
+# a run by hand gets a read-only token unless asked.
+permissions:
+  contents: write
 jobs:
   choose:
     runs-on: ubuntu-latest
