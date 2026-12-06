@@ -212,7 +212,7 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 |---|---|---|---|
 | `<leader>ma` | `ctrl+m a` | do this: lackey's offer on the line | lackey |
 | `<leader>mf` | `ctrl+m f` | fix this: the line's spellbook fix, else the line's preferred quick fix | spellbook (Neovim: any) |
-| `<leader>mg` | `ctrl+m g` | generate…: pick a generator and write its files | spellbook |
+| `<leader>mg` | `ctrl+m g` | generate…: the generator window (pick a generator, fill its form, read the plan beside it, apply); in VS Code `sorcerer.spellbook.window: false` asks one input at a time | spellbook |
 | `<leader>mm` | `ctrl+m m` | the status: where each root's steps stand (Neovim: a buffer; VS Code: the Spellbook status view) | spellbook |
 | `<leader>mn` | `ctrl+m n` | conjure (do the next step): conjure writes one change here | conjure |
 | `<leader>mu` | `ctrl+m u` | undo the last change, whichever tool made it, and say which | conjure, lackey, spellbook |
