@@ -262,7 +262,7 @@ describe('spellbook', () => {
     // generateScript.test.ts)
     const page = api.generate.html() ?? '';
     assert.match(page, /data-input="command"[^>]* value="void_booking"/);
-    assert.match(page, /<main id="generate" data-focus="command">/);
+    assert.match(page, /<main id="generate" data-focus="command" data-focus-cell="">/);
     assert.match(page, /data-show-file="src\/bistro\/booking\/commands\/void_booking.py"/);
     await api.generate.post({ close: true });
     assert.equal(await done, undefined);

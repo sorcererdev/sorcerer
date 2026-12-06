@@ -49,7 +49,7 @@ test('the_page_has_a_csp_with_the_nonce_and_no_remote_source', () => {
   assert.match(html, /<link rel="stylesheet" href="vscode-webview:\/\/abc\/media\/generate.css">/);
   assert.doesNotMatch(html, /https?:/, 'no remote resource');
   assert.doesNotMatch(html, /style="/, 'no inline style for the CSP to refuse');
-  assert.match(html, /<main id="generate" data-focus="plural">/);
+  assert.match(html, /<main id="generate" data-focus="plural" data-focus-cell="">/);
 });
 
 test('values_are_html_escaped', () => {
@@ -218,4 +218,18 @@ test('cell_text_is_escaped_in_the_three_controls', () => {
   tables.form[1].tables!.tables[0].name = '"><img src=x>';
   tables.form[1].tables!.tables[0].note = '<i>';
   assert.doesNotMatch(formHtml(tables), /<img|<i>/);
+});
+
+test('a_locked_input_is_drawn_inert_and_each_list_has_its_own_suggestion_list', () => {
+  const view = fixtureView('spellbook_rows/plain');
+  const fields = view.form.find(input => input.name === 'fields')!;
+  fields.rows!.rows[0].cells[0].suggestions = ['a'];
+  const other = { ...fields, name: 'extras', rows: structuredClone(fields.rows!) };
+  const doc = new JSDOM(`<main>${formHtml({ ...view, form: [fields, other] })}</main>`).window.document;
+  const lists = [...doc.querySelectorAll('input[list]')].map(box => box.getAttribute('list'));
+  assert.equal(new Set(lists).size, 2, 'one id for each list');
+  assert.equal(doc.querySelectorAll('fieldset[disabled]').length, 0);
+  const locked = new JSDOM(`<main>${formHtml({ ...view, form: [{ ...fields, locked: true }] })}</main>`).window.document;
+  assert.equal(locked.querySelectorAll('fieldset[disabled]').length, 1);
+  assert.ok(locked.querySelector('fieldset[disabled] table.rows'));
 });

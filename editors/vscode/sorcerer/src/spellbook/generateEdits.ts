@@ -98,22 +98,48 @@ export function pageEditOf(value: unknown): PageEdit | undefined {
 
 type Shape = (input: string, given: Record<string, unknown>) => PageEdit | undefined;
 
-const SHAPES: Shape[] = [
-  (input, given) => hasOnly(given, ['text']) && isText(given.text) ? { input, text: given.text } : undefined,
-  (input, given) => hasOnly(given, ['row', 'part', 'text']) && isIndex(given.row) && isText(given.part) && isText(given.text)
-    ? { input, row: given.row, part: given.part, text: given.text } : undefined,
-  (input, given) => hasOnly(given, ['row', 'flag', 'on']) && isIndex(given.row) && isText(given.flag) && typeof given.on === 'boolean'
-    ? { input, row: given.row, flag: given.flag, on: given.on } : undefined,
-  (input, given) => hasOnly(given, ['add_row']) && given.add_row === true ? { input, add_row: true } : undefined,
-  (input, given) => hasOnly(given, ['remove_row']) && isIndex(given.remove_row) ? { input, remove_row: given.remove_row } : undefined,
-  (input, given) => hasOnly(given, ['pick', 'on']) && isIndex(given.pick) && typeof given.on === 'boolean'
-    ? { input, pick: given.pick, on: given.on } : undefined,
-  (input, given) => hasOnly(given, ['rename', 'text']) && isText(given.text) && isAddress(given.rename)
-    ? { input, rename: { address: given.rename.address }, text: given.text } : undefined,
-  (input, given) => hasOnly(given, ['put_back']) && isText(given.put_back) ? { input, put_back: given.put_back } : undefined,
-  (input, given) => hasOnly(given, ['judge', 'text']) && isText(given.text) && isAddress(given.judge)
-    ? { input, judge: { address: given.judge.address }, text: given.text } : undefined,
-];
+const SHAPES: Shape[] = [textEditOf, partEditOf, flagEditOf, addRowEditOf, removeRowEditOf, pickEditOf, renameEditOf, putBackEditOf, judgeEditOf];
+
+function textEditOf(input: string, given: Record<string, unknown>): TextEdit | undefined {
+  return hasOnly(given, ['text']) && isText(given.text) ? { input, text: given.text } : undefined;
+}
+
+function partEditOf(input: string, given: Record<string, unknown>): PartEdit | undefined {
+  return hasOnly(given, ['row', 'part', 'text']) && isIndex(given.row) && isText(given.part) && isText(given.text)
+    ? { input, row: given.row, part: given.part, text: given.text } : undefined;
+}
+
+function flagEditOf(input: string, given: Record<string, unknown>): FlagEdit | undefined {
+  return hasOnly(given, ['row', 'flag', 'on']) && isIndex(given.row) && isText(given.flag) && typeof given.on === 'boolean'
+    ? { input, row: given.row, flag: given.flag, on: given.on } : undefined;
+}
+
+function addRowEditOf(input: string, given: Record<string, unknown>): AddRowEdit | undefined {
+  return hasOnly(given, ['add_row']) && given.add_row === true ? { input, add_row: true } : undefined;
+}
+
+function removeRowEditOf(input: string, given: Record<string, unknown>): RemoveRowEdit | undefined {
+  return hasOnly(given, ['remove_row']) && isIndex(given.remove_row) ? { input, remove_row: given.remove_row } : undefined;
+}
+
+function pickEditOf(input: string, given: Record<string, unknown>): PickEdit | undefined {
+  return hasOnly(given, ['pick', 'on']) && isIndex(given.pick) && typeof given.on === 'boolean'
+    ? { input, pick: given.pick, on: given.on } : undefined;
+}
+
+function renameEditOf(input: string, given: Record<string, unknown>): RenameEdit | undefined {
+  return hasOnly(given, ['rename', 'text']) && isText(given.text) && isAddress(given.rename)
+    ? { input, rename: { address: given.rename.address }, text: given.text } : undefined;
+}
+
+function putBackEditOf(input: string, given: Record<string, unknown>): PutBackEdit | undefined {
+  return hasOnly(given, ['put_back']) && isText(given.put_back) ? { input, put_back: given.put_back } : undefined;
+}
+
+function judgeEditOf(input: string, given: Record<string, unknown>): JudgeEdit | undefined {
+  return hasOnly(given, ['judge', 'text']) && isText(given.text) && isAddress(given.judge)
+    ? { input, judge: { address: given.judge.address }, text: given.text } : undefined;
+}
 
 // hasOnly says whether the value has the keys named, and `input`, and no others.
 function hasOnly(given: Record<string, unknown>, keys: string[]): boolean {
@@ -146,10 +172,11 @@ export function serverEditOf(edit: PageEdit): Record<string, unknown> {
 // 1. a text of an input replaces an earlier waiting text of the same input (only the last
 //    counts, and no row or box is counted by it);
 // 2. any other edit replaces the last waiting edit when both set the same cell, tick box, name
-//    or judgement (the person is still typing in it); else it waits behind the rest, in order,
-//    because the rows after a row added or removed are counted from the form as it was left.
-// Example: typing `a`, `ab` in one cell while a reply is out keeps one edit with `ab`; typing in
-// a cell, removing a row, then typing in that cell again keeps all three.
+//    or judgement (the person is still typing in it); else it waits behind the rest, in order.
+// A row edit waiting was made on the form shown, and no edit that shifts that input's rows waits
+// ahead of it: the model locks the input from the moment such an edit is taken (generateModel.ts,
+// `lockedBy`), so the row numbers a waiting edit carries are the server's when it is sent.
+// Example: typing `a`, `ab` in one cell while a reply is out keeps one edit with `ab`.
 export function waitingWith(waiting: PageEdit[], edit: PageEdit): PageEdit[] {
   if (isTextEdit(edit)) return [...waiting.filter(each => !(isTextEdit(each) && each.input === edit.input)), edit];
   const last = waiting.at(-1);

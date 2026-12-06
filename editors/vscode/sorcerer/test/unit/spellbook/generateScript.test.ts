@@ -308,3 +308,12 @@ test('a_draw_with_a_row_added_keeps_the_cell_being_typed_in_and_updates_the_boxe
   assert.equal(window.document.querySelectorAll('tbody tr').length, 3);
   assert.equal(boxOf(window, { input: 'fields', row: 0, flag: 'unique' }).checked, false, 'a box takes the server\'s state');
 });
+
+test('the_page_puts_the_focus_on_the_cell_the_view_model_names_and_tells_a_cell_focus', () => {
+  const view = fixtureView('spellbook_rows/plain');
+  const { window, posted } = page({ ...view, focus: 'fields', focusCell: 'box:1:name' });
+  assert.equal(window.document.activeElement, boxOf(window, { input: 'fields', row: 1, part: 'name' }));
+  const first = boxOf(window, { input: 'fields', row: 0, part: 'name' });
+  first.focus();
+  assert.deepEqual(posted.slice(-2), [{ focus: 'fields' }, { cell: 'box:0:name' }]);
+});

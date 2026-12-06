@@ -231,7 +231,7 @@ class OpenWindow {
     const form = formHtml(view);
     if (form === this.posted) return;
     this.posted = form;
-    void this.panel.webview.postMessage({ form, focus: view.focus });
+    void this.panel.webview.postMessage({ form, focus: view.focus, cell: view.focusCell });
   }
 
   // shownAgain draws the whole page from the state when the panel comes back on screen: the

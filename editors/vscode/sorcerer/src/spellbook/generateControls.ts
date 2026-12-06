@@ -226,12 +226,35 @@ function optionsOf(choices: Choice[], value: string, mayBeEmpty: boolean): Optio
 // Example: items add_entry (new) and log_set (made) with the value `add_entry` are ticked
 // both, the second disabled.
 export function picksView(input: string, items: FormPick[], value: string): PickView[] {
-  const ticked = value.split(',').map(name => name.trim()).filter(name => name !== '');
+  const ticked = value.split(',').map(name => wordsOf(name.trim())).filter(words => words.length > 0);
   return items.map((item, index) => ({
     name: item.name, label: item.label, state: item.state,
-    made: item.state === 'made', checked: item.state === 'made' || ticked.includes(item.name),
+    made: item.state === 'made', checked: item.state === 'made' || ticked.some(words => sameWords(words, wordsOf(item.name))),
     edit: { input, pick: index },
   }));
+}
+
+// wordsOf is a name's words in lower case, however it is written: `_`, `-` and spaces separate
+// words, and so does a capital letter after a small one or a digit (`HTTPServer` is http,
+// server), as the server compares names (`name_forms.rs`).
+// Example: `AddEntry`, `add_entry` and `add-entry` are all `add`, `entry`; `addentry` is one word.
+function wordsOf(name: string): string[] {
+  return name.split(/[_\- ]/).flatMap(caseWords).map(word => word.toLowerCase());
+}
+
+function caseWords(piece: string): string[] {
+  const chars = [...piece];
+  const startsWord = (i: number): boolean => {
+    const [before, here, next] = [chars[i - 1], chars[i], chars[i + 1]];
+    const isUpper = (c: string | undefined) => c !== undefined && c !== c.toLowerCase();
+    const isLower = (c: string | undefined) => c !== undefined && c !== c.toUpperCase();
+    return isUpper(here) && (isLower(before) || /[0-9]/.test(before) || (isUpper(before) && isLower(next)));
+  };
+  return chars.reduce<string[]>((words, char, i) => (words.length > 0 && !startsWord(i) ? [...words.slice(0, -1), words[words.length - 1] + char] : [...words, char]), []);
+}
+
+function sameWords(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((word, i) => word === b[i]);
 }
 
 // ---- tables ----
@@ -250,7 +273,7 @@ function tableView(input: string, table: FormTable): TableView {
     ...putBackOf(input, table),
     columns: table.columns.map(column => ({
       address: column.address, name: column.name, note: column.note,
-      kind: `${column.shown}${column.nullable ? '?' : ''}${column.target ? ` → ${column.target}` : ''}`,
+      kind: columnKindText(column),
       edit: { input, rename: { address: column.address } },
       ...putBackOf(input, column),
     })),
@@ -272,12 +295,22 @@ function putBackOf(input: string, named: { address: string; status: string }): {
 function recordLines(record: FormRecord | null | undefined): string[] {
   if (!record) return [];
   const first = recordText(record);
-  const dropped = (record.dropped ?? []).length > 0 ? [`Left out of the record: ${(record.dropped ?? []).join(', ')}`] : [];
-  return [first, ...dropped];
+  const dropped = record.dropped ?? [];
+  return [first, ...(dropped.length > 0 ? [leftOutOfRecordText(dropped)] : [])];
 }
 
 function recordText(record: FormRecord): string {
   if (record.age === 'none') return `No record yet: ${record.path}`;
   if (record.age === 'current') return `Record: ${record.path}`;
   return `Record not used (${record.age}): ${record.path}${record.why ? `. ${record.why}` : ''}`;
+}
+
+// columnKindText is a column's kind as the screen shows it: `int`, `text?` (may be empty),
+// `ref → users` (points to a table).
+function columnKindText(column: FormColumn): string {
+  return `${column.shown}${column.nullable ? '?' : ''}${column.target ? ` → ${column.target}` : ''}`;
+}
+
+function leftOutOfRecordText(dropped: string[]): string {
+  return `Left out of the record: ${dropped.join(', ')}`;
 }

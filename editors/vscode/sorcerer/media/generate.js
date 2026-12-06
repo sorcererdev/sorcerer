@@ -18,6 +18,7 @@
     if (element.dataset.filter !== undefined) return 'filter';
     return undefined;
   };
+  const cellOf = key => key ? [...main.querySelectorAll('[data-key]')].find(element => element.dataset.key === key && element.dataset.input !== undefined) : undefined;
   const fieldOf = key => [...main.querySelectorAll('[data-input], [data-filter]')].find(element => keyOf(element) === key);
 
   const isTickBox = element => element.tagName === 'INPUT' && element.type === 'checkbox';
@@ -54,6 +55,7 @@
   main.addEventListener('focusin', event => {
     if (focusingQuietly || !event.target.dataset || event.target.dataset.input === undefined) return;
     post({ focus: event.target.dataset.input });
+    if (event.target.dataset.key !== undefined) post({ cell: event.target.dataset.key });
   });
 
   main.addEventListener('click', event => {
@@ -146,23 +148,23 @@
 
   // draw patches the new form in; when that replaced the focused field (a menu that became a
   // text box), the focus goes to the field of the same input, else to the one the extension holds.
-  const draw = (html, focus) => {
+  const draw = (html, focus, cell) => {
     const fresh = document.createElement('main');
     fresh.innerHTML = html;
     patchChildren(main, fresh);
     if (main.contains(document.activeElement)) return;
-    const field = fieldOf(`input:${focus}`) || fieldOf('filter');
+    const field = cellOf(cell) || fieldOf(`input:${focus}`) || fieldOf('filter');
     if (field) focusQuietly(field);
   };
 
   window.addEventListener('message', event => {
     const message = event.data;
-    if (message && typeof message.form === 'string') draw(message.form, message.focus);
+    if (message && typeof message.form === 'string') draw(message.form, message.focus, message.cell);
   });
 
   // On load (the first draw, and each time the panel is shown again) the focus goes where the
   // extension kept it; when it held none, the field focused is told once.
-  const first = fieldOf(`input:${main.dataset.focus}`) || fieldOf('filter') || main.querySelector('[data-input]');
+  const first = cellOf(main.dataset.focusCell) || fieldOf(`input:${main.dataset.focus}`) || fieldOf('filter') || main.querySelector('[data-input]');
   if (first) focusQuietly(first);
   if (first && first.dataset.input !== undefined && first.dataset.input !== main.dataset.focus) post({ focus: first.dataset.input });
 })();

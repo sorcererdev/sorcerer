@@ -33,7 +33,7 @@ export function pageHtml(view: ViewModel, nonce: string, cspSource: string, scri
     '<title>Generate</title>',
     '</head>',
     '<body>',
-    `<main id="generate" data-focus="${escaped(view.focus ?? '')}">${formHtml(view)}</main>`,
+    `<main id="generate" data-focus="${escaped(view.focus ?? '')}" data-focus-cell="${escaped(view.focusCell ?? '')}">${formHtml(view)}</main>`,
     `<script nonce="${escaped(nonce)}" src="${escaped(scriptUri)}"></script>`,
     '</body>',
     '</html>',
@@ -82,12 +82,18 @@ function hasLabelledBox(input: InputView): boolean {
 }
 
 function controlHtml(input: InputView, id: string): string {
-  if (input.rows) return rowsHtml(input, input.rows);
-  if (input.picks) return picksHtml(input, input.picks);
-  if (input.tables) return tablesHtml(input, input.tables);
+  if (input.rows) return lockable(input, rowsHtml(input, input.rows));
+  if (input.picks) return lockable(input, picksHtml(input, input.picks));
+  if (input.tables) return lockable(input, tablesHtml(input, input.tables));
   const shared = `id="${id}" data-input="${escaped(input.name)}" data-edit="${escaped(JSON.stringify(input.edit))}"${input.problem ? ' class="has-problem"' : ''}`;
   if (input.control === 'menu') return `<select ${shared}>${(input.choices ?? []).map(optionHtml).join('')}</select>`;
   return `<input id="${id}" type="text" data-input="${escaped(input.name)}" data-edit="${escaped(JSON.stringify(input.edit))}" value="${escaped(input.value)}"${input.problem ? ' class="has-problem"' : ''}>`;
+}
+
+// lockable is a rows, tick boxes or tables control in a fieldset that disables every control in
+// it while the input is locked (an edit that shifts its rows is out).
+function lockable(input: InputView, html: string): string {
+  return `<fieldset class="many" data-key="many"${input.locked ? ' disabled' : ''}>${html}</fieldset>`;
 }
 
 // ---- a list's rows ----
@@ -120,7 +126,7 @@ function cellBoxHtml(input: InputView, cell: CellView, row: number): string {
   const shared = `data-input="${escaped(input.name)}" data-key="box:${row}:${escaped(cell.part)}" data-edit="${editAttribute(cell.edit)}" aria-label="${escaped(cell.label)}"`
     + (cell.problem ? ` class="has-problem" title="${escaped(cell.problem)}"` : '');
   if (cell.options) return `<select ${shared}>${cell.options.map(optionViewHtml).join('')}</select>`;
-  const list = `suggest-${row}-${escaped(cell.part)}`;
+  const list = `suggest-${escaped(input.name)}-${row}-${escaped(cell.part)}`;
   const suggest = cell.suggestions ? `<datalist id="${list}">${cell.suggestions.map(word => `<option value="${escaped(word)}"></option>`).join('')}</datalist>` : '';
   return `<input type="text" ${shared} value="${escaped(cell.value)}"${cell.suggestions ? ` list="${list}"` : ''}>${suggest}`;
 }

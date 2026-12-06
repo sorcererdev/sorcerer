@@ -1806,8 +1806,15 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   server built from every edit so far, two edits are never out together: one made while a form
   reply is out waits in `unsent` (`waitingWith`: a later text of the same input replaces a
   waiting one, any other edit only the last waiting one when both set the same cell, box, name
-  or judgement, because rows are counted from the form as it was left and the order must keep),
-  and when the
+  or judgement, and the order is kept). An edit that shifts a table's rows (a row added or removed,
+  a name put back) locks its input (`locked`, `lockedBy`) from the moment it is taken until a form
+  is drawn: the input is drawn in a disabled `<fieldset>`, and any other edit of it is dropped
+  (`isRefusedWhileLocked`), so a double click on Remove sends one edit and no edit carries a row
+  number the server no longer has. A text edit locks the tick boxes the same way (their items
+  follow the root). A cell or tick edit made before the shifting one stays queued ahead of it
+  with the numbers of the form shown. When the server refuses an edit (a stop), `refused` draws
+  the last good form (`latest`, the last reply taken even when it was not drawn), shows the
+  sentence and keeps the edits waiting behind it, sent with the `given` of that reply. When the
   reply comes its `given` is taken, its form is not drawn (the person has typed since), and
   `nextCall` sends the waiting edit with that `given`. An Apply before the plan of the form shown
   waits (`applyWanted`) and an edit drops it; a form that stopped applies nothing, and `planFor`
@@ -1829,7 +1836,10 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   `<datalist>` for a part's `suggest`), `picksHtml` and `tablesHtml` (a text box for each table
   and column name, **put back** only where the status is `renamed` or `from the record`, a menu for
   each judgement), from the view parts `generateControls.ts` makes of the server's `parts`,
-  `flags`, `items`, `record` and `tables` (`rowsView`, `picksView`, `tablesView`). Their unit
+  `flags`, `items`, `record` and `tables` (`rowsView`, `picksView`, `tablesView`; a pick is
+  ticked when a name of the comma text has the same words as its name, `wordsOf`, as the server's
+  `same_name`). The focus is kept to the cell (`focusCell`, the control's `data-key`), so a panel
+  shown again puts it back in the cell it was in. Their unit
   tests read the replies kept under `test/fixtures/spellbook_rows/`, `spellbook_picks/` and
   `spellbook_tables/` (captured from the 4a server; the tables are sorcerer.nvim's seven).
 - `media/generate.js` only wires DOM events to messages and patches the form it is sent into
