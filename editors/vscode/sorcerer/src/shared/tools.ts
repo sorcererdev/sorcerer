@@ -77,8 +77,15 @@ const COMMAND_PREFIXES: Record<Tool, readonly string[]> = {
 // `spellbook.undoLast`.
 export function commandsOf(tool: Tool, contributed: readonly string[]): string[] {
   const registeredWhateverStarts = undoLastCommands(byTool(() => false));
-  return contributed.filter(command =>
-    COMMAND_PREFIXES[tool].some(prefix => command.startsWith(prefix)) && !registeredWhateverStarts.includes(command));
+  return contributed.filter(command => toolOfCommand(command) === tool && !registeredWhateverStarts.includes(command));
+}
+
+// toolOfCommand is the tool a command id belongs to, by how the id starts, or undefined for an id
+// of no one tool.
+//
+// Example: `sorcerer.status.show` is spellbook's; `sorcerer.keys` is no tool's.
+export function toolOfCommand(command: string): Tool | undefined {
+  return TOOLS.find(tool => COMMAND_PREFIXES[tool].some(prefix => command.startsWith(prefix)));
 }
 
 // notStartedCommands is each command that answers with why its tool is not running: the commands

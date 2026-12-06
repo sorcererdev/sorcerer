@@ -231,10 +231,12 @@ what a line offers.
   scry's two keys that are no code action are `src/scry/reviewKeys.ts`: review this file now
   sends `scry.review` to the folder's client, list findings opens Problems.
   `sorcerer.keys` (`ctrl+m h`, `ctrl+m shift+/`) is the key list: `src/keyList.ts`
-  `keyListItems(manifest)` (pure) groups every `contributes.keybindings` entry by the tool its
-  command's id starts with (general, scry, conjure, spellbook, lackey; a key acting in the
-  `spellbook-tests` document is spellbook's) in manifest order, with the command's title and,
-  from a `when` that limits it (`focusedView == …`, the results document), where it works;
+  `keyListItems(manifest, platform)` (pure) groups every `contributes.keybindings` entry by its
+  command's tool (`toolOfCommand` in `src/shared/tools.ts`, so the status view's
+  `sorcerer.status.*` keys are spellbook's; general, scry, conjure, spellbook, lackey; a key acting
+  in the `spellbook-tests` document is spellbook's) in manifest order, labelled with its `mac`
+  chord on macOS where it has one, with the command's title and, from a `when` that limits it
+  (`focusedView == …`, the results document), where it works;
   `src/keyListCommand.ts` shows it in a quick pick, and later keys appear with no code.
   `sorcerer.checkSetup` is `src/setupCheckCommand.ts`: for each tool `setupHeaderText` says the
   binary or why none runs, and `doctorRuns` (`src/shared/setupCheck.ts`, pure) names the
