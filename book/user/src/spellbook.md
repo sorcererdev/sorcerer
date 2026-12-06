@@ -658,7 +658,7 @@ beside it")`; `cancel_table__test.py` calls it with `todo_field="1"` and runs re
 filled. `spellbook holes` lists four places (`field` is in both files), and three once you have
 replaced the `handle` line. Undo that edit, so the placeholder is back, and the hole is listed again
 (and counted in the status), wherever in the file it now stands: a hole is open whenever its
-placeholder is there. A hole is forgotten only when its file is deleted or renamed.
+placeholder is there.
 
 The Rust `command` writes `src/booking/commands/cancel_table.rs` the same way, its `handle` body a
 `todo!("hole handle: …")`. Its `pub mod cancel_table;` line in `commands/mod.rs` is the `modules`

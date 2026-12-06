@@ -243,7 +243,7 @@ fn holes_lists_four_places_then_three() {
 }
 
 #[test]
-fn a_hole_whose_file_is_gone_is_forgotten_with_it() {
+fn a_hole_whose_file_is_briefly_gone_comes_back_with_it() {
     let dir = bistro_project();
     run(
         dir.path(),
@@ -255,7 +255,7 @@ fn a_hole_whose_file_is_gone_is_forgotten_with_it() {
     assert!(out.ends_with("1 open hole\n"), "{out}");
     std::fs::write(dir.path().join(MAIN), kept).unwrap();
     let (_, out, _) = run(dir.path(), &["holes"]);
-    assert!(out.ends_with("1 open hole\n"), "{out}");
+    assert!(out.ends_with("4 open holes\n"), "{out}");
 }
 
 #[test]

@@ -538,8 +538,9 @@ one. A list
    rows of the same file, name and placeholder to the one recorded nearer to it, so neighbours
    with the same text do not pull each other onto one line. `holes.json` is rewritten by
    `still_saved`: each open hole at its new line, a filled hole as it was (it is judged again on
-   every look, so undoing a fill opens it again, wherever the text has drifted to), and no row
-   whose file is gone. Otherwise rows leave when a generation writes their file whole or places the
+   every look, so undoing a fill opens it again, wherever the text has drifted to) and a hole
+   whose file is missing as it was (a stash or branch switch may bring the file back; it is not
+   listed meanwhile). Rows leave when a generation writes their file whole or places the
    same hole name in the same file again (`holes_after_generation`).
 
 ## A fix, end to end

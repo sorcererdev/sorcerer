@@ -38,8 +38,8 @@ pub fn holes_still_open(
 /// `spellbook holes` and the editor's marks do. The saved holes are rewritten, under the store's
 /// lock, with each open one at its current line. A filled hole stays saved, so putting its
 /// placeholder back (undo in the editor) opens it again on the next look, wherever in the file it
-/// is by then. A hole whose file is gone (deleted or renamed) is dropped: it can never be open
-/// again.
+/// is by then. A hole whose file is missing stays too (a stash or a branch switch may bring the
+/// file back).
 ///
 /// Example: after `new command`, filling `handle` leaves `field` (twice) and `type` open, and
 /// `holes.json` still lists `handle`; undoing the fill lists it again.
@@ -97,14 +97,13 @@ fn looked_at_all(
 }
 
 /// The saved holes to keep: each open one at its new line, a filled one as it was (its
-/// placeholder may come back), and none whose file is not there any more.
+/// placeholder may come back), and one whose file is missing as it was (the file may come back).
 fn still_saved(looked: Vec<(OpenHole, Looked)>) -> Vec<OpenHole> {
     looked
         .into_iter()
-        .filter_map(|(hole, looked)| match looked {
-            Looked::Open(now) => Some(*now),
-            Looked::FileMissing => None,
-            Looked::Gone | Looked::Unreadable | Looked::OutOfScope => Some(hole),
+        .map(|(hole, looked)| match looked {
+            Looked::Open(now) => *now,
+            _ => hole,
         })
         .collect()
 }

@@ -415,16 +415,6 @@ fn undoing_a_fill_after_the_file_grew_by_more_than_twenty_lines_opens_the_hole_a
     assert_eq!(names, ["field", "type", "handle", "field"]);
 }
 
-#[test]
-fn a_deleted_file_leaves_holes_json() {
-    let (dir, rig) = generated();
-    std::fs::remove_file(dir.path().join(TEST)).unwrap();
-    open_after(&rig, None);
-    let saved = rig.apply_rig().holes.read().unwrap();
-    assert!(saved.iter().all(|hole| hole.file != TEST), "{saved:?}");
-    assert_eq!(saved.len(), 3);
-}
-
 fn neighbour(line: u32) -> spellbook::domain::record::OpenHole {
     spellbook::domain::record::OpenHole {
         generation: "g".into(),
