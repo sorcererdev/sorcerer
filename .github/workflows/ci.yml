@@ -150,7 +150,7 @@ jobs:
       - if: matrix.os == 'windows-latest'
         run: npm run test:e2e
         env:
-          SORCERER_E2E_SUITES: scry-download,conjure,spellbook,status,lackey
+          SORCERER_E2E_SUITES: scry-download,conjure,spellbook,model,status,lackey
       - if: matrix.os == 'ubuntu-latest'
         run: npm run package
       - if: matrix.os == 'ubuntu-latest'

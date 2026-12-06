@@ -150,6 +150,21 @@ the grey `⟳ scry: reviewing…` after a unit's first line is the extension's (
 theme's `editorCodeLens.foreground` colour, italic, so a theme can change it), with a spinning
 `$(sync~spin)` in the status bar while it is drawn.
 
+**The looks of scry's findings.** Each line with a scry finding has a small icon in the gutter by
+its kind (`!` a bug, `?` an assumption, `§` a convention, `~` a design remark, `•` anything
+else; a small grey dot instead, whatever the kind, when the code changed since the review) and, after the line, the
+finding's first sentence in the theme's own colour for its kind (error for a bug, warning for an
+assumption or a design remark, information for a convention), cut to 60 characters with `…`.
+A gutter icon is an image and cannot take a theme colour, so each icon comes in a light and a
+dark form in VS Code's default colours; the words do follow your theme. A line with two findings
+shows the first one. A spellbook rule finding has a `≡` in the gutter, in the colour of its
+severity. Two settings switch the looks, and apply at once:
+
+| setting | default | what it does |
+|---|---|---|
+| `sorcerer.scry.signs` | `true` | the gutter icons |
+| `sorcerer.scry.text` | `true` | the first sentence after the line; turn it off when Error Lens or another extension shows the finding there too, or you see it twice |
+
 **Moving from the four extensions.** Up to 0.16 each tool was an extension of its own
 (`sorcererdev.scry`, `sorcererdev.conjure`, `sorcererdev.spellbook`, `sorcererdev.lackey`). Each of
 those now updates to an empty extension, *Scry (moved to Sorcerer)* and so on, which runs nothing
@@ -207,6 +222,15 @@ Both editors have the same keys: under `<leader>m` in Neovim and after `ctrl+m` 
 grouped by product, one letter each: `s` scry, `c` conjure, `b` spellbook, `l` lackey. With
 which-key installed in Neovim, each group shows under its product's name; in VS Code's Command
 Palette each command's category is its product (**scry: Why is this flagged?**).
+
+In VS Code `ctrl+m h` (also `ctrl+m shift+/`, which is `ctrl+m ?` on a US keyboard; `ctrl+m h` is
+the one that works on every layout) is **Sorcerer: Show the keys**: a quick pick of every key of
+the extension, grouped by tool, each with what it does and, for a key that works in one place only,
+where (`in the test results`). Choosing one runs it, except a key that works in one place only, which says where to press it. The key list works while the cursor is in an editor, like the other `ctrl+m` chords. The list is built from the extension's own
+table of keys, so it never disagrees with the keys. **Sorcerer: Check the setup** writes to the
+`Sorcerer` output channel which program each tool runs, or why it does not (off, not found,
+blocked by an old extension), and what `scry doctor`, `conjure doctor`, `spellbook doctor` and
+`lackey doctor` print in the folder, for each tool that runs.
 
 | Neovim | VS Code | does | tool |
 |---|---|---|---|

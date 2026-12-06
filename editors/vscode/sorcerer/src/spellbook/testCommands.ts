@@ -3,7 +3,7 @@ import { ExecuteCommandRequest, type LanguageClient } from 'vscode-languageclien
 import { settingOf } from '../shared/settings';
 import { placesAction, type TestsForAnswer } from './testPlaces';
 import {
-  applyNotification, Coalescer, documentText, EMPTY_RESULTS, foldsOf, fromResults, linksOf, rangesByRole, ROLES, type ResultLine, type ResultsModel,
+  applyNotification, Coalescer, documentText, EMPTY_RESULTS, foldsOf, fromResults, linkOnLine, linksOf, rangesByRole, ROLES, type ResultLine, type ResultsModel,
   type Role, type TestRunNotification,
 } from './testView';
 
@@ -54,6 +54,7 @@ export function registerTests(context: vscode.ExtensionContext, clientFor: (fold
   command('spellbook.stopTests', () => tests.stop());
   command('spellbook.goToTests', () => tests.goToTests());
   command('spellbook.showTestResults', () => tests.showResults());
+  command('sorcerer.tests.goTo', () => results.goToLine());
   // every listen is a new source: a restarted client starts its run numbers again
   let sources = 0;
   return {
@@ -134,6 +135,16 @@ class ResultsDocument implements vscode.TextDocumentContentProvider, vscode.Docu
 
   visible(): vscode.TextEditor | undefined {
     return vscode.window.visibleTextEditors.find(e => e.document.uri.toString() === RESULTS.toString());
+  }
+
+  // goToLine opens the place the cursor's line links to (`⏎` in the results document); a line
+  // with no link does nothing
+  async goToLine(): Promise<void> {
+    const editor = this.visible();
+    const link = editor && vscode.window.activeTextEditor === editor && linkOnLine(this.model.lines, editor.selection.active.line);
+    if (!link) return;
+    const at = new vscode.Position(link.targetLine - 1, 0);
+    await vscode.window.showTextDocument(vscode.Uri.parse(link.uri), { selection: new vscode.Range(at, at) });
   }
 
   provideTextDocumentContent(): string {
