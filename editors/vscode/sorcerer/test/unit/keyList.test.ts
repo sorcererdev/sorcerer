@@ -1,0 +1,63 @@
+import * as assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { keyListItems, type Manifest } from '../../src/keyList';
+
+// the tests run from out/test/unit: the extension's folder is three up
+const manifest: Manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'package.json'), 'utf8'));
+
+const small: Manifest = {
+  contributes: {
+    commands: [
+      { command: 'lackey.keys.do', title: 'Do this' },
+      { command: 'scry.keys.why', title: 'Why is this flagged?' },
+      { command: 'sorcerer.keys', title: 'Show the keys' },
+      { command: 'spellbook.testAgain', title: 'Test again' },
+      { command: 'conjure.keys.here', title: 'Conjure' },
+    ],
+    keybindings: [
+      { command: 'lackey.keys.do', key: 'ctrl+m a', when: 'editorTextFocus' },
+      { command: 'scry.keys.why', key: 'ctrl+m w', when: 'editorTextFocus' },
+      { command: 'scry.keys.why', key: 'ctrl+m s w', when: 'editorTextFocus' },
+      { command: 'sorcerer.keys', key: 'ctrl+m h' },
+      { command: 'conjure.keys.here', key: 'ctrl+m n', when: 'editorTextFocus' },
+      { command: 'spellbook.testAgain', key: 'r', when: "resourceScheme == 'spellbook-tests' && editorTextFocus" },
+      { command: 'workbench.action.closeActiveEditor', key: 'q', when: "resourceScheme == 'spellbook-tests' && editorTextFocus" },
+    ],
+  },
+};
+
+test('every_ctrl_m_binding_is_listed_once_with_its_title', () => {
+  const items = keyListItems(manifest).filter(item => 'command' in item);
+  const listed = items.map(item => `${(item as { command: string }).command} ${(item as { label: string }).label}`);
+  const bound = manifest.contributes.keybindings.filter(k => k.key.startsWith('ctrl+m ')).map(k => `${k.command} ${k.key}`);
+  for (const binding of bound) assert.equal(listed.filter(l => l === binding).length, 1, binding);
+  const why = items.find(item => 'label' in item && item.label === 'ctrl+m s w');
+  assert.deepEqual(why, { label: 'ctrl+m s w', description: 'Why is this flagged?', command: 'scry.keys.why' });
+});
+
+test('groups_come_in_tool_order_with_separators', () => {
+  const items = keyListItems(small);
+  assert.deepEqual(items.map(item => ('separator' in item ? `-- ${item.separator}` : item.label)), [
+    '-- general', 'ctrl+m h',
+    '-- scry', 'ctrl+m w', 'ctrl+m s w',
+    '-- conjure', 'ctrl+m n',
+    '-- spellbook', 'r', 'q',
+    '-- lackey', 'ctrl+m a',
+  ]);
+});
+
+test('a_when_limited_key_says_where', () => {
+  const items = keyListItems(small);
+  const again = items.find(item => 'label' in item && item.label === 'r');
+  assert.deepEqual(again, { label: 'r', description: 'Test again (in the test results)', command: 'spellbook.testAgain' });
+  const close = items.find(item => 'label' in item && item.label === 'q');
+  assert.equal((close as { description: string }).description, 'Close active editor (in the test results)');
+  const view = keyListItems({ contributes: { commands: [{ command: 'spellbook.status.run', title: 'Run' }],
+    keybindings: [{ command: 'spellbook.status.run', key: 'r', when: 'focusedView == spellbook.status' }] } });
+  assert.equal((view[1] as { description: string }).description, 'Run (in the status view)');
+  const status = keyListItems(manifest).filter(item => 'command' in item && item.command.startsWith('sorcerer.status.') && item.label !== 'ctrl+m m' && item.label !== 'ctrl+m b m');
+  assert.ok(status.length > 0, 'the status keys are listed');
+  for (const item of status) assert.match((item as { description: string }).description, /\(in the status view\)$/, JSON.stringify(item));
+});

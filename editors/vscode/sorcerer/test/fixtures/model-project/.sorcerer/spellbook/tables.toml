@@ -1,0 +1,48 @@
+[kinds.text]
+suffix  = ""
+sqlite  = "TEXT"
+rust    = "String"
+accepts = "&str"
+sample  = "String::new()"
+
+[kinds.int]
+suffix  = ""
+sqlite  = "INTEGER"
+rust    = "i64"
+accepts = "i32 u32 i16 u16 u8 u64 usize"
+sample  = "5"
+
+[kinds.float]
+suffix  = ""
+sqlite  = "REAL"
+rust    = "f64"
+accepts = "f32"
+sample  = "82.5"
+
+[kinds.bool]
+suffix  = ""
+sqlite  = "INTEGER"
+rust    = "bool"
+accepts = ""
+sample  = "true"
+
+[kinds.date]
+suffix  = ""
+sqlite  = "TEXT"
+rust    = "time::Date"
+accepts = ""
+sample  = "time::macros::date!(2026 - 11 - 27)"
+
+[kinds.user]
+suffix  = "_id"
+sqlite  = "INTEGER"
+rust    = ""
+accepts = ""
+sample  = ""
+
+[kinds.ref]
+suffix  = "_id"
+sqlite  = "TEXT"
+rust    = ""
+accepts = ""
+sample  = ""

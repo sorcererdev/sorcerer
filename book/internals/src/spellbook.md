@@ -1105,6 +1105,16 @@ crate on disk missed every `mod` line until the person found and saved them (fri
 still lands every changed file in the editor (`land_in_the_editor`): its own file carries the
 version the editor gave.
 
+`spellbook.model` in VS Code is the extension's own command (`src/spellbook/modelDocument.ts`;
+`OWN_COMMANDS` in `start.ts` keeps the client from registering the server's one): the code action
+"what I read" runs it with `[path, true]`, and the handler asks the server again with `show =
+false`, so no message appears, and `modelDocument` (`modelView.ts`, pure) makes the text: the
+`lines`, a blank line, `problems:` and each problem indented, with the problem lines kept for the
+warning colour; a `not_aggregate` or `stop` is a sentence. The text is served as the read-only
+document `spellbook-model:/what spellbook read in <name>`, opened beside the code. Its e2e case
+runs on `test/fixtures/model-project/` (a `model.toml`, `tables.toml` and one aggregate), in its
+own `model` suite of `test/e2e/run.ts`.
+
 The VS Code side is `editors/vscode/sorcerer/src/spellbook/`, part of the one extension (see
 [Editor keys](lsp.md#editor-keys) for its layout), the same contract in TypeScript; file names
 below are in that folder. `start.ts` (`startSpellbook(context, shared, binary)`) starts one
@@ -1904,6 +1914,8 @@ covered before adding its own (a run of every test, `RunRequest::All`, every fil
 mark), and republishes them; a run that did not end `Passed` or `Failed` changes nothing.
 `FailureMark::of` builds one mark. `forget_changed_failures` (from
 `Server::saved`) keeps a mark only while its test's text has the same fingerprint.
+VS Code draws every line of the view, the keys line too (`testView.ts` `documentText`), and binds
+its letters in the results document (see [Editor keys](lsp.md#editor-keys)).
 `test_stop`, `test_results` (the last run's `results_view` again) and `tests_for`
 (`spellbook.testsFor [{ uri, position?, editorPicks? }]`: one place is shown with
 `show_document`; several open the first unless the editor picks; a missing file is said unless the

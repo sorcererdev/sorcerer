@@ -853,6 +853,24 @@ are under `editors/vscode/sorcerer/`.
   to replace the running file, that one is used), removes the scratch directory, other
   versions' directories and scratch directories over an hour old (`removeLeftovers`), and
   returns the binary's path. A mismatch throws and writes nothing.
+- **The looks**: `src/scry/looks.ts` is pure: `looksOf(diagnostics, width)` makes one `LineLook`
+  (`line`, `type` of `IssueType`, `stale`, `text`) for each line with a `scry` diagnostic, the
+  first one given winning as `signs.lua` draws one sign a line; the code is the type, with
+  `-stale` after it when the code changed since, and any other code is `other`. `firstSentence`
+  is the first line to the first `.`, `!` or `?` and a space, cut to `width - 1` characters and
+  `…`; `test/fixtures/first_sentence.json` holds its cases, taken from sorcerer.nvim's
+  `tests/signs_spec.lua`, and the unit test reads them. `src/scry/scryMarks.ts` draws them:
+  one decoration type for each kind (and stale), whole-line, with a light and a dark SVG
+  gutter icon (`media/scry-<kind>-<light|dark>.svg`) and the words as `after` text in a
+  `ThemeColor` (`editorError.foreground`, `editorWarning.foreground`, `editorInfo.foreground`,
+  `descriptionForeground`, at opacity 0.7). A gutter icon is an image, so it cannot take a
+  theme colour and no API tints a line number: the icons are in VS Code's default colours; only
+  the words follow the theme. `sorcerer.scry.signs` and `sorcerer.scry.text` choose between a
+  set of types with icons and one without, and a change of either redraws at once.
+  `ScryTestApi.looks()` is what was drawn, for the e2e case `a_fake_finding_gets_its_decoration`.
+  The rule mark is `src/spellbook/ruleMarks.ts` with the pure `ruleLooks` in
+  `src/spellbook/marks.ts` (a `spellbook` finding that is not a hole, one look a line, the most
+  severe), icons `media/rule-<severity>-<theme>.svg`.
 - **`src/scry/start.ts`**: `startScry(context, binary)` serves with the binary `activate` found
   (see `toolsToStart`); with none (`sorcerer.scry.enabled` is `on`; `whenInstalled` does not
   start scry at all then), `offerDownload` (not awaited) runs `offered`, which says how the offer ended (an
@@ -867,7 +885,7 @@ are under `editors/vscode/sorcerer/`.
 Tests: `test/unit/scry/` and `test/unit/shared/` (`node --test`: the lookup order, the targets, the sum, the release's two
 layouts, links refused, the size cap, a 503 size check, which offer endings are remembered, a mismatched and a matching download
 against a local `http` server). `test/e2e/run.ts` launches a VS Code per suite
-(`SORCERER_E2E_SUITES`, default all five; scry's are `scry` and `scry-download`), each with its
+(`SORCERER_E2E_SUITES`, default all seven; scry's are `scry` and `scry-download`), each with its
 own `--user-data-dir` and only its own tools `on` (the rest `off`): `scry.test.ts` against
 `test/fake-lsp/fake-lsp` (Python, so ubuntu only; named by the old `scry.path` in the user
 settings of that directory, which proves the old name is still read), and `download.test.ts`, which packs the real
