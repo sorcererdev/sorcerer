@@ -530,8 +530,8 @@ one. A list
    whatever was remembered at its path, so a file deleted by hand and generated again lists each
    hole once.
 5. `open_holes` re-reads each saved place and keeps it at its current line while
-   `still_open` finds it (a short placeholder away from its recorded line only on a line that still holds the pieces of the line it was written in, `HolePlace::frame`, so another method's `()` does not keep a filled hole open); `holes.json` is rewritten with what is still open. A hole whose file is
-   missing is kept (a stash or branch switch may bring it back) but not listed.
+   `still_open` finds it (a short placeholder away from its recorded line only on a line that still holds the pieces of the line it was written in, `HolePlace::frame`, so another method's `()` does not keep a filled hole open); `holes.json` is rewritten with each open hole at its new line. A hole is never forgotten for being filled: it stays saved and is judged again on every look, so undoing a fill opens it again (`with_new_lines`). A hole whose file is
+   missing is kept (a stash or branch switch may bring it back) but not listed. Rows leave only when a generation writes their file whole (`remembered_outside`).
 
 ## A fix, end to end
 
@@ -1627,8 +1627,8 @@ generator (a sequence whose every step is done by hand is told so) (`choices_for
 its record (a record that does not read counts as none) and `generations_elsewhere` (the ids of
 the generations whose root input names another aggregate: `GenerationsForRoots::read` resolves
 each generation of `StatusDeps::generations` once, `elsewhere` filters them per root); (2) `open_holes::holes_still_open`
-once, which looks each saved hole up again and writes nothing (`open_holes`, which forgets the
-filled ones under the store's lock through `HolesStore::change`, is for `spellbook holes`, the
+once, which looks each saved hole up again and writes nothing (`open_holes`, which only moves the open ones to their
+current line under the store's lock through `HolesStore::change`, is for `spellbook holes`, the
 marks and apply); (3) `step_lines` folds over the steps: `step_found` gathers a `StepFound`
 (each `exists` path and whether the view has it, `holes_holding_back`: the holes in
 `covered_files` plus those the step's generator left anywhere unless `generations_elsewhere`

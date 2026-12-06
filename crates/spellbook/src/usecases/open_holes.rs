@@ -37,14 +37,14 @@ pub fn holes_still_open(
     Ok(sorted_open_holes(found))
 }
 
-/// The open holes, in all files or only in the given ones, by file then line, with the filled
-/// ones forgotten: what `spellbook holes` and the editor's marks do. The saved holes are
-/// rewritten, under the store's lock, with what is still open. A hole whose file is missing is
-/// kept (a stash or a branch switch may bring the file back), and when a file was there but
-/// could not be read nothing is forgotten.
+/// The open holes, in all files or only in the given ones, by file then line: what
+/// `spellbook holes` and the editor's marks do. The saved holes are rewritten, under the store's
+/// lock, with each open one at its current line. A filled hole stays saved, so putting its
+/// placeholder back (undo in the editor) opens it again on the next look; a hole whose file is
+/// missing stays too (a stash or a branch switch may bring the file back).
 ///
 /// Example: after `new command`, filling `handle` leaves `field` (twice) and `type` open, and
-/// `holes.json` no longer lists `handle`.
+/// `holes.json` still lists `handle`; undoing the fill lists it again.
 pub fn open_holes(
     deps: &HolesDeps,
     files: Option<&[PathBuf]>,
@@ -68,23 +68,18 @@ pub fn open_holes(
                 _ => None,
             })
             .collect();
-        sorted_open_holes(still_kept(looked))
+        sorted_open_holes(with_new_lines(looked))
     })?;
     Ok(sorted_open_holes(found))
 }
 
-/// The saved holes to keep: each open one at its new line, and every one not looked at or whose
-/// file is not there; all of them as they were when a file could not be read.
-fn still_kept(looked: Vec<(OpenHole, Looked)>) -> Vec<OpenHole> {
-    let every_file_read = !looked
-        .iter()
-        .any(|(_, looked)| matches!(looked, Looked::Unreadable));
+/// Every saved hole, each open one at its new line and the others as they were.
+fn with_new_lines(looked: Vec<(OpenHole, Looked)>) -> Vec<OpenHole> {
     looked
         .into_iter()
-        .filter_map(|(hole, looked)| match (looked, every_file_read) {
-            (_, false) | (Looked::FileMissing | Looked::OutOfScope, _) => Some(hole),
-            (Looked::Open(now), true) => Some(*now),
-            (Looked::Gone | Looked::Unreadable, true) => None,
+        .map(|(hole, looked)| match looked {
+            Looked::Open(now) => *now,
+            _ => hole,
         })
         .collect()
 }

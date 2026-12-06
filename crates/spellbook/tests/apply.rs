@@ -374,11 +374,23 @@ fn a_file_deleted_by_hand_and_written_again_lists_its_holes_once() {
 }
 
 #[test]
-fn open_holes_rewrites_holes_json() {
+fn open_holes_keeps_filled_holes_in_holes_json() {
     let (dir, rig) = generated();
     replace_in(dir.path(), MAIN, "todo_field: object", "id: str");
     open_after(&rig, None);
     let saved = rig.apply_rig().holes.read().unwrap();
     let names: Vec<&str> = saved.iter().map(|hole| hole.name.as_str()).collect();
-    assert_eq!(names, ["handle", "field"]);
+    assert_eq!(names, ["field", "type", "handle", "field"]);
+}
+
+#[test]
+fn undoing_a_fill_opens_the_hole_again() {
+    let (dir, rig) = generated();
+    replace_in(dir.path(), MAIN, "todo_field: object", "id: str");
+    let filled = open_after(&rig, None);
+    assert_eq!(filled.len(), 2, "{filled:?}");
+    replace_in(dir.path(), MAIN, "id: str", "todo_field: object");
+    let undone = open_after(&rig, None);
+    let names: Vec<&str> = undone.iter().map(|(name, _, _)| name.as_str()).collect();
+    assert_eq!(names, ["field", "type", "handle", "field"], "{undone:?}");
 }
