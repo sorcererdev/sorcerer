@@ -310,7 +310,10 @@ impl Server {
             wired,
             &name,
             here.as_deref(),
-            |sources, generator, place| edit_form(sources, generator, given, place, &edit),
+            |sources, generator, place| {
+                let given = given.declared_by(generator);
+                edit_form(sources, generator, given, place, &edit)
+            },
         )
     }
 

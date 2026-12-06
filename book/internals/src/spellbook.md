@@ -849,7 +849,8 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   "values": { "model": "task", "plural": "" } }`: each input edited, as text (a list's comma
   text, a tables input's `address=value` pairs), `""` for one emptied; an input not there was
   never edited, so its default still follows. `FormGiven::read` takes an empty object as the
-  form before any edit and refuses any `version` but `FORM_GIVEN_VERSION` (1) with
+  form before any edit (and an empty list, which is how an empty Lua table arrives, for the
+  whole `given` or its `values`) and refuses any `version` but `FORM_GIVEN_VERSION` (1) with
   `FormGivenStop::AnotherVersion`, which the server answers `{ "stop": "This form was drawn by
   another spellbook: open the generator again." }`, so a later spellbook can change the shape
   and an editor holding an old one is told to start over rather than misread. `plan_inputs`
@@ -872,7 +873,9 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   them `m20261122120000` and `m20261122120000_init`. Once `stamp` is typed `m1`, all three are
   sent (`m1`, `m1_init`, `src/bistro/m1_init.py`). `spellbook.form`'s `inputs` keep only the
   names the generator declares (`FormGiven::from_given(given, generator)`, `Generator::has_input`),
-  so a built-in sent there does not travel in `given`; a `formEdit` of an input the generator
+  and so does the `given` a `formEdit` sends back (`FormGiven::declared_by`, in `commands.rs`
+  `form_edit`), so a built-in sent in either does not travel in `given` and a `timestamp` a
+  client slipped in is not frozen into `plan_inputs`; a `formEdit` of an input the generator
   lacks is a malformed command (`EditRefused::Malformed`, `unknown_input_text`: `the generator
   shape has no input modle`).
 

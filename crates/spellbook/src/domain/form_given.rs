@@ -44,22 +44,37 @@ impl FormGiven {
     /// Example: for `shape`, `{ "model": "task", "project": "other" }` keeps only `model`.
     pub fn from_given(given: &Given, generator: &Generator) -> FormGiven {
         FormGiven {
-            values: given
-                .0
-                .iter()
+            values: given.0.clone(),
+        }
+        .declared_by(generator)
+    }
+
+    /// Only the inputs the generator declares. A `given` sent back is read whole, so a client
+    /// that does not echo it faithfully could add a built-in; held to the declared inputs, a
+    /// `timestamp` in it is not frozen into what is sent to the plan.
+    ///
+    /// Example: for `stamped`, `{ "timestamp": "1", "path": "x" }` keeps only `path`.
+    pub fn declared_by(self, generator: &Generator) -> FormGiven {
+        FormGiven {
+            values: self
+                .values
+                .into_iter()
                 .filter(|(name, _)| generator.has_input(name))
-                .map(|(name, text)| (name.clone(), text.clone()))
                 .collect(),
         }
     }
 
     /// Reads a `given` as an editor sent it back. An empty object is the form before any edit,
-    /// which a client may send before it has had a reply.
+    /// which a client may send before it has had a reply; an empty list is the same (an empty
+    /// Lua table arrives as one), and so are `values` that are an empty list.
     ///
     /// Example: `{ "version": 1, "values": { "model": "task" } }` gives `model = task`;
     /// `{ "version": 2, "values": {} }` is [`FormGivenStop::AnotherVersion`]; `"task"` is
     /// [`FormGivenStop::Malformed`].
     pub fn read(json: &Value) -> Result<FormGiven, FormGivenStop> {
+        if is_an_empty_list(json) {
+            return Ok(FormGiven::default());
+        }
         let Some(object) = json.as_object() else {
             return Err(malformed("the given should be an object"));
         };
@@ -69,10 +84,12 @@ impl FormGiven {
         if object.get("version").and_then(Value::as_u64) != Some(FORM_GIVEN_VERSION) {
             return Err(FormGivenStop::AnotherVersion);
         }
-        let values = object
-            .get("values")
-            .and_then(Value::as_object)
-            .ok_or_else(|| malformed("the given's values should be an object"))?;
+        let values = match object.get("values") {
+            Some(values) if is_an_empty_list(values) => return Ok(FormGiven::default()),
+            values => values
+                .and_then(Value::as_object)
+                .ok_or_else(|| malformed("the given's values should be an object"))?,
+        };
         values
             .iter()
             .map(|(name, text)| match text.as_str() {
@@ -121,6 +138,11 @@ impl FormGiven {
     }
 }
 
+/// Whether the JSON is `[]`: what an empty Lua table becomes, so it stands for `{}`.
+fn is_an_empty_list(json: &Value) -> bool {
+    json.as_array().is_some_and(Vec::is_empty)
+}
+
 fn malformed(why: impl Into<String>) -> FormGivenStop {
     FormGivenStop::Malformed(why.into())
 }
@@ -149,6 +171,19 @@ mod tests {
     #[test]
     fn an_empty_object_is_the_form_before_any_edit() {
         assert_eq!(FormGiven::read(&json!({})), Ok(FormGiven::default()));
+    }
+
+    #[test]
+    fn an_empty_list_is_an_empty_object_as_a_lua_client_sends_it() {
+        assert_eq!(FormGiven::read(&json!([])), Ok(FormGiven::default()));
+        assert_eq!(
+            FormGiven::read(&json!({ "version": 1, "values": [] })),
+            Ok(FormGiven::default())
+        );
+        assert!(matches!(
+            FormGiven::read(&json!(["model"])),
+            Err(FormGivenStop::Malformed(_))
+        ));
     }
 
     #[test]

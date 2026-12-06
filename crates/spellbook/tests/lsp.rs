@@ -2594,6 +2594,40 @@ fn a_default_reading_an_edited_input_is_sent() {
 }
 
 #[test]
+fn a_built_in_sent_back_in_the_given_is_not_frozen_into_the_plan() {
+    let dir = bistro_project();
+    let s = served_stamped(&dir);
+    let reply = s.command(
+        "spellbook.formEdit",
+        json!(["stamped", { "version": 1, "values": { "timestamp": "1" } }, null,
+               { "input": "path", "text": "x" }]),
+    );
+    assert_eq!(reply["plan_inputs"], json!({ "path": "x" }), "{reply}");
+    assert_eq!(
+        reply["given"],
+        json!({ "version": 1, "values": { "path": "x" } })
+    );
+    s.stop();
+}
+
+#[test]
+fn an_empty_lua_given_is_the_form_before_any_edit() {
+    let dir = bistro_project();
+    let s = served_stamped(&dir);
+    let reply = s.command(
+        "spellbook.formEdit",
+        json!(["stamped", [], null, { "input": "stamp", "text": "m1" }]),
+    );
+    assert_eq!(reply["plan_inputs"]["stamp"], "m1", "{reply}");
+    let reply = s.command(
+        "spellbook.formEdit",
+        json!(["stamped", { "version": 1, "values": [] }, null, { "input": "stamp", "text": "m1" }]),
+    );
+    assert_eq!(reply["plan_inputs"]["stamp"], "m1", "{reply}");
+    s.stop();
+}
+
+#[test]
 fn a_given_of_another_version_is_refused_with_a_sentence() {
     let dir = support::bistro_with_shape();
     let s = served(dir.path());

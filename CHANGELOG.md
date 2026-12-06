@@ -46,7 +46,9 @@ A root's own line says what to do next, and a start says it begins a sequence.
   judge a table's row (`rename`, `put_back`, `judge`). The server writes the comma text: only the
   edited row is rewritten, so an item it could not read survives; a blank row added and not yet
   filled stops nothing and is not sent to the plan; unticking every box sends `""`. A row or box
-  past the end, a made box, or text a row cannot hold is answered with a sentence.
+  past the end, a made box, or text a row cannot hold is answered with a sentence. A `given`
+  sent back keeps only the generator's inputs, and an empty Lua table (`[]`) is taken as the
+  empty `given`.
 - **A hole is found again in a file now shorter than its recorded line**, instead of reading as
   filled while its placeholder is still there, and two holes with the same placeholder found on
   one line no longer count as two. A generation that inserts a hole into a file where a hole of
