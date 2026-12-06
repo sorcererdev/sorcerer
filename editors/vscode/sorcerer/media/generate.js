@@ -2,8 +2,9 @@
 // extension, and patches the form the extension posts back into the page. Every decision (what an edit sends,
 // which reply counts, what is drawn) is the extension's (src/spellbook/generateModel.ts).
 //
-// What it posts: { edit: { input, text } } from a control's `data-edit`, { pick }, { filter },
-// { focus }, { typeNew }, { apply: true }, { showFile }, { change: true } and { close: true }.
+// What it posts: { edit } from a control's `data-edit` with its value (`text` for a text box or a
+// menu, `on` for a tick box; a button's edit as it is), { pick }, { filter }, { focus },
+// { typeNew }, { apply: true }, { showFile }, { change: true } and { close: true }.
 // What it is sent: { form: <the inside of main>, focus: <input name> }.
 (function () {
   const vscode = acquireVsCodeApi();
@@ -19,17 +20,24 @@
   };
   const fieldOf = key => [...main.querySelectorAll('[data-input], [data-filter]')].find(element => keyOf(element) === key);
 
+  const isTickBox = element => element.tagName === 'INPUT' && element.type === 'checkbox';
+  const isTextBox = element => element.tagName === 'INPUT' && !isTickBox(element);
+
   // a control's edit, with the value it holds now
   const editOf = (element, text) => ({ edit: { ...JSON.parse(element.dataset.edit), text } });
 
   main.addEventListener('input', event => {
     const target = event.target;
     if (target.dataset.filter !== undefined) post({ filter: target.value });
-    else if (target.tagName === 'INPUT' && target.dataset.edit) post(editOf(target, target.value));
+    else if (isTextBox(target) && target.dataset.edit) post(editOf(target, target.value));
   });
 
   main.addEventListener('change', event => {
     const target = event.target;
+    if (isTickBox(target) && target.dataset.edit) {
+      post({ edit: { ...JSON.parse(target.dataset.edit), on: target.checked } });
+      return;
+    }
     if (target.tagName !== 'SELECT' || !target.dataset.edit) return;
     const option = target.options[target.selectedIndex];
     if (option && option.dataset.typeNew !== undefined) post({ typeNew: target.dataset.input });
@@ -51,7 +59,8 @@
   main.addEventListener('click', event => {
     const button = event.target.closest && event.target.closest('button');
     if (!button) return;
-    if (button.dataset.pick !== undefined) post({ pick: button.dataset.pick });
+    if (button.dataset.edit !== undefined) post({ edit: JSON.parse(button.dataset.edit) });
+    else if (button.dataset.pick !== undefined) post({ pick: button.dataset.pick });
     else if (button.dataset.showFile !== undefined) post({ showFile: button.dataset.showFile });
     else if (button.dataset.apply !== undefined) post({ apply: true });
     else if (button.dataset.change !== undefined) post({ change: true });
@@ -82,10 +91,15 @@
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return node;
     // a text box's `value` and an option's `selected` are set below as what the control shows
-    const drawn = name => name !== 'selected' && !(name === 'value' && node.tagName === 'INPUT');
+    const drawn = name => name !== 'selected' && name !== 'checked' && !(name === 'value' && node.tagName === 'INPUT');
     for (const { name } of [...node.attributes]) if (drawn(name) && !fresh.hasAttribute(name)) node.removeAttribute(name);
     for (const { name, value } of [...fresh.attributes]) if (drawn(name) && node.getAttribute(name) !== value) node.setAttribute(name, value);
     patchChildren(node, fresh);
+    // a tick box shows the server's state, even while it is the one in use (it holds no typing)
+    if (node.tagName === 'INPUT' && node.type === 'checkbox') {
+      if (node.checked !== fresh.hasAttribute('checked')) node.checked = fresh.hasAttribute('checked');
+      return node;
+    }
     const using = node === document.activeElement || (node.tagName === 'OPTION' && node.parentElement === document.activeElement);
     if (using) return node;
     if (node.tagName === 'INPUT' && node.value !== (fresh.getAttribute('value') || '')) node.value = fresh.getAttribute('value') || '';

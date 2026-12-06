@@ -1,0 +1,140 @@
+{
+  "inputs": [
+    {
+      "control": "text",
+      "default_uses": [],
+      "help": "",
+      "label": "Model",
+      "name": "model",
+      "optional": false,
+      "problem": null,
+      "value": "task"
+    },
+    {
+      "control": "rows",
+      "default_uses": [],
+      "flags": [
+        {
+          "applies_when": {
+            "kind": [
+              "text",
+              "int"
+            ]
+          },
+          "help": "No two of your rows may have the same value here.",
+          "label": "Unique",
+          "name": "unique",
+          "word": "unique"
+        },
+        {
+          "help": "The field may be left empty.",
+          "label": "Optional",
+          "name": "optional"
+        }
+      ],
+      "format": "Write each as name:kind[:target][:unique][?], separated by commas.",
+      "help": "The fields each model has, one per row.",
+      "items": [
+        {
+          "flags": {
+            "optional": false,
+            "unique": false
+          },
+          "parts": {
+            "kind": "ref",
+            "name": "owner",
+            "target": "accounts"
+          },
+          "problem": "\"accounts\" does not exist yet: make it first with crud."
+        },
+        {
+          "flags": {
+            "optional": false,
+            "unique": false
+          },
+          "parts": {
+            "kind": "text",
+            "name": "title",
+            "target": ""
+          },
+          "problem": null
+        },
+        {
+          "flags": {
+            "optional": false,
+            "unique": true
+          },
+          "parts": {
+            "kind": "int",
+            "name": "count",
+            "target": ""
+          },
+          "problem": null
+        },
+        {
+          "flags": {
+            "optional": false,
+            "unique": false
+          },
+          "parts": {
+            "kind": "bool",
+            "name": "done",
+            "target": ""
+          },
+          "problem": null
+        }
+      ],
+      "label": "Fields",
+      "name": "fields",
+      "optional": false,
+      "parts": [
+        {
+          "control": "text",
+          "help": "What the field is called, such as title or due_on.",
+          "label": "Name",
+          "name": "name",
+          "required": true
+        },
+        {
+          "choices": [
+            {
+              "label": "bool: yes or no",
+              "value": "bool"
+            },
+            {
+              "label": "int: a whole number",
+              "value": "int"
+            },
+            {
+              "label": "reference: points to a row in another table",
+              "value": "ref"
+            },
+            {
+              "label": "text: words",
+              "value": "text"
+            }
+          ],
+          "control": "menu",
+          "help": "What the field holds.",
+          "label": "Kind",
+          "name": "kind",
+          "required": true
+        },
+        {
+          "applies_when": {
+            "kind": [
+              "ref"
+            ]
+          },
+          "control": "text",
+          "help": "The table this field refers to, such as projects.",
+          "label": "Points to",
+          "name": "target",
+          "required": true
+        }
+      ],
+      "problem": "\"accounts\" does not exist yet: make it first with crud.",
+      "value": "owner:ref:accounts,title:text,count:int:unique,done:bool"
+    }
+  ]
+}

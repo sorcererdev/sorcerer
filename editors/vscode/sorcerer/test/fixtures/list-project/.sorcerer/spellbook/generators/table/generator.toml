@@ -1,0 +1,46 @@
+name     = "Table"
+language = "python"
+
+[inputs.model]
+type  = "ident"
+label = "Model"
+
+[inputs.fields]
+type    = "list"
+item    = "{name}:{kind}:{target?}"
+keys_of = { kind = "kinds" }
+label   = "Fields"
+help    = "The fields each model has, one per row."
+
+[inputs.fields.parts.name]
+label = "Name"
+help  = "What the field is called, such as title or due_on."
+
+[inputs.fields.parts.kind]
+label = "Kind"
+help  = "What the field holds."
+
+[inputs.fields.parts.target]
+label        = "Points to"
+help         = "The table this field refers to, such as projects."
+applies_when = { kind = "ref" }
+must_exist   = { query = "tables", made_by = "crud", when = { kind = "ref" } }
+
+[inputs.fields.flags.unique]
+word         = "unique"
+label        = "Unique"
+help         = "No two of your rows may have the same value here."
+applies_when = { kind = ["text", "int"] }
+
+[inputs.fields.flags.optional]
+label = "Optional"
+help  = "The field may be left empty."
+
+[query.tables]
+glob    = "src/bistro/booking/models/*.py"
+exclude = ["src/bistro/booking/models/__init__.py"]
+value   = "stem"
+
+[[edits]]
+create   = "src/bistro/{= model|snake =}.py"
+template = "table.py.dt"

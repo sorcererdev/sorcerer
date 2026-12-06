@@ -8,6 +8,17 @@ declare module 'jsdom' {
     selectionStart: number | null;
     selectionEnd: number | null;
     dataset: Record<string, string | undefined>;
+    checked: boolean;
+    textContent: string | null;
+    className: string;
+    title: string;
+    children: ArrayLike<PageElement>;
+    options: ArrayLike<PageElement> & Iterable<PageElement>;
+    hasAttribute(name: string): boolean;
+    getAttribute(name: string): string | null;
+    closest(selectors: string): PageElement | null;
+    querySelector(selectors: string): PageElement | null;
+    querySelectorAll(selectors: string): ArrayLike<PageElement> & Iterable<PageElement>;
     focus(): void;
     click(): void;
     setSelectionRange(start: number, end: number): void;

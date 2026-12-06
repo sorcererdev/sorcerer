@@ -6,6 +6,12 @@ A root's own line says what to do next, and a start says it begins a sequence.
 
 ### spellbook
 
+- **VS Code's Generate window draws a list as a table, tick boxes and tables.** A list input has a
+  row for each item, a column for each part and a tick box for each flag, with **Add a row** and
+  **Remove**; the cells that do not apply are empty. Tick boxes over a root's items show `new`,
+  `left out` or `made`. A tables input shows each table and column name as a text box, with
+  **put back** for a renamed one and a menu for each judgement. Each change is one `formEdit`.
+
 - **VS Code does the next step.** `ctrl+m b n` (**spellbook: Next step**), the root's lens and the
   lightbulb's first line run the next step (a generator's form with the root given, a hole or a
   file opened, a check run, a sentence shown); a step you started from there that leaves holes is

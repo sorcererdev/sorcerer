@@ -1,0 +1,15 @@
+[kinds.text]
+py = "str"
+label = "text: words"
+
+[kinds.int]
+py = "int"
+label = "int: a whole number"
+
+[kinds.bool]
+py = "bool"
+label = "bool: yes or no"
+
+[kinds.ref]
+py = "int"
+label = "reference: points to a row in another table"

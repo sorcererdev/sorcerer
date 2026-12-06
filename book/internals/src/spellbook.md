@@ -1794,14 +1794,20 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
 - `generateModel.ts` (pure, node's test runner covers it) holds the whole state, `GenerateState`,
   and every decision. `callFor(state, event, here)` is what one page event asks
   (`openOn` for a pick: `spellbook.form [generator, inputs, here]`; an edit:
-  `spellbook.formEdit [generator, given, here, { input, text }]` with the `given` of the last
-  reply passed through unread; Apply: `spellbook.apply [plan id]`, with `{ open_first_hole: false
+  `spellbook.formEdit [generator, given, here, edit]` with the `given` of the last
+  reply passed through unread (`edit` is one of the nine shapes of `generateEdits.ts`: a text, a
+  row's part or flag, a row added or removed, a tick box, a rename, a name put back, a
+  judgement; `serverEditOf` turns the page's `text` of a rename or judgement into the server's
+  `name` or `value`); Apply: `spellbook.apply [plan id]`, with `{ open_first_hole: false
   }` from the status view). `planCall` asks `spellbook.plan [generator, plan_inputs]`, nothing
   else. Every call takes the next `generation`, and `afterReply(state, generation, reply)` keeps
   a reply only when it answers the newest call: an older one (a plan an edit has overtaken, a
   form of a generator no longer picked) leaves the state as it was. Because `given` is what the
   server built from every edit so far, two edits are never out together: one made while a form
-  reply is out waits in `unsent` (a later text of the same input replaces it), and when the
+  reply is out waits in `unsent` (`waitingWith`: a later text of the same input replaces a
+  waiting one, any other edit only the last waiting one when both set the same cell, box, name
+  or judgement, because rows are counted from the form as it was left and the order must keep),
+  and when the
   reply comes its `given` is taken, its form is not drawn (the person has typed since), and
   `nextCall` sends the waiting edit with that `given`. An Apply before the plan of the form shown
   waits (`applyWanted`) and an edit drops it; a form that stopped applies nothing, and `planFor`
@@ -1810,22 +1816,29 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   (`follows <uses>` while an input is not in `edited`, the menu's `(none)` and `new…`, a root's
   `read.lines`, `Problem: …` or the help, the plan worded by `fileItems` in `plan.ts`), and
   `pageEventOf` is the only door for the page's messages: any shape but the nine events is
-  dropped. `windowOrPrompts(commands, setting)` chooses the window when the handshake's
+  dropped, and an `edit` is checked by `pageEditOf` against the shapes of `generateEdits.ts`. `windowOrPrompts(commands, setting)` chooses the window when the handshake's
   `executeCommandProvider.commands` holds `spellbook.formEdit` and `sorcerer.spellbook.window`
   is on.
 - `generatePage.ts` (pure) turns the view model into HTML: `pageHtml` the page with its content
   security policy (`default-src 'none'`, the media folder's stylesheet, the one script by its
   nonce), `formHtml` what `<main>` holds, posted after each change. Every text is escaped. Each
   control carries `data-edit`, the JSON of its edit without the value, and `data-input`, the
-  input it shows; the script posts `data-edit` with `text` filled from the control, so a new kind
-  of control (4b's rows and tick boxes) needs no new script code.
+  input it shows; the script posts `data-edit` with `text` filled from a text box or a menu and
+  `on` from a tick box, and a button's `data-edit` as it is. The three controls beyond a box are
+  drawn by `rowsHtml` (a `<table>`, a cell that does not apply an empty `<td tabindex="-1">`, a
+  `<datalist>` for a part's `suggest`), `picksHtml` and `tablesHtml` (a text box for each table
+  and column name, **put back** only where the status is `renamed` or `from the record`, a menu for
+  each judgement), from the view parts `generateControls.ts` makes of the server's `parts`,
+  `flags`, `items`, `record` and `tables` (`rowsView`, `picksView`, `tablesView`). Their unit
+  tests read the replies kept under `test/fixtures/spellbook_rows/`, `spellbook_picks/` and
+  `spellbook_tables/` (captured from the 4a server; the tables are sorcerer.nvim's seven).
 - `media/generate.js` only wires DOM events to messages and patches the form it is sent into
   the page in place (`patch`): children are matched by key, not by place (`partKey`: the page's
-  `data-key` on an input's row, the stop and help lines, a planned file and a generator, else the
-  field's input), and a node of the same kind, and for a field the same input, is kept,
+  `data-key` on an input's row, a row's cells and tick boxes, the stop and help lines, a planned
+  file and a generator, else the field's input), and a node of the same kind, and for a field the same input, is kept,
   so the control a person is using is never replaced (a menu stays open, a composition goes on),
   and the focused field keeps the person's text and caret (the reply may answer an earlier
-  keystroke). A focus the script gives itself (on load, or when a menu became a text box) is not
+  keystroke); a tick box takes the server's state even while it is in use. A focus the script gives itself (on load, or when a menu became a text box) is not
   posted (`focusQuietly`); with `callFor` giving the same state back for a focus already held, and
   the panel posting only a form that differs from the last, a draw never asks for another. It posts `{ close: true }` on `Esc`; `ctrl+s` is the
   workbench's binding of `sorcerer.generate.apply` (`when: activeWebviewPanelId ==
@@ -1844,7 +1857,9 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
 - `newCommand.ts` (`generateIn`) is the one door: `spellbook.new` and the status view's Enter and
   `n` go through it; a fix and a sync keep `flowIn`'s prompts. The test hook is
   `api.spellbook.generate: { post(event), viewModel(), html(), settled(), reveal() }`; the e2e cases are
-  in `test/e2e/spellbook.test.ts` and `status.test.ts`.
+  in `test/e2e/spellbook.test.ts` and `status.test.ts`; `the_table_adds_a_row_ticks_a_flag_and_applies` adds a row to the `table`
+  generator's list (files under `test/fixtures/list-project/`, copied into the spellbook suite's
+  workspace by `makeBistro`) and applies.
 
 ### The status in VS Code
 

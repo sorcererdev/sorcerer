@@ -1,0 +1,293 @@
+{
+ "inputs": [
+  {
+   "allow_new": false,
+   "choices": [
+    {
+     "label": "exercises \u00b7 Exercise",
+     "value": "Exercise"
+    },
+    {
+     "label": "workouts \u00b7 Workout",
+     "value": "Workout"
+    }
+   ],
+   "control": "menu",
+   "default_uses": [],
+   "help": "The aggregate to store",
+   "label": "Root",
+   "name": "root",
+   "new": false,
+   "optional": false,
+   "problem": null,
+   "read": {
+    "lines": [
+     "Root        Workout                 src/features/workouts/domain/workout.rs",
+     "  fields    performed_on: time::Date, notes: Option<String>",
+     "  owner     owner \u2192 User",
+     "  owns      entries: many Entry (ordered)",
+     "              refers exercise \u2192 Exercise   (exercises)",
+     "              owns   sets: many Set (ordered)",
+     "                fields reps: u32",
+     "                owns   weight: Weight",
+     "                  fields value: f64",
+     "                  owns   unit: one of Kg, Lb",
+     "  methods   add_entry(exercise)   log_set(entry, reps, weight)"
+    ],
+    "problems": []
+   },
+   "value": "Workout"
+  },
+  {
+   "control": "tables",
+   "default_uses": [],
+   "help": "The tables the aggregate is kept in",
+   "label": "Tables",
+   "name": "tables",
+   "optional": false,
+   "problem": null,
+   "record": {
+    "age": "current",
+    "path": ".sorcerer/spellbook/records/workouts.workout.toml"
+   },
+   "tables": [
+    {
+     "address": "Workout",
+     "columns": [
+      {
+       "address": "Workout#id",
+       "name": "id",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "id",
+       "role": "id",
+       "shown": "ref",
+       "status": "rule",
+       "target": ""
+      },
+      {
+       "address": "Workout#owner",
+       "name": "owner_id",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "owner_id",
+       "role": "owner",
+       "shown": "user",
+       "status": "rule",
+       "target": "users"
+      },
+      {
+       "address": "Workout.performed_on",
+       "name": "performed_on",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "performed_on",
+       "role": "value",
+       "shown": "date",
+       "status": "rule",
+       "target": ""
+      },
+      {
+       "address": "Workout.notes",
+       "name": "notes",
+       "note": "rule",
+       "nullable": true,
+       "proposed": "notes",
+       "role": "value",
+       "shown": "text",
+       "status": "rule",
+       "target": ""
+      }
+     ],
+     "judgements": [],
+     "name": "workouts",
+     "note": "rule",
+     "proposed": "workouts",
+     "status": "rule"
+    },
+    {
+     "address": "Workout.entries",
+     "columns": [
+      {
+       "address": "Workout.entries#id",
+       "name": "id",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "id",
+       "role": "surrogate",
+       "shown": "ref",
+       "status": "rule",
+       "target": ""
+      },
+      {
+       "address": "Workout.entries#parent",
+       "name": "workout_id",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "workout_id",
+       "role": "parent",
+       "shown": "ref",
+       "status": "rule",
+       "target": "workouts"
+      },
+      {
+       "address": "Workout.entries#position",
+       "name": "position",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "position",
+       "role": "position",
+       "shown": "int",
+       "status": "rule",
+       "target": ""
+      },
+      {
+       "address": "Workout.entries.exercise",
+       "name": "exercise_id",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "exercise_id",
+       "role": "reference",
+       "shown": "ref",
+       "status": "rule",
+       "target": "exercises"
+      }
+     ],
+     "judgements": [],
+     "name": "entries",
+     "note": "rule",
+     "proposed": "entries",
+     "status": "rule"
+    },
+    {
+     "address": "Workout.entries.sets",
+     "columns": [
+      {
+       "address": "Workout.entries.sets#id",
+       "name": "id",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "id",
+       "role": "surrogate",
+       "shown": "ref",
+       "status": "rule",
+       "target": ""
+      },
+      {
+       "address": "Workout.entries.sets#parent",
+       "name": "entry_id",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "entry_id",
+       "role": "parent",
+       "shown": "ref",
+       "status": "rule",
+       "target": "entries"
+      },
+      {
+       "address": "Workout.entries.sets#position",
+       "name": "position",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "position",
+       "role": "position",
+       "shown": "int",
+       "status": "rule",
+       "target": ""
+      },
+      {
+       "address": "Workout.entries.sets.reps",
+       "name": "reps",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "reps",
+       "role": "value",
+       "shown": "int",
+       "status": "rule",
+       "target": ""
+      }
+     ],
+     "judgements": [
+      {
+       "address": "Workout.entries.sets.weight",
+       "choice": "table",
+       "choices": [
+        {
+         "label": "inline columns",
+         "value": "inline"
+        },
+        {
+         "label": "own table",
+         "value": "table"
+        }
+       ],
+       "field": "weight",
+       "note": "from the record",
+       "status": "from the record",
+       "type": "Weight"
+      }
+     ],
+     "name": "sets",
+     "note": "rule",
+     "proposed": "sets",
+     "status": "rule"
+    },
+    {
+     "address": "Workout.entries.sets.weight#table",
+     "columns": [
+      {
+       "address": "Workout.entries.sets.weight#id",
+       "name": "id",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "id",
+       "role": "surrogate",
+       "shown": "ref",
+       "status": "rule",
+       "target": ""
+      },
+      {
+       "address": "Workout.entries.sets.weight#parent",
+       "name": "set_id",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "set_id",
+       "role": "parent",
+       "shown": "ref",
+       "status": "rule",
+       "target": "sets"
+      },
+      {
+       "address": "Workout.entries.sets.weight.value",
+       "name": "value",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "value",
+       "role": "value",
+       "shown": "float",
+       "status": "rule",
+       "target": ""
+      },
+      {
+       "address": "Workout.entries.sets.weight.unit",
+       "name": "unit",
+       "note": "rule",
+       "nullable": false,
+       "proposed": "unit",
+       "role": "variant",
+       "shown": "text",
+       "status": "rule",
+       "target": ""
+      }
+     ],
+     "judgements": [],
+     "name": "weights",
+     "note": "rule",
+     "proposed": "weights",
+     "status": "rule"
+    }
+   ],
+   "value": "Workout.entries.sets.reps=reps"
+  }
+ ]
+}

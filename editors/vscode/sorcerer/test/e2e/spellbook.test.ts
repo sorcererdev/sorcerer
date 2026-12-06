@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import type { SorcererTestApi } from '../../src/extension';
+import type { PageEdit } from '../../src/spellbook/generateEdits';
 import type { ViewModel } from '../../src/spellbook/generateModel';
 import { applyPlan, previewOpen } from './spellbookPlan';
 
@@ -208,6 +209,34 @@ describe('spellbook', () => {
     await api.generate.post({ apply: true });
     await done;
     assert.ok(existsSync(join(COMMANDS, 'refund_booking.py')) && existsSync(join(COMMANDS, 'refund_booking__test.py')), 'both files are written');
+    await vscode.commands.executeCommand('leaveSnippet');
+  });
+
+  it('the_table_adds_a_row_ticks_a_flag_and_applies', async () => {
+    await windowSetting(true);
+    const done = vscode.commands.executeCommand('spellbook.new', { generator: 'table', inputs: { model: 'booking_note' } });
+    await api.generate.settled();
+    const rows = () => api.generate.viewModel()?.form.find(input => input.name === 'fields')?.rows;
+    assert.deepEqual(rows()?.rows, [], 'the list starts with no row');
+    // every edit goes to the server through the window: a row added, then its parts and flag
+    const edits: PageEdit[] = [
+      { input: 'fields', add_row: true },
+      { input: 'fields', row: 0, part: 'name', text: 'title' },
+      { input: 'fields', row: 0, part: 'kind', text: 'text' },
+      { input: 'fields', row: 0, flag: 'unique', on: true },
+    ];
+    for (const edit of edits) {
+      await api.generate.post({ edit });
+      await api.generate.settled();
+    }
+    const row = rows()?.rows[0];
+    assert.deepEqual(row?.cells.map(cell => [cell.part, cell.value, cell.applies]), [['name', 'title', true], ['kind', 'text', true], ['target', '', false]]);
+    assert.deepEqual(row?.flags.map(flag => [flag.flag, flag.on]), [['unique', true], ['optional', false]]);
+    assert.ok(planLines(api.generate.viewModel()).some(line => line.startsWith('+ src/bistro/booking_note.py (')), JSON.stringify(api.generate.viewModel()?.plan));
+    await api.generate.post({ apply: true });
+    await done;
+    const written = readFileSync(join(ws, 'src', 'bistro', 'booking_note.py'), 'utf8');
+    assert.match(written, /title: str\b.*# unique/, written);
     await vscode.commands.executeCommand('leaveSnippet');
   });
 

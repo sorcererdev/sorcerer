@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { JSDOM, type PageElement, type PageWindow } from 'jsdom';
 import { afterReply, callFor, type GenerateState, pageEventOf, startState, viewModel, type ViewModel } from '../../../src/spellbook/generateModel';
 import { formHtml, pageHtml } from '../../../src/spellbook/generatePage';
+import { fixtureView } from './windowFixtures';
 
 // the tests run from out/test/unit/spellbook: the script is in the extension's media folder
 const SCRIPT = readFileSync(join(__dirname, '..', '..', '..', '..', 'media', 'generate.js'), 'utf8');
@@ -228,4 +229,82 @@ test('the_filter_posts_what_is_typed_and_enter_picks_the_first_generator', () =>
   assert.deepEqual(posted.at(-1), { filter: 'cr' });
   filter.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   assert.deepEqual(posted.at(-1), { pick: 'crud' });
+});
+
+// ---- rows, tick boxes and tables ----
+
+function boxOf(window: PageWindow, edit: unknown): PageElement {
+  const found = [...window.document.querySelectorAll('[data-edit]')].find(el => el.dataset.edit === JSON.stringify(edit));
+  assert.ok(found, `the control of ${JSON.stringify(edit)}`);
+  return found;
+}
+
+test('a_checkbox_posts_its_edit_with_on', () => {
+  const { window, posted } = page(fixtureView('spellbook_rows/plain'));
+  const unique = boxOf(window, { input: 'fields', row: 0, flag: 'unique' });
+  unique.checked = false;
+  unique.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.deepEqual(posted.at(-1), { edit: { input: 'fields', row: 0, flag: 'unique', on: false } });
+  const optional = boxOf(window, { input: 'fields', row: 0, flag: 'optional' });
+  optional.checked = true;
+  optional.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.deepEqual(posted.at(-1), { edit: { input: 'fields', row: 0, flag: 'optional', on: true } });
+  assert.equal(posted.filter(message => JSON.stringify(message).includes('"text"')).length, 0, 'a box is sent with on and never with text');
+  // ticking a tick box of picks
+  const picks = page(fixtureView('spellbook_picks/new'));
+  const first = boxOf(picks.window, { input: 'methods', pick: 0 });
+  first.checked = false;
+  first.dispatchEvent(new picks.window.Event('change', { bubbles: true }));
+  assert.deepEqual(picks.posted.at(-1), { edit: { input: 'methods', pick: 0, on: false } });
+});
+
+test('a_cell_a_name_and_a_judgement_post_their_edits_with_text', () => {
+  const rows = page(fixtureView('spellbook_rows/plain'));
+  const cell = boxOf(rows.window, { input: 'fields', row: 0, part: 'name' });
+  cell.value = 'heading';
+  cell.dispatchEvent(new rows.window.Event('input', { bubbles: true }));
+  assert.deepEqual(rows.posted.at(-1), { edit: { input: 'fields', row: 0, part: 'name', text: 'heading' } });
+  const kind = boxOf(rows.window, { input: 'fields', row: 0, part: 'kind' });
+  kind.selectedIndex = 1;
+  kind.dispatchEvent(new rows.window.Event('change', { bubbles: true }));
+  assert.deepEqual(rows.posted.at(-1), { edit: { input: 'fields', row: 0, part: 'kind', text: 'int' } });
+  const tables = page(fixtureView('spellbook_tables/pick_table_rename'));
+  const name = boxOf(tables.window, { input: 'tables', rename: { address: 'Workout' } });
+  name.value = 'sessions';
+  name.dispatchEvent(new tables.window.Event('input', { bubbles: true }));
+  assert.deepEqual(tables.posted.at(-1), { edit: { input: 'tables', rename: { address: 'Workout' }, text: 'sessions' } });
+  const judgement = boxOf(tables.window, { input: 'tables', judge: { address: 'Workout.entries.sets.weight' } });
+  judgement.selectedIndex = 0;
+  judgement.dispatchEvent(new tables.window.Event('change', { bubbles: true }));
+  assert.deepEqual(tables.posted.at(-1), { edit: { input: 'tables', judge: { address: 'Workout.entries.sets.weight' }, text: 'inline' } });
+});
+
+test('add_remove_and_put_back_buttons_post_their_edit_as_it_is', () => {
+  const rows = page(fixtureView('spellbook_rows/plain'));
+  boxOf(rows.window, { input: 'fields', add_row: true }).click();
+  assert.deepEqual(rows.posted.at(-1), { edit: { input: 'fields', add_row: true } });
+  boxOf(rows.window, { input: 'fields', remove_row: 1 }).click();
+  assert.deepEqual(rows.posted.at(-1), { edit: { input: 'fields', remove_row: 1 } });
+  const tables = page(fixtureView('spellbook_tables/pick_table_rename'));
+  boxOf(tables.window, { input: 'tables', put_back: 'Workout.entries.sets.weight#table' }).click();
+  assert.deepEqual(tables.posted.at(-1), { edit: { input: 'tables', put_back: 'Workout.entries.sets.weight#table' } });
+});
+
+test('a_draw_with_a_row_added_keeps_the_cell_being_typed_in_and_updates_the_boxes', () => {
+  const { window } = page(fixtureView('spellbook_rows/plain'));
+  const cell = boxOf(window, { input: 'fields', row: 0, part: 'name' });
+  cell.focus();
+  cell.value = 'headingx';
+  const unique = boxOf(window, { input: 'fields', row: 0, flag: 'unique' });
+  assert.equal(unique.checked, true);
+  // the reply: the same form with one more row, and `unique` of the first row cleared
+  const view = fixtureView('spellbook_rows/plain');
+  const fields = view.form.find(input => input.name === 'fields')!.rows!;
+  fields.rows = [...fields.rows, { ...fields.rows[1], cells: fields.rows[1].cells.map(each => ({ ...each, value: '' })) }];
+  fields.rows[0].flags[0].on = false;
+  window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml(view), focus: 'fields' } }));
+  assert.equal(boxOf(window, { input: 'fields', row: 0, part: 'name' }), cell, 'the cell in use is the same element');
+  assert.equal(cell.value, 'headingx');
+  assert.equal(window.document.querySelectorAll('tbody tr').length, 3);
+  assert.equal(boxOf(window, { input: 'fields', row: 0, flag: 'unique' }).checked, false, 'a box takes the server\'s state');
 });
