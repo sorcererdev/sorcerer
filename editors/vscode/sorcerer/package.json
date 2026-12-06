@@ -445,6 +445,11 @@
         "command": "sorcerer.undoLast",
         "title": "Undo the last change",
         "category": "sorcerer"
+      },
+      {
+        "command": "sorcerer.keys",
+        "title": "Show the keys",
+        "category": "sorcerer"
       }
     ],
     "keybindings": [
@@ -641,6 +646,14 @@
         "command": "sorcerer.undoLast",
         "key": "ctrl+m u",
         "when": "editorTextFocus"
+      },
+      {
+        "command": "sorcerer.keys",
+        "key": "ctrl+m shift+/"
+      },
+      {
+        "command": "sorcerer.keys",
+        "key": "ctrl+m h"
       }
     ],
     "menus": {
