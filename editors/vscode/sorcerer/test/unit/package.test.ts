@@ -235,3 +235,9 @@ test('the_results_document_has_buttons_in_its_title_bar_for_its_commands', () =>
     assert.ok(commands.find((c: { command: string }) => c.command === button.command).icon, `${button.command} has an icon`);
   }
 });
+
+test('check_the_setup_is_a_command_in_the_palette', () => {
+  const command = commands.find((c: { command: string }) => c.command === 'sorcerer.checkSetup');
+  assert.deepEqual([command.title, command.category], ['Check the setup', 'sorcerer']);
+  assert.ok(!menus.commandPalette.some((m: { command: string }) => m.command === 'sorcerer.checkSetup'));
+});

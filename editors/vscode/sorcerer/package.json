@@ -464,6 +464,11 @@
         "title": "Go to the place of this result",
         "category": "sorcerer",
         "icon": "$(go-to-file)"
+      },
+      {
+        "command": "sorcerer.checkSetup",
+        "title": "Check the setup",
+        "category": "sorcerer"
       }
     ],
     "keybindings": [

@@ -9,6 +9,7 @@ import { newSettingOf, settingOf } from './shared/settings';
 import type { Shared } from './shared/shared';
 import { undoLastCommands } from './shared/lastChange';
 import { registerKeyList } from './keyListCommand';
+import { registerCheckSetup } from './setupCheckCommand';
 import { byTool, type Enabled, firstActivationSettings, oldExtensionRunning, type Start, type Tool, toolsToStart } from './shared/tools';
 import { LastChange, registerUndoLast } from './shared/undoLast';
 import { type SpellbookTestApi, startSpellbook, stopSpellbook } from './spellbook/start';
@@ -51,6 +52,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Sorcer
   const shared: Shared = { lastChange: new LastChange(), isRunning: tool => startsHere(plan, tool) };
   registerUndoLast(context, shared.lastChange, undoLastCommands(oldRunning));
   registerKeyList(context);
+  registerCheckSetup(context, { starts: plan, binaries });
   const hooks = plan.reduce((started, step) => ({ ...started, ...startedStep(step, context, shared, binaries[step.tool]) }), {});
   return { ...hooks, undoSaid: () => shared.lastChange.said() };
 }
