@@ -37,6 +37,7 @@ declare module 'jsdom' {
     MessageEvent: new (type: string, init?: { data?: unknown }) => unknown;
     dispatchEvent(event: unknown): boolean;
     eval(script: string): unknown;
+    getComputedStyle(element: PageElement): { borderTopWidth: string; marginTop: string; paddingTop: string; minWidth: string };
   }
 
   export class JSDOM {

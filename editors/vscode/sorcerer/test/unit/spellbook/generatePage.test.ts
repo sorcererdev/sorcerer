@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ViewModel } from '../../../src/spellbook/generateModel';
@@ -244,4 +244,13 @@ test('a_locked_input_is_drawn_inert_and_each_list_has_its_own_suggestion_list', 
   const locked = new JSDOM(`<main>${formHtml({ ...view, form: [{ ...fields, locked: true }] })}</main>`).window.document;
   assert.equal(locked.querySelectorAll('fieldset[disabled]').length, 1);
   assert.ok(locked.querySelector('fieldset[disabled] table.rows'));
+});
+
+test('a_lockable_control_has_no_frame_of_its_own', () => {
+  // the browser draws a fieldset with a grooved border, padding and margin; the lock must not
+  // move the table or frame it
+  const css = readFileSync(join(__dirname, '..', '..', '..', '..', 'media', 'generate.css'), 'utf8');
+  const window = new JSDOM(`<style>${css}</style><main>${formHtml(fixtureView('spellbook_rows/plain'))}</main>`).window;
+  const style = window.getComputedStyle(window.document.querySelector('fieldset.many')!);
+  assert.deepEqual([style.borderTopWidth, style.marginTop, style.paddingTop, style.minWidth], ['0px', '0px', '0px', '0px']);
 });
