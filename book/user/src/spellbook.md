@@ -310,6 +310,13 @@ and any default that reads one, is left for the plan to fill: the form shows it 
 partly filled, and the plan writes the real stamp. An editor that kept a `given` from another spellbook version is told to open the
 generator again.
 
+A list's rows, the tick boxes and the tables are edited the same way: the editor sends one
+change (a cell, a flag, a row added or removed, a box, a rename, a name put back, a judgement)
+and the server writes the comma text. Only the row you changed is rewritten, so a row it could
+not read stays as you typed it. Changing a row's kind empties a cell that no longer applies
+(Points to, once a field is no longer a reference). A blank row you added and have not filled
+has no problem and is left out of the plan.
+
 ### Defaults
 
 An input's `default` is a template, filled when nobody gives the input. It may use the built-ins
@@ -1125,7 +1132,10 @@ each     = "methods"                    # one file per ticked method
   someone ticks it. A name that is not offered stops the plan, naming the items: `methods:
   "rename" is not one of: add_entry, log_set`. In a one-line template the input is its comma
   text; in a template body it is the list of the ticked items' records, in the model's order
-  (`{= for m in methods =}{= m.name =}{= end =}`).
+  (`{= for m in methods =}{= m.name =}{= end =}`). In the generator window, in Neovim and in VS
+  Code, each item is a tick box with its state beside it; a made item is shown dimmed and cannot
+  be ticked, and unticking every box gives `""`, which ticks nothing (the server joins the ticked
+  names, so both editors send the same value).
 - **`each = "<input>"`** on a `create` makes one file per ticked item of a picks input (or per
   item of a list input whose items have a `name`). While it is made, `item` is the item: its
   name in the path (`{= item|snake =}`), its record in the template (`{= item.name =}`, `{= for p
@@ -1345,9 +1355,11 @@ nothing: rewriting it would lose what it says of the other steps, so fix it or d
 repository stops the plan with its sentence, and nothing is written. A change from the record that
 no row takes any more (a column the pack's conventions no longer make, the name of a table whose
 choice was put back) is not a stop: it is dropped and the tables are proposed again, and the form
-and `spellbook tables` name what was dropped. The window shows the tables at [the
-tables](#the-spellbook-window), and the record is described under [The files it
-writes](#the-files-it-writes).
+and `spellbook tables` name what was dropped. The generator window, in Neovim and in VS Code,
+shows the tables at [the tables](#the-spellbook-window): a rename, putting the proposed name back
+and a judgement each become one `address=value` pair of the input's value, set by the server
+(putting back a name the record renamed gives the proposed name as a pair, so it wins over the
+record). The record is described under [The files it writes](#the-files-it-writes).
 
 A tables input is checked when the generator loads: `of` must name a root input before it
 (`[inputs.tables] of = "aggregate": no root input of that name comes before it (a tables input

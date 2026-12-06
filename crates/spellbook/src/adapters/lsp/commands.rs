@@ -12,7 +12,11 @@
 //!   (`edit_form.rs`), `{ given, inputs, plan_inputs }`. `given` is what the last reply carried,
 //!   `{ "version": 1, "values": { … } }`, which the editor keeps and never reads; a `given` of
 //!   another version is a `stop` saying to open the form again. `edit` is `{ input, text }` (a
-//!   text box or a menu set, `""` emptying it). The server keeps nothing between requests
+//!   text box or a menu set, `""` emptying it), a row's part or flag (`{ input, row, part, text
+//!   }`, `{ input, row, flag, on }`), `{ input, add_row: true }`, `{ input, remove_row }`, a tick
+//!   (`{ input, pick, on }`), or a tables edit (`rename`, `put_back`, `judge`); see
+//!   `domain/form_edit.rs`. An edit that cannot be made (a row past the end, a made box) is a
+//!   `stop` with its sentence. The server keeps nothing between requests
 //! - `spellbook.plan [generator, inputs, fix?]`: with `fix` (`{ file, line, rule, index,
 //!   version }`), the fix of that finding; a changed file comes with its `hunks`, `added` and
 //!   `removed` (and `region` when a region's block is what changes), and the plan with the
@@ -88,9 +92,7 @@ use crate::ports::generators::Generators;
 use crate::ports::workspace::{WriteRefused, write_refused_text};
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::choices_for::{InputSources, choices_for};
-use crate::usecases::edit_form::{
-    EditedForm, FormPlace, edit_form, form_reply, unknown_input_text,
-};
+use crate::usecases::edit_form::{EditRefused, EditedForm, FormPlace, edit_form, form_reply};
 use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates};
 use crate::usecases::list_generators::list_generators;
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
@@ -292,9 +294,9 @@ impl Server {
     }
 
     /// `[generator, given, here, edit]`: the form after one edit, from the `given` the last
-    /// reply carried. A `given` of another version is a stop; one that is not a `given`, an
-    /// edit of a shape this server does not know, or one of an input the generator lacks, is a
-    /// malformed command.
+    /// reply carried. A `given` of another version is a stop, and so is an edit that cannot be
+    /// made (a row past the end, a made tick box); one that is not a `given`, an edit of a shape
+    /// this server does not know, or one that does not fit its input, is a malformed command.
     fn form_edit(&self, wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
         let name = text_argument(arguments, 0)?;
         let given = match FormGiven::read(arguments.get(1).unwrap_or(&Value::Null)) {
@@ -308,21 +310,19 @@ impl Server {
             wired,
             &name,
             here.as_deref(),
-            |sources, generator, place| {
-                edit_form(sources, generator, given, place, &edit)
-                    .map_err(|unknown| invalid(unknown_input_text(&unknown)))
-            },
+            |sources, generator, place| edit_form(sources, generator, given, place, &edit),
         )
     }
 
     /// The form `draw` makes for the generator, over the files and records as the editor has
-    /// them; a generator that does not load is a stop, and an error `draw` meets is the reply's.
+    /// them; a generator that does not load is a stop, and so is an edit `draw` refuses with a
+    /// sentence; one it refuses as malformed is an error.
     fn drawn_form(
         &self,
         wired: &Wired,
         name: &str,
         here: Option<&Path>,
-        draw: impl FnOnce(&InputSources, &Generator, &FormPlace) -> Result<EditedForm, ResponseError>,
+        draw: impl FnOnce(&InputSources, &Generator, &FormPlace) -> Result<EditedForm, EditRefused>,
     ) -> Result<Value, ResponseError> {
         let generator = match generator_named(wired, name) {
             Ok(generator) => generator,
@@ -335,7 +335,11 @@ impl Server {
             project_root: &wired.project.root,
             here,
         };
-        draw(&sources, &generator, &place).map(edited_form_reply)
+        match draw(&sources, &generator, &place) {
+            Ok(form) => Ok(edited_form_reply(form)),
+            Err(EditRefused::Stop(sentence)) => Ok(stop(&sentence)),
+            Err(EditRefused::Malformed(why)) => Err(invalid(why)),
+        }
     }
 
     /// The project as the editor has it: an open file's unsaved text over the disk. What the

@@ -59,7 +59,14 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   new item) and `picked(value)` → `Picked { ticked, left_out }` (the ticked items' records in the
   model's order, the offered names left unticked), a name not offered being
   `InputStop::NotAChoice` with the offered names, a made one `made_already_text`; `name_of` and the label
-  (`log_set(entry, reps, weight)`, from a `params` list when the item has one).
+  (`log_set(entry, reps, weight)`, from a `params` list when the item has one). `TickBoxes(Vec<TickBox
+  { name, made: Made }>)::ticked(value, index, on)` is a `formEdit` tick: the ticked names after one
+  box changes, in the boxes' order (`TickStop`, `tick_stop_text`).
+- `list_rows.rs`: `ListRows`, a list's rows as `formEdit` edits them (each item's text as typed, a
+  blank row `""`): `read`, `edited(pattern, &RowEdit)` (one row rewritten through
+  `ItemPattern::item` and `item_text`, the others kept as typed; `RowStop`, `row_stop_text`),
+  `written` (what `given` keeps), `filled` and `blank_rows` (what the form describes, and where the
+  blank rows go back). See "The edits of `formEdit`".
 - `hole_values.rs`: values inside a hole tag. `holes_filled(template, bindings)` (called first
   by `template.rs::render`) expands each hole tag's inside as a body (`item_named` makes a bare
   `item` read `item.name`) and keeps each filled name's written name (`HolesFilled::written_name`,
@@ -148,7 +155,9 @@ Spellbook depends on `sorcerer-core` and `sorcerer-lsp` only. It makes no model 
   `FlagSpelling` is `QuestionMark`), `with_flag` (a `FlagSpelling::Word` flag before `optional`;
   refuses a name clash with a part or flag, a word that is not a name or is another flag's),
   `format_line` (`Write each as name:kind[:target][:unique][?], separated by commas.`, from the
-  parts and flags), `item_parts` (parts then flags, what a template may read), and
+  parts and flags), `item_parts` (parts then flags, what a template may read), `item_texts` (the
+  items as text, split as `read_items` splits them), `item` (one item read, unchecked) and
+  `item_text` (an item written back: `title:text:unique?`), and
   `read_items(text, PartKeys { keys_of, tables })` → `ReadItems(Vec<ReadItem { item: ListItem {
   parts, flags }, problem }>)`. `read_item` splits an item (`split_item`: `?` off the end, then
   `trailing_flag_words`, never the first segment, then the parts) and finds its first problem in
@@ -297,6 +306,7 @@ aggregate's record).
 `describe_form.rs` (`describe_form`, `FormDescription`: the inputs of the form `spellbook.form`
 replies with), `edit_form.rs` (`form_reply` and `edit_form`, `EditedForm { given, inputs,
 plan_inputs }`: the reply of `spellbook.form` and `spellbook.formEdit`, over `describe_form`;
+`FormBeforeTheEdit` works out an edited input's text, `EditRefused` says why it could not;
 `FormPlace { project_root, here }` is where the form is drawn, the root giving the built-in
 `project` as the plan reads it; `plan_inputs` picks what goes to the plan),
 `pick_offer.rs` (`pick_offer`: a picks input's items from the model `before.model(of)` holds,
@@ -756,7 +766,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.generators` | none | `[GeneratorSummary]` (with `in_sequence`, a sentence or null, from `sequence_places::in_sequence_text`), each input with its `name`, `type`, `prompt`, `label`, `optional`, `allow_new: true` for an enum that takes new names (left out otherwise; the prompt chain offers `new…`) and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
   | `spellbook.form` | generator, inputs given or edited (a plain name→text map, as `spellbook.open` gives them), `here` (the current file relative to the root, or null) | `{ inputs, given, plan_inputs }` (`form_reply` in `usecases/edit_form.rs`): `inputs` is `FormDescription`'s (`usecases/describe_form.rs`), below, `given` is built from the inputs sent (`FormGiven::from_given`); `{ stop }` only for a generator that does not load |
-  | `spellbook.formEdit` | generator, `given` (what the last reply carried), `here`, `edit` (`{ input, text }`: a text box or a menu set, `""` emptying it; `FormEdit::read` in `domain/form_edit.rs`) | `{ given, inputs, plan_inputs }` (`edit_form`: the edit added to `given` with `FormGiven::with_value`, then `form_reply`); `{ stop }` for a `given` of another version (`another_version_text`: open the generator again); a malformed-command error for a `given` that is not one or an edit of another shape (the row, flag, pick and tables edits come later) |
+  | `spellbook.formEdit` | generator, `given` (what the last reply carried), `here`, `edit` (one of the shapes in "The edits of `formEdit`" below; `FormEdit::read` in `domain/form_edit.rs`) | `{ given, inputs, plan_inputs }` (`edit_form`: the edited input's text worked out, added to `given` with `FormGiven::with_value`, then `form_reply`); `{ stop }` for a `given` of another version (`another_version_text`: open the generator again) or an edit that cannot be made (`EditRefused::Stop`: a row or box past the end, a made box, text a row or a change cannot hold); a malformed-command error for a `given` that is not one, an edit of another shape, or one that does not fit its input (`EditRefused::Malformed`) |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
   | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_sentence`, which names the file of a root that is not read) |
   | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given), so only an editor with no window (VS Code) reaches the server |
@@ -846,8 +856,62 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   sent (`m1`, `m1_init`, `src/bistro/m1_init.py`). `spellbook.form`'s `inputs` keep only the
   names the generator declares (`FormGiven::from_given(given, generator)`, `Generator::has_input`),
   so a built-in sent there does not travel in `given`; a `formEdit` of an input the generator
-  lacks is a malformed command (`UnknownInput`, `unknown_input_text`: `the generator shape has
-  no input modle`).
+  lacks is a malformed command (`EditRefused::Malformed`, `unknown_input_text`: `the generator
+  shape has no input modle`).
+
+  **The edits of `formEdit`.** Every edit names its `input`; rows and tick boxes are counted from
+  0 in the order of the reply's `items`. `FormEdit::read` reads the wire shapes with serde, each
+  with exactly its own fields, into `FormEdit::{Text, Row { edit: RowEdit }, Pick, Table { edit:
+  TableEdit }}`. `edit_form` works out the edited input's new text (`FormBeforeTheEdit::text_after`)
+  and adds it to `given`; the server never keeps the rows, the ticks or the tables, only that
+  text.
+
+  | edit | example | the new text |
+  |---|---|---|
+  | text | `{ "input": "model", "text": "task" }` | the text |
+  | part | `{ "input": "fields", "row": 1, "part": "kind", "text": "int" }` | `title:text,owner:ref` → `title:text,owner:int` |
+  | flag | `{ "input": "fields", "row": 0, "flag": "unique", "on": true }` | `title:text` → `title:text:unique`; `optional` writes `?` |
+  | add a row | `{ "input": "fields", "add_row": true }` | `title:text` → `title:text,` (a blank row) |
+  | remove a row | `{ "input": "fields", "remove_row": 0 }` | `title:text,due:int` → `due:int` |
+  | tick | `{ "input": "methods", "pick": 0, "on": true }` | `log_set` → `add_entry,log_set` |
+  | rename | `{ "input": "tables", "rename": { "address": "Workout.entries", "name": "logs" } }` | `` → `Workout.entries=logs` |
+  | put back | `{ "input": "tables", "put_back": "Workout.entries" }` | `Workout.entries=logs` → `` |
+  | judge | `{ "input": "tables", "judge": { "address": "Workout.entries.sets.weight", "value": "table" } }` | `` → `Workout.entries.sets.weight=table` |
+
+  A row edit (`FormBeforeTheEdit::rows_after`) starts from the list's text as given, else the
+  form's `value`, split into rows by `domain/list_rows.rs` (`ListRows::read`, over
+  `ItemPattern::item_texts`, which splits as `read_items` does). It rewrites only its own row:
+  `ItemPattern::item` reads it unchecked, one part or flag changes, and `ItemPattern::item_text`
+  writes it back (the parts joined by `:` with the empty ones at the end left off, then
+  `:<word>` per set flag, then `?`). Every other item is kept as typed, so an item the server
+  could not read (`due:dat:x:y:z`, too many parts) survives an edit of another row, as Neovim's
+  `unread` rule kept it. A part edit also empties each part and flag the change stops applying
+  to (`without_what_stopped_applying`: `owner:ref:tables` with its kind set to `text` is
+  `owner:text`), and keeps one that did not apply before either, so its problem shows. A row
+  that would not read back the same (`a,b` or `x:y` typed in a cell, or a target typed as a
+  flag's word) is refused (`RowStop::CannotWrite`: `"a,b" cannot be written in a row: use
+  letters, digits and _.`). A blank row is an empty item: `title:text,` is `title` and a blank
+  row, and a list whose only row is blank is written ` ` (one space), since `""` is no rows.
+  `form_reply` describes each edited list without its blank rows (`BlankRows::left_out_of`, over
+  `ListRows::filled`), so a blank row has no problem, stops nothing and is not sent to the plan,
+  then puts them back among the items (`BlankRows::shown_in`, `FormItem::blank`).
+
+  A tick (`ticks_after`) works over the boxes the form shows now (`TickBoxes`, `Made`, in
+  `domain/picks.rs`): the names the form's `value` ticks, with that box in or out, comma-joined
+  in the model's order (`TickBoxes::ticked`). Unticking the last box gives `""`, kept as an
+  edited empty, so the plan ticks nothing. A made box is refused (`"log_set" is made already, so
+  it cannot be ticked.`).
+
+  A tables edit (`changes_after`) reads the changes as given, else the form's `value`
+  (`TableChanges::read`), and sets the pair in its place, else last (`TableChanges::with`, which
+  refuses a value with a `,` or `=` in it), or drops it (`without`). A put back of a name the
+  record renamed (a row `from the record`, which no given pair holds) gives the proposed name as
+  a pair instead, so it wins over the record (`proposed_over_the_record`); renaming to `""`
+  puts back too.
+
+  A row or box past the end is a stop with the rows counted from 1 (`Fields has no row 3: it
+  has 2.`, `row_stop_text`, `tick_stop_text`); an edit that does not fit its input (a row edit
+  on a text box, a part the pattern lacks) is a malformed command.
 
   **A tables input** has `control: "tables"` (`Control::Tables(TablesShown)`, built by
   `FormContext::tables_read` and `usecases/tables_form.rs`). `value` is the changes as given
@@ -1471,7 +1535,8 @@ nullable as the holder's place, its `FieldSpot` only `inlined_by`; `names_form`,
 given name must be in, which `TableLayout::names_are_in_the_form` applies (`is_in_form`);
 `suffix_column`, required when `column` uses `suffix`; every added kind, `owner` too, required; the rule choices `Judgement`, `OwnerOn`, `ChildKey`,
 `ListOrder` by `one_of`; `AddedKinds`; `check_against` the kinds table). `table_changes.rs` holds
-`TableChanges` (`read`, `of_pairs`, `from_the_record`, `over`, `written`). The variants' fields an
+`TableChanges` (`read`, `of_pairs`, `from_the_record`, `over`, `written`, and `with` and
+`without` for a `formEdit` rename, put back or judgement). The variants' fields an
 enum with data needs come from `query_shapes.rs` (`Variant::fields`) through `aggregate.rs`
 (`ModelVariant`); the model walk (`Reader::walk_owned`) follows the owned fields of a variant
 too, in a second pass after the plain fields (`Reader::reach_through_variants`, over
@@ -1764,7 +1829,12 @@ hole and checks a step that left no hole).
 
 `lua/sorcerer/spellbook_next.lua` handles the server's `spellbook.next [root, what?]` (the code lens, the first code action, `<leader>mbn`): `run` asks `spellbook.status` again and does `next.do`: a form with only the root given, a file, a hole at its character column turned into a byte column, a check, a sentence or the status. A form opened from code that leaves holes is remembered per client and root (`after_apply`); on a save in its project (`saved`) the step's check runs once when `next.do` is that check, the entry stays while `next.do` is one of that step's own holes, and anything else forgets it. On Neovim 0.12 the lenses are on through `vim.lsp.codelens.enable`; on 0.10 and 0.11 they are refreshed on `BufEnter`, `BufWritePost` and `InsertLeave`.
 
-### Tick boxes in Neovim
+### Tick boxes in the editors
+
+What a tick sends is decided by the server: an editor sends `spellbook.formEdit`'s `{ input,
+pick, on }` and draws the reply (see "The edits of `formEdit`" under "The server"). VS Code's
+generator window does so. Until sorcerer.nvim moves onto `formEdit`, it joins the ticks itself,
+as below.
 
 The form's `Control::Picks` (see "The server") is drawn by sorcerer.nvim's
 `lua/sorcerer/spellbook_form.lua` and `spellbook_window.lua`: one line per item, first on the

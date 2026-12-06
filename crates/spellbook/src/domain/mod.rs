@@ -27,6 +27,7 @@ pub mod inputs;
 pub mod language_syntax;
 pub mod layout_schema;
 pub mod list_items;
+pub mod list_rows;
 pub mod model_conventions;
 pub mod model_input_checks;
 pub mod model_schema;

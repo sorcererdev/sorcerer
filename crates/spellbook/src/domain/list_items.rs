@@ -288,6 +288,57 @@ impl ItemPattern {
         )
     }
 
+    /// Each item of a typed value as text, split as [`ItemPattern::read_items`] splits it: by
+    /// `,`, each trimmed, an empty value being no items. An empty item stays, as `""`.
+    ///
+    /// Example: `title:text, owner:ref ,,notes` gives `["title:text", "owner:ref", "",
+    /// "notes"]`; `""` gives none.
+    pub fn item_texts(&self, text: &str) -> Vec<String> {
+        if text.trim().is_empty() {
+            return Vec::new();
+        }
+        text.split(',')
+            .map(|item| item.trim().to_string())
+            .collect()
+    }
+
+    /// One item as written, read into its parts and flags and not checked.
+    ///
+    /// Example: with `{name}:{kind}:{target?}` and the flag `unique`, `title:text:unique?` is
+    /// `title` and `text` with `unique` and `optional` set.
+    pub fn item(&self, written: &str) -> ListItem {
+        self.split_item(written).item
+    }
+
+    /// An item as the comma text writes it, the way [`ItemPattern::item`] reads it back: the
+    /// parts joined by `:` with the empty ones at the end left off, then `:<word>` for each
+    /// declared flag set, then `?` when it is optional (the built-in flag is the pattern's
+    /// last). An item with nothing in it is `""`.
+    ///
+    /// Example: `title`, `text` and an empty target with `unique` and `optional` set is
+    /// `title:text:unique?`; an empty name, `int` and an empty target is `:int`.
+    pub fn item_text(&self, item: &ListItem) -> String {
+        let parts: Vec<&str> = self
+            .parts
+            .iter()
+            .map(|part| item.part(&part.name).unwrap_or_default())
+            .collect();
+        let typed = parts
+            .iter()
+            .rposition(|text| !text.is_empty())
+            .map_or(0, |last| last + 1);
+        let flags: String = self
+            .flags
+            .iter()
+            .filter(|flag| item.flag(&flag.name))
+            .map(|flag| match &flag.spelling {
+                FlagSpelling::Word(word) => format!(":{word}"),
+                FlagSpelling::QuestionMark => "?".to_string(),
+            })
+            .collect();
+        format!("{}{flags}", parts[..typed].join(":"))
+    }
+
     /// One item: its parts and flags as written, then the first problem with it.
     fn read_item(&self, written: &str, keys: PartKeys) -> ReadItem {
         let split = self.split_item(written);
@@ -909,6 +960,63 @@ mod tests {
         assert_eq!(
             problems(":text")[0].as_deref(),
             Some("Give every row a name.")
+        );
+    }
+
+    #[test]
+    fn item_text_round_trips_every_list_fixture_item() {
+        for written in [
+            "title:text:unique",
+            "owner:ref:people",
+            "notes:text?",
+            "price:int:x:unique",
+            "title:text:unique?",
+            "due:dat",
+            "a",
+            ":text",
+            ":int:unique",
+            "?",
+            "a::x",
+            "",
+        ] {
+            let item = pattern().item(written);
+            assert_eq!(pattern().item_text(&item), written, "{written}");
+        }
+        let shape = ItemPattern::parse("{name}:{kind}:{extra?}").unwrap();
+        for written in ["title:text:unique", "owner:ref:billing", "notes:text?"] {
+            assert_eq!(shape.item_text(&shape.item(written)), written);
+        }
+    }
+
+    #[test]
+    fn item_text_leaves_off_the_empty_parts_at_the_end() {
+        let item = pattern().item("title:text:");
+        assert_eq!(pattern().item_text(&item), "title:text");
+    }
+
+    #[test]
+    fn item_texts_splits_as_read_items_does() {
+        let (keys_of, tables) = kinds();
+        let keys = PartKeys {
+            keys_of: &keys_of,
+            tables: &tables,
+        };
+        for text in [
+            "name:text, price:int:x:unique ,notes:text?",
+            "a,,b",
+            "a:text,",
+            "w:flaot:x:y:z,ok:int",
+            "",
+            "  ",
+        ] {
+            let read = pattern().read_items(text, keys).items();
+            let texts = pattern().item_texts(text);
+            let read_again: Vec<ListItem> = texts.iter().map(|item| pattern().item(item)).collect();
+            assert_eq!(read_again, read, "{text}");
+        }
+        assert_eq!(
+            pattern().item_texts(" title:text, owner:ref ,,notes"),
+            ["title:text", "owner:ref", "", "notes"]
         );
     }
 

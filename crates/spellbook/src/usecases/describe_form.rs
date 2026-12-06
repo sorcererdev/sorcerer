@@ -194,6 +194,18 @@ pub struct FormItem {
     pub problem: Option<String>,
 }
 
+impl FormItem {
+    /// A blank row, added and not yet filled: every part empty, no flag set, no problem.
+    pub fn blank(pattern: &ItemPattern) -> FormItem {
+        let item = pattern.item("");
+        FormItem {
+            parts: item.parts.into_iter().collect(),
+            flags: item.flags.into_iter().collect(),
+            problem: None,
+        }
+    }
+}
+
 /// Describes a generator's form for the inputs given so far, in the generator's order. Each input
 /// is described over the inputs before it as the plan would resolve them, but a problem does not
 /// stop the walk: the input keeps the text it was given (or none) and the next input is

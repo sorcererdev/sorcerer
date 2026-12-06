@@ -37,6 +37,8 @@ pub enum ChangesStop {
     NotAPair { pair: String },
     /// One address changed twice.
     Twice { address: String },
+    /// A value given one row that the line cannot hold: empty, or with a `,` or `=` in it.
+    CannotWrite { value: String },
 }
 
 impl TableChanges {
@@ -129,6 +131,38 @@ impl TableChanges {
             .and_then(|change| Judgement::named(&change.value))
     }
 
+    /// These changes with the one at this address set to this value (trimmed): in its place
+    /// when the address is changed already, else last. A value the line cannot hold, or an
+    /// address it cannot, is refused.
+    ///
+    /// Example: `a=x,b=table` with `a` set to `y` is `a=y,b=table`; with `c` set to `inline`,
+    /// `a=x,b=table,c=inline`; with `a` set to `x,y`, [`ChangesStop::CannotWrite`].
+    pub fn with(&self, address: &str, value: &str) -> Result<TableChanges, ChangesStop> {
+        let change = Change {
+            address: address.trim().to_string(),
+            value: value.trim().to_string(),
+            origin: ChangeOrigin::Given,
+        };
+        let cannot_hold = |text: &str| text.is_empty() || text.contains([',', '=']);
+        if cannot_hold(&change.address) || cannot_hold(&change.value) {
+            return Err(ChangesStop::CannotWrite {
+                value: value.to_string(),
+            });
+        }
+        let changes = match self.at(&change.address) {
+            Some(_) => self
+                .0
+                .iter()
+                .map(|kept| match kept.address == change.address {
+                    true => change.clone(),
+                    false => kept.clone(),
+                })
+                .collect(),
+            None => [self.0.clone(), vec![change]].concat(),
+        };
+        Ok(TableChanges(changes))
+    }
+
     /// The same changes without the one at this address.
     pub fn without(&self, address: &str) -> TableChanges {
         TableChanges(
@@ -181,12 +215,33 @@ pub fn changes_stop_text(stop: &ChangesStop) -> String {
         ChangesStop::Twice { address } => {
             format!("{address} is changed twice: keep one change per row")
         }
+        ChangesStop::CannotWrite { value } => {
+            format!("\"{value}\" cannot be a name here: use letters, digits and _.")
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_set_again_keeps_its_place() {
+        let changes = TableChanges::read("a=x,b=table").unwrap();
+        assert_eq!(changes.with("a", "y").unwrap().written(), "a=y,b=table");
+        assert_eq!(
+            changes.with("c", " inline ").unwrap().written(),
+            "a=x,b=table,c=inline"
+        );
+        for value in ["x,y", "x=y", " "] {
+            assert_eq!(
+                changes.with("a", value),
+                Err(ChangesStop::CannotWrite {
+                    value: value.into()
+                })
+            );
+        }
+    }
 
     #[test]
     fn pairs_read_and_write_back() {
