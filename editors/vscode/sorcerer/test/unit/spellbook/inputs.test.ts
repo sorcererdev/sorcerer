@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { answerValue, choiceItems, type Generator, nextInput, promptText, retryInput, takenWithoutAsking, textBoxOptions } from '../../../src/spellbook/inputs';
+import { answerValue, choiceItems, type Generator, generatorDescription, nextInput, promptText, retryInput, takenWithoutAsking, textBoxOptions } from '../../../src/spellbook/inputs';
 
 const command: Generator = {
   id: 'command', name: 'Command', summary: 'A command of a service',
@@ -56,4 +56,10 @@ test('the input box starts with the input\'s default typed in, when it has one',
   assert.equal(textBoxOptions(paged, promptText(paged)).value, '50');
   assert.equal(textBoxOptions(command.inputs[2], promptText(command.inputs[2])).value, undefined);
   assert.equal(textBoxOptions(paged, 'q').placeHolder, 'page_size');
+});
+
+test('a_generator_in_a_sequence_says_where_after_its_summary', () => {
+  assert.equal(generatorDescription(command), 'A command of a service');
+  assert.equal(generatorDescription({ ...command, in_sequence: null }), 'A command of a service');
+  assert.equal(generatorDescription({ ...command, in_sequence: 'Aggregate step 2' }), 'A command of a service · Aggregate step 2');
 });

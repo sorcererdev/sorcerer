@@ -6,6 +6,12 @@ A root's own line says what to do next, and a start says it begins a sequence.
 
 ### spellbook
 
+- **VS Code does the next step.** `ctrl+m b n` (**spellbook: Next step**), the root's lens and the
+  lightbulb's first line run the next step (a generator's form with the root given, a hole or a
+  file opened, a check run, a sentence shown); a step you started from there that leaves holes is
+  checked once by the save that fills them. The generator pick says where a generator stands in a
+  sequence, and a plan's notes (`This starts Aggregate…`) are shown above its files.
+
 - **A code lens over a root says what is next.** In the file of an aggregate the root's line
   carries `Aggregate: 1 of 4 done · next: Persistence` (and a second lens, `steps`). The words
   come from the sequence's names, with no model call. `spellbook.status` gains `next { text, do }`

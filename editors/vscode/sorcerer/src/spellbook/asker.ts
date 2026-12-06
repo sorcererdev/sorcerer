@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { Asker } from './newFlow';
-import { textBoxOptions } from './inputs';
+import { generatorDescription, textBoxOptions } from './inputs';
 import type { PlanPreviews } from './planPreview';
 
 // vscodeAsker is the Asker of VS Code's own pickers: a QuickPick for the generator and for an
@@ -9,7 +9,7 @@ import type { PlanPreviews } from './planPreview';
 export function vscodeAsker(previews: PlanPreviews, root?: vscode.Uri): Asker {
   return {
     pickGenerator: async generators => {
-      const items = generators.map(generator => ({ label: generator.name, description: generator.summary, generator }));
+      const items = generators.map(generator => ({ label: generator.name, description: generatorDescription(generator), generator }));
       const picked = await vscode.window.showQuickPick(items, { title: 'spellbook: new', placeHolder: 'Generator' });
       return picked?.generator;
     },

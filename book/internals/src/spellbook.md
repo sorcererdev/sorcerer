@@ -1805,10 +1805,33 @@ is visible, and after `spellbook.new` applies, through the `afterApply` argument
 does not pass: `didNotPass`). `statusActions.ts` has `enterRow` (`form` runs `newFlow` with
 `openFirstHole: false`, which the flow sends as `spellbook.apply [id, { open_first_hole: false
 }]`; `file` opens; `say` is a 4 s status bar message; a hole row opens its file with the
-placeholder selected), `runCheckOf`, `switchRoot` and `newRoot`. `Askers` in `newCommand.ts` is
+placeholder selected), `runCheckOf`, `switchRoot` and `newRoot`.
+`runEnter` is the same dispatcher for anything the server says to do (`Enter` in `statusTree.ts`,
+now also `hole`, `check` and `status`, which only come in `next.do`); a form from a code origin
+(`{ by: 'code' }`) runs `newFlow` as `spellbook.new` does (`generateFromCode`, ending in `finish`),
+and `runEnter` gives back the apply's reply. `Askers` in `newCommand.ts` is
 the Asker of both this view and `spellbook.new`, so a test answers for both. The test hook is
 `api.spellbook.status: { rows(), ready() }`; its e2e suite is `test/e2e/status.test.ts`, on the
 project in `test/fixtures/status-project/`.
+
+#### The next step in VS Code
+
+`nextCommand.ts` (`registerNext`) registers the extension's own `spellbook.next [root?, what?]`
+(the lens, the key `ctrl+m b n`) and `spellbook.open [generator, given]` (the lightbulb's form
+actions); both ids are in `OWN_COMMANDS` of `start.ts`, so the language client does not register the
+server's. `nextHere` checks that the server lists `spellbook.next` (an older one is told it needs
+0.17), asks `spellbook.status` again (the root given, else the file in hand's) and gives
+`status.next.do` to `runEnter`; `what == "status"` calls `StatusPane.showRoot`. A `form` that
+`pendingOf` (`next.ts`, pure) finds as a step's own `enter` is remembered by `RememberedChecks` (per
+folder and root). `RememberedChecks.looked`, on the apply and on each save in that folder, asks
+the status and gives it to `afterApplyFromCode`: `next.do` is that step's check, run it once and
+forget; `next.do` is a hole listed under that step, keep; anything else, forget. A stop on a save is
+silent. The entry is deleted before the check runs, so two saves at once run it once. The lens and
+the lightbulb are the server's; the plan's `notes` are the top rows (separators) of
+`PlanPreviews`' pick (`planNotes` in `plan.ts`), and `generatorDescription` (`inputs.ts`) puts
+`in_sequence` in the generator pick. Tests: `test/unit/spellbook/next.test.ts` and the `next`
+describe of `test/e2e/status.test.ts` (it adds a check to step 1 of the fixture and trusts the
+project again).
 
 ### The status in Neovim
 
