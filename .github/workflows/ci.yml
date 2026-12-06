@@ -81,6 +81,8 @@ jobs:
       - if: matrix.os == 'ubuntu-latest'
         run: bash scripts/book-check-test
       - if: matrix.os == 'ubuntu-latest'
+        run: bash scripts/publish-vscode-test
+      - if: matrix.os == 'ubuntu-latest'
         run: cargo publish --workspace --dry-run
       - if: matrix.os == 'ubuntu-latest'
         uses: taiki-e/install-action@v2
@@ -95,59 +97,33 @@ jobs:
       - if: matrix.os == 'ubuntu-latest' && github.event_name == 'pull_request'
         run: scripts/book-check origin/${{ github.base_ref }}
   vscode:
-    # the end-to-end tests of the four extensions. scry: ubuntu runs both suites (the fake
-    # server's is Python, which VS Code's client cannot start on Windows), windows runs the
-    # download suite against the real scry built here and served as a local release. conjure:
-    # ubuntu and windows run its one suite, the real conjure with a fake claude. spellbook:
-    # ubuntu and windows run its one suite, the real spellbook, no model. lackey: ubuntu and
-    # windows run its one suite, the real lackey with its fake claude (built only with the
-    # fake-claude feature); ubuntu also packages it as a .vsix artifact, to try a branch.
+    # the end-to-end tests of the one VS Code extension, sorcererdev.sorcerer, each suite in a
+    # VS Code of its own (test/e2e/run.ts). ubuntu runs all five suites; windows runs all but
+    # `scry`, whose fake server is Python, which VS Code's client cannot start on Windows (its
+    # `scry-download` suite runs the real scry built here, served as a local release). conjure
+    # and lackey run with a fake claude (lackey's built only with the fake-claude feature);
+    # spellbook calls no model. ubuntu also packages the extension as a .vsix artifact, to try a
+    # branch, and packs each retired stub, to catch a bad stub manifest.
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
-        extension: [scry, conjure, spellbook, lackey]
       fail-fast: false
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        working-directory: editors/vscode/${{ matrix.extension }}
+        working-directory: editors/vscode/sorcerer
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: editors/vscode/${{ matrix.extension }}/package-lock.json
+          cache-dependency-path: editors/vscode/sorcerer/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.extension }}
+          key: vscode
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # the download, lookup and offer code is shared by product name, as copies; they must not drift
-      - if: matrix.os == 'ubuntu-latest' && matrix.extension == 'conjure'
-        working-directory: .
-        run: |
-          for f in binary download offer working inline; do
-            diff editors/vscode/scry/src/$f.ts editors/vscode/conjure/src/$f.ts
-          done
-      - if: matrix.os == 'ubuntu-latest' && matrix.extension == 'spellbook'
-        working-directory: .
-        run: |
-          for f in binary download offer; do
-            diff editors/vscode/scry/src/$f.ts editors/vscode/spellbook/src/$f.ts
-          done
-          for f in lastChange undoLast; do
-            diff editors/vscode/conjure/src/$f.ts editors/vscode/spellbook/src/$f.ts
-          done
-      - if: matrix.os == 'ubuntu-latest' && matrix.extension == 'lackey'
-        working-directory: .
-        run: |
-          for f in binary download offer working inline; do
-            diff editors/vscode/scry/src/$f.ts editors/vscode/lackey/src/$f.ts
-          done
-          for f in lastChange undoLast; do
-            diff editors/vscode/conjure/src/$f.ts editors/vscode/lackey/src/$f.ts
-          done
       # the VS Code the e2e suites run, kept a week: a cold download or the stable-version
       # lookup times out now and then, and with a cached build @vscode/test-electron falls back
       # to it when the lookup fails
@@ -156,40 +132,40 @@ jobs:
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
-          path: editors/vscode/${{ matrix.extension }}/.vscode-test
-          key: vscode-test-${{ runner.os }}-${{ matrix.extension }}-${{ steps.week.outputs.week }}
-          restore-keys: vscode-test-${{ runner.os }}-${{ matrix.extension }}-
+          path: editors/vscode/sorcerer/.vscode-test
+          key: vscode-test-${{ runner.os }}-${{ steps.week.outputs.week }}
+          restore-keys: vscode-test-${{ runner.os }}-
       - run: npm ci
       - run: npm run lint
       - run: npm run test:unit
       - run: npm run build
-      - if: matrix.extension == 'scry'
-        run: cargo build -p sorcerer-scry
-      - if: matrix.extension == 'conjure'
-        run: |
-          cargo build -p sorcerer-conjure
+      # every binary the suites run: the four servers, conjure's fake claude and lackey's
+      # (built only with the fake-claude feature)
+      - run: |
+          cargo build -p sorcerer-scry -p sorcerer-conjure -p sorcerer-spellbook
           cargo build -p sorcerer-models --bin fake-claude
-      - if: matrix.extension == 'spellbook'
-        run: cargo build -p sorcerer-spellbook
-      - if: matrix.extension == 'lackey'
-        run: cargo build -p sorcerer-lackey --features fake-claude
+          cargo build -p sorcerer-lackey --features fake-claude
       - if: matrix.os == 'ubuntu-latest'
         run: xvfb-run -a npm run test:e2e
-      - if: matrix.os == 'windows-latest' && matrix.extension == 'scry'
+      - if: matrix.os == 'windows-latest'
         run: npm run test:e2e
         env:
-          SCRY_E2E_SUITES: download
-      - if: matrix.os == 'windows-latest' && matrix.extension == 'conjure'
-        run: npm run test:e2e
-      - if: matrix.os == 'windows-latest' && matrix.extension == 'spellbook'
-        run: npm run test:e2e
-      - if: matrix.os == 'windows-latest' && matrix.extension == 'lackey'
-        run: npm run test:e2e
-      - if: matrix.os == 'ubuntu-latest' && matrix.extension == 'lackey'
+          SORCERER_E2E_SUITES: scry-download,conjure,spellbook,lackey
+      - if: matrix.os == 'ubuntu-latest'
         run: npm run package
-      - if: matrix.os == 'ubuntu-latest' && matrix.extension == 'lackey'
+      - if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v4
         with:
-          name: lackey-vsix
-          path: editors/vscode/lackey/*.vsix
+          name: sorcerer-vsix
+          path: editors/vscode/sorcerer/*.vsix
           if-no-files-found: error
+      # each retired extension is a manifest that only depends on sorcererdev.sorcerer; packing it,
+      # with the extension's own vsce, catches a manifest the registries would refuse
+      - if: matrix.os == 'ubuntu-latest'
+        working-directory: editors/vscode/retired
+        env:
+          VSCE: ${{ github.workspace }}/editors/vscode/sorcerer/node_modules/.bin/vsce
+        run: |
+          for stub in */; do
+            (cd "$stub" && "$VSCE" package --no-dependencies)
+          done

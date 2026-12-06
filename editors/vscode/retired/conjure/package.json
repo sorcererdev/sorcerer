@@ -1,0 +1,22 @@
+{
+  "name": "conjure",
+  "displayName": "Conjure (moved to Sorcerer)",
+  "description": "Conjure now ships in Sorcerer (sorcererdev.sorcerer). This update installs it; this extension runs nothing, and uninstalling it keeps Sorcerer.",
+  "publisher": "sorcererdev",
+  "version": "0.16.3",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sorcererdev/sorcerer",
+    "directory": "editors/vscode/retired/conjure"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionDependencies": [
+    "sorcererdev.sorcerer"
+  ]
+}

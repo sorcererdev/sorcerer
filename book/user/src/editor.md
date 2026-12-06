@@ -121,35 +121,68 @@ task) and the `<leader>ml` group (see [Keys](#keys) and [Lackey](lackey.md#in-ne
 
 ### VS Code
 
-Install **Scry** (`sorcererdev.scry`) from the Extensions view (the Marketplace; VS Code forks
-such as VSCodium use Open VSX), or `code --install-extension sorcererdev.scry`. **Conjure**
-(`sorcererdev.conjure`) installs the same way. VS Code copies the environment of your login
-shell when it starts, so put `JEV_API_KEY` and `ANTHROPIC_API_KEY` in your shell's profile and
-restart VS Code completely. The Scry extension looks for `scry` (`scry.exe` on Windows) in the
-setting `scry.path`, then your PATH, then `~/.cargo/bin`, then `~/.local/bin` (where the
-installers put it), then the binary it downloaded itself. `scry.path` is read from your user
-settings only: a workspace's `.vscode/settings.json` cannot choose the program the extension
-runs, and in Restricted Mode the setting is not read at all. It starts one `scry lsp` per workspace
+Install **Sorcerer** (`sorcererdev.sorcerer`) from the Extensions view (the Marketplace; VS Code
+forks such as VSCodium and Cursor use Open VSX), or `code --install-extension
+sorcererdev.sorcerer`. It is one extension for all four tools: scry, conjure, spellbook and
+lackey. VS Code copies the environment of your login shell when it starts, so put `JEV_API_KEY`
+and `ANTHROPIC_API_KEY` in your shell's profile and restart VS Code completely.
+
+**Which tools start.** Each tool has a setting `sorcerer.<tool>.enabled`
+(`sorcerer.scry.enabled`, …) with three values:
+
+| value | the tool |
+|---|---|
+| `whenInstalled` (the default) | starts when its program is found, and says nothing when it is not |
+| `on` | starts, and offers to download its program when it is not found |
+| `off` | does not start |
+
+A change applies after a reload (**Developer: Reload Window**). So with nothing set, the
+extension runs exactly the tools whose programs you have installed.
+
+**Where it finds each program.** The extension looks for `scry` (`scry.exe` on Windows) in the
+setting `sorcerer.scry.path`, then your PATH, then `~/.cargo/bin`, then `~/.local/bin` (where the
+installers put it), then the binary it downloaded itself; the same for `conjure`, `spellbook` and
+`lackey` under their own `sorcerer.<tool>.path`. A `sorcerer.<tool>.path` is read from your user
+settings only: a workspace's `.vscode/settings.json` cannot choose the program the extension runs,
+and in Restricted Mode the setting is not read at all. It starts one `scry lsp` per workspace
 folder. The diagnostics, the lightbulb and the progress in the status bar are VS Code's own;
 the grey `⟳ scry: reviewing…` after a unit's first line is the extension's (a text decoration in the
 theme's `editorCodeLens.foreground` colour, italic, so a theme can change it), with a spinning
 `$(sync~spin)` in the status bar while it is drawn.
 
-**Lackey** (`sorcererdev.lackey`) installs the same way, from the Marketplace (Open VSX
-for forks), and so does its program (`sorcerer-lackey-installer`, or `cargo install
-sorcerer-lackey`); it runs Claude Code (`claude -p`) on your own subscription, so `claude`
-must be installed and signed in.
-Its keys are `ctrl+m a` (do this), `ctrl+m q` (stop the running task) and the `ctrl+m l` group;
-see [Keys](#keys) and [Lackey](lackey.md#in-vs-code).
+**Moving from the four extensions.** Up to 0.16 each tool was an extension of its own
+(`sorcererdev.scry`, `sorcererdev.conjure`, `sorcererdev.spellbook`, `sorcererdev.lackey`). Each of
+those now updates to an empty extension, *Scry (moved to Sorcerer)* and so on, which runs nothing
+and depends on `sorcererdev.sorcerer`, so VS Code installs Sorcerer with it. You can leave it, or
+uninstall it: Sorcerer stays. (To remove Sorcerer itself later, uninstall these first; VS Code
+does not uninstall an extension another one depends on.)
 
-**Spellbook** (`sorcererdev.spellbook`) installs the same way, from the Marketplace (Open VSX for
-forks), and so does its program (`sorcerer-spellbook-installer`, or `cargo install
+- Your settings keep working. The old names (`scry.path`, `spellbook.conjureHoles`, …) are read
+  while the new one (`sorcerer.scry.path`, `sorcerer.spellbook.conjureHoles`) is unset; once the
+  new name is set, at any level (user, workspace or folder), it wins. VS Code marks the old names
+  as deprecated in the Settings editor.
+- The first time Sorcerer starts, it sets `sorcerer.<tool>.enabled` to `on` in your user settings
+  for each tool whose old extension is installed (a value you set already is left alone), so a
+  tool you used keeps running and offers its program if none is found. This happens once.
+- An old extension that has not yet updated still runs its tool. Sorcerer then leaves that tool
+  alone (VS Code refuses a command registered twice), and says so with a warning:
+  `Sorcerer: the old "Scry" extension is still running; uninstall it so scry does not run twice.`
+  Its **Uninstall** button removes the old one; reload, and Sorcerer starts the tool. The warning
+  shows each time a window opens or reloads until the old extension is gone. The other tools start as usual.
+
+**Lackey** runs Claude Code (`claude -p`) on your own subscription, so `claude` must be installed
+and signed in; install its program with `sorcerer-lackey-installer`, or `cargo install
+sorcerer-lackey`. Its keys are `ctrl+m a` (do this), `ctrl+m q` (stop the running task) and the
+`ctrl+m l` group; see [Keys](#keys) and [Lackey](lackey.md#in-vs-code).
+
+**Spellbook**'s program installs the same way (`sorcerer-spellbook-installer`, or `cargo install
 sorcerer-spellbook`). `ctrl+m g` is **spellbook: Generate…**, `ctrl+m f` **spellbook: Fix
 this** (the finding's fix on the cursor's line, else the line's preferred quick fix) and the
 `ctrl+m b` group has the rest (check, sync, list holes); see [Keys](#keys) and
 [Spellbook](spellbook.md#in-vs-code).
 
-With no `scry` in any of those places, it offers:
+With `sorcerer.scry.enabled` set to `on` and no `scry` in any of those places, it offers (conjure,
+spellbook and lackey offer theirs the same way):
 
 > scry 0.1.0 is not installed. Download it (12 MB, from github.com/sorcererdev/sorcerer
 > releases)? [Download] [I'll install it myself]
@@ -157,7 +190,7 @@ With no `scry` in any of those places, it offers:
 **Download** fetches the release of the extension's own version for your machine (macOS on
 Apple silicon or Intel, Linux on x64 or arm64, Windows on x64) and its `.sha256`, checks the
 sum, and unpacks `scry` into the extension's own storage (VS Code's `globalStorage` directory
-for `sorcererdev.scry`, under `bin/<version>/`); then it starts the server. A sum that does not
+for `sorcererdev.sorcerer`, under `bin/<version>/`); then it starts the server. A sum that does not
 match installs nothing and says so. The next extension version offers its own `scry` the same
 way and removes the old one. **I'll install it myself** shows the install line for your
 platform and stays quiet until the next version. If the release cannot be reached (offline, or
@@ -225,9 +258,12 @@ editor (each lands its change as an edit of your buffers): conjure's through its
 the change's mark, a lackey task through **Undo this task** on the task's mark, spellbook's with
 the editor's own undo in each file it changed (while it is still that file's last edit). It
 says whose change it undid, `undo: conjure's last change (a.py:12)`, and with nothing to undo it
-says that. In VS Code each extension remembers its own tool's last change, and the
-`sorcerer.lastChange` context names the tool that changed the code last, so `ctrl+m u` goes to
-that tool's extension.
+says that. Pressed again, it takes back the change before that one, made by the tool before it:
+after conjure changed `a.py` and then spellbook `b.py`, the first `ctrl+m u` undoes spellbook's
+change, the second conjure's. Each tool keeps only its own latest change, so the second press
+never reaches further back in the same tool. In VS Code this is one command,
+**sorcerer: Undo the last change** (`sorcerer.undoLast`); a binding of your own to the old ids
+(`conjure.keys.undoLast`, `spellbook.undoLast`, `lackey.keys.undoLast`) runs the same.
 
 Change a Neovim key by its name in `setup()` (`keys = { spellbook_check = "bc" }`; the names are
 in sorcerer.nvim's README); in VS Code, in Keyboard Shortcuts (search `ctrl+m`). On Windows and

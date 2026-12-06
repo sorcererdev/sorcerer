@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Publishes the packed VS Code packages to one registry, for .github/workflows/publish-vscode.yml.
+# Usage: publish-vscode marketplace|openvsx
+#
+# Reads PACKAGES (the packages in the order they publish, sorcerer first), VSIX (each package's
+# .vsix in $VSIX/<package>/; a package with no folder did not pack and is passed over), VSCE and
+# OVSX (the programs) and VSCE_PAT or OVSX_PAT.
+#
+# One package's failure does not stop the others: it is said and the script exits 1 at the end.
+# The one exception is Sorcerer itself. Each stub depends on sorcererdev.sorcerer, so a stub
+# published to a registry that lacks Sorcerer would leave its users with nothing; when sorcerer
+# is chosen and did not pack or publish here, the stubs are not published here either. When
+# sorcerer is not chosen (a run by hand for the stubs alone), the stubs go only if the registry
+# already lists it.
+#
+# Example: PACKAGES="sorcerer scry" where the Marketplace refuses sorcerer says
+# `Marketplace: sorcerer failed` and `Marketplace: scry not published: sorcerer is not there`,
+# and exits 1.
+set -uo pipefail
+registry=${1:-}
+case "$registry" in
+  marketplace | openvsx) ;;
+  *) echo "usage: publish-vscode marketplace|openvsx" >&2; exit 2 ;;
+esac
+
+main() {
+  local failed=0 sorcerer_there name
+  sorcerer_there=$(sorcerer_there_at_start)
+  for name in $PACKAGES; do
+    if [ "$name" != sorcerer ] && [ "$sorcerer_there" = no ]; then
+      say_error "$name not published: sorcerer is not there"
+      failed=1
+    elif [ ! -d "$VSIX/$name" ]; then
+      say_error "$name did not pack"
+      failed=1
+      if [ "$name" = sorcerer ]; then sorcerer_there=no; fi
+    elif ! publish "$VSIX/$name"/*.vsix; then
+      say_error "$name failed"
+      failed=1
+      if [ "$name" = sorcerer ]; then sorcerer_there=no; fi
+    fi
+  done
+  exit $failed
+}
+
+# yes when sorcerer is chosen (its own publish, first, decides), else whether the registry lists it
+sorcerer_there_at_start() {
+  case " $PACKAGES " in *" sorcerer "*) echo yes; return ;; esac
+  if listed; then echo yes; else echo no; fi
+}
+
+publish() {
+  case "$registry" in
+    marketplace) "$VSCE" publish --packagePath "$1" -p "$VSCE_PAT" ;;
+    openvsx) "$OVSX" publish "$1" -p "$OVSX_PAT" ;;
+  esac
+}
+
+listed() {
+  case "$registry" in
+    marketplace) "$VSCE" show sorcererdev.sorcerer > /dev/null ;;
+    openvsx) curl -fsS https://open-vsx.org/api/sorcererdev/sorcerer > /dev/null ;;
+  esac
+}
+
+say_error() {
+  echo "::error::$(registry_name): $1"
+}
+
+registry_name() {
+  case "$registry" in
+    marketplace) echo Marketplace ;;
+    openvsx) echo "Open VSX" ;;
+  esac
+}
+
+main

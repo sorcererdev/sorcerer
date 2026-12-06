@@ -215,26 +215,28 @@ On a finding, the same menu has **Show why**, **Show code** and **Dismiss**.
 
 ### VS Code
 
-Install **Scry**, **Conjure**, **Spellbook** and **Lackey** (publisher `sorcererdev`; ids
-`sorcererdev.scry`, `sorcererdev.conjure`, `sorcererdev.spellbook` and `sorcererdev.lackey`) from the Extensions view, which uses the Marketplace. VS Code forks such
-as VSCodium get Scry and Conjure from Open VSX; Lackey and Spellbook are not listed there yet,
-so in a fork install the `.vsix` attached to the release (0.3.0 and every release after). From a
-terminal:
+Install **Sorcerer** (`sorcererdev.sorcerer`), one extension for scry, conjure, spellbook and
+lackey, from the Extensions view (the Marketplace; VS Code forks such as VSCodium and Cursor get
+it from Open VSX), or from a terminal:
 
 ```sh
-code --install-extension sorcererdev.scry
-code --install-extension sorcererdev.conjure
-code --install-extension sorcererdev.spellbook
-code --install-extension sorcererdev.lackey
+code --install-extension sorcererdev.sorcerer
 ```
 
-- **Finding the program.** The extension looks for `scry` / `conjure` in the setting
-  `scry.path` / `conjure.path` (your user settings only), then on PATH, then `~/.cargo/bin` and
-  `~/.local/bin`. If it finds none it offers to download that version for you, checked against
-  its sha256, so installing the binary first is optional.
+It replaces the four extensions `sorcererdev.scry`, `sorcererdev.conjure`,
+`sorcererdev.spellbook` and `sorcererdev.lackey`: updating one of those installs Sorcerer, and
+your settings under the old names still work (see [Editors](book/user/src/editor.md#vs-code)).
+
+- **Which tools run.** `sorcerer.<tool>.enabled` (`sorcerer.scry.enabled`, …): `whenInstalled`,
+  the default, runs each tool whose program is found and says nothing about the rest; `on` also
+  offers to download a missing program; `off` leaves the tool out.
+- **Finding the program.** The extension looks for `scry`, `conjure`, `spellbook` and `lackey`
+  in the setting `sorcerer.<tool>.path` (your user settings only), then on PATH, then
+  `~/.cargo/bin` and `~/.local/bin`. With a tool `on` and no program found, it offers to
+  download that version for you, checked against its sha256.
 - **Keys** are `ctrl+m` chords, the same letters as Neovim's `<leader>m` keys: `ctrl+m a` runs
-  lackey's offer, `ctrl+m n` asks conjure for the next step, `ctrl+m u` undoes the last change,
-  and each product has a group (`ctrl+m s` scry, `ctrl+m c` conjure, `ctrl+m b` spellbook,
+  lackey's offer, `ctrl+m n` asks conjure for the next step, `ctrl+m u` undoes the last change
+  (whichever tool made it; again, the one before), and each product has a group (`ctrl+m s` scry, `ctrl+m c` conjure, `ctrl+m b` spellbook,
   `ctrl+m l` lackey); the table is in [Editors](book/user/src/editor.md#keys).
 - **Keys.** VS Code copies the environment of your login shell when it starts. Put
   `JEV_API_KEY` and `ANTHROPIC_API_KEY` in your shell's profile (`~/.zshrc`, `~/.profile`),

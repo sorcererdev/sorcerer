@@ -818,21 +818,25 @@ as a framed message.
 
 ## The VS Code extension
 
-`editors/vscode/scry/` is a thin client: VS Code's own language client starts `scry lsp` and
-shows what it publishes. What it adds is finding the binary, and downloading it when there is
-none.
+Scry's part of the one VS Code extension (`editors/vscode/sorcerer/`, see
+[Editor keys](lsp.md#editor-keys) for its layout) is `editors/vscode/sorcerer/src/scry/`, a thin
+client: VS Code's own language client starts `scry lsp` and shows what it publishes. What it adds
+is finding the binary, and downloading it when there is none; that code is in
+`editors/vscode/sorcerer/src/shared/`, by product name, as the other tools use it too. Paths below
+are under `editors/vscode/sorcerer/`.
 
-- **`package.json`**: `scry.path` has `"scope": "machine"`, so VS Code reads it from user
-  settings only, and `untrustedWorkspaces` is `limited` with `scry.path` in
-  `restrictedConfigurations`. A workspace's `.vscode/settings.json` could otherwise name any
-  program (`/bin/sh`, with an `lsp` script beside it) and the extension would run it on
-  startup. `test/unit/binary.test.ts` checks both entries; the download e2e sets a workspace
-  `scry.path` and expects it ignored.
-- **`src/binary.ts`**: `candidates(product, setting, env, home, platform, storage)` lists where the product
-  (`scry`, or `conjure` for its extension) may be, best first: the `scry.path` setting, `scry` (`scry.exe` on `win32`) in each PATH
+- **`package.json`**: `sorcerer.scry.path` and its old name `scry.path` have `"scope":
+  "machine"`, so VS Code reads them from user settings only, and `untrustedWorkspaces` is
+  `limited` with both in `restrictedConfigurations` (as are the other tools' paths). A
+  workspace's `.vscode/settings.json` could otherwise name any program (`/bin/sh`, with an `lsp`
+  script beside it) and the extension would run it on startup. `test/unit/package.test.ts`
+  checks both entries for every path; the download e2e sets a workspace `sorcerer.scry.path` and
+  `scry.path` and expects both ignored.
+- **`src/shared/binary.ts`**: `candidates(product, setting, env, home, platform, storage)` lists where the product
+  (`scry`, `conjure`, `spellbook` or `lackey`) may be, best first: the path setting (`settingOf(…, 'path')`), `scry` (`scry.exe` on `win32`) in each PATH
   directory, `~/.cargo/bin`, `~/.local/bin`, then `storage`, the extension's
   `bin/<version>/` directory. `find` takes the first that `isExecutable`.
-- **`src/download.ts`**: the release's side, with no VS Code in it. `targetFor(platform,
+- **`src/shared/download.ts`**: the release's side, with no VS Code in it. `targetFor(platform,
   arch)` is the target triple (five, as `dist-workspace.toml` builds; anything else is
   `undefined`); `assetFor(product, target)` is `sorcerer-<product>-<target>.zip` on Windows, else `.tar.gz`;
   `releaseBase(product, env)` is GitHub's `releases/download`, or `<PRODUCT>_RELEASES_URL` (`SCRY_RELEASES_URL` (the e2e test's
@@ -849,33 +853,35 @@ none.
   to replace the running file, that one is used), removes the scratch directory, other
   versions' directories and scratch directories over an hour old (`removeLeftovers`), and
   returns the binary's path. A mismatch throws and writes nothing.
-- **`src/extension.ts`**: `activate` serves with the binary it finds; with none,
-  `offerDownload` (not awaited) runs `offered`, which says how the offer ended (an
+- **`src/scry/start.ts`**: `startScry(context, binary)` serves with the binary `activate` found
+  (see `toolsToStart`); with none (`sorcerer.scry.enabled` is `on`; `whenInstalled` does not
+  start scry at all then), `offerDownload` (not awaited) runs `offered`, which says how the offer ended (an
   `OfferEnding`): no target or no release (404) is said with the install line; offline or a
   server error is said; Download runs `install` under a progress notification and then
-  `serve`s. **`src/offer.ts`** `remembered(ending)` decides which endings keep the offer quiet
-  for this version (the `globalState` key `scry.declined` holds that version): "I'll install
+  `serve`s. **`src/shared/offer.ts`** `remembered(ending)` decides which endings keep the offer quiet
+  for this version (the `globalState` key `scry.declined` of `sorcererdev.sorcerer` holds that version; an answer
+  given to the old `sorcererdev.scry` is not carried over): "I'll install
   it myself", no release, no target. A failed download, a mismatch, an unreachable release or
   a dismissed offer is offered again on the next start (user ruling, 2026-11-22).
 
-Tests: `test/unit/` (`node --test`: the lookup order, the targets, the sum, the release's two
+Tests: `test/unit/scry/` and `test/unit/shared/` (`node --test`: the lookup order, the targets, the sum, the release's two
 layouts, links refused, the size cap, a 503 size check, which offer endings are remembered, a mismatched and a matching download
 against a local `http` server). `test/e2e/run.ts` launches a VS Code per suite
-(`SCRY_E2E_SUITES`, default `scry,download`), each with its own `--user-data-dir`:
-`scry.test.ts` against `test/fake-lsp/fake-lsp` (Python, so ubuntu only; `scry.path` in the
-user settings of that directory), and `download.test.ts`, which packs the real
+(`SORCERER_E2E_SUITES`, default all five; scry's are `scry` and `scry-download`), each with its
+own `--user-data-dir` and only its own tools `on` (the rest `off`): `scry.test.ts` against
+`test/fake-lsp/fake-lsp` (Python, so ubuntu only; named by the old `scry.path` in the user
+settings of that directory, which proves the old name is still read), and `download.test.ts`, which packs the real
 `target/debug/scry` (or `SCRY_E2E_BINARY`) as cargo-dist does, serves it on 127.0.0.1,
 accepts the offer through a stubbed `showInformationMessage`, and waits for the real server's
 `scry is not reviewing: …` (the runner has no model provider). CI's `vscode` job runs both on
-ubuntu under `xvfb-run` and the download suite on windows (a flat `.zip`, as the release's). The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server.
+ubuntu under `xvfb-run` and `scry-download` on windows (a flat `.zip`, as the release's). The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server.
 
-These three files, `src/binary.ts`, `src/download.ts` and `src/offer.ts`, are shared with the
-Conjure, Spellbook and Lackey extensions (`editors/vscode/{conjure,spellbook,lackey}/`) by
-product name: the product is the first parameter, and the other extensions hold byte-identical
-copies, which CI's `vscode` job `diff`s (change one, copy it to the others; conjure and
-lackey also copy `working.ts` and `inline.ts`, whose `Working` takes a product's own
-status-bar sentence through `say`, as lackey's running task). The conjure extension is described in the
-conjure chapter, lackey's in the lackey chapter.
+These three files, `src/shared/binary.ts`, `src/shared/download.ts` and `src/shared/offer.ts`,
+serve all four tools by product name (the product is the first parameter), as do `working.ts`
+and `inline.ts`, whose `Working` takes a product's own status-bar sentence through `say` (lackey's
+running task). Until 0.16 each tool was an extension of its own holding copies of them, which CI
+`diff`ed; now there is one of each. The conjure part is described in the conjure chapter, lackey's
+in the lackey chapter.
 
 ## Test support
 

@@ -1041,15 +1041,17 @@ crate on disk missed every `mod` line until the person found and saved them (fri
 still lands every changed file in the editor (`land_in_the_editor`): its own file carries the
 version the editor gave.
 
-The VS Code side is `editors/vscode/spellbook/`, the same contract in TypeScript.
-`src/newFlow.ts` (`newFlow`) is the story over two seams, a `Server` and an `Asker`: the four
+The VS Code side is `editors/vscode/sorcerer/src/spellbook/`, part of the one extension (see
+[Editor keys](lsp.md#editor-keys) for its layout), the same contract in TypeScript; file names
+below are in that folder. `start.ts` (`startSpellbook(context, shared, binary)`) starts one
+`spellbook lsp` per workspace folder and registers the commands. `newFlow.ts` (`newFlow`) is the story over two seams, a `Server` and an `Asker`: the four
 commands, sent by `newCommand.ts` (`serverOf`) as `ExecuteCommandRequest`s to the folder's own
 client, never through VS Code's command registry (`chosenGenerator` leaves the sequence rows
 of `spellbook.generators` out, `withInputs`: no checklist yet, and they have no `inputs`). The
 client does register the server's listed commands in the registry (a code action's
 `spellbook.open` runs through it), except an id the extension registers itself: the server's
 `spellbook.check` is the extension's own Spellbook: Check, a second registration throws and ended
-the client, so `keepOwnCommands` in `extension.ts` drops it (`OWN_COMMANDS`; add an id there when
+the client, so `keepOwnCommands` in `start.ts` drops it (`OWN_COMMANDS`; add an id there when
 a server command takes the id of an extension command); `asker.ts` is the Asker of VS Code's pickers, and
 the e2e swaps parts of it (`useAsker`). The plan preview is `planPreview.ts` (`PlanPreviews`, a
 content provider for the scheme `spellbook-plan`, one read-only document per new file, coloured by
@@ -1177,7 +1179,7 @@ The clients learn one word. VS Code: `plan.ts` words a file with `region` as `~ 
 and ends a sync with no files with `syncedText` (`spellbook: regions up to date`, then the notes);
 `syncCommand.ts` registers **Sync regions** (`spellbook.sync`, `ctrl+m b s`) as `flowIn` with
 `{ generator: 'sync' }`; a region's quick fix goes through `fixCommand.ts` unchanged. The server's
-`window/showMessage` is taken over after the client starts (`extension.ts`,
+`window/showMessage` is taken over after the client starts (`start.ts`,
 `showMessagesInPlace`): `messages.ts` (`messagePlace`) sends the save's `spellbook: synced region …`
 lines to the status bar and every other message to a notification of its level. sorcerer.nvim:
 `spellbook_plan.lua` (`changed_text`, `M.title`) words the same rows; `spellbook.lua` `M.sync`

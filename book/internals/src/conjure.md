@@ -366,28 +366,37 @@ supplies.
 Both clients are thin: the server does everything, and each client starts `conjure lsp` per
 project and makes the two things the server cannot make for itself true.
 
-**VS Code** (`editors/vscode/conjure/`). `src/extension.ts` starts one `conjure lsp` per workspace
-folder with VS Code's own language client, whose `documentSelector` is every file under the folder,
-so a file a change opens is seen by the server. Finding the binary and downloading it are
-`src/binary.ts`, `src/download.ts` and `src/offer.ts`, byte-identical copies of scry's
-extension's, which take the product name as their first parameter (`candidates('conjure', …)`,
-`assetFor('conjure', target)`, `install(base, 'conjure', …)`); CI's `vscode` job `diff`s the
-copies, so a change goes into both. Conjure-only files: the chords `ctrl+m n` and the
-`ctrl+m c` group (`KEYS`, each with its chords, and the pure `actionTitled` in `src/keys.ts`; `registerKeys` in `src/keyActions.ts` asks
+**VS Code** (`editors/vscode/sorcerer/src/conjure/`, part of the one extension; see
+[Editor keys](lsp.md#editor-keys) for its layout; paths below are under
+`editors/vscode/sorcerer/`). `startConjure(context, shared, binary)` in `src/conjure/start.ts`
+starts one `conjure lsp` per workspace folder with VS Code's own language client, whose
+`documentSelector` is every file under the folder, so a file a change opens is seen by the server.
+Finding the binary and downloading it are `src/shared/binary.ts`, `src/shared/download.ts` and
+`src/shared/offer.ts`, the same files scry uses, which take the product name as their first
+parameter (`candidates('conjure', …)`, `assetFor('conjure', target)`, `install(base, 'conjure',
+…)`). Conjure-only files: the chords `ctrl+m n` and the `ctrl+m c` group (`KEYS`, each with its
+chords, and the pure `actionTitled` in `src/conjure/keys.ts`; `registerKeys` in `src/conjure/keyActions.ts` asks
 `vscode.executeCodeActionProvider` and runs the action whose title the server gave, the way the
 lightbulb does; the chords are in `package.json` `contributes.keybindings`, and a unit test pins
-them to `KEYS`), the last change for `ctrl+m u` (`src/lastChange.ts` and `src/undoLast.ts`, shared
-with lackey and spellbook; see [the host](lsp.md#editor-keys)), and the gutter icon (`conjuredLines` in `src/marks.ts` picks the diagnostics of
-source `conjure` and code `change`; `registerConjuredMarks` in `src/conjuredMarks.ts` draws
+them to `KEYS`), the gutter icon (`conjuredLines` in `src/conjure/marks.ts` picks the diagnostics of
+source `conjure` and code `change`; `registerConjuredMarks` in `src/conjure/conjuredMarks.ts` draws
 `media/conjured.svg`). The action titles are the server's (`actions_for` in
-`adapters/lsp/commands.rs`): rename one there and in `KEYS`. `conjure.path` is `"scope": "machine"` and restricted in an
-untrusted workspace, as `scry.path` is. `test/e2e/run.ts` builds a project with the built `fake-claude`
+`adapters/lsp/commands.rs`): rename one there and in `KEYS`. `ctrl+m u` is the extension's one
+`LastChange` in `src/shared/` (see [Editor keys](lsp.md#editor-keys)), fed by conjure's client.
+`sorcerer.conjure.path` and its old name `conjure.path` are `"scope": "machine"` and restricted in
+an untrusted workspace, as scry's are. `test/e2e/run.ts` builds a project with the built `fake-claude`
 copied as `claude` first on PATH (conjure picks its `claude` provider when one is on PATH) and
 named as the provider's `runner` in the project's config (VS Code on macOS may put the login
 shell's PATH, with the real `claude`, before the test's), trusts the project with the built `conjure trust` (config and cache
 directories of the run's own: `XDG_*`, or `APPDATA` and `LOCALAPPDATA`), and launches VS Code;
 `test/e2e/conjure.test.ts` runs *Conjure here*, sees the unsaved change in the buffer with the disk
-unchanged, the new test file open and the mark, then *conjure: Undo*. Ubuntu and Windows run it. The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server.
+unchanged, the new test file open and the mark, then *conjure: Undo*. The same suite also runs the
+real `spellbook lsp` with a one-line generator, `note`, that adds a line to `b.py`, and checks one
+`ctrl+m u` across the two tools: conjure fills `a.py`, spellbook writes `b.py`, the first
+`sorcerer.undoLast` says `undo: spellbook's last change (b.py)` and the second takes `a.py` back
+to `pass` (`undoSaid`). Spellbook's undo is VS Code's own `undo`, which acts only in a window with
+the keyboard; a window without it (a locked screen, or a CI runner's) logs and skips the `b.py`
+buffer check, the order of the two undos being proved either way. Ubuntu and Windows run it. The run drops `JEV_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from its own environment and passes `--force-disable-user-env`: without it VS Code on macOS and Linux takes the login shell's environment, and a key exported in a shell profile would reach the server.
 
 **Neovim** (`sorcerer.nvim`, `lua/sorcerer/conjure.lua`; off by default, `conjure = { enabled =
 true }`). `M.attach(buf)` starts `vim.lsp.start({ name = "conjure", cmd, root_dir, flags = {
@@ -405,9 +414,9 @@ draws `sorcerer/working` for both servers: `client_config()` adds `init_options 
 true }`, the `sorcerer/working` handler and an `on_exit` that clears, to each `vim.lsp.start`;
 `show` puts one `eol` extmark per unit in the `sorcerer_working` namespace (highlight
 `SorcererWorking`, linked to `Comment`), so it follows edits, and skips a file with no loaded
-buffer. VS Code: `editors/vscode/{scry,conjure}/src/working.ts` (`parseWorking`) and `inline.ts`
-(`Working`, a `TextEditorDecorationType` with `after` text) are copies, as `binary.ts` is; the
-extension sets `initializationOptions: { drawsWorking: true }`, clears on the client's `Stopped`
+buffer. VS Code: `editors/vscode/sorcerer/src/shared/working.ts` (`parseWorking`) and `inline.ts`
+(`Working`, a `TextEditorDecorationType` with `after` text), one copy for scry, conjure and lackey;
+each tool's client sets `initializationOptions: { drawsWorking: true }`, clears on the client's `Stopped`
 state, and `activate` returns `drawn()` and `everDrawn()` for the end-to-end tests.
 
 ## Tests
