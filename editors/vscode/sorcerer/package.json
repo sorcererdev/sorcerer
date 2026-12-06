@@ -302,6 +302,11 @@
         "category": "spellbook"
       },
       {
+        "command": "spellbook.model",
+        "title": "Show what spellbook read in this file",
+        "category": "spellbook"
+      },
+      {
         "command": "spellbook.undoLast",
         "title": "Undo the last change",
         "category": "spellbook"
