@@ -26,7 +26,7 @@ use crate::domain::sequence::{Sequence, no_sequence_text};
 use crate::domain::step_status::{Checklist, Enter, RootStatus, Trusted, status_text};
 use crate::ports::sequences::Sequences;
 use crate::usecases::choices_for::InputSources;
-use crate::usecases::root_status::{StatusAsked, root_status};
+use crate::usecases::root_status::{IfNoRootInFile, StatusAsked, root_status};
 use crate::usecases::run_check::{CheckDeps, CheckRan, CheckStop, check_stop_text, run_check};
 use crate::usecases::sequence_status::sequence_status;
 
@@ -62,7 +62,7 @@ impl Server {
             root: optional_text_argument(arguments, 0)?,
             file: optional_text_argument(arguments, 1)?
                 .map(|file| from_the_project_root(&wired.project, &file)),
-            only_the_files_root: false,
+            if_no_root_in_file: IfNoRootInFile::ShowAnother,
         };
         Ok(match self.status_asked(wired, &asked) {
             Ok(status) => json!(status),
@@ -100,7 +100,7 @@ impl Server {
         let status = StatusAsked {
             root: Some(asked.root.clone()),
             file: None,
-            only_the_files_root: false,
+            if_no_root_in_file: IfNoRootInFile::ShowAnother,
         };
         let status = match self.status_asked(wired, &status) {
             Ok(status) => status,

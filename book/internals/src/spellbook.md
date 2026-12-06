@@ -861,7 +861,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   (`status.root`, the menu value `catalog::Exercise`, is the command's argument). `lenses_of`
   gives two lenses on row `line - 1`: titled `next.text` (or `checking_text` while
   `Server::checking` holds the root; `flow_checked` picks the flow) with arguments `[root]`, and
-  `steps` with `[root, "status"]`, both running `spellbook.next`. The status is asked with `StatusAsked.only_the_files_root`, so when the project rejects the
+  `steps` with `[root, "status"]`, both running `spellbook.next`. The status is asked with `IfNoRootInFile::Stop`, so when the project rejects the
   file's root (the same root in two files of one feature) `root_shown` stops instead of falling
   back to another root, and the lens and the lightbulb act on no other root. A file that is not one root,
   a project that is untrusted or has spellbook off, and a status with no `next` give `[]`, never

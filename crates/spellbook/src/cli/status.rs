@@ -9,7 +9,7 @@ use super::arguments::StatusArgs;
 use crate::adapters::wiring::Wired;
 use crate::domain::step_status::{Trusted, status_text};
 use crate::ports::sequences::Sequences;
-use crate::usecases::root_status::{StatusAsked, root_status};
+use crate::usecases::root_status::{IfNoRootInFile, StatusAsked, root_status};
 
 /// Prints the status of the root named (the one worked on last when none is), drawn as the
 /// buffer draws it, or with `--json` as the editor's server replies it. Exit 0 when printed; 1
@@ -29,7 +29,7 @@ pub(super) fn status(
     let asked_for = StatusAsked {
         root: asked.root.clone(),
         file: None,
-        only_the_files_root: false,
+        if_no_root_in_file: IfNoRootInFile::ShowAnother,
     };
     let status = match root_status(&deps, &wired.sequences.all(), &asked_for, Trusted::Yes) {
         Ok(status) => status,

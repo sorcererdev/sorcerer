@@ -25,7 +25,7 @@ use crate::adapters::wiring::Wired;
 use crate::domain::next_step::checking_text;
 use crate::domain::step_status::{FlowShown, RootStatus};
 use crate::usecases::find_aggregates::{RootInFile, is_under_roots, root_in_file};
-use crate::usecases::root_status::StatusAsked;
+use crate::usecases::root_status::{IfNoRootInFile, StatusAsked};
 
 impl Server {
     /// `textDocument/codeLens`: in a file that reads as an aggregate, two lenses on the line of
@@ -73,7 +73,7 @@ impl Server {
         let asked = StatusAsked {
             root: None,
             file: Some(forward_slashes(file)),
-            only_the_files_root: true,
+            if_no_root_in_file: IfNoRootInFile::Stop,
         };
         let status = self.status_asked(wired, &asked).ok()?;
         Some((root, status))

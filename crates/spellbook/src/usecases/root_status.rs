@@ -33,14 +33,28 @@ use crate::usecases::sequence_status::{
 /// What the status is asked for: a root by name (`Workout`, or `workouts::Workout`), and the
 /// file the person is in, as a path from the project's root. Either may be missing.
 ///
-/// `only_the_files_root` is for a caller that acts on the root (a lens, a lightbulb line): when
-/// no root belongs to the file, it gets a stop instead of the root worked on last or the first
-/// not done, so it never acts on a root the person is not looking at.
+/// `if_no_root_in_file` says what happens when no root belongs to the file: the status of
+/// another root, or a stop.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StatusAsked {
     pub root: Option<String>,
     pub file: Option<String>,
-    pub only_the_files_root: bool,
+    pub if_no_root_in_file: IfNoRootInFile,
+}
+
+/// What a status asked from a file gives when no root belongs to that file.
+///
+/// Example: asked from `main.rs`, which no root covers, [`IfNoRootInFile::ShowAnother`] shows
+/// the root worked on last, and [`IfNoRootInFile::Stop`] stops with `no root belongs to main.rs`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum IfNoRootInFile {
+    /// The root worked on last, else the first not done, else the first: for a caller that
+    /// shows the status (the status command, the editor's status window).
+    #[default]
+    ShowAnother,
+    /// A stop, for a caller that acts on the root (a lens, a lightbulb line), so it never acts
+    /// on a root the person is not looking at.
+    Stop,
 }
 
 /// The status of the root asked for, over every sequence that loads. `trusted` says whether the
@@ -464,7 +478,7 @@ fn root_shown(
             .filter(|(_, root)| root.covers(file));
         worked_on_last(covering.clone()).or_else(|| covering.map(|(place, _)| place).next())
     });
-    if asked.only_the_files_root && of_the_file.is_none() {
+    if asked.if_no_root_in_file == IfNoRootInFile::Stop && of_the_file.is_none() {
         return Err(no_root_in_file_text(
             asked.file.as_deref().unwrap_or_default(),
         ));
