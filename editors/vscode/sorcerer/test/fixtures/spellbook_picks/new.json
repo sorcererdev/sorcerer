@@ -1,0 +1,67 @@
+{
+  "inputs": [
+    {
+      "allow_new": false,
+      "choices": [
+        {
+          "label": "exercises · Exercise",
+          "value": "Exercise"
+        },
+        {
+          "label": "workouts · Workout",
+          "value": "Workout"
+        }
+      ],
+      "control": "menu",
+      "default_uses": [],
+      "help": "",
+      "label": "Root",
+      "name": "root",
+      "new": false,
+      "optional": false,
+      "problem": null,
+      "read": {
+        "lines": [
+          "Root        Workout                 src/features/workouts/domain/workout.rs",
+          "  fields    performed_on: time::Date, notes: Option<String>",
+          "  owner     owner → User",
+          "  constructor new(owner, performed_on, notes)",
+          "  owns      entries: many Entry (ordered)",
+          "              refers exercise → Exercise   (exercises · shared · not generated yet)",
+          "              owns   sets: many Set (ordered)",
+          "                fields reps: u32",
+          "                owns   weight: Weight",
+          "                  fields value: f64",
+          "                  owns   unit: one of Kg, Lb",
+          "  methods   add_entry(exercise) · refuses NoSuchEntry, BadReps",
+          "            log_set(entry, reps, weight) · refuses NoSuchEntry, BadReps",
+          "            edit(performed_on, notes) · used by update"
+        ],
+        "problems": []
+      },
+      "value": "Workout"
+    },
+    {
+      "control": "picks",
+      "default_uses": [],
+      "help": "",
+      "items": [
+        {
+          "label": "add_entry(exercise)",
+          "name": "add_entry",
+          "state": "new"
+        },
+        {
+          "label": "log_set(entry, reps, weight)",
+          "name": "log_set",
+          "state": "new"
+        }
+      ],
+      "label": "Methods",
+      "name": "methods",
+      "optional": false,
+      "problem": null,
+      "value": "add_entry,log_set"
+    }
+  ]
+}

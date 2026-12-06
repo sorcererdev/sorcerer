@@ -124,3 +124,50 @@ h1 {
 .problem, .help.problem {
   color: var(--vscode-errorForeground);
 }
+
+/* a list's rows, tick boxes and tables */
+.label {
+  display: block;
+}
+
+table.rows, table.columns {
+  border-collapse: collapse;
+}
+
+table.rows th {
+  text-align: left;
+  font-weight: normal;
+  color: var(--vscode-descriptionForeground);
+  padding: 0 8px 2px 0;
+}
+
+table.rows td, table.columns td {
+  padding: 2px 8px 2px 0;
+  vertical-align: baseline;
+}
+
+table.rows input[type="text"], table.rows select {
+  min-width: 8em;
+}
+
+.picks li {
+  margin: 2px 0;
+}
+
+.state, .kind, td.note, .judgement .note {
+  color: var(--vscode-descriptionForeground);
+}
+
+.tables .table {
+  margin: 8px 0 16px;
+}
+
+.tables h3 {
+  font-size: 1em;
+  font-weight: normal;
+  margin: 8px 0 2px;
+}
+
+.tables .judgement {
+  margin: 4px 0 4px 16px;
+}

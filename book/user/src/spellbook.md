@@ -3515,9 +3515,19 @@ The fields each task has, one per row.               │
    `Problem: <sentence>` when it has one. A text input is a text box; an enum is a menu (optional
    ones start with `(none)`; with `allow_new` the last item is `new…`, which turns the menu into a
    text box for the new name until you leave it). A root menu lists `workouts · Workout` and,
-   dimmed under it, what spellbook read of the chosen root. In this release a list, tick-box or
-   tables input is its comma text in a text box, with how to write it as its help
-   (`Write each as name:kind[:target][:unique][?], separated by commas.`). Tab moves between the
+   dimmed under it, what spellbook read of the chosen root. A list is a **table**, a row for each
+   item: a column for each part (a menu when the part takes a lookup table's keys, a text box
+   otherwise, with the words it suggests offered as you type), then a tick box for each flag
+   (`Unique`, `Optional`), then **Remove**; **Add a row** adds a blank row after the last. A cell
+   that does not apply to its row (`Points to` for a field that is not a reference) is empty and
+   Tab skips it, and a row with a problem has its name underlined, the problem on hover and as the
+   help line while the table has the focus. **Tick boxes** over a root's items show each item's
+   state (`new`, `left out`, `made`); a made item is ticked and cannot be changed. A **tables**
+   input shows the record the names came from, then each table with its columns: every name is a
+   text box, and a name you renamed (or the record gave) has **put back**, which returns the name
+   the rules propose; a value that may stay inline or have its own table has a menu for the
+   judgement. Each change is one edit sent to spellbook, which writes the comma text, so
+   a row it could not read stays as you typed it. Tab moves between the
    inputs. A value you have not typed follows its default; an input you empty is sent empty.
 3. **Read the plan**, beside the form (under it when the tab is narrower than 900 pixels), made
    again 250 ms after each change: each file as `+ path (31 lines)`, `~ path (+3 −1)` or `= path

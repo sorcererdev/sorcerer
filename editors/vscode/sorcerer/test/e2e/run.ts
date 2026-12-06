@@ -314,11 +314,17 @@ async function statusSuite(base: string): Promise<void> {
   await launch(base, ws, { testFile: 'status', binaries: { spellbook } }, { STATUS_E2E_WS: ws, STATUS_E2E_SPELLBOOK: spellbook, ...dirs });
 }
 
-// makeBistro copies the corpus into WS as one commit, then plants the check case (a command
+// what the list input's window case adds to the bistro: a `table` generator with a list of fields
+// and the kinds' lookup table, as files (the same as crates/spellbook/tests/support/list_fixtures.rs)
+const LIST_PROJECT = join(ROOT, 'test', 'fixtures', 'list-project');
+
+// makeBistro copies the corpus (with the list project's files) into WS as one commit, then plants the check case (a command
 // that imports sqlite3) as a second.
 function makeBistro(ws: string): void {
   cpSync(join(REPO, 'corpus', 'conjure', 'bistro', 'base'), ws, { recursive: true });
   cpSync(join(REPO, 'corpus', 'spellbook', 'bistro', 'spellbook'), join(ws, '.sorcerer', 'spellbook'), { recursive: true });
+  // the `table` generator (a list input) and the labelled kinds it checks its rows against
+  cpSync(LIST_PROJECT, ws, { recursive: true });
   workspaceSettings(ws);
   git(ws, 'init', '-q');
   git(ws, 'add', '.');

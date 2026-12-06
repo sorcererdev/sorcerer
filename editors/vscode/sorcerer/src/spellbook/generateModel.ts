@@ -6,6 +6,8 @@
 // The server decides and words everything: `spellbook.form` and `spellbook.formEdit` answer
 // with the form, an opaque `given` (what the person has edited, sent back with the next edit and
 // never read here) and `plan_inputs` (what `spellbook.plan` is made from).
+import { type FormFlag, type FormItem, type FormPart, type FormPick, type FormRecord, type FormTable, type PickView, picksView, type RowsView, rowsView, type TablesView, tablesView } from './generateControls';
+import { isTextEdit, type PageEdit, pageEditOf, serverEditOf, waitingWith } from './generateEdits';
 import { fileItems, type Plan } from './plan';
 import { recentFirst } from './recentGenerators';
 
@@ -22,8 +24,9 @@ export interface Choice {
   label?: string;
 }
 
-// One input of the form, as the server describes it (`describe_form.rs`). A `rows`, `picks` or
-// `tables` input carries more than is read here: the first cut draws it as its comma text.
+// One input of the form, as the server describes it (`describe_form.rs`). A `rows` input has its
+// parts, flags and items, a `picks` input its items, a `tables` input its record and tables
+// (generateControls.ts draws each).
 export interface FormInput {
   name: string;
   label: string;
@@ -40,20 +43,20 @@ export interface FormInput {
   allow_new?: boolean;
   new?: boolean;
   format?: string;
-}
-
-// A text box or a menu set to a text (`""` empties it), as `spellbook.formEdit` takes it.
-export interface TextEdit {
-  input: string;
-  text: string;
+  parts?: FormPart[];
+  flags?: FormFlag[];
+  items?: (FormItem | FormPick)[];
+  record?: FormRecord | null;
+  tables?: FormTable[];
 }
 
 // What the page posts. Anything else it posts is ignored (see pageEventOf).
 export type PageEvent =
-  | { edit: TextEdit }
+  | { edit: PageEdit }
   | { pick: string }
   | { filter: string }
   | { focus: string }
+  | { cell: string }
   | { typeNew: string }
   | { apply: true }
   | { showFile: string }
@@ -89,9 +92,19 @@ export interface GenerateState {
   // the inputs the person has edited: a default stops being "follows" once typed over
   edited: string[];
   // edits made while a form reply was out: each waits for the `given` that reply carries
-  unsent: TextEdit[];
+  unsent: PageEdit[];
   // Apply was asked before the plan of the last edit came
   applyWanted: boolean;
+  // the control that has the focus inside the focused input (a cell of a row: its `data-key`)
+  focusCell?: string;
+  // the inputs drawn inert: an edit that shifts a table's rows (a row added or removed, a name
+  // put back) is out or waiting, and no edit may be made against row numbers the server no
+  // longer has; a text edit locks the tick boxes, whose items follow the root. The reply drawn
+  // unlocks them.
+  locked: string[];
+  // the form of the last reply that was taken but not drawn, because edits waited behind it:
+  // the last good form, drawn if the edit after it is refused
+  latest?: { inputs: FormInput[]; planInputs: Record<string, string>; generation: number };
   // the menu whose `new…` was picked, drawn as a text box until the focus leaves it
   typingNew?: string;
   // the status view's window leaves the first hole's file closed
@@ -108,6 +121,7 @@ export interface ViewModel {
   stop?: string;
   plan?: PlanView;
   focus?: string;
+  focusCell?: string;
   help: string;
 }
 
@@ -116,13 +130,19 @@ export interface ViewModel {
 export interface InputView {
   name: string;
   label: string;
-  control: 'text' | 'menu';
+  control: 'text' | 'menu' | 'rows' | 'picks' | 'tables';
   value: string;
   hints: string[];
   problem?: string;
   choices?: ChoiceView[];
   read?: string[];
   edit: { input: string };
+  // drawn inert while an edit that shifts its rows is out
+  locked?: true;
+  // a list's rows, tick boxes or tables, for the control of that name
+  rows?: RowsView;
+  picks?: PickView[];
+  tables?: TablesView;
 }
 
 export interface ChoiceView {
@@ -141,7 +161,7 @@ export type PlanView = { files: { line: string; path: string }[]; holes: string;
 export function startState(generators: GeneratorEntry[], recent: readonly string[], openFirstHole?: false): GenerateState {
   return {
     generators: recentFirst(generators, recent), filter: '', given: {}, inputs: [], planInputs: {},
-    generation: 0, edited: [], unsent: [], applyWanted: false, openFirstHole,
+    generation: 0, edited: [], unsent: [], locked: [], applyWanted: false, openFirstHole,
   };
 }
 
@@ -155,7 +175,7 @@ export function openOn(state: GenerateState, generator: string, inputs: Record<s
   return {
     state: {
       ...state, picked: generator, given: {}, inputs: [], planInputs: {}, plan: undefined, planFor: undefined, formDrawn: undefined,
-      formStop: undefined, edited: Object.keys(inputs), unsent: [], applyWanted: false, typingNew: undefined, focus: undefined,
+      formStop: undefined, edited: Object.keys(inputs), unsent: [], locked: [], latest: undefined, applyWanted: false, typingNew: undefined, focus: undefined, focusCell: undefined,
       generation, asked: 'form',
     },
     call: { command: 'spellbook.form', arguments: [generator, inputs, here] },
@@ -173,6 +193,7 @@ export function openOn(state: GenerateState, generator: string, inputs: Record<s
 // Showing a file and closing are the panel's, and change nothing here.
 export function callFor(state: GenerateState, event: PageEvent, here: string | null): { state: GenerateState; call?: ServerCall } {
   if ('focus' in event) return { state: focused(state, event.focus) };
+  if ('cell' in event) return { state: state.focusCell === event.cell ? state : { ...state, focusCell: event.cell } };
   if ('filter' in event) return { state: { ...state, filter: event.filter } };
   if (state.asked === 'apply') return { state };
   if ('pick' in event) return openOn(state, event.pick, {}, here);
@@ -188,23 +209,40 @@ export function callFor(state: GenerateState, event: PageEvent, here: string | n
 function focused(state: GenerateState, input: string): GenerateState {
   const typingNew = state.typingNew === input ? state.typingNew : undefined;
   if (state.focus === input && state.typingNew === typingNew) return state;
-  return { ...state, focus: input, typingNew };
+  return { ...state, focus: input, typingNew, focusCell: state.focus === input ? state.focusCell : undefined };
 }
 
 // edited sends the edit, or keeps it for after the form reply that is out (that reply carries
-// the `given` it must be sent with). A later text of the same input replaces a waiting one. An
+// the `given` it must be sent with; see waitingWith for which waiting edits a later one replaces). An
 // edit drops an Apply waiting for its plan, so nothing is applied the person has not seen.
-function edited(state: GenerateState, edit: TextEdit, here: string | null): { state: GenerateState; call?: ServerCall } {
-  if (!state.picked || state.asked === 'apply') return { state };
-  const marked = { ...state, edited: [...new Set([...state.edited, edit.input])], applyWanted: false };
-  if (state.asked === 'form') return { state: { ...marked, unsent: [...marked.unsent.filter(each => each.input !== edit.input), edit] } };
+function edited(state: GenerateState, edit: PageEdit, here: string | null): { state: GenerateState; call?: ServerCall } {
+  if (!state.picked || state.asked === 'apply' || isRefusedWhileLocked(state, edit)) return { state };
+  const marked = { ...state, edited: [...new Set([...state.edited, edit.input])], applyWanted: false, locked: lockedBy(state, edit) };
+  if (state.asked === 'form') return { state: { ...marked, unsent: waitingWith(marked.unsent, edit) } };
   return formEditCall(marked, edit, here);
 }
 
-function formEditCall(state: GenerateState, edit: TextEdit, here: string | null): { state: GenerateState; call: ServerCall } {
+// isRefusedWhileLocked says whether the edit is not taken: its input is locked, so the page
+// that sent it showed row numbers the server no longer has (a second click on Remove).
+function isRefusedWhileLocked(state: GenerateState, edit: PageEdit): boolean {
+  return state.locked.includes(edit.input) && !isTextEdit(edit);
+}
+
+// lockedBy is the inputs locked once the edit is taken: the input of an edit that shifts rows
+// (a row added or removed, a name put back), and after a text every tick box input and every
+// list the person has not edited yet, since the root may change the items and the rows a list
+// takes from the root's record.
+function lockedBy(state: GenerateState, edit: PageEdit): string[] {
+  const more = isTextEdit(edit)
+    ? state.inputs.filter(input => input.control === 'picks' || (input.control === 'rows' && !state.edited.includes(input.name))).map(input => input.name)
+    : 'add_row' in edit || 'remove_row' in edit || 'put_back' in edit ? [edit.input] : [];
+  return [...new Set([...state.locked, ...more])];
+}
+
+function formEditCall(state: GenerateState, edit: PageEdit, here: string | null): { state: GenerateState; call: ServerCall } {
   return {
     state: { ...state, generation: state.generation + 1, asked: 'form' },
-    call: { command: 'spellbook.formEdit', arguments: [state.picked, state.given, here, edit] },
+    call: { command: 'spellbook.formEdit', arguments: [state.picked, state.given, here, serverEditOf(edit)] },
   };
 }
 
@@ -273,10 +311,26 @@ export function afterReply(state: GenerateState, generation: number, reply: unkn
 }
 
 function formAfter(state: GenerateState, generation: number, reply: unknown): GenerateState {
-  if (isStop(reply)) return { ...state, formStop: reply.stop, unsent: [], applyWanted: false };
+  if (isStop(reply)) return refused(state, reply.stop);
   const form = reply as { given: unknown; inputs: FormInput[]; plan_inputs: Record<string, string> };
-  if (state.unsent.length > 0) return { ...state, given: form.given };
-  return { ...state, given: form.given, inputs: form.inputs, planInputs: form.plan_inputs, formDrawn: generation, formStop: undefined };
+  if (state.unsent.length > 0) return { ...state, given: form.given, latest: { inputs: form.inputs, planInputs: form.plan_inputs, generation } };
+  return { ...state, given: form.given, inputs: form.inputs, planInputs: form.plan_inputs, formDrawn: generation, formStop: undefined, locked: [], latest: undefined };
+}
+
+// refused is the state once the server stopped on a form call: its sentence is shown, and the
+// last good form is drawn (the last reply taken, drawn or not). The edit that was refused is
+// the one out; the edits waiting behind it stay and go next, with the `given` of that last good
+// reply (a refused edit changed nothing). An edit on a locked input never waits, so none of
+// them was made against the rows the refused edit would have shifted. What still waits locks as
+// it did when it was taken: an input with a Remove waiting stays inert until that is drawn.
+function refused(state: GenerateState, sentence: string): GenerateState {
+  const good = state.latest;
+  const drawnForm = { ...state, locked: [], ...(good ? { inputs: good.inputs } : {}) };
+  return {
+    ...drawnForm, formStop: sentence, applyWanted: false, latest: undefined,
+    locked: state.unsent.reduce((locked, edit) => lockedBy({ ...drawnForm, locked }, edit), [] as string[]),
+    ...(good ? { planInputs: good.planInputs, formDrawn: good.generation } : {}),
+  };
 }
 
 function isStop(reply: unknown): reply is { stop: string } {
@@ -292,7 +346,7 @@ export function viewModel(state: GenerateState): ViewModel {
   return {
     filter: state.filter,
     generator: { id: picked, name: state.generators.find(each => each.id === picked)?.name ?? picked },
-    form, stop: state.formStop, plan: planView(state.plan), focus: state.focus,
+    form, stop: state.formStop, plan: planView(state.plan), focus: state.focus, focusCell: state.focusCell,
     help: helpText(state.inputs.find(input => input.name === state.focus)),
   };
 }
@@ -303,18 +357,33 @@ function narrowed(generators: GeneratorEntry[], filter: string): GeneratorEntry[
   return generators.filter(each => [each.id, each.name, each.summary].some(text => text.toLowerCase().includes(wanted)));
 }
 
-// inputView draws a menu as a menu (a text box while its `new…` is typed) and every other
-// input as a text box; a list, tick boxes or tables are their comma text in this first cut.
+// inputView draws an input as what its control is: a menu (a text box while its `new…` is
+// typed), a list's rows, tick boxes or tables; any other input is a text box.
 function inputView(state: GenerateState, input: FormInput): InputView {
   const menu = input.control === 'menu' && state.typingNew !== input.name;
   return {
-    name: input.name, label: input.label, control: menu ? 'menu' : 'text', value: input.value,
+    name: input.name, label: input.label, control: controlOf(input, menu), value: input.value,
     hints: hintsOf(input, state.edited.includes(input.name)),
     problem: input.problem ?? input.not_read ?? undefined,
     choices: menu ? choicesOf(input) : undefined,
     read: input.read && input.read.lines.length > 0 ? input.read.lines : undefined,
     edit: { input: input.name },
+    ...(state.locked.includes(input.name) ? { locked: true as const } : {}),
+    ...manyOf(input),
   };
+}
+
+function controlOf(input: FormInput, menu: boolean): InputView['control'] {
+  if (input.control === 'rows' || input.control === 'picks' || input.control === 'tables') return input.control;
+  return menu ? 'menu' : 'text';
+}
+
+// manyOf is the parts of a list, tick boxes or tables input, for the control to draw.
+function manyOf(input: FormInput): Pick<InputView, 'rows' | 'picks' | 'tables'> {
+  if (input.control === 'rows') return { rows: rowsView(input.name, input.parts ?? [], input.flags ?? [], (input.items ?? []) as FormItem[]) };
+  if (input.control === 'picks') return { picks: picksView(input.name, (input.items ?? []) as FormPick[], input.value) };
+  if (input.control === 'tables') return { tables: tablesView(input.name, input.record, input.tables) };
+  return {};
 }
 
 // hintsOf is the grey words after an input, as Neovim draws them: `(empty)`, `new · will be
@@ -322,7 +391,7 @@ function inputView(state: GenerateState, input: FormInput): InputView {
 function hintsOf(input: FormInput, edited: boolean): string[] {
   const uses = input.default_uses ?? [];
   return [
-    ...(input.value === '' ? ['(empty)'] : []),
+    ...(input.value === '' && input.control !== 'tables' ? ['(empty)'] : []),
     ...(input.new ? ['new · will be created'] : []),
     ...(input.note && !edited ? [input.note] : []),
     ...(uses.length > 0 && !edited ? [`follows ${uses.join(', ')}`] : []),
@@ -375,17 +444,15 @@ export function pageEventOf(message: unknown): PageEvent | undefined {
   const [[key, value]] = entries;
   if (TEXT_EVENTS.includes(key)) return typeof value === 'string' ? { [key]: value } as PageEvent : undefined;
   if (FLAG_EVENTS.includes(key)) return value === true ? { [key]: true } as PageEvent : undefined;
-  if (key === 'edit') return isTextEdit(value) ? { edit: { input: value.input, text: value.text } } : undefined;
+  if (key === 'edit') {
+    const edit = pageEditOf(value);
+    return edit ? { edit } : undefined;
+  }
   return undefined;
 }
 
-const TEXT_EVENTS = ['pick', 'filter', 'focus', 'typeNew', 'showFile'];
+const TEXT_EVENTS = ['pick', 'filter', 'focus', 'cell', 'typeNew', 'showFile'];
 const FLAG_EVENTS = ['apply', 'close', 'change'];
-
-function isTextEdit(value: unknown): value is TextEdit {
-  const edit = value as TextEdit | null;
-  return typeof edit === 'object' && edit !== null && typeof edit.input === 'string' && typeof edit.text === 'string';
-}
 
 // windowOrPrompts says how Spellbook: New asks: in the window when the server answers
 // `spellbook.formEdit` (its handshake lists the command) and the setting

@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import {
   afterReply, callFor, type FormInput, type GenerateState, nextCall, openOn, pageEventOf, planCall, planDue, startState, viewModel, windowOrPrompts,
 } from '../../../src/spellbook/generateModel';
+import type { PageEdit } from '../../../src/spellbook/generateEdits';
 import type { Plan } from '../../../src/spellbook/plan';
+import { fixtureView } from './windowFixtures';
 
 const GENERATORS = [
   { id: 'command', name: 'Command', summary: 'A command of a service' },
@@ -177,13 +179,13 @@ test('a_root_menu_shows_read_lines_dimmed_and_not_read_as_problem', () => {
   assert.equal(view.help, 'Problem: No aggregate is named Gone.');
 });
 
-test('a_rows_picks_or_tables_input_is_a_text_box_with_format_as_help', () => {
+test('a_rows_picks_or_tables_input_is_its_control_with_format_as_help', () => {
   const fields = text('fields', { control: 'rows', value: 'title:text', format: 'Write each as name:kind[?], separated by commas.' });
   const methods = text('methods', { control: 'picks', value: 'add_entry' });
   const tables = text('tables', { control: 'tables', value: 'Workout=workouts' });
   const state = drawn([fields, methods, tables]);
   const view = viewModel(state);
-  assert.deepEqual(view.form.map(input => [input.control, input.value]), [['text', 'title:text'], ['text', 'add_entry'], ['text', 'Workout=workouts']]);
+  assert.deepEqual(view.form.map(input => [input.control, input.value]), [['rows', 'title:text'], ['picks', 'add_entry'], ['tables', 'Workout=workouts']]);
   assert.equal(viewModel(callFor(state, { focus: 'fields' }, HERE).state).help, 'Write each as name:kind[?], separated by commas.');
   assert.equal(viewModel(callFor(state, { focus: 'methods' }, HERE).state).help, 'The methods');
 });
@@ -251,4 +253,162 @@ test('while_an_apply_is_out_only_the_filter_and_the_focus_are_taken', () => {
     assert.equal(after.call, undefined, JSON.stringify(event));
   }
   assert.equal(callFor(applying, { focus: 'plural' }, HERE).state.focus, 'plural');
+});
+
+// ---- rows, tick boxes and tables ----
+
+function sentFor(edit: PageEdit): unknown {
+  return callFor(drawn(), { edit }, HERE).call?.arguments.at(-1);
+}
+
+test('row_flag_pick_and_table_edits_are_sent_to_form_edit_in_the_servers_shapes', () => {
+  assert.deepEqual(sentFor({ input: 'fields', row: 1, part: 'kind', text: 'int' }), { input: 'fields', row: 1, part: 'kind', text: 'int' });
+  assert.deepEqual(sentFor({ input: 'fields', row: 0, flag: 'unique', on: true }), { input: 'fields', row: 0, flag: 'unique', on: true });
+  assert.deepEqual(sentFor({ input: 'fields', add_row: true }), { input: 'fields', add_row: true });
+  assert.deepEqual(sentFor({ input: 'fields', remove_row: 2 }), { input: 'fields', remove_row: 2 });
+  assert.deepEqual(sentFor({ input: 'methods', pick: 0, on: false }), { input: 'methods', pick: 0, on: false });
+  assert.deepEqual(sentFor({ input: 'tables', put_back: 'Workout.entries' }), { input: 'tables', put_back: 'Workout.entries' });
+  // the page's text of a rename is the new name, and of a judgement its value
+  assert.deepEqual(sentFor({ input: 'tables', rename: { address: 'Workout.entries' }, text: 'logs' }), { input: 'tables', rename: { address: 'Workout.entries', name: 'logs' } });
+  assert.deepEqual(sentFor({ input: 'tables', judge: { address: 'Workout.entries.sets.weight' }, text: 'table' }), { input: 'tables', judge: { address: 'Workout.entries.sets.weight', value: 'table' } });
+});
+
+test('edits_waiting_for_a_form_reply_keep_their_order_and_replace_only_the_cell_being_typed_in', () => {
+  const out = callFor(drawn(), { edit: { input: 'model', text: 'task' } }, HERE).state;
+  const cell = (text: string): PageEdit => ({ input: 'fields', row: 2, part: 'name', text });
+  const typed = ['t', 'ti'].reduce((state, text) => callFor(state, { edit: cell(text) }, HERE).state, out);
+  assert.deepEqual(typed.unsent, [cell('ti')], 'typing in one cell keeps the last text');
+  const removed = callFor(typed, { edit: { input: 'fields', remove_row: 0 } }, HERE).state;
+  const again = callFor(removed, { edit: cell('tit') }, HERE).state;
+  assert.deepEqual(again.unsent, [cell('ti'), { input: 'fields', remove_row: 0 }], 'a cell edit after the remove is not taken: its row number is stale');
+  const ticked = callFor(callFor(out, { edit: { input: 'fields', row: 0, flag: 'unique', on: true } }, HERE).state, { edit: { input: 'fields', row: 0, flag: 'unique', on: false } }, HERE).state;
+  assert.deepEqual(ticked.unsent, [{ input: 'fields', row: 0, flag: 'unique', on: false }]);
+  const added = callFor(callFor(out, { edit: { input: 'fields', add_row: true } }, HERE).state, { edit: { input: 'fields', add_row: true } }, HERE).state;
+  assert.equal(added.unsent.length, 1, 'the second click on Add a row waits for the first to be drawn');
+});
+
+test('pageEventOf_takes_the_row_pick_and_table_edits_and_nothing_else', () => {
+  const edits: unknown[] = [
+    { input: 'fields', row: 0, part: 'name', text: 'a' }, { input: 'fields', row: 0, flag: 'unique', on: true }, { input: 'fields', add_row: true },
+    { input: 'fields', remove_row: 1 }, { input: 'methods', pick: 2, on: true }, { input: 'tables', rename: { address: 'W' }, text: 'x' },
+    { input: 'tables', put_back: 'W' }, { input: 'tables', judge: { address: 'W.a' }, text: 'table' },
+  ];
+  for (const edit of edits) assert.deepEqual(pageEventOf({ edit }), { edit }, JSON.stringify(edit));
+  const wrong: unknown[] = [
+    { input: 'fields', row: '0', part: 'name', text: 'a' }, { input: 'fields', row: -1, flag: 'unique', on: true }, { input: 'fields', row: 1.5, flag: 'u', on: true },
+    { input: 'fields', add_row: false }, { input: 'fields', remove_row: 1, text: 'x' }, { input: 'methods', pick: 0 }, { input: 'tables', rename: { address: 'W' } },
+    { input: 'tables', rename: { address: 3 }, text: 'x' }, { input: 'tables', rename: { address: 'W', more: 1 }, text: 'x' }, { input: 'tables', put_back: 3 },
+    { input: 'fields', row: 0, part: 'name', text: 'a', extra: 1 }, { text: 'x' },
+  ];
+  for (const edit of wrong) assert.equal(pageEventOf({ edit }), undefined, JSON.stringify(edit));
+});
+
+test('a_list_tick_boxes_and_tables_input_each_become_their_control_in_the_view', () => {
+  const kinds = (name: string) => fixtureView(name).form.map(input => input.control);
+  assert.deepEqual(kinds('spellbook_rows/plain'), ['text', 'rows']);
+  assert.deepEqual(kinds('spellbook_picks/new'), ['menu', 'picks']);
+  assert.deepEqual(kinds('spellbook_tables/plain'), ['menu', 'tables']);
+  const tables = fixtureView('spellbook_tables/pick_table_rename').form[1];
+  assert.deepEqual(tables.hints, [], 'a tables input is not `(empty)`');
+  assert.deepEqual(tables.tables?.record, ['No record yet: .sorcerer/spellbook/records/workouts.workout.toml']);
+  assert.equal(tables.tables?.tables[3].putBack?.hasOwnProperty('put_back'), true);
+  assert.equal(tables.tables?.tables[0].putBack, undefined);
+});
+
+// ---- a table is locked while an edit that shifts its rows is out ----
+
+const FIELDS = (): FormInput[] => [text('model'), text('fields', { control: 'rows', value: 'a:text,b:text,c:text' })];
+const REMOVE: PageEdit = { input: 'fields', remove_row: 0 };
+
+test('a_double_click_on_remove_sends_one_edit_and_the_table_is_drawn_locked', () => {
+  const first = callFor(drawn(FIELDS()), { edit: REMOVE }, HERE);
+  assert.ok(first.call);
+  assert.deepEqual(viewModel(first.state).form.map(input => input.locked === true), [false, true], 'the table is inert while the edit is out');
+  const second = callFor(first.state, { edit: REMOVE }, HERE);
+  assert.equal(second.call, undefined);
+  assert.deepEqual(second.state.unsent, [], 'the second click is not taken');
+});
+
+test('put_back_twice_sends_one_edit', () => {
+  const back: PageEdit = { input: 'tables', put_back: 'Workout.entries' };
+  const state = drawn([text('tables', { control: 'tables' })]);
+  const first = callFor(state, { edit: back }, HERE);
+  assert.ok(first.call);
+  const second = callFor(first.state, { edit: back }, HERE);
+  assert.deepEqual([second.call, second.state.unsent], [undefined, []]);
+});
+
+test('typing_in_a_cell_during_a_remove_is_not_taken_but_other_inputs_still_queue', () => {
+  const out = callFor(drawn(FIELDS()), { edit: REMOVE }, HERE).state;
+  const cell = callFor(out, { edit: { input: 'fields', row: 2, part: 'name', text: 'x' } }, HERE).state;
+  assert.deepEqual(cell.unsent, []);
+  const model = callFor(out, { edit: { input: 'model', text: 'task' } }, HERE).state;
+  assert.deepEqual(model.unsent, [{ input: 'model', text: 'task' }]);
+  assert.equal(viewModel(model).form[1].locked, true, 'still locked until the form is drawn');
+  const drawnAgain = afterReply(callFor(model, { edit: { input: 'model', text: 'task' } }, HERE).state, out.generation, formReply(GIVEN_1, FIELDS()));
+  assert.equal(viewModel(drawnAgain).form[1].locked, true, 'a reply not drawn (edits wait) does not unlock');
+});
+
+test('a_cell_or_a_tick_made_before_a_remove_keeps_its_place_and_the_reply_unlocks_the_table', () => {
+  const cell: PageEdit = { input: 'fields', row: 2, part: 'name', text: 'x' };
+  const waiting = callFor(callFor({ ...drawn(FIELDS()), edited: ['fields'] }, { edit: { input: 'model', text: 'm' } }, HERE).state, { edit: cell }, HERE).state;
+  const removed = callFor(waiting, { edit: REMOVE }, HERE).state;
+  assert.deepEqual(removed.unsent, [cell, REMOVE], 'the cell edit was made on the form shown, so it goes first');
+  const out = callFor(drawn(FIELDS()), { edit: REMOVE }, HERE);
+  const unlocked = afterReply(out.state, out.state.generation, formReply(GIVEN_1, FIELDS()));
+  assert.equal(viewModel(unlocked).form[1].locked, undefined);
+});
+
+test('a_refused_edit_redraws_the_last_good_form_and_keeps_the_edits_waiting_behind_it', () => {
+  const picked = { ...drawn(FIELDS()), edited: ['fields'] };
+  const first = callFor(picked, { edit: { input: 'model', text: 'a' } }, HERE);
+  const queued = callFor(callFor(first.state, { edit: REMOVE }, HERE).state, { edit: { input: 'model', text: 'ab' } }, HERE).state;
+  // the first reply is not drawn (edits wait): its form is the last good one
+  const good = FIELDS().map(input => (input.name === 'model' ? { ...input, value: 'a' } : input));
+  const afterFirst = afterReply(queued, queued.generation, formReply(GIVEN_1, good));
+  assert.equal(afterFirst.asked, undefined);
+  const sentRemove = nextCall(afterFirst, HERE);
+  assert.deepEqual(sentRemove.call?.arguments.at(-1), REMOVE);
+  // the server refuses the remove
+  const refused = afterReply(sentRemove.state, sentRemove.state.generation, { stop: 'fields has no row 1' });
+  assert.equal(refused.formStop, 'fields has no row 1');
+  assert.equal(viewModel(refused).form[0].value, 'a', 'the last good form is drawn');
+  assert.deepEqual(refused.unsent, [{ input: 'model', text: 'ab' }], 'the edit behind it is kept');
+  assert.equal(viewModel(refused).form[1].locked, undefined);
+  const next = nextCall(refused, HERE);
+  assert.deepEqual(next.call?.arguments.slice(1, 2), [GIVEN_1], 'it is sent with the given of the last good reply');
+  assert.deepEqual(next.call?.arguments.at(-1), { input: 'model', text: 'ab' });
+});
+
+test('a_picked_name_is_ticked_as_the_server_compares_names', () => {
+  const picks = text('methods', { control: 'picks', value: 'AddEntry, log-set', items: [
+    { name: 'add_entry', label: 'add_entry()', state: 'new' }, { name: 'log_set', label: 'log_set()', state: 'new' }, { name: 'logset', label: 'logset()', state: 'new' }] });
+  assert.deepEqual(viewModel(drawn([picks])).form[0].picks?.map(pick => pick.checked), [true, true, false]);
+});
+
+test('the_cell_that_had_the_focus_is_kept_with_the_input', () => {
+  const state = callFor(callFor(drawn(FIELDS()), { focus: 'fields' }, HERE).state, { cell: 'box:2:name' }, HERE).state;
+  assert.equal(viewModel(state).focusCell, 'box:2:name');
+  assert.equal(viewModel(callFor(state, { focus: 'model' }, HERE).state).focusCell, undefined, 'another input drops it');
+  assert.equal(callFor(state, { cell: 'box:2:name' }, HERE).state, state);
+  assert.deepEqual(pageEventOf({ cell: 'box:2:name' }), { cell: 'box:2:name' });
+});
+
+test('a_refused_edit_leaves_the_input_locked_while_a_remove_still_waits', () => {
+  const cell: PageEdit = { input: 'fields', row: 0, part: 'name', text: 'a:' };
+  const out = callFor(drawn(FIELDS()), { edit: cell }, HERE).state;
+  const waiting = callFor(out, { edit: { input: 'fields', remove_row: 2 } }, HERE).state;
+  const refused = afterReply(waiting, waiting.generation, { stop: 'a row cannot hold a colon' });
+  assert.deepEqual(refused.unsent, [{ input: 'fields', remove_row: 2 }]);
+  assert.equal(viewModel(refused).form[1].locked, true, 'the table stays inert until the remove is drawn');
+  const sent = nextCall(refused, HERE).state;
+  assert.equal(callFor(sent, { edit: { input: 'fields', remove_row: 2 } }, HERE).call, undefined, 'a second Remove is not taken');
+});
+
+test('a_text_edit_locks_every_tick_box_input_and_each_list_not_edited_yet', () => {
+  const inputs = [text('model'), text('fields', { control: 'rows' }), text('methods', { control: 'picks' })];
+  const out = callFor(drawn(inputs), { edit: { input: 'model', text: 'x' } }, HERE).state;
+  assert.deepEqual(viewModel(out).form.map(input => input.locked === true), [false, true, true]);
+  const edited = callFor({ ...drawn(inputs), edited: ['fields'] }, { edit: { input: 'model', text: 'x' } }, HERE).state;
+  assert.deepEqual(viewModel(edited).form.map(input => input.locked === true), [false, false, true], 'a list the person has edited keeps its own rows');
 });

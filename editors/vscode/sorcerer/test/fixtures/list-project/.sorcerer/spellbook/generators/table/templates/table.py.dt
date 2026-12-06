@@ -1,0 +1,4 @@
+class {= model|pascal =}:
+    {= for f in fields =}
+    {= f.name =}: {= kinds[f.kind].py =}{= if f.optional =} | None{= end =}{= if f.unique =}  # unique{= end =}
+    {= end =}
