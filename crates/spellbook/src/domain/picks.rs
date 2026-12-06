@@ -132,6 +132,84 @@ impl PickOffer {
     }
 }
 
+/// A picks input's tick boxes as the form shows them, in the model's order: each item's name,
+/// and whether it is made (shown, and never ticked).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TickBoxes(pub Vec<TickBox>);
+
+/// One tick box.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TickBox {
+    pub name: String,
+    pub made: Made,
+}
+
+/// Whether an item's file is there already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    Yes,
+    No,
+}
+
+/// Why a box cannot be ticked or unticked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TickStop {
+    /// The box is past the last one (`boxes` is how many there are).
+    NoSuchBox { index: usize, boxes: usize },
+    /// The item is made: its box is not a choice.
+    Made { name: String },
+}
+
+impl TickBoxes {
+    /// The value after the box at `index` (counted from 0) is ticked or unticked: the names
+    /// `value` ticks (any case form), with this one in or out, comma-joined in the boxes' order.
+    /// A name in `value` that no box has is dropped. Unticking the last box gives `""`.
+    ///
+    /// Example: with the boxes `add_entry` and `log_set` and the value `log_set`, ticking box 0
+    /// gives `add_entry,log_set`; unticking box 1 instead gives `""`.
+    pub fn ticked(&self, value: &str, index: usize, on: bool) -> Result<String, TickStop> {
+        let chosen = self.0.get(index).ok_or(TickStop::NoSuchBox {
+            index,
+            boxes: self.0.len(),
+        })?;
+        if chosen.made == Made::Yes {
+            return Err(TickStop::Made {
+                name: chosen.name.clone(),
+            });
+        }
+        let in_value = |name: &str| {
+            value
+                .split(',')
+                .any(|ticked| same_name(ticked.trim(), name))
+        };
+        let names: Vec<&str> = self
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(at, item)| match *at == index {
+                true => on,
+                false => item.made == Made::No && in_value(&item.name),
+            })
+            .map(|(_, item)| item.name.as_str())
+            .collect();
+        Ok(names.join(","))
+    }
+}
+
+/// The sentence a tick is refused with, for tick boxes labelled `label`; boxes are counted from
+/// 1 in it.
+///
+/// Example: `Methods has no box 3: it has 2.`; `"log_set" is made already, so it cannot be
+/// ticked.`
+pub fn tick_stop_text(stop: &TickStop, label: &str) -> String {
+    match stop {
+        TickStop::NoSuchBox { index, boxes } => {
+            format!("{label} has no box {}: it has {boxes}.", index + 1)
+        }
+        TickStop::Made { name } => format!("\"{name}\" is made already, so it cannot be ticked."),
+    }
+}
+
 /// `methods: "log_set" is made already`.
 fn made_already_text(input: &str, name: &str) -> String {
     format!("{input}: \"{name}\" is made already")
@@ -160,5 +238,50 @@ fn label_of(datum: &Datum) -> String {
             _ => name.to_string(),
         },
         _ => name.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn boxes() -> TickBoxes {
+        let tick_box = |name: &str, made| TickBox {
+            name: name.to_string(),
+            made,
+        };
+        TickBoxes(vec![
+            tick_box("add_entry", Made::No),
+            tick_box("log_set", Made::No),
+            tick_box("rename", Made::Yes),
+        ])
+    }
+
+    #[test]
+    fn a_tick_writes_the_ticked_names_in_the_boxes_order() {
+        assert_eq!(
+            boxes().ticked("Log_Set", 0, true),
+            Ok("add_entry,log_set".to_string())
+        );
+        assert_eq!(boxes().ticked("log_set,gone", 1, false), Ok(String::new()));
+        assert_eq!(
+            boxes().ticked("", 1, true),
+            Ok("log_set".to_string()),
+            "a made name is never in the value"
+        );
+    }
+
+    #[test]
+    fn a_made_box_or_one_past_the_end_is_refused() {
+        assert_eq!(
+            boxes().ticked("", 2, true),
+            Err(TickStop::Made {
+                name: "rename".into()
+            })
+        );
+        assert_eq!(
+            boxes().ticked("", 3, true),
+            Err(TickStop::NoSuchBox { index: 3, boxes: 3 })
+        );
     }
 }

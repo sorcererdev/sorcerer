@@ -102,6 +102,11 @@ impl FormGiven {
         Given(self.values.clone())
     }
 
+    /// The text the person gave this input, when they edited it.
+    pub fn value(&self, input: &str) -> Option<&str> {
+        self.values.get(input).map(String::as_str)
+    }
+
     /// Whether the person edited this input (to empty or to some text).
     pub fn is_edited(&self, input: &str) -> bool {
         self.values.contains_key(input)

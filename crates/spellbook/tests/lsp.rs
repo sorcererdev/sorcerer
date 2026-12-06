@@ -2614,7 +2614,7 @@ fn an_unknown_edit_is_a_malformed_command() {
         "workspace/executeCommand",
         json!({ "command": "spellbook.formEdit",
                 "arguments": ["shape", given, null,
-                              { "input": "fields", "row": 0, "part": "name", "text": "x" }] }),
+                              { "input": "fields", "colour": "red" }] }),
     );
     let error = s.response(id).response_result.expect_err("an error");
     assert!(error.message.contains("edit"), "{}", error.message);
@@ -2664,6 +2664,456 @@ fn the_handshake_announces_form_edit() {
             .unwrap()
             .contains(&json!("spellbook.formEdit")),
         "{commands}"
+    );
+    s.stop();
+}
+
+// ---- VS Code parity slice 4: the row, tick box and tables edits of spellbook.formEdit ----
+
+/// `spellbook.formEdit` on any generator with no current file.
+fn edited(s: &Served, generator: &str, given: &Value, edit: Value) -> Value {
+    s.command("spellbook.formEdit", json!([generator, given, null, edit]))
+}
+
+/// The given of `spellbook.form` for these inputs, on any generator.
+fn given_of(s: &Served, generator: &str, inputs: Value) -> Value {
+    s.command("spellbook.form", json!([generator, inputs, null]))["given"].clone()
+}
+
+/// The `table` generator's form with `model = task` and these fields.
+fn fields_given(s: &Served, fields: &str) -> Value {
+    given_of(s, "table", json!({ "model": "task", "fields": fields }))
+}
+
+#[test]
+fn a_part_edit_rewrites_only_that_row() {
+    let dir = support::bistro_with_fields();
+    let s = served(dir.path());
+    let given = fields_given(&s, "title:text:unique, owner:ref ,notes:text?");
+    let reply = edited(
+        &s,
+        "table",
+        &given,
+        json!({ "input": "fields", "row": 1, "part": "kind", "text": "int" }),
+    );
+    assert_eq!(
+        reply["given"]["values"]["fields"], "title:text:unique,owner:int,notes:text?",
+        "{reply}"
+    );
+    let fields = form_input(&reply, "fields");
+    assert_eq!(fields["items"][1]["parts"]["kind"], "int");
+    assert_eq!(fields["problem"], Value::Null);
+    assert_eq!(
+        reply["plan_inputs"]["fields"],
+        "title:text:unique,owner:int,notes:text?"
+    );
+    s.stop();
+}
+
+#[test]
+fn an_item_the_server_could_not_read_survives_a_row_edit() {
+    let dir = support::bistro_with_fields();
+    let s = served(dir.path());
+    let given = fields_given(&s, "title:text,due:dat:x:y:z,notes:text");
+    let reply = edited(
+        &s,
+        "table",
+        &given,
+        json!({ "input": "fields", "row": 0, "part": "name", "text": "heading" }),
+    );
+    assert_eq!(
+        reply["given"]["values"]["fields"],
+        "heading:text,due:dat:x:y:z,notes:text"
+    );
+    assert_eq!(
+        form_input(&reply, "fields")["items"][1]["problem"],
+        "\"due:dat:x:y:z\" has too many parts."
+    );
+    s.stop();
+}
+
+#[test]
+fn a_flag_edit_writes_the_flag_word_and_optional_as_question_mark() {
+    let dir = support::bistro_with_fields();
+    let s = served(dir.path());
+    let flag = |given: &Value, flag: &str, on: bool| {
+        edited(
+            &s,
+            "table",
+            given,
+            json!({ "input": "fields", "row": 0, "flag": flag, "on": on }),
+        )
+    };
+    let unique = flag(&fields_given(&s, "title:text"), "unique", true);
+    assert_eq!(unique["given"]["values"]["fields"], "title:text:unique");
+    let optional = flag(&unique["given"], "optional", true);
+    assert_eq!(optional["given"]["values"]["fields"], "title:text:unique?");
+    let not_unique = flag(&optional["given"], "unique", false);
+    assert_eq!(not_unique["given"]["values"]["fields"], "title:text?");
+    assert_eq!(
+        form_input(&not_unique, "fields")["items"][0]["flags"],
+        json!({ "unique": false, "optional": true })
+    );
+    s.stop();
+}
+
+#[test]
+fn add_row_then_a_part_edit_adds_an_item() {
+    let dir = support::bistro_with_fields();
+    let s = served(dir.path());
+    let given = given_of(&s, "table", json!({ "model": "task" }));
+    let added = edited(
+        &s,
+        "table",
+        &given,
+        json!({ "input": "fields", "add_row": true }),
+    );
+    let fields = form_input(&added, "fields");
+    assert_eq!(
+        fields["items"],
+        json!([{ "parts": { "name": "", "kind": "", "target": "" },
+                 "flags": { "unique": false, "optional": false }, "problem": null }]),
+        "{added}"
+    );
+    assert_eq!(
+        added["plan_inputs"]["fields"], "",
+        "a blank row is not sent"
+    );
+    let named = edited(
+        &s,
+        "table",
+        &added["given"],
+        json!({ "input": "fields", "row": 0, "part": "name", "text": "title" }),
+    );
+    let typed = edited(
+        &s,
+        "table",
+        &named["given"],
+        json!({ "input": "fields", "row": 0, "part": "kind", "text": "text" }),
+    );
+    assert_eq!(typed["given"]["values"]["fields"], "title:text");
+    let second = edited(
+        &s,
+        "table",
+        &typed["given"],
+        json!({ "input": "fields", "add_row": true }),
+    );
+    assert_eq!(
+        form_input(&second, "fields")["items"][1]["parts"]["name"],
+        ""
+    );
+    assert_eq!(form_input(&second, "fields")["problem"], Value::Null);
+    assert_eq!(second["plan_inputs"]["fields"], "title:text");
+    let due = edited(
+        &s,
+        "table",
+        &second["given"],
+        json!({ "input": "fields", "row": 1, "part": "name", "text": "due" }),
+    );
+    assert_eq!(due["given"]["values"]["fields"], "title:text,due");
+    s.stop();
+}
+
+#[test]
+fn remove_row_drops_the_item() {
+    let dir = support::bistro_with_fields();
+    let s = served(dir.path());
+    let given = fields_given(&s, "a:text,b:int,c:text");
+    let reply = edited(
+        &s,
+        "table",
+        &given,
+        json!({ "input": "fields", "remove_row": 1 }),
+    );
+    assert_eq!(reply["given"]["values"]["fields"], "a:text,c:text");
+    let last = edited(
+        &s,
+        "table",
+        &fields_given(&s, "a:text"),
+        json!({ "input": "fields", "remove_row": 0 }),
+    );
+    assert_eq!(last["given"]["values"]["fields"], "");
+    assert_eq!(last["plan_inputs"]["fields"], "");
+    s.stop();
+}
+
+#[test]
+fn a_cell_applies_when_does_not_hold_is_left_empty() {
+    let dir = support::bistro_with_fields();
+    let s = served(dir.path());
+    let kind = |fields: &str, kind: &str| {
+        edited(
+            &s,
+            "table",
+            &fields_given(&s, fields),
+            json!({ "input": "fields", "row": 0, "part": "kind", "text": kind }),
+        )
+    };
+    // Points to applies to a ref alone, Unique to text and int alone
+    assert_eq!(
+        kind("owner:ref:tables", "text")["given"]["values"]["fields"],
+        "owner:text"
+    );
+    assert_eq!(
+        kind("title:text:unique", "bool")["given"]["values"]["fields"],
+        "title:bool"
+    );
+    assert_eq!(
+        kind("title:text:unique", "int")["given"]["values"]["fields"],
+        "title:int:unique"
+    );
+    s.stop();
+}
+
+#[test]
+fn a_part_that_cannot_be_written_in_a_row_answers_a_stop_sentence() {
+    let dir = support::bistro_with_fields();
+    let s = served(dir.path());
+    let reply = edited(
+        &s,
+        "table",
+        &fields_given(&s, "title:text"),
+        json!({ "input": "fields", "row": 0, "part": "name", "text": "a,b" }),
+    );
+    assert_eq!(
+        reply["stop"],
+        "\"a,b\" cannot be written in a row: use letters, digits and _."
+    );
+    s.stop();
+}
+
+/// The verbs generator's given over Workout, whose methods are `add_entry` and `log_set`.
+fn verbs_given(s: &Served) -> Value {
+    given_of(s, "verbs", json!({ "root": "Workout" }))
+}
+
+fn pick(s: &Served, given: &Value, index: usize, on: bool) -> Value {
+    edited(
+        s,
+        "verbs",
+        given,
+        json!({ "input": "methods", "pick": index, "on": on }),
+    )
+}
+
+#[test]
+fn ticking_and_unticking_picks_writes_the_comma_list() {
+    let dir = model_project_with_verbs();
+    let s = served(dir.path());
+    let unticked = pick(&s, &verbs_given(&s), 0, false);
+    assert_eq!(
+        unticked["given"]["values"]["methods"], "log_set",
+        "{unticked}"
+    );
+    assert_eq!(form_input(&unticked, "methods")["value"], "log_set");
+    let ticked = pick(&s, &unticked["given"], 0, true);
+    assert_eq!(
+        ticked["given"]["values"]["methods"], "add_entry,log_set",
+        "the model's order"
+    );
+    assert_eq!(ticked["plan_inputs"]["methods"], "add_entry,log_set");
+    s.stop();
+}
+
+#[test]
+fn unticking_every_box_sends_empty() {
+    let dir = model_project_with_verbs();
+    let s = served(dir.path());
+    let one = pick(&s, &verbs_given(&s), 1, false);
+    let none = pick(&s, &one["given"], 0, false);
+    assert_eq!(none["given"]["values"]["methods"], "");
+    assert_eq!(none["plan_inputs"]["methods"], "", "{none}");
+    s.stop();
+}
+
+#[test]
+fn a_made_pick_cannot_be_ticked() {
+    let dir = model_project_with_verbs();
+    write_file(dir.path(), "verbs/workouts/log_set.txt", "made\n");
+    let s = served(dir.path());
+    let reply = pick(&s, &verbs_given(&s), 1, true);
+    assert_eq!(
+        reply["stop"],
+        "\"log_set\" is made already, so it cannot be ticked."
+    );
+    s.stop();
+}
+
+/// The stow generator's given over Workout.
+fn stow_given(s: &Served) -> Value {
+    given_of(s, "stow", json!({ "root": "Workout" }))
+}
+
+fn stow_edit(s: &Served, given: &Value, edit: Value) -> Value {
+    edited(s, "stow", given, edit)
+}
+
+#[test]
+fn rename_then_put_back_returns_the_proposed_name() {
+    let dir = model_project_with_stow();
+    let s = served(dir.path());
+    let renamed = stow_edit(
+        &s,
+        &stow_given(&s),
+        json!({ "input": "tables",
+                "rename": { "address": "Workout.entries", "name": "workout_entries" } }),
+    );
+    assert_eq!(
+        renamed["given"]["values"]["tables"],
+        "Workout.entries=workout_entries"
+    );
+    let tables = form_input(&renamed, "tables");
+    assert_eq!(
+        form_table(tables, "Workout.entries")["name"],
+        "workout_entries"
+    );
+    assert_eq!(form_table(tables, "Workout.entries")["status"], "renamed");
+    let back = stow_edit(
+        &s,
+        &renamed["given"],
+        json!({ "input": "tables", "put_back": "Workout.entries" }),
+    );
+    let tables = form_input(&back, "tables");
+    assert_eq!(form_table(tables, "Workout.entries")["name"], "entries");
+    assert_eq!(form_table(tables, "Workout.entries")["status"], "rule");
+    assert_eq!(back["given"]["values"]["tables"], "");
+    s.stop();
+}
+
+#[test]
+fn put_back_over_a_rename_from_the_record_gives_the_proposed_name() {
+    let dir = model_project_with_stow();
+    let rig = PlanRig::new(dir.path());
+    let plan = rig
+        .plan(
+            "stow",
+            &[
+                ("root", "Workout"),
+                ("tables", "Workout.entries=workout_entries"),
+            ],
+        )
+        .unwrap();
+    rig.apply(plan);
+    let s = served(dir.path());
+    let given = stow_given(&s);
+    let entries = {
+        let tables = tables_form(&s, json!({ "root": "Workout" }));
+        form_table(&tables, "Workout.entries").clone()
+    };
+    assert_eq!(entries["status"], "from the record", "{entries}");
+    let back = stow_edit(
+        &s,
+        &given,
+        json!({ "input": "tables", "put_back": "Workout.entries" }),
+    );
+    assert_eq!(back["given"]["values"]["tables"], "Workout.entries=entries");
+    let tables = form_input(&back, "tables");
+    assert_eq!(form_table(tables, "Workout.entries")["name"], "entries");
+    s.stop();
+}
+
+#[test]
+fn a_judgement_is_kept_as_an_address_pair() {
+    let dir = model_project_with_stow();
+    let s = served(dir.path());
+    let judged = stow_edit(
+        &s,
+        &stow_given(&s),
+        json!({ "input": "tables",
+                "judge": { "address": "Workout.entries.sets.weight", "value": "table" } }),
+    );
+    assert_eq!(
+        judged["given"]["values"]["tables"],
+        "Workout.entries.sets.weight=table"
+    );
+    let sets = form_table(form_input(&judged, "tables"), "Workout.entries.sets");
+    assert_eq!(sets["judgements"][0]["choice"], "table");
+    let renamed = stow_edit(
+        &s,
+        &judged["given"],
+        json!({ "input": "tables",
+                "rename": { "address": "Workout.entries.sets.weight#table", "name": "set_weights" } }),
+    );
+    assert_eq!(
+        renamed["given"]["values"]["tables"],
+        "Workout.entries.sets.weight=table,Workout.entries.sets.weight#table=set_weights"
+    );
+    let inline = stow_edit(
+        &s,
+        &renamed["given"],
+        json!({ "input": "tables",
+                "judge": { "address": "Workout.entries.sets.weight", "value": "inline" } }),
+    );
+    assert_eq!(
+        inline["given"]["values"]["tables"],
+        "Workout.entries.sets.weight=inline,Workout.entries.sets.weight#table=set_weights",
+        "a judgement changed again keeps its place"
+    );
+    s.stop();
+}
+
+#[test]
+fn an_index_past_the_end_answers_a_stop_sentence() {
+    let dir = support::bistro_with_fields();
+    let s = served(dir.path());
+    let given = fields_given(&s, "title:text,due:int");
+    let part = edited(
+        &s,
+        "table",
+        &given,
+        json!({ "input": "fields", "row": 2, "part": "name", "text": "x" }),
+    );
+    assert_eq!(part["stop"], "Fields has no row 3: it has 2.");
+    let removed = edited(
+        &s,
+        "table",
+        &given,
+        json!({ "input": "fields", "remove_row": 5 }),
+    );
+    assert_eq!(removed["stop"], "Fields has no row 6: it has 2.");
+    s.stop();
+
+    let dir = model_project_with_verbs();
+    let s = served(dir.path());
+    let reply = pick(&s, &verbs_given(&s), 2, true);
+    assert_eq!(reply["stop"], "Methods has no box 3: it has 2.");
+    s.stop();
+}
+
+#[test]
+fn an_edit_that_does_not_fit_its_input_is_a_malformed_command() {
+    let dir = support::bistro_with_fields();
+    let s = served(dir.path());
+    let given = fields_given(&s, "title:text");
+    let refused = |edit: Value| {
+        let id = s.request(
+            "workspace/executeCommand",
+            json!({ "command": "spellbook.formEdit", "arguments": ["table", given, null, edit] }),
+        );
+        s.response(id)
+            .response_result
+            .expect_err("an error")
+            .message
+    };
+    assert_eq!(
+        refused(json!({ "input": "model", "add_row": true })),
+        "the input model is not a list"
+    );
+    assert_eq!(
+        refused(json!({ "input": "fields", "row": 0, "part": "colour", "text": "red" })),
+        "the list fields has no part colour"
+    );
+    assert_eq!(
+        refused(json!({ "input": "fields", "row": 0, "flag": "shiny", "on": true })),
+        "the list fields has no flag shiny"
+    );
+    assert_eq!(
+        refused(json!({ "input": "fields", "pick": 0, "on": true })),
+        "the input fields is not tick boxes"
+    );
+    assert_eq!(
+        refused(json!({ "input": "fields", "put_back": "Workout" })),
+        "the input fields is not a tables input"
     );
     s.stop();
 }

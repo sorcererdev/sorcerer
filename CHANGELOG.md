@@ -28,6 +28,13 @@ A root's own line says what to do next, and a start says it begins a sequence.
   gains the same `given` and `plan_inputs`; its `inputs` argument is unchanged. The server keeps
   nothing between requests. A `given` of another version is refused with a sentence saying to
   open the generator again. This is what VS Code's generator window is built on.
+- **`formEdit` edits rows, tick boxes and tables too.** Beside a text or menu edit, an edit can
+  set one part or flag of a list's row (`{ input, row, part, text }`, `{ input, row, flag, on
+  }`), add or remove a row, tick or untick a box (`{ input, pick, on }`), and rename, put back or
+  judge a table's row (`rename`, `put_back`, `judge`). The server writes the comma text: only the
+  edited row is rewritten, so an item it could not read survives; a blank row added and not yet
+  filled stops nothing and is not sent to the plan; unticking every box sends `""`. A row or box
+  past the end, a made box, or text a row cannot hold is answered with a sentence.
 
 ### VS Code
 
