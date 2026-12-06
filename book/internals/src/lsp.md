@@ -230,6 +230,16 @@ what a line offers.
   by a unit test to `KEYS` in each tool's `src/<tool>/keys.ts` (`test/unit/<tool>/keys.test.ts`).
   scry's two keys that are no code action are `src/scry/reviewKeys.ts`: review this file now
   sends `scry.review` to the folder's client, list findings opens Problems.
+  `sorcerer.keys` (`ctrl+m h`, `ctrl+m shift+/`) is the key list: `src/keyList.ts`
+  `keyListItems(manifest)` (pure) groups every `contributes.keybindings` entry by the tool its
+  command's id starts with (general, scry, conjure, spellbook, lackey; a key acting in the
+  `spellbook-tests` document is spellbook's) in manifest order, with the command's title and,
+  from a `when` that limits it (`focusedView == …`, the results document), where it works;
+  `src/keyListCommand.ts` shows it in a quick pick, and later keys appear with no code.
+  `sorcerer.checkSetup` is `src/setupCheckCommand.ts`: for each tool `setupHeaderText` says the
+  binary or why none runs, and `doctorRuns` (`src/shared/setupCheck.ts`, pure) names the
+  `<tool> doctor` to run with `execFile` in the folder, into the `Sorcerer` output channel; both
+  read the plan and the binaries `activate` made.
 
 **The extension's layout.** `src/extension.ts` `activate` is the whole start, in three steps:
 `turnOnToolsOfOldExtensionsOnce` (the first activation, guarded by the globalState key
@@ -272,6 +282,13 @@ so it can show a list when there are several places and open a file not there ye
 (`sorcerer/testRun`, see [Spellbook](spellbook.md#tests)); the editors only lay the lines out and
 colour each role: sorcerer.nvim's `lua/sorcerer/spellbook_tests.lua` (the `spellbook://tests`
 buffer), VS Code's `src/spellbook/testCommands.ts` (a read-only `spellbook-tests:results` document).
+VS Code draws the server's keys line (`⏎ go to   r run again …`) as it is and binds those letters
+in `package.json` with `when: resourceScheme == 'spellbook-tests' && editorTextFocus`: `r`
+`spellbook.testAgain`, `f` `spellbook.testFailed`, `x` `spellbook.stopTests`, `q`
+`workbench.action.closeActiveEditor`, `enter` `sorcerer.tests.goTo` (`ResultsDocument.goToLine`,
+which opens `linkOnLine` of `testView.ts`), the four commands also being `editor/title` buttons.
+The server's line is fixed, so the extension tells it nothing; an editor that rebinds them keeps
+the server's letters in the line.
 
 **Undo the last change** crosses the tools. Neovim: `lua/sorcerer/last_change.lua` wraps
 Neovim's `workspace/applyEdit` handler once (`M.setup`) and remembers each edit conjure, lackey

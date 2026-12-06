@@ -29,7 +29,14 @@ uninstall it, and this extension stays.
 
 [Scry](https://github.com/sorcererdev/sorcerer) in VS Code. Save a file and scry reviews what
 changed; each verified finding appears on its line as a diagnostic (source `scry`: an error for
-a bug, a warning for the rest). When there is nothing to say, nothing is shown.
+a bug, a warning for the rest). When there is nothing to say, nothing is shown. The line also
+has a gutter icon by the finding's kind and the finding's first sentence after it, in the
+theme's colour; a spellbook rule finding has a `≡` in the gutter. `sorcerer.scry.signs` and
+`sorcerer.scry.text` switch them: turn the text off when Error Lens (or another extension that
+shows diagnostics at the end of the line) shows the finding there too, or you see it twice.
+
+`ctrl+m h` (**Sorcerer: Show the keys**) lists every key of the extension, and **Sorcerer: Check
+the setup** says which program each tool runs and what its `doctor` prints.
 
 The extension is thin: it starts `scry lsp` for each workspace folder and VS Code does the
 rest. Quick fixes on a finding offer Show why, Show code and Dismiss; the first time a project's
@@ -82,6 +89,7 @@ restart VS Code, or open the project from a terminal with `code .`.
 ### Settings
 
 - `sorcerer.scry.path`: the `scry` binary (empty: look it up). Read from your user settings only.
+- `sorcerer.scry.signs` (on) and `sorcerer.scry.text` (on): the gutter icons and the first sentence after the line.
 
 ## Conjure
 
@@ -221,7 +229,9 @@ again** and **Stop the tests**. The lightbulb on a line of a paired file offers 
 The run is drawn in a read-only document, `spellbook-tests:results`, that opens beside the editor
 (without taking focus) when a run starts: passed, failed and broken tests in the theme's test
 colours, failure messages in bold, and the output of a failure folded under it. A line that has a
-place in the code is a link (`ctrl+click`). Failures are also in Problems.
+place in the code is a link (`ctrl+click`). Failures are also in Problems. The last line lists
+the keys, which work in the results: `enter` goes to the line's place, `r` runs again, `f` the
+failures only, `x` stops, `q` closes (the same are buttons in the title bar).
 
 `sorcerer.spellbook.saveBeforeTest` (on) saves the file you are in before **Test here** or **Test this
 file**, since the tests run on what is on disk.
@@ -381,9 +391,9 @@ it (`lackey trust`). `lackey doctor` checks both, and says whether trust is need
 ## Development
 
 `npm ci`, then `npm run lint`, `npm run test:unit`, `npm run build`. `npm run test:e2e` downloads
-a VS Code (the first time) and runs five suites in turn, each in a VS Code of its own with its own
+a VS Code (the first time) and runs six suites in turn, each in a VS Code of its own with its own
 tools set to `on` and the others to `off` (conjure's suite runs spellbook too, for `ctrl+m u`).
-`SORCERER_E2E_SUITES`, a comma list of `scry`, `scry-download`, `conjure`, `spellbook` and
+`SORCERER_E2E_SUITES`, a comma list of `scry`, `scry-download`, `conjure`, `spellbook`, `model` and
 `lackey`, picks some. The suites run scry against a Python stand-in for `scry lsp`
 (`test/fake-lsp`), the others against the real servers with a fake `claude` (build them first:
 `cargo build -p sorcerer-scry -p sorcerer-conjure -p sorcerer-spellbook`,

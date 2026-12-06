@@ -3519,8 +3519,10 @@ The command also takes arguments, so a keybinding can skip questions:
 
 In a file where aggregates live, the lightbulb offers `Spellbook: what I read in Workout`
 (or `Spellbook: why workout.rs is not read as an aggregate`). Picking it shows what was read as
-a message, the screen's lines then any problems; the server sends it, so the extension needs
-nothing for it.
+a read-only document beside the code (titled `what spellbook read in Workout`), the screen's
+lines and then `problems:` with each problem on a line of its own in the warning colour; a file
+that is not an aggregate says why in a message. **Spellbook: Show what spellbook read in this
+file** in the Command Palette asks about the file you are in.
 
 The next step is drawn above the root's type as a code lens, as in
 "[The next step, above the root](#the-next-step-above-the-root)", and the lightbulb lists the
@@ -3540,8 +3542,9 @@ once. A check that could not run (exit 2) says why: `spellbook: check could not 
 The looks: a hole's mark draws a `◇` in the gutter, a blue tick in the overview ruler, and its
 placeholder tinted as VS Code tints a snippet's tab stop (the theme's
 `editor.snippetTabstopHighlightBackground`); the plan preview's placeholders have the same tint. A
-rule finding is VS Code's own squiggle in its severity's colour. A conjured change is the green
-`✦` conjure draws.
+rule finding has a `≡` in the gutter, in its severity's colour, beside VS Code's own squiggle. A
+conjured change is the green `✦` conjure draws. Scry's findings have their own icons (see
+[Editors](editor.md#vs-code)).
 
 `ctrl+m b h` (**spellbook: List holes**) runs `spellbook holes --json` in the folder's root and
 lists the holes still open in a picker (`field · src/a.py:3 · its first input`); the one you
@@ -3600,6 +3603,13 @@ Test the project, Test again, Test the failed tests again and Stop the tests. Th
 a read-only document beside the code, drawn as the run goes, coloured with your theme's testing
 colours, each place a link and long output folded. Failures are in the Problems panel. The file is
 saved first (`sorcerer.spellbook.saveBeforeTest`, on by default).
+
+The last line of the results lists the keys, and they work while the cursor is in the results:
+`enter` goes to the place of the line (as a click on its link does), `r` runs the last run again,
+`f` the failures only, `x` stops the run and `q` closes the document. The same four, and
+`enter`'s go-to, are buttons in the document's title bar. These keys are plain letters, so
+they act only in the results document; elsewhere nothing changes (`ctrl+m r` still shows or
+hides the results).
 
 ## The files it writes
 
