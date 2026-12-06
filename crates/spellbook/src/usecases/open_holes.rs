@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use sorcerer_core::ports::view::CodebaseView;
 
-use crate::domain::open_hole_places::still_open;
+use crate::domain::open_hole_places::{lines_kept, still_open};
 use crate::domain::record::{OpenHole, sorted_open_holes};
 use crate::ports::holes_store::HolesStore;
 
@@ -24,14 +24,11 @@ pub fn holes_still_open(
     deps: &HolesDeps,
     files: Option<&[PathBuf]>,
 ) -> sorcerer_core::Result<Vec<OpenHole>> {
-    let found = deps
-        .holes
-        .read()?
-        .iter()
-        .filter(|hole| in_scope(files, hole))
-        .filter_map(|hole| match look_again(deps.view, hole) {
+    let found = looked_at_all(deps, deps.holes.read()?, files)
+        .into_iter()
+        .filter_map(|(_, looked)| match looked {
             Looked::Open(now) => Some(*now),
-            Looked::Gone | Looked::FileMissing | Looked::Unreadable | Looked::OutOfScope => None,
+            _ => None,
         })
         .collect();
     Ok(sorted_open_holes(found))
@@ -40,8 +37,9 @@ pub fn holes_still_open(
 /// The open holes, in all files or only in the given ones, by file then line: what
 /// `spellbook holes` and the editor's marks do. The saved holes are rewritten, under the store's
 /// lock, with each open one at its current line. A filled hole stays saved, so putting its
-/// placeholder back (undo in the editor) opens it again on the next look; a hole whose file is
-/// missing stays too (a stash or a branch switch may bring the file back).
+/// placeholder back (undo in the editor) opens it again on the next look, wherever in the file it
+/// is by then. A hole whose file is gone (deleted or renamed) is dropped: it can never be open
+/// again.
 ///
 /// Example: after `new command`, filling `handle` leaves `field` (twice) and `type` open, and
 /// `holes.json` still lists `handle`; undoing the fill lists it again.
@@ -51,16 +49,7 @@ pub fn open_holes(
 ) -> sorcerer_core::Result<Vec<OpenHole>> {
     let mut found = Vec::new();
     deps.holes.change(&mut |saved| {
-        let looked: Vec<(OpenHole, Looked)> = saved
-            .into_iter()
-            .map(|hole| match in_scope(files, &hole) {
-                true => {
-                    let looked = look_again(deps.view, &hole);
-                    (hole, looked)
-                }
-                false => (hole, Looked::OutOfScope),
-            })
-            .collect();
+        let looked = looked_at_all(deps, saved, files);
         found = looked
             .iter()
             .filter_map(|(_, looked)| match looked {
@@ -68,18 +57,54 @@ pub fn open_holes(
                 _ => None,
             })
             .collect();
-        sorted_open_holes(with_new_lines(looked))
+        sorted_open_holes(still_saved(looked))
     })?;
     Ok(sorted_open_holes(found))
 }
 
-/// Every saved hole, each open one at its new line and the others as they were.
-fn with_new_lines(looked: Vec<(OpenHole, Looked)>) -> Vec<OpenHole> {
+/// Each saved hole looked at again: in the files asked about, or everywhere, with each line kept
+/// by one hole only (`lines_kept`).
+fn looked_at_all(
+    deps: &HolesDeps,
+    saved: Vec<OpenHole>,
+    files: Option<&[PathBuf]>,
+) -> Vec<(OpenHole, Looked)> {
+    let looked: Vec<Looked> = saved
+        .iter()
+        .map(|hole| match in_scope(files, hole) {
+            true => look_again(deps.view, hole),
+            false => Looked::OutOfScope,
+        })
+        .collect();
+    let found: Vec<(&OpenHole, Option<u32>)> = saved
+        .iter()
+        .zip(&looked)
+        .map(|(hole, looked)| match looked {
+            Looked::Open(now) => (hole, Some(now.line)),
+            _ => (hole, None),
+        })
+        .collect();
+    let kept = lines_kept(&found);
+    let looked = looked
+        .into_iter()
+        .zip(kept)
+        .map(|(looked, kept)| match (looked, kept) {
+            (Looked::Open(_), None) => Looked::Gone,
+            (looked, _) => looked,
+        })
+        .collect::<Vec<_>>();
+    saved.into_iter().zip(looked).collect()
+}
+
+/// The saved holes to keep: each open one at its new line, a filled one as it was (its
+/// placeholder may come back), and none whose file is not there any more.
+fn still_saved(looked: Vec<(OpenHole, Looked)>) -> Vec<OpenHole> {
     looked
         .into_iter()
-        .map(|(hole, looked)| match looked {
-            Looked::Open(now) => *now,
-            _ => hole,
+        .filter_map(|(hole, looked)| match looked {
+            Looked::Open(now) => Some(*now),
+            Looked::FileMissing => None,
+            Looked::Gone | Looked::Unreadable | Looked::OutOfScope => Some(hole),
         })
         .collect()
 }

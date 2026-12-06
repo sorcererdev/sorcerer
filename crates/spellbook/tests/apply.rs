@@ -394,3 +394,80 @@ fn undoing_a_fill_opens_the_hole_again() {
     let names: Vec<&str> = undone.iter().map(|(name, _, _)| name.as_str()).collect();
     assert_eq!(names, ["field", "type", "handle", "field"], "{undone:?}");
 }
+
+#[test]
+fn undoing_a_fill_after_the_file_grew_by_more_than_twenty_lines_opens_the_hole_again() {
+    let (dir, rig) = generated();
+    replace_in(dir.path(), MAIN, "todo_field: object", "id: str");
+    open_after(&rig, None);
+    let imports = "import os\n".repeat(25);
+    replace_in(
+        dir.path(),
+        MAIN,
+        "from dataclasses import dataclass\n",
+        &format!("from dataclasses import dataclass\n{imports}"),
+    );
+    replace_in(dir.path(), MAIN, "id: str", "todo_field: object");
+    let names: Vec<String> = open_after(&rig, None)
+        .into_iter()
+        .map(|(name, _, _)| name)
+        .collect();
+    assert_eq!(names, ["field", "type", "handle", "field"]);
+}
+
+#[test]
+fn a_deleted_file_leaves_holes_json() {
+    let (dir, rig) = generated();
+    std::fs::remove_file(dir.path().join(TEST)).unwrap();
+    open_after(&rig, None);
+    let saved = rig.apply_rig().holes.read().unwrap();
+    assert!(saved.iter().all(|hole| hole.file != TEST), "{saved:?}");
+    assert_eq!(saved.len(), 3);
+}
+
+fn neighbour(line: u32) -> spellbook::domain::record::OpenHole {
+    spellbook::domain::record::OpenHole {
+        generation: "g".into(),
+        generator: "command".into(),
+        file: "notes.txt".into(),
+        line,
+        name: "field".into(),
+        kind: "text".into(),
+        instruction: "x".into(),
+        guide: None,
+        placeholder: "todo_x".into(),
+        edges: String::new(),
+        frame: vec!["x=".into()],
+    }
+}
+
+#[test]
+fn two_holes_with_the_same_placeholder_on_adjacent_lines_stay_on_their_own_lines() {
+    let dir = bistro_project();
+    let rig = PlanRig::new(dir.path());
+    std::fs::write(dir.path().join("notes.txt"), "x = 1\nx = todo_x\n").unwrap();
+    rig.apply_rig()
+        .holes
+        .replace(vec![neighbour(1), neighbour(2)])
+        .unwrap();
+    let lines = |open: Vec<(String, String, u32)>| -> Vec<u32> {
+        open.into_iter().map(|(_, _, line)| line).collect()
+    };
+    assert_eq!(lines(open_after(&rig, None)), [2]);
+    let saved = rig.apply_rig().holes.read().unwrap();
+    assert_eq!(
+        saved.iter().map(|hole| hole.line).collect::<Vec<_>>(),
+        [1, 2]
+    );
+    std::fs::write(dir.path().join("notes.txt"), "x = todo_x\nx = todo_x\n").unwrap();
+    assert_eq!(lines(open_after(&rig, None)), [1, 2]);
+}
+
+#[test]
+fn a_different_sign_typed_on_a_filled_holes_recorded_line_does_not_open_it() {
+    let dir = bistro_project();
+    let rig = PlanRig::new(dir.path());
+    std::fs::write(dir.path().join("notes.txt"), "y = todo_x\n").unwrap();
+    rig.apply_rig().holes.replace(vec![neighbour(1)]).unwrap();
+    assert!(open_after(&rig, None).is_empty());
+}
