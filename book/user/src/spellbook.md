@@ -3541,7 +3541,9 @@ The fields each task has, one per row.               │
    Spellbook keeps a plan ten minutes; when the plan stops, or Apply finds it gone (or a planned
    file changed since), the sentence is shown with **Make the plan again**. That button, or
    Apply's key, asks for the plan again without changing an input, and shows it: nothing is
-   written until you apply the new plan. `Esc` closes the window and writes nothing. Hidden behind another tab and shown again, the
+   written until you apply the new plan. `Esc` closes the window and writes nothing, unless
+   Apply is already writing: then the files are written and step 4 runs as if the window had
+   stayed open (a file the apply refused is said in a warning). Hidden behind another tab and shown again, the
    window comes back as you left it.
 4. **Apply.** The server writes the files, opens the first at its first hole and puts the hole
    marks in Problems (Information, source `spellbook`, code `hole`). The status bar says

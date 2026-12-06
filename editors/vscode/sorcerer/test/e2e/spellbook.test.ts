@@ -293,6 +293,19 @@ describe('spellbook', () => {
     await vscode.commands.executeCommand('leaveSnippet');
   });
 
+  it('esc_right_after_apply_still_finishes_the_apply', async () => {
+    const done = vscode.commands.executeCommand('spellbook.new', { generator: 'command', inputs: { command: 'hold_table' } });
+    await api.generate.settled();
+    // the habit of save-then-close: Esc before the server has answered the apply
+    await api.generate.post({ apply: true });
+    await api.generate.post({ close: true });
+    // New ends once the apply's reply has been followed up (before, it ended on the close, while
+    // the server was still writing)
+    await done;
+    assert.ok(existsSync(join(COMMANDS, 'hold_table.py')), 'the plan was applied before New ended');
+    await vscode.commands.executeCommand('leaveSnippet');
+  });
+
   it('the owned region: a save and Spellbook: Sync write a closed file to disk; an open one gets an edit tied to its version', async () => {
     // the region set up as the corpus has it; its block is stale (cancel_table.py was written since)
     copyFileSync(process.env.SPELLBOOK_E2E_REGION_FILE!, EXPORTS);

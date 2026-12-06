@@ -190,7 +190,8 @@ export function openOn(state: GenerateState, generator: string, inputs: Record<s
 // 4. the filter, the focus and `new…` only change what is drawn; a focus already held changes
 //    nothing, and the same state comes back (the panel then draws nothing);
 // 5. while an apply is out, only the filter and the focus are taken: the files are being
-//    written, and the window closes once they are.
+//    written, and the window closes once they are (even when its panel was closed meanwhile,
+//    onPanelClosed).
 // Showing a file and closing are the panel's, and change nothing here.
 export function callFor(state: GenerateState, event: PageEvent, here: string | null): { state: GenerateState; call?: ServerCall } {
   if ('focus' in event) return { state: focused(state, event.focus) };
@@ -295,6 +296,15 @@ export function planCall(state: GenerateState): { state: GenerateState; call: Se
     state: { ...state, generation: state.generation + 1, asked: 'plan' },
     call: { command: 'spellbook.plan', arguments: [state.picked, state.planInputs] },
   };
+}
+
+// How closing the panel ends the window: at once, or, while an apply is out, with the apply's
+// reply. The files are being written then, and what follows an apply (the hole session, the
+// status asked again, a file the apply refused) must still run; only the drawing stops.
+export type OnPanelClosed = 'end now' | 'end with the apply';
+
+export function onPanelClosed(state: GenerateState): OnPanelClosed {
+  return state.asked === 'apply' ? 'end with the apply' : 'end now';
 }
 
 // afterReply is the state once the reply to call number `generation` has come. A reply to an

@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  afterReply, callFor, type FormInput, type GenerateState, nextCall, openOn, pageEventOf, planCall, planDue, startState, viewModel, windowOrPrompts,
+  afterReply, callFor, type FormInput, type GenerateState, nextCall, onPanelClosed, openOn, pageEventOf, planCall, planDue, startState, viewModel, windowOrPrompts,
 } from '../../../src/spellbook/generateModel';
 import type { PageEdit } from '../../../src/spellbook/generateEdits';
 import type { Plan } from '../../../src/spellbook/plan';
@@ -149,6 +149,16 @@ test('apply_on_a_plan_that_stopped_forgets_it_and_the_plan_is_due_again', () => 
   const shown = afterReply(replanned.state, replanned.state.generation, { ...PLAN, id: 'p2' });
   assert.equal(nextCall(shown, HERE).call, undefined, 'the new plan is shown, not applied');
   assert.deepEqual(callFor(shown, { apply: true }, HERE).call, { command: 'spellbook.apply', arguments: ['p2'] });
+});
+
+test('closing_the_panel_while_an_apply_is_out_ends_the_window_with_the_apply', () => {
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  assert.equal(onPanelClosed(planned), 'end now');
+  // the files are being written: what follows an apply (the hole session, the status, the
+  // refused files) still runs once the reply comes
+  const applying = callFor(planned, { apply: true }, HERE).state;
+  assert.equal(onPanelClosed(applying), 'end with the apply');
 });
 
 test('the_plan_lists_each_file_as_the_plan_preview_words_it', () => {

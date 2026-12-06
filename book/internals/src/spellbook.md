@@ -1882,7 +1882,11 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   plan 250 ms after a form is drawn (a `Latest` ticket from `src/shared/latest.ts`), shows a
   planned file beside it (`PlanPreviews.showOneFile`), keeps the recent generators in the
   workspaceState key `sorcerer.spellbook.recentGenerators` (`recentGenerators.ts`, no cap), and
-  ends with the apply's reply. A form edit the server refuses as a command it does not have (an
+  ends with the apply's reply. A panel closed while the apply is out (`onPanelClosed` in the
+  model says `end with the apply`) does not end the window: `panelClosed` marks it `panelGone`,
+  nothing more is drawn, and `send` still takes the apply's reply, so `run` answers it and `finish`,
+  the status, the recents and the refused-file warning follow; an apply that stopped is said
+  (`endedWithoutItsPanel`), as there is no page to show it on. A form edit the server refuses as a command it does not have (an
   older spellbook answers InvalidParams, `no command spellbook.formEdit`), or answers with neither
   a form nor a stop, hands the window to the prompts (a spellbook older than
   `formEdit`, should the handshake be wrong); any other failure is shown as the form's stop, and
