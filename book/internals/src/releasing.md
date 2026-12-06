@@ -64,28 +64,41 @@ The files:
   (`on: workflow_call`, plus `workflow_dispatch` to publish again by hand). One job publishes
   the packages: `sorcerer` (`editors/vscode/sorcerer`, the extension) and each retired stub that
   the tag has (`editors/vscode/retired/<tool>`: `scry`, `conjure`, `spellbook`, `lackey`, which
-  only pack `sorcererdev.sorcerer`, so an old install updates into it). It runs `npm ci` in
-  `editors/vscode/sorcerer` and uses that `vsce` for every package: `vsce package` each one into
-  a folder of its own, then attach every `.vsix` to the release (`gh release upload --clobber`)
-  before any publish, so VS Code forks always get them; then `vsce publish --packagePath … -p
-  $VSCE_PAT` (the Marketplace, publisher `sorcererdev`) and `npx ovsx publish … -p $OVSX_PAT`
-  (Open VSX, namespace `sorcererdev`, created once with `npx ovsx create-namespace`) for each.
-  `sorcerer` always goes first, because each stub names it. One package's failure does not stop
-  the others: each step loops over the packages, notes a failure (`|| failed=1`, with an
-  `::error::` line naming the package) and fails at the end (`exit $failed`); the attach and the
-  publishes still run after a failed pack, with the packages that packed. The two secrets are
-  `VSCE_PAT` and `OVSX_PAT`; a missing one fails this job alone and the release stands. Each
-  package's `version` must equal the release's: both registries refuse a version they already
-  hold, so a re-run after a half-done publish fails on the registry that took it the first time
-  (for that package only; the others go on).
+  run nothing and depend on `sorcererdev.sorcerer` through `extensionDependencies`, so an old
+  install updates into it; a dependency and not a pack, because VS Code uninstalls a pack's
+  members with the pack, see [Editor keys](lsp.md#editor-keys)). It runs `npm ci` in
+  `editors/vscode/sorcerer` and uses that lockfile's `vsce` and `ovsx` (a pinned devDependency)
+  for every package. "Choose the packages" lists them, sorcerer first, and fails before anything
+  is packed on a name the tag does not have or a package whose `version` is not the tag's. Then
+  `vsce package` packs each into a folder of its own, and every `.vsix` is attached to the
+  release (`gh release upload --clobber`) before any publish, so VS Code forks always get them.
+  Then `scripts/publish-vscode marketplace` (`vsce publish --packagePath … -p $VSCE_PAT`, the
+  Marketplace, publisher `sorcererdev`) and `scripts/publish-vscode openvsx` (`ovsx publish … -p
+  $OVSX_PAT`, Open VSX, namespace `sorcererdev`, created once with `npx ovsx create-namespace`)
+  publish each package. One package's failure does not stop the others: the script says it
+  (`::error::<registry>: <package> failed`), goes on, and exits 1 at the end. The exception is
+  Sorcerer: when it is chosen and did not pack or publish on a registry, no stub is published
+  there (`<stub> not published: sorcerer is not there`), since an old install would update to a
+  stub whose dependency the registry lacks. When sorcerer is not chosen (a run for the stubs
+  alone), the stubs go only if the registry already lists it (`vsce show sorcererdev.sorcerer`, or
+  Open VSX's `api/sorcererdev/sorcerer`). `scripts/publish-vscode-test` runs the script over
+  stand-ins for `vsce` and `ovsx` (CI runs it). The attach runs after a failed pack, with the
+  packages that packed, but not when choosing failed; the publishes need the attach. The two
+  secrets are `VSCE_PAT` and `OVSX_PAT`; a missing one fails this job alone and the release
+  stands. Both registries refuse a version they already hold, so a re-run after a half-done
+  publish fails on the registry that took it the first time (for that package; a refused
+  sorcerer also holds back the stubs there, so re-run the stubs alone).
   **Publishing again by hand:** `gh workflow run publish-vscode.yml -f tag=v<version> -f
   packages=<comma list> -f registries=openvsx` (`packages` from `sorcerer,scry,conjure,spellbook,lackey`,
-  empty for every one the tag has, and a name the tag does not have fails before anything is
-  packed; `registries` is `openvsx`, `marketplace` or `both`). It checks out and builds that tag,
-  so the tag's `package.json` versions are what is published. The workflow asks for `contents:
-  write`: a run by hand otherwise gets a read-only token and cannot attach the `.vsix`. Use it
-  when one registry refused or lacked a package, for instance after claiming the Open VSX
-  namespace.
+  empty for every one the tag has; `registries` is `openvsx`, `marketplace` or `both`). It checks
+  out and builds that tag, so the tag's `package.json` versions are what is published, and the
+  version check makes sure each is the tag's own. After a run where sorcerer failed on a
+  registry, fix the cause and run `packages=sorcerer,scry,conjure,spellbook,lackey` for that
+  registry; after one where sorcerer went out but a stub did not, run the stubs alone
+  (`packages=scry,conjure,spellbook,lackey`), which publishes them now that sorcerer is listed.
+  The workflow asks for `contents: write`: a run by hand otherwise gets a read-only token and
+  cannot attach the `.vsix`. Use it when one registry refused or lacked a package, for instance
+  after claiming the Open VSX namespace.
   **Deprecating the old four** is by hand, once, after the first release that ships the stubs:
   ask each registry to mark `sorcererdev.scry`, `sorcererdev.conjure`, `sorcererdev.spellbook`
   and `sorcererdev.lackey` deprecated in favour of `sorcererdev.sorcerer` (the Marketplace

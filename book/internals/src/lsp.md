@@ -256,8 +256,12 @@ a tool starts in this window (spellbook asks it whether to offer conjure on a ho
 settings are declared again in `package.json` under "Scry (old names)" and the like, with a
 `deprecationMessage`, so VS Code still reads them for `settingOf`. The retired extensions are
 `editors/vscode/retired/<tool>/`: a `package.json` with no `main`, no `activationEvents`, no
-`contributes` and `extensionPack: ["sorcererdev.sorcerer"]`, so updating one installs Sorcerer
-and runs nothing (`test/unit/retired.test.ts`).
+`contributes`, and `extensionDependencies: ["sorcererdev.sorcerer"]`, so updating one installs
+Sorcerer and runs nothing (`test/unit/retired.test.ts`). A dependency and not an `extensionPack`:
+VS Code uninstalls every member of a pack with the pack, so a person tidying up the stub, or the
+warning's **Uninstall** pressed while the stub's update waits for a reload, would remove Sorcerer
+too; it never uninstalls an extension's dependencies. A dependency the registry lacks fails the
+stub's install, so the old extension stays.
 
 **Tests.** `t` (the tests for the code under the cursor), `T` (the file's tests), `j` (go to the
 tests and back) and `r` (show or hide the results) sit right under the prefix, and again in

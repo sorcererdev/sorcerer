@@ -1,12 +1,13 @@
 # Publishes the VS Code extension Sorcerer (sorcererdev.sorcerer) and the four retired ones
-# (scry, conjure, spellbook, lackey: stubs that only pack sorcererdev.sorcerer, so an old
-# install moves over) to the Marketplace (VSCE_PAT) and Open VSX (OVSX_PAT). Called by the
+# (scry, conjure, spellbook, lackey: stubs that run nothing and depend on sorcererdev.sorcerer,
+# so an old install moves over) to the Marketplace (VSCE_PAT) and Open VSX (OVSX_PAT). Called by the
 # generated release.yml after the release is announced (dist-workspace.toml,
 # `post-announce-jobs`), so a missing token fails here alone. Every .vsix is attached to the
 # GitHub release first, for VS Code forks, so a failed publish does not stop that.
 #
 # One package's failure does not stop the others: each loop goes on and its step fails at the
-# end. Sorcerer goes first, because each stub names it.
+# end. Sorcerer goes first, because each stub depends on it, and a registry where Sorcerer did not
+# publish gets no stub (scripts/publish-vscode). Every package's version must be the tag's.
 #
 # Run by hand (Actions, publish-vscode) to publish later to one registry or some packages:
 # `tag` is the release tag whose code is built, `packages` a comma list (empty: sorcerer and
@@ -56,10 +57,12 @@ jobs:
       - run: npm ci
         working-directory: editors/vscode/sorcerer
       # PACKAGES: the chosen ones in the order they publish, sorcerer first; a name that is
-      # not a package at this tag fails here, before anything is packed. VSIX: each package's
-      # .vsix, in a folder of its own ($VSIX/<package>/). VSCE: the extension's own vsce, which
-      # packs and publishes every package.
+      # not a package at this tag, or a package whose version is not the tag's, fails here,
+      # before anything is packed. VSIX: each package's .vsix, in a folder of its own
+      # ($VSIX/<package>/). VSCE and OVSX: the extension's own vsce and ovsx (its lockfile pins
+      # them), which pack and publish every package.
       - name: Choose the packages
+        id: choose
         env:
           CHOSEN: ${{ inputs.packages }}
         run: |
@@ -75,10 +78,17 @@ jobs:
           for name in $all; do
             case "$chosen" in *" $name "*) ordered="$ordered $name" ;; esac
           done
+          for name in $ordered; do
+            if [ "$name" = sorcerer ]; then dir=editors/vscode/sorcerer; else dir=editors/vscode/retired/$name; fi
+            version=$(jq -r .version "$dir/package.json")
+            if [ "v$version" != "$TAG" ]; then echo "::error::$name is version $version at $TAG; a package publishes its release's version"; exit 1; fi
+          done
+          bin=$GITHUB_WORKSPACE/editors/vscode/sorcerer/node_modules/.bin
           {
             echo "PACKAGES=$ordered"
             echo "VSIX=$RUNNER_TEMP/vsix"
-            echo "VSCE=$GITHUB_WORKSPACE/editors/vscode/sorcerer/node_modules/.bin/vsce"
+            echo "VSCE=$bin/vsce"
+            echo "OVSX=$bin/ovsx"
           } >> "$GITHUB_ENV"
       - name: Package
         run: |
@@ -90,29 +100,17 @@ jobs:
           exit $failed
       - name: Attach the .vsix files to the release
         id: attach
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.choose.outcome == 'success' }}
         run: gh release upload "$TAG" "$VSIX"/*/*.vsix --clobber
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Marketplace
         if: ${{ !cancelled() && steps.attach.outcome == 'success' && env.REGISTRIES != 'openvsx' }}
-        run: |
-          failed=0
-          for name in $PACKAGES; do
-            [ -d "$VSIX/$name" ] || continue
-            "$VSCE" publish --packagePath "$VSIX/$name"/*.vsix -p "$VSCE_PAT" || { echo "::error::Marketplace: $name failed"; failed=1; }
-          done
-          exit $failed
+        run: scripts/publish-vscode marketplace
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
       - name: Open VSX
         if: ${{ !cancelled() && steps.attach.outcome == 'success' && env.REGISTRIES != 'marketplace' }}
-        run: |
-          failed=0
-          for name in $PACKAGES; do
-            [ -d "$VSIX/$name" ] || continue
-            npx --yes ovsx publish "$VSIX/$name"/*.vsix -p "$OVSX_PAT" || { echo "::error::Open VSX: $name failed"; failed=1; }
-          done
-          exit $failed
+        run: scripts/publish-vscode openvsx
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

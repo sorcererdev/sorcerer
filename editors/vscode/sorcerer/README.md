@@ -19,7 +19,9 @@ This extension replaces the four it was made from (`sorcererdev.scry`, `sorcerer
 settings are now under `sorcerer.` (`scry.path` is `sorcerer.scry.path`); a setting under its old
 name is still read while the new one is unset. The first time this extension starts, each tool
 whose old extension is installed is set to `on`. An old extension that still runs (not yet
-updated) keeps its tool from starting here, and a warning offers to uninstall it.
+updated) keeps its tool from starting here, and a warning offers to uninstall it. Each old
+extension updates to an empty one that depends on this one and runs nothing: you can leave it, or
+uninstall it, and this extension stays.
 `ctrl+m u` is one chord now: it undoes the last change, whichever tool made it, and the next
 `ctrl+m u` the change of the tool before it.
 

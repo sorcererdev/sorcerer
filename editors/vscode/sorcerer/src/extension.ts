@@ -118,7 +118,9 @@ function startedStep({ tool, start }: { tool: Tool; start: Start }, context: vsc
 }
 
 // sayOldExtensionRunning says once that the old extension still runs, with a button that
-// uninstalls it.
+// uninstalls it. The installed copy may already be the retired stub, its update waiting for a
+// reload; the stub only depends on this extension (it is no pack, whose members VS Code would
+// uninstall with it), so uninstalling it leaves Sorcerer installed.
 async function sayOldExtensionRunning(tool: Tool): Promise<void> {
   const answer = await vscode.window.showWarningMessage(oldExtensionRunningText(tool), UNINSTALL);
   if (answer === UNINSTALL) await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', `sorcererdev.${tool}`);

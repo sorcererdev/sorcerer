@@ -740,6 +740,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.14.0",
     "mocha": "^11.8.0",
+    "ovsx": "1.4.0",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.72.1"
   }

@@ -27,13 +27,14 @@ A root's own line says what to do next, and a start says it begins a sequence.
 
 - **One extension, Sorcerer (`sorcererdev.sorcerer`), in place of four.** Scry, Conjure,
   Spellbook and Lackey are one extension now, on the Marketplace and on Open VSX. The four old
-  ones update to empty extensions that install Sorcerer; uninstall them once it is there. Every
+  ones update to empty extensions that depend on Sorcerer, so it is installed with them; they run
+  nothing, and uninstalling one keeps Sorcerer. Every
   command id and key is kept. Settings move to `sorcerer.<tool>.<key>` (`scry.path` is
   `sorcerer.scry.path`); the old names are still read while the new one is unset.
   `sorcerer.<tool>.enabled` says which tools run: `whenInstalled` (the default: each tool whose
   program is found), `on` (also offers the download) or `off`. The first start sets `on` for each
   tool whose old extension was installed. An old extension that has not updated yet keeps its
-  tool from starting in Sorcerer, with a warning (on every start until it is gone) and an
+  tool from starting in Sorcerer, with a warning (each time a window opens, until it is gone) and an
   **Uninstall** button. `ctrl+m u` is one chord: it undoes the latest change of any tool, and
   pressed again the change of the tool before. The release attaches `sorcerer-<version>.vsix`,
   and CI uploads it as the `sorcerer-vsix` artifact.

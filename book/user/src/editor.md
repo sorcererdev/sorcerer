@@ -153,7 +153,9 @@ theme's `editorCodeLens.foreground` colour, italic, so a theme can change it), w
 **Moving from the four extensions.** Up to 0.16 each tool was an extension of its own
 (`sorcererdev.scry`, `sorcererdev.conjure`, `sorcererdev.spellbook`, `sorcererdev.lackey`). Each of
 those now updates to an empty extension, *Scry (moved to Sorcerer)* and so on, which runs nothing
-and installs `sorcererdev.sorcerer`; uninstall it once Sorcerer is there.
+and depends on `sorcererdev.sorcerer`, so VS Code installs Sorcerer with it. You can leave it, or
+uninstall it: Sorcerer stays. (To remove Sorcerer itself later, uninstall these first; VS Code
+does not uninstall an extension another one depends on.)
 
 - Your settings keep working. The old names (`scry.path`, `spellbook.conjureHoles`, …) are read
   while the new one (`sorcerer.scry.path`, `sorcerer.spellbook.conjureHoles`) is unset; once the
@@ -166,7 +168,7 @@ and installs `sorcererdev.sorcerer`; uninstall it once Sorcerer is there.
   alone (VS Code refuses a command registered twice), and says so with a warning:
   `Sorcerer: the old "Scry" extension is still running; uninstall it so scry does not run twice.`
   Its **Uninstall** button removes the old one; reload, and Sorcerer starts the tool. The warning
-  shows each time VS Code starts until the old extension is gone. The other tools start as usual.
+  shows each time a window opens or reloads until the old extension is gone. The other tools start as usual.
 
 **Lackey** runs Claude Code (`claude -p`) on your own subscription, so `claude` must be installed
 and signed in; install its program with `sorcerer-lackey-installer`, or `cargo install

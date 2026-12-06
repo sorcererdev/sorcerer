@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Tests scripts/publish-vscode with stand-ins for vsce and ovsx, which log each call and refuse
+# the packages named in REFUSE (and say Sorcerer is not listed when UNLISTED is set).
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+publish="$here/publish-vscode"
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+
+cat > "$d/fake" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >> "$LOG"
+case "$1" in
+  show) [ -z "${UNLISTED:-}" ] ;;
+  publish)
+    file=$([ "$2" = --packagePath ] && echo "$3" || echo "$2")
+    name=$(basename "$(dirname "$file")")
+    case " ${REFUSE:-} " in *" $name "*) exit 1 ;; esac ;;
+esac
+FAKE
+chmod +x "$d/fake"
+export VSCE="$d/fake" OVSX="$d/fake" VSCE_PAT=v OVSX_PAT=o VSIX="$d/vsix" LOG="$d/log"
+for name in sorcerer scry conjure; do mkdir -p "$VSIX/$name"; touch "$VSIX/$name/$name-1.0.0.vsix"; done
+
+expect() { # NAME WANTED_EXIT REGISTRY
+  : > "$LOG"
+  set +e; out=$("$publish" "$3" 2>&1); got=$?; set -e
+  if [ "$got" != "$2" ]; then echo "FAIL $1: exit $got, wanted $2 ($out)"; exit 1; fi
+}
+published() { grep -c '^publish' "$LOG" || true; }
+
+PACKAGES="sorcerer scry conjure" expect "all publish" 0 marketplace
+[ "$(published)" = 3 ] || { echo "FAIL: not all three published"; exit 1; }
+
+PACKAGES="sorcerer scry conjure" REFUSE="scry" expect "one stub refused, the next still goes" 1 openvsx
+grep -q 'conjure-1.0.0.vsix' "$LOG" || { echo "FAIL: conjure was not published after scry failed"; exit 1; }
+grep -q '::error::Open VSX: scry failed' <<<"$out" || { echo "FAIL: scry's failure not said: $out"; exit 1; }
+
+PACKAGES="sorcerer scry conjure" REFUSE="sorcerer" expect "sorcerer refused: no stub goes" 1 marketplace
+[ "$(published)" = 1 ] || { echo "FAIL: stubs published after sorcerer failed: $(cat "$LOG")"; exit 1; }
+grep -q 'scry not published: sorcerer is not there' <<<"$out" || { echo "FAIL: the skip not said: $out"; exit 1; }
+
+rm -r "$VSIX/sorcerer"
+PACKAGES="sorcerer scry" expect "sorcerer did not pack: no stub goes" 1 marketplace
+[ "$(published)" = 0 ] || { echo "FAIL: a stub published with sorcerer unpacked"; exit 1; }
+
+PACKAGES="scry" expect "stubs alone, sorcerer listed" 0 marketplace
+[ "$(published)" = 1 ] || { echo "FAIL: scry not published with sorcerer listed"; exit 1; }
+
+PACKAGES="scry" UNLISTED=1 expect "stubs alone, sorcerer not listed" 1 marketplace
+[ "$(published)" = 0 ] || { echo "FAIL: scry published with sorcerer not listed"; exit 1; }
+
+PACKAGES="scry" expect "an unknown registry" 2 nowhere
+echo "publish-vscode: ok"

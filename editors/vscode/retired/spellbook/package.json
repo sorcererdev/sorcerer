@@ -1,7 +1,7 @@
 {
   "name": "spellbook",
   "displayName": "Spellbook (moved to Sorcerer)",
-  "description": "Spellbook now ships in Sorcerer (sorcererdev.sorcerer). This update installs it; uninstall this extension.",
+  "description": "Spellbook now ships in Sorcerer (sorcererdev.sorcerer). This update installs it; this extension runs nothing, and uninstalling it keeps Sorcerer.",
   "publisher": "sorcererdev",
   "version": "0.16.3",
   "license": "Apache-2.0",
@@ -16,7 +16,7 @@
   "categories": [
     "Other"
   ],
-  "extensionPack": [
+  "extensionDependencies": [
     "sorcererdev.sorcerer"
   ]
 }

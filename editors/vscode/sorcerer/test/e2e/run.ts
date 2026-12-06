@@ -33,19 +33,41 @@ const SUITES: Record<string, (base: string) => Promise<void>> = {
   lackey: lackeySuite,
 };
 
+// main runs every chosen suite, one after another, even after one fails, so a red run shows every
+// suite's result; then it fails naming the suites that failed.
 async function main(): Promise<void> {
   dropModelKeys();
   const chosen = (process.env.SORCERER_E2E_SUITES ?? Object.keys(SUITES).join(',')).split(',').map(s => s.trim()).filter(s => s !== '');
+  const unknown = chosen.filter(suite => !SUITES[suite]);
+  if (unknown.length > 0) throw new Error(`no e2e suite ${unknown.join(', ')}; the suites are ${Object.keys(SUITES).join(', ')}`);
+  const failed: string[] = [];
   for (const suite of chosen) {
-    if (!SUITES[suite]) throw new Error(`no e2e suite ${suite}; the suites are ${Object.keys(SUITES).join(', ')}`);
-    // the native realpath: it spells a Windows short name (RUNNER~1) as the server will
-    const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'sc-e2e-')));
-    try {
-      await SUITES[suite](base);
-    } finally {
-      rmSync(base, { recursive: true, force: true, maxRetries: 5 });
-    }
+    if (!await suitePassed(suite)) failed.push(suite);
   }
+  if (failed.length > 0) throw new Error(failedSuitesText(failed));
+}
+
+// suitePassed runs one suite in a scratch directory of its own; a failure is printed, not thrown
+async function suitePassed(suite: string): Promise<boolean> {
+  // the native realpath: it spells a Windows short name (RUNNER~1) as the server will
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'sc-e2e-')));
+  try {
+    await SUITES[suite](base);
+    return true;
+  } catch (err) {
+    console.error(suiteFailedText(suite, err));
+    return false;
+  } finally {
+    rmSync(base, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+function suiteFailedText(suite: string, err: unknown): string {
+  return `the ${suite} suite failed: ${err instanceof Error ? err.stack ?? err.message : String(err)}`;
+}
+
+function failedSuitesText(failed: string[]): string {
+  return `e2e suites failed: ${failed.join(', ')}`;
 }
 
 // A key exported in the person's shell must not reach a server (no test calls a model): this

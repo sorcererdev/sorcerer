@@ -47,9 +47,13 @@ test('each_stub_has_no_code_no_activation_and_no_contributions', () => {
   }
 });
 
-test('each_stub_packs_sorcererdev_sorcerer', () => {
+// a dependency, not a pack: VS Code uninstalls a pack's members with the pack, so uninstalling a
+// stub that packed Sorcerer would take Sorcerer away too; it never uninstalls a dependency
+test('each_stub_depends_on_sorcererdev_sorcerer', () => {
   for (const stub of stubs()) {
-    assert.deepEqual(manifestOf(stub).extensionPack, ['sorcererdev.sorcerer'], stub);
+    const manifest = manifestOf(stub);
+    assert.deepEqual(manifest.extensionDependencies, ['sorcererdev.sorcerer'], stub);
+    assert.equal(manifest.extensionPack, undefined, stub);
   }
 });
 

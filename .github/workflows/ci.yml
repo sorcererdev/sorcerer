@@ -81,6 +81,8 @@ jobs:
       - if: matrix.os == 'ubuntu-latest'
         run: bash scripts/book-check-test
       - if: matrix.os == 'ubuntu-latest'
+        run: bash scripts/publish-vscode-test
+      - if: matrix.os == 'ubuntu-latest'
         run: cargo publish --workspace --dry-run
       - if: matrix.os == 'ubuntu-latest'
         uses: taiki-e/install-action@v2
@@ -157,7 +159,7 @@ jobs:
           name: sorcerer-vsix
           path: editors/vscode/sorcerer/*.vsix
           if-no-files-found: error
-      # each retired extension is a manifest that only packs sorcererdev.sorcerer; packing it,
+      # each retired extension is a manifest that only depends on sorcererdev.sorcerer; packing it,
       # with the extension's own vsce, catches a manifest the registries would refuse
       - if: matrix.os == 'ubuntu-latest'
         working-directory: editors/vscode/retired
