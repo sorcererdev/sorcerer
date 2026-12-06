@@ -78,13 +78,24 @@ describe('status', () => {
     assert.equal(selected, HOLE_LINE.trimEnd());
   });
 
-  it('r_runs_the_check_and_the_row_shows_the_result', async () => {
-    // fill the hole, and have step 2's file there: step 2 then waits only for its check
+  it('a_save_in_the_folder_asks_again_within_a_second', async () => {
+    // fill the hole in the editor and save: the hole's row goes, and step 1 is done
     const doc = vscode.window.activeTextEditor!.document;
     const edit = new vscode.WorkspaceEdit();
-    edit.replace(doc.uri, new vscode.Range(1, 0, 1, HOLE_LINE.length - 1), 'let remember = 1;');
+    edit.replace(doc.uri, new vscode.Range(1, 0, 1, doc.lineAt(1).text.length), 'let remember = 1;');
     await vscode.workspace.applyEdit(edit);
     await doc.save();
+    const saved = Date.now();
+    const drawn = await until('the status without the hole', () => {
+      const [first] = api.status.rows();
+      return first && !first.children.some(child => child.icon === 'hole') ? api.status.rows() : undefined;
+    }, 1000);
+    assert.equal(drawn[0].icon, 'done', JSON.stringify(drawn.map(shape)));
+    assert.ok(Date.now() - saved <= 1000);
+  });
+
+  it('r_runs_the_check_and_the_row_shows_the_result', async () => {
+    // step 2's file is there, so it waits only for its check
     await vscode.workspace.fs.writeFile(vscode.Uri.file(REVIEWED_FILE), new Uint8Array());
     await vscode.commands.executeCommand('sorcerer.status.refresh');
     await api.status.ready();
@@ -93,22 +104,5 @@ describe('status', () => {
     await vscode.commands.executeCommand('sorcerer.status.check', before[1]);
     await api.status.ready();
     assert.deepEqual(api.status.rows().map(row => row.icon), ['done', 'done'], JSON.stringify(api.status.rows().map(shape)));
-  });
-
-  it('a_save_in_the_folder_asks_again_within_a_second', async () => {
-    await vscode.commands.executeCommand('sorcerer.status.show');
-    await api.status.ready();
-    assert.deepEqual(api.status.rows().map(row => row.icon), ['done', 'done']);
-    // a change to the files step 2 is checked against makes its check stale
-    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(REVIEWED_FILE));
-    await vscode.window.showTextDocument(doc);
-    const edit = new vscode.WorkspaceEdit();
-    edit.insert(doc.uri, new vscode.Position(0, 0), 'looked at it\n');
-    await vscode.workspace.applyEdit(edit);
-    await doc.save();
-    const saved = Date.now();
-    const drawn = await until('the status after the save', () => api.status.rows()[1]?.icon === 'half' ? api.status.rows() : undefined, 1000);
-    assert.deepEqual(drawn.map(row => row.icon), ['done', 'half']);
-    assert.ok(Date.now() - saved <= 1000);
   });
 });

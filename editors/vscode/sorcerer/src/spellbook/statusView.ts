@@ -1,7 +1,8 @@
 import { relative, sep } from 'node:path';
 import * as vscode from 'vscode';
 import type { LanguageClient } from 'vscode-languageclient/node';
-import { Latest } from '../shared/latest';
+import { answerOfNewest, Latest } from '../shared/latest';
+import { type AskedBy, saysNoServer } from './statusAsks';
 import type { Shared } from '../shared/shared';
 import { enterRow, newRoot, runCheckOf, switchRoot } from './statusActions';
 import { type StatusIcon, type StatusNode, type StatusReply, statusHeading, statusTree, stepKey } from './statusTree';
@@ -36,8 +37,9 @@ export interface Shown {
 // asks again). It returns the pane (the New flow tells it when it wrote files) and the hook the
 // end-to-end tests read.
 export function registerStatusView(context: vscode.ExtensionContext, clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined,
-  askers: Askers, shared: Shared): { pane: StatusPane; test: StatusTestApi } {
+  askers: Askers, shared: Shared, clientStarted: vscode.Event<vscode.WorkspaceFolder>): { pane: StatusPane; test: StatusTestApi } {
   const pane = new StatusPane(clientFor, askers, shared);
+  context.subscriptions.push(clientStarted(() => pane.serverStarted()));
   const command = (name: string, run: (node?: StatusNode) => unknown) =>
     context.subscriptions.push(vscode.commands.registerCommand(`sorcerer.status.${name}`, run));
   command('show', () => pane.showHere());
@@ -45,7 +47,7 @@ export function registerStatusView(context: vscode.ExtensionContext, clientFor: 
   command('check', node => runCheckOf(pane, node ?? pane.selected()));
   command('switchRoot', () => switchRoot(pane));
   command('newRoot', () => newRoot(pane));
-  command('refresh', () => pane.refreshNow());
+  command('refresh', () => pane.refreshNow('person'));
   context.subscriptions.push(pane);
   return { pane, test: { rows: () => pane.drawn(), ready: () => pane.ready() } };
 }
@@ -72,7 +74,7 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
   constructor(private readonly clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined, private readonly askers: Askers, readonly shared: Shared) {
     this.listeners.push(
       this.view,
-      this.view.onDidChangeVisibility(e => e.visible && void this.refreshNow()),
+      this.view.onDidChangeVisibility(e => e.visible && void this.refreshNow('view')),
       vscode.workspace.onDidSaveTextDocument(doc => this.saved(doc)),
     );
   }
@@ -102,9 +104,9 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
   }
 
   // serverOf is the folder's spellbook server, or undefined (and said) when none runs there.
-  serverOf(folder: vscode.WorkspaceFolder): Server | undefined {
+  serverOf(folder: vscode.WorkspaceFolder, by: AskedBy = 'person'): Server | undefined {
     const client = this.clientFor(folder);
-    if (!client) void vscode.window.showWarningMessage(notRunningText(folder));
+    if (!client && saysNoServer(by)) void vscode.window.showWarningMessage(notRunningText(folder));
     return client && serverOf(client);
   }
 
@@ -122,22 +124,36 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
   }
 
   // refreshNow asks for the root shown again, or for the file in hand's when none is shown yet.
-  async refreshNow(): Promise<void> {
+  async refreshNow(by: AskedBy = 'person'): Promise<void> {
     const now = this.current;
-    if (now) await this.ask(now.folder, [now.reply.root, null]);
-    else await this.showHereQuietly();
+    if (now) await this.ask(now.folder, [now.reply.root, null], by);
+    else await this.showHereQuietly(by);
+  }
+
+  // serverStarted asks once a folder's server is up, when the view is on screen with nothing
+  // drawn yet (it came on screen before the server started).
+  serverStarted(): void {
+    if (this.view.visible && !this.current) void this.refreshNow('view');
   }
 
   // ask sends `spellbook.status` and draws the answer unless a later ask overtook it; a stop
-  // (the sentence the server ends with) is said as a warning. It gives the reply drawn.
-  async ask(folder: vscode.WorkspaceFolder, request: StatusRequest): Promise<StatusReply | undefined> {
-    const server = this.serverOf(folder);
+  // (the sentence the server ends with) is said as a warning. It gives the reply drawn: its own,
+  // or when a later ask overtook it, the one that ask draws. Only a failure or a stop gives
+  // undefined.
+  async ask(folder: vscode.WorkspaceFolder, request: StatusRequest, by: AskedBy = 'person'): Promise<StatusReply | undefined> {
+    const server = this.serverOf(folder, by);
     if (!server) return undefined;
     const ticket = this.tickets.ask();
+    const answer = await this.sent(server, request);
+    if (answer === undefined) return undefined;
+    return answerOfNewest(this.tickets, ticket, () => this.taken(folder, answer.reply), () => this.drawnByNewer());
+  }
+
+  // sent runs the ask and counts it as out until it answers; a failure is said.
+  private async sent(server: Server, request: StatusRequest): Promise<{ reply: unknown } | undefined> {
     this.out += 1;
     try {
-      const answer = await server.run('spellbook.status', request);
-      return this.tickets.isNewest(ticket) ? this.taken(folder, answer) : undefined;
+      return { reply: await server.run('spellbook.status', request) };
     } catch (err) {
       void vscode.window.showWarningMessage(failedText(err));
       return undefined;
@@ -161,6 +177,12 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
     const reply = await this.ask(folder, [root, null]);
     if (!reply) this.redraw();
     if (reply && !didNotPass(answer, reply, sequence, number)) await this.runChecks(folder, sequence, rest);
+  }
+
+  // drawnByNewer is the reply the later asks draw, once no ask is out or waiting.
+  private async drawnByNewer(): Promise<StatusReply | undefined> {
+    while (this.out > 0 || this.saveTimer) await new Promise(resolve => setTimeout(resolve, 20));
+    return this.current?.reply;
   }
 
   // reveal selects the row without taking the focus from the editor.
@@ -239,9 +261,9 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
     if (answer.output_tail && answer.output_tail.length > 0) this.outputs.set(key, answer.output_tail);
   }
 
-  private async showHereQuietly(): Promise<void> {
+  private async showHereQuietly(by: AskedBy): Promise<void> {
     const folder = await folderOfEditor();
-    if (folder) await this.ask(folder, [null, fileInHand(folder)]);
+    if (folder) await this.ask(folder, [null, fileInHand(folder)], by);
   }
 
   // saved asks again once the saves of the last moment are over, when the file is in the folder
@@ -257,7 +279,7 @@ export class StatusPane implements vscode.TreeDataProvider<StatusNode>, vscode.D
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined;
-      void this.refreshNow();
+      void this.refreshNow('view');
     }, SAVE_WAIT_MS);
   }
 }

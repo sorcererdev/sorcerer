@@ -28,6 +28,8 @@ const MYSELF = "I'll install it myself";
 
 // one `spellbook lsp` per workspace folder, keyed by the folder's uri
 const clients = new Map<string, LanguageClient>();
+// told when a folder's server has started, so the status view can ask it
+const clientStarted = new vscode.EventEmitter<vscode.WorkspaceFolder>();
 // how spellbook's last change (a plan applied) is taken back by `ctrl+m u`: VS Code's own undo in
 // each file it changed
 const UNDO_BY: UndoBy = { tool: 'spellbook', gone: "spellbook's last change can no longer be undone" };
@@ -71,7 +73,7 @@ function startFor(binary: string, folder: vscode.WorkspaceFolder, shared: Shared
   keepOwnCommands(lc);
   tests?.listen(lc);
   clients.set(key, lc);
-  lc.start().then(() => showMessagesInPlace(lc)).catch(err => {
+  lc.start().then(() => { showMessagesInPlace(lc); clientStarted.fire(folder); }).catch(err => {
     clients.delete(key);
     void vscode.window.showErrorMessage(`spellbook did not start in ${folder.name}: ${String(err)}`);
   });
@@ -131,7 +133,7 @@ export function startSpellbook(context: vscode.ExtensionContext, shared: Shared,
   registerHoleMarks(context, look);
   const previews = new PlanPreviews(placeholderLook(look));
   const askers = new Askers(previews);
-  const status = registerStatusView(context, clientFor, askers, shared);
+  const status = registerStatusView(context, clientFor, askers, shared, clientStarted.event);
   registerNew(context, clientFor, previews, askers, shared, () => status.pane.askSoon());
   registerCheck(context, binaryFound, installText);
   registerHoles(context, binaryFound, installText);

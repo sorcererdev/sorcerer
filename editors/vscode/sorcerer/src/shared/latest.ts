@@ -17,3 +17,14 @@ export class Latest {
     return ticket === this.newest;
   }
 }
+
+// answerOfNewest is what an ask gives back: its own answer while no later ask was made, else
+// what the later ask draws, once it has (`newest`). `answer` is only called when nothing
+// overtook the ask, so an old answer is never drawn. An answer that was overtaken is not a
+// failure: the caller goes on with the newer one.
+//
+// Example: a check run asks for the status after step 1; a save asks too, and its ticket is
+// newer. The run's answer is dropped and the run gets the save's answer, so it goes on to step 2.
+export async function answerOfNewest<T>(latest: Latest, ticket: number, answer: () => T | undefined, newest: () => Promise<T | undefined>): Promise<T | undefined> {
+  return latest.isNewest(ticket) ? answer() : newest();
+}
