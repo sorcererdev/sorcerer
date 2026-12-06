@@ -311,10 +311,11 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 16] = [
     "spellbook.generators",
     "spellbook.choices",
     "spellbook.form",
+    "spellbook.formEdit",
     "spellbook.plan",
     "spellbook.apply",
     "spellbook.model",
@@ -2395,6 +2396,186 @@ fn form_reports_a_half_typed_item_as_a_problem() {
     assert_eq!(
         fields["problem"],
         "\"te\" is not a kind: choose int, ref or text."
+    );
+    s.stop();
+}
+
+// ---- VS Code parity slice 3: spellbook.formEdit ----
+
+/// `spellbook.formEdit` on `shape` with no current file: one text or menu edit.
+fn form_edit(s: &Served, given: &Value, input: &str, text: &str) -> Value {
+    s.command(
+        "spellbook.formEdit",
+        json!(["shape", given, null, { "input": input, "text": text }]),
+    )
+}
+
+/// The given a form starts from: what `spellbook.form` returns for no inputs.
+fn first_given(s: &Served) -> Value {
+    form(s, json!({}), Value::Null)["given"].clone()
+}
+
+/// A plan reply without its id, which differs from plan to plan.
+fn without_id(plan: Value) -> Value {
+    let mut plan = plan;
+    plan.as_object_mut().unwrap().remove("id");
+    plan
+}
+
+#[test]
+fn form_edit_sets_a_text_input_and_returns_the_form_and_given() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = form_edit(&s, &first_given(&s), "model", "task");
+    assert_eq!(
+        reply["given"],
+        json!({ "version": 1, "values": { "model": "task" } })
+    );
+    assert_eq!(form_input(&reply, "model")["value"], "task");
+    assert_eq!(form_input(&reply, "plural")["value"], "tasks");
+    assert_eq!(
+        reply["plan_inputs"],
+        json!({ "model": "task", "plural": "tasks", "style": "plain" })
+    );
+    s.stop();
+}
+
+#[test]
+fn an_input_edited_to_empty_stays_empty_and_is_sent_empty_to_the_plan() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let typed = form_edit(&s, &first_given(&s), "model", "task");
+    let emptied = form_edit(&s, &typed["given"], "plural", "");
+    let plural = form_input(&emptied, "plural");
+    assert_eq!(plural["value"], "", "{emptied}");
+    assert_eq!(plural["problem"], "Plural is missing");
+    assert_eq!(emptied["plan_inputs"]["plural"], "", "{emptied}");
+    assert_eq!(emptied["given"]["values"]["plural"], "");
+    s.stop();
+}
+
+#[test]
+fn a_default_keeps_following_until_typed_over() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let task = form_edit(&s, &first_given(&s), "model", "task");
+    let order = form_edit(&s, &task["given"], "model", "order");
+    assert_eq!(form_input(&order, "plural")["value"], "orders");
+    let typed = form_edit(&s, &order["given"], "plural", "people");
+    let child = form_edit(&s, &typed["given"], "model", "child");
+    assert_eq!(form_input(&child, "plural")["value"], "people");
+    assert_eq!(child["plan_inputs"]["plural"], "people");
+    s.stop();
+}
+
+#[test]
+fn plan_inputs_is_what_spellbook_plan_accepts() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let edits = [
+        ("feature", "accounts"),
+        ("model", "task"),
+        ("fields", "title:text"),
+    ];
+    let reply = edits.iter().fold(
+        json!({ "given": first_given(&s) }),
+        |reply, (input, text)| form_edit(&s, &reply["given"], input, text),
+    );
+    let from_form = s.command("spellbook.plan", json!(["shape", reply["plan_inputs"]]));
+    assert_eq!(from_form.get("stop"), None, "{from_form}");
+    let typed = s.command(
+        "spellbook.plan",
+        json!(["shape", { "feature": "accounts", "model": "task", "fields": "title:text" }]),
+    );
+    assert_eq!(without_id(from_form), without_id(typed));
+    s.stop();
+}
+
+#[test]
+fn the_form_reply_carries_given_and_plan_inputs() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = form(&s, json!({ "model": "task", "plural": "" }), Value::Null);
+    assert_eq!(
+        reply["given"],
+        json!({ "version": 1, "values": { "model": "task", "plural": "" } })
+    );
+    assert_eq!(
+        reply["plan_inputs"],
+        json!({ "model": "task", "plural": "", "style": "plain" })
+    );
+    assert_eq!(form_input(&reply, "plural")["value"], "");
+    s.stop();
+}
+
+#[test]
+fn a_root_preselected_from_here_is_in_plan_inputs() {
+    let dir = model_project_with_peek();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.form", json!(["peek", {}, WORKOUT]));
+    assert_eq!(reply["given"], json!({ "version": 1, "values": {} }));
+    assert_eq!(reply["plan_inputs"], json!({ "root": "Workout" }));
+    s.stop();
+}
+
+#[test]
+fn a_default_the_plan_fills_from_its_timestamp_is_left_to_the_plan() {
+    let dir = bistro_project();
+    support::write_generator(
+        dir.path(),
+        "stamped",
+        "name = \"Stamped\"\nlanguage = \"python\"\n\n[inputs.stamp]\ntype = \"text\"\nprompt = \"The stamp\"\ndefault = \"m{= timestamp =}\"\n\n[[edits]]\ncreate = \"src/bistro/{= stamp =}.py\"\ntext = \"\"\n",
+        &[],
+    );
+    let s = served(dir.path());
+    let reply = s.command("spellbook.form", json!(["stamped", {}, null]));
+    // the form has no timestamp: the plan issues one, so the value is not frozen here
+    assert_eq!(reply["plan_inputs"], json!({}), "{reply}");
+    let plan = s.command("spellbook.plan", json!(["stamped", reply["plan_inputs"]]));
+    assert_eq!(plan["inputs"]["stamp"], "m20261122120000", "{plan}");
+    s.stop();
+}
+
+#[test]
+fn a_given_of_another_version_is_refused_with_a_sentence() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let reply = form_edit(&s, &json!({ "version": 2, "values": {} }), "model", "task");
+    assert_eq!(
+        reply["stop"],
+        "This form was drawn by another spellbook: open the generator again."
+    );
+    s.stop();
+}
+
+#[test]
+fn an_unknown_edit_is_a_malformed_command() {
+    let dir = support::bistro_with_shape();
+    let s = served(dir.path());
+    let given = first_given(&s);
+    let id = s.request(
+        "workspace/executeCommand",
+        json!({ "command": "spellbook.formEdit",
+                "arguments": ["shape", given, null,
+                              { "input": "fields", "row": 0, "part": "name", "text": "x" }] }),
+    );
+    let error = s.response(id).response_result.expect_err("an error");
+    assert!(error.message.contains("edit"), "{}", error.message);
+    s.stop();
+}
+
+#[test]
+fn the_handshake_announces_form_edit() {
+    let dir = bistro_project();
+    let s = served(dir.path());
+    let caps = s.handshake.borrow()["capabilities"].clone();
+    let commands = caps["executeCommandProvider"]["commands"].clone();
+    assert!(
+        commands
+            .as_array()
+            .unwrap()
+            .contains(&json!("spellbook.formEdit")),
+        "{commands}"
     );
     s.stop();
 }

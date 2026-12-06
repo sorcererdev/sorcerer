@@ -1,11 +1,18 @@
-//! The fifteen commands the editor's pickers, its generator window, its "what I read" screen,
+//! The sixteen commands the editor's pickers, its generator window, its "what I read" screen,
 //! its step actions and its test keys run, and the capabilities that announce them.
 //!
 //! - `spellbook.generators []`
 //! - `spellbook.choices [generator, inputs, input]`
 //! - `spellbook.form [generator, inputs, here?]`: the generator's form (`describe_form.rs`):
 //!   each input's control, label, help, choices, value now and problem; `here` is the editor's
-//!   current file relative to the root (or null), whose feature an enum preselects
+//!   current file relative to the root (or null), whose feature an enum preselects. The reply
+//!   also carries `given` (what the person edited, built from `inputs`) and `plan_inputs` (what
+//!   to send to `spellbook.plan` as the form stands), as `spellbook.formEdit`'s does
+//! - `spellbook.formEdit [generator, given, here, edit]`: the form after one edit
+//!   (`edit_form.rs`), `{ given, inputs, plan_inputs }`. `given` is what the last reply carried,
+//!   `{ "version": 1, "values": { … } }`, which the editor keeps and never reads; a `given` of
+//!   another version is a `stop` saying to open the form again. `edit` is `{ input, text }` (a
+//!   text box or a menu set, `""` emptying it). The server keeps nothing between requests
 //! - `spellbook.plan [generator, inputs, fix?]`: with `fix` (`{ file, line, rule, index,
 //!   version }`), the fix of that finding; a changed file comes with its `hunks`, `added` and
 //!   `removed` (and `region` when a region's block is what changes), and the plan with the
@@ -72,13 +79,16 @@ use crate::domain::aggregate_text::{
     read_back_with_problems,
 };
 use crate::domain::config::{SPELLBOOK_IS_OFF, spellbook_config};
+use crate::domain::form_edit::FormEdit;
+use crate::domain::form_given::{FormGiven, FormGivenStop, another_version_text};
+use crate::domain::generator::Generator;
 use crate::domain::inputs::{Given, InputStop, input_stop_text};
 use crate::domain::plan::{Plan, PlanStop, plan_stop_text};
 use crate::ports::generators::Generators;
 use crate::ports::workspace::{WriteRefused, write_refused_text};
 use crate::usecases::apply_plan::{AppliedGeneration, ChangesLanded, apply_plan};
 use crate::usecases::choices_for::{InputSources, choices_for};
-use crate::usecases::describe_form::describe_form;
+use crate::usecases::edit_form::{EditedForm, FormPlace, edit_form, form_reply};
 use crate::usecases::find_aggregates::{FoundAggregates, find_aggregates};
 use crate::usecases::list_generators::list_generators;
 use crate::usecases::plan_fix::{FindingAt, plan_fix};
@@ -94,6 +104,8 @@ pub(super) const CHOICES: &str = "spellbook.choices";
 pub(super) const PLAN: &str = "spellbook.plan";
 pub(super) const APPLY: &str = "spellbook.apply";
 pub(super) const FORM: &str = "spellbook.form";
+/// The form after one edit, from what the person edited before it (`edit_form.rs`).
+pub(super) const FORM_EDIT: &str = "spellbook.formEdit";
 pub(super) const MODEL: &str = "spellbook.model";
 /// Opens a generator's form with some inputs given. An editor with a window of its own
 /// (sorcerer.nvim) runs it itself; the server's answer is the command line to run, for an editor
@@ -120,10 +132,11 @@ pub(super) const TEST_RESULTS: &str = "spellbook.testResults";
 pub(super) const TESTS_FOR: &str = "spellbook.testsFor";
 
 /// Every command the server runs, as the capabilities announce them.
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 16] = [
     GENERATORS,
     CHOICES,
     FORM,
+    FORM_EDIT,
     PLAN,
     APPLY,
     MODEL,
@@ -145,7 +158,7 @@ const INIT_NAMES_NO_REGION: &str =
 /// What an apply of an unknown, expired or already applied plan is told.
 const PLAN_GONE: &str = "that plan is gone (plans last ten minutes); make it again";
 
-/// The fifteen commands, and code actions (a finding's fixes, and what was read in an aggregate).
+/// The sixteen commands, and code actions (a finding's fixes, and what was read in an aggregate).
 pub(super) fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
@@ -183,6 +196,7 @@ impl Server {
             GENERATORS => reply.send(Ok(self.generators(&wired))),
             CHOICES => reply.send(self.choices(&wired, arguments)),
             FORM => reply.send(self.form(&wired, arguments)),
+            FORM_EDIT => reply.send(self.form_edit(&wired, arguments)),
             PLAN => reply.send(self.plan(&wired, arguments)),
             MODEL => reply.send(self.model(&wired, arguments)),
             OPEN => reply.send(self.open_step(arguments)),
@@ -262,21 +276,57 @@ impl Server {
     /// reads until the person edits it.
     fn form(&self, wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
         let name = text_argument(arguments, 0)?;
-        let given = given_argument(arguments, 1).with_project_folder(&wired.project.root);
-        let here = arguments.get(2).and_then(Value::as_str).map(PathBuf::from);
-        let generator = match generator_named(wired, &name) {
+        let given = FormGiven::from_given(&given_argument(arguments, 1));
+        let here = here_argument(arguments, 2);
+        Ok(self.drawn_form(
+            wired,
+            &name,
+            here.as_deref(),
+            |sources, generator, place| form_reply(sources, generator, given, place),
+        ))
+    }
+
+    /// `[generator, given, here, edit]`: the form after one edit, from the `given` the last
+    /// reply carried. A `given` of another version is a stop; one that is not a `given`, or an
+    /// edit of a shape this server does not know, is a malformed command.
+    fn form_edit(&self, wired: &Wired, arguments: &[Value]) -> Result<Value, ResponseError> {
+        let name = text_argument(arguments, 0)?;
+        let given = match FormGiven::read(arguments.get(1).unwrap_or(&Value::Null)) {
+            Ok(given) => given,
+            Err(FormGivenStop::AnotherVersion) => return Ok(stop(&another_version_text())),
+            Err(FormGivenStop::Malformed(why)) => return Err(invalid(why)),
+        };
+        let here = here_argument(arguments, 2);
+        let edit = FormEdit::read(arguments.get(3).unwrap_or(&Value::Null)).map_err(invalid)?;
+        Ok(self.drawn_form(
+            wired,
+            &name,
+            here.as_deref(),
+            |sources, generator, place| edit_form(sources, generator, given, place, &edit),
+        ))
+    }
+
+    /// The form `draw` makes for the generator, over the files and records as the editor has
+    /// them; a generator that does not load is a stop.
+    fn drawn_form(
+        &self,
+        wired: &Wired,
+        name: &str,
+        here: Option<&Path>,
+        draw: impl FnOnce(&InputSources, &Generator, &FormPlace) -> EditedForm,
+    ) -> Value {
+        let generator = match generator_named(wired, name) {
             Ok(generator) => generator,
-            Err(sentence) => return Ok(stop(&sentence)),
+            Err(sentence) => return stop(&sentence),
         };
         let view = self.view_as_edited(wired);
         let records = self.records_as_edited(wired);
         let sources = InputSources::new(&view, &wired.shapes, &records);
-        Ok(json!(describe_form(
-            &sources,
-            &generator,
-            &given,
-            here.as_deref()
-        )))
+        let place = FormPlace {
+            project_root: &wired.project.root,
+            here,
+        };
+        edited_form_reply(draw(&sources, &generator, &place))
     }
 
     /// The project as the editor has it: an open file's unsaved text over the disk. What the
@@ -703,10 +753,7 @@ fn planned_fix(wired: &Wired, fix: &FixArgument, given: &Given) -> Result<Plan, 
     plan_fix(&checking.fix_deps(), &at, given).map_err(|why| plan_stop_reply(&why))
 }
 
-fn generator_named(
-    wired: &Wired,
-    name: &str,
-) -> Result<crate::domain::generator::Generator, String> {
+fn generator_named(wired: &Wired, name: &str) -> Result<Generator, String> {
     match wired.generators.named(name) {
         Some(Ok(generator)) => Ok(generator),
         Some(Err(problem)) => Err(problem.to_string()),
@@ -730,6 +777,20 @@ fn input_stop_reply(why: &InputStop) -> Value {
         "input": why.input(),
         "choices": why.choices(),
     })
+}
+
+/// A form as `spellbook.form` and `spellbook.formEdit` reply with it.
+fn edited_form_reply(form: EditedForm) -> Value {
+    json!({
+        "given": form.given.json(),
+        "inputs": form.inputs,
+        "plan_inputs": form.plan_inputs,
+    })
+}
+
+/// The editor's current file, relative to the root; none when it is left out or null.
+fn here_argument(arguments: &[Value], at: usize) -> Option<PathBuf> {
+    arguments.get(at).and_then(Value::as_str).map(PathBuf::from)
 }
 
 pub(super) fn stop(sentence: &str) -> Value {

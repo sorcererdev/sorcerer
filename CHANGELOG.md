@@ -22,6 +22,12 @@ A root's own line says what to do next, and a start says it begins a sequence.
   Aggregate (4 steps)` or `Aggregate step 2`; a start's plan opens with `This starts Aggregate: 4
   steps. After this: …`, and after the apply `Workout starts Aggregate (4 steps). Next: Domain
   model.` is said.
+- **The server edits the form.** A new command, `spellbook.formEdit [generator, given, here,
+  edit]`, answers one text box or menu edit with the form, a `given` the editor keeps and sends
+  back unread, and `plan_inputs`, what to send to `spellbook.plan`. `spellbook.form`'s reply
+  gains the same `given` and `plan_inputs`; its `inputs` argument is unchanged. The server keeps
+  nothing between requests. A `given` of another version is refused with a sentence saying to
+  open the generator again. This is what VS Code's generator window is built on.
 
 ## 0.16.3 — 2026-12-05
 

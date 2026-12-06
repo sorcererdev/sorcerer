@@ -27,7 +27,8 @@ use crate::usecases::pick_offer::{pick_offer, remembered_value};
 use crate::usecases::propose_tables::{TablesAsked, aggregate_of, propose_tables, record_seen};
 use crate::usecases::tables_form::{FormRecord, TablesShown, form_record, form_tables};
 
-/// A generator's form, as `spellbook.form` replies and `spellbook show --form` prints it.
+/// A generator's form, as `spellbook show --form` prints it; `spellbook.form` and
+/// `spellbook.formEdit` reply with its inputs beside `given` and `plan_inputs` (`edit_form.rs`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FormDescription {
     pub inputs: Vec<FormInput>,
