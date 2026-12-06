@@ -453,11 +453,32 @@ fn two_holes_with_the_same_placeholder_on_adjacent_lines_stay_on_their_own_lines
     assert_eq!(lines(open_after(&rig, None)), [1, 2]);
 }
 
-#[test]
-fn a_different_sign_typed_on_a_filled_holes_recorded_line_does_not_open_it() {
+/// A hole whose line is `x = todo_x()`, so its frame is `x=` and `()`.
+fn called_placeholder() -> spellbook::domain::record::OpenHole {
+    spellbook::domain::record::OpenHole {
+        frame: vec!["x=".into(), "()".into()],
+        ..neighbour(1)
+    }
+}
+
+fn open_in_notes(text: &str) -> Vec<(String, String, u32)> {
     let dir = bistro_project();
     let rig = PlanRig::new(dir.path());
-    std::fs::write(dir.path().join("notes.txt"), "y = todo_x\n").unwrap();
-    rig.apply_rig().holes.replace(vec![neighbour(1)]).unwrap();
-    assert!(open_after(&rig, None).is_empty());
+    std::fs::write(dir.path().join("notes.txt"), text).unwrap();
+    rig.apply_rig()
+        .holes
+        .replace(vec![called_placeholder()])
+        .unwrap();
+    open_after(&rig, None)
+}
+
+#[test]
+fn editing_the_rest_of_a_placeholders_line_keeps_the_hole_open() {
+    assert_eq!(open_in_notes("x = todo_x()\n").len(), 1);
+    assert_eq!(open_in_notes("x = todo_x(2)\n").len(), 1);
+}
+
+#[test]
+fn wrapping_a_placeholders_line_keeps_the_hole_open() {
+    assert_eq!(open_in_notes("x = todo_x(\n)\n").len(), 1);
 }

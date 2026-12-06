@@ -531,8 +531,9 @@ one. A list
    hole once.
 5. `open_holes` (through `looked_at_all`) re-reads each saved place and `still_open` finds it: a
    `hole <name>:` marker anywhere in the file, a short placeholder anywhere too when the row has a
-   `frame` (it must stand between the recorded `edges` on a line that still holds the pieces of the
-   line it was written in, `HolePlace::frame`, so another method's `()` does not make a filled
+   `frame` (it must stand between the recorded `edges`; on the recorded line that is enough, so editing
+   or wrapping the rest of the line keeps the hole open, and on any other line it also needs the
+   pieces of the line it was written in, `HolePlace::frame`, so another method's `()` does not make a filled
    hole open; a row with no frame, from an old `holes.json`, is looked for only within
    `NEARBY_LINES`), nearest the recorded line first. `lines_kept` then gives a line found by two
    rows of the same file, name and placeholder to the one recorded nearer to it, so neighbours

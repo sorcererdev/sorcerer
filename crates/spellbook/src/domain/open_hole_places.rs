@@ -10,9 +10,11 @@ pub const NEARBY_LINES: u32 = 20;
 /// The line (from 1) where the hole's placeholder is now, or `None` when it is gone. A
 /// placeholder that says `hole <name>:` is found by that text anywhere in the file, nearest the
 /// recorded line first. A short one (`todo_field`) must stand between the same signs as when it
-/// was written and on a line that still holds the pieces of the line it was written in
-/// (`OpenHole::frame`); with those pieces it is looked for anywhere in the file, nearest the
-/// recorded line first, so it is found again however far the lines moved. A hole recorded with no
+/// was written. On the recorded line that is all it takes, so editing the rest of the line does
+/// not close the hole; on any other line it must also stand in a line that still holds the pieces
+/// of the line it was written in (`OpenHole::frame`). With those pieces it is looked for
+/// anywhere in the file, nearest the recorded line first, so it is found again however far the
+/// lines moved. A hole recorded with no
 /// pieces (an old `holes.json`) is looked for only on the recorded line and the lines around it,
 /// at most [`NEARBY_LINES`] away.
 ///
@@ -40,7 +42,7 @@ pub fn still_open(hole: &OpenHole, text: &str) -> Option<u32> {
     lines_nearest(hole.line, reach).find(|line| {
         lines.get((*line - 1) as usize).is_some_and(|row| {
             whole_match_at(row, needle, edges).is_some()
-                && (marked || row_has_the_pieces(row, &hole.frame))
+                && (marked || *line == hole.line || row_has_the_pieces(row, &hole.frame))
         })
     })
 }
