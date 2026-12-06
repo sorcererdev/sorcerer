@@ -112,6 +112,9 @@ test('the_extension_is_sorcererdev_sorcerer_of_the_workspace_version', () => {
   assert.equal(manifest.name, 'sorcerer');
   assert.equal(manifest.publisher, 'sorcererdev');
   assert.equal(manifest.version, workspaceVersion());
+  // the lockfile names the version twice; a bump that forgets them leaves `npm ci` the old one
+  const lock = JSON.parse(readFileSync(join(EXTENSION, 'package-lock.json'), 'utf8'));
+  assert.deepEqual([lock.version, lock.packages[''].version], [workspaceVersion(), workspaceVersion()], 'package-lock.json');
 });
 
 test('every_old_command_id_is_still_contributed', () => {

@@ -2,8 +2,9 @@
 
 A release is a tag `v<version>` on main; everything after the tag is GitHub Actions. All seven
 crates, the VS Code extension `sorcererdev.sorcerer` and its four retired stubs carry the
-workspace's one version (`Cargo.toml`, `[workspace.package] version`; `test/unit/package.test.ts`
-and `test/unit/retired.test.ts` pin it). CI's `vscode` job packs the extension and each stub
+workspace's one version (`Cargo.toml`, `[workspace.package] version`; `test/unit/package.test.ts`,
+which also pins the two versions in the extension's `package-lock.json`, and
+`test/unit/retired.test.ts` pin it). CI's `vscode` job packs the extension and each stub
 with **`scripts/pack-vscode`**, the script the release packs with, so a release never packs in a
 way CI has not run; a stub's pack catches a manifest the registries would refuse. It uploads the
 extension's `.vsix` as the `sorcerer-vsix` artifact, to try a branch before its release (`code
