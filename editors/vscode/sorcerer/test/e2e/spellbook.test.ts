@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import * as vscode from 'vscode';
 import type { SorcererTestApi } from '../../src/extension';
+import type { ViewModel } from '../../src/spellbook/generateModel';
 import { applyPlan, previewOpen } from './spellbookPlan';
 
 // until is the value of `look` once it is not undefined, polling for at most `ms`.
@@ -44,6 +45,18 @@ function rowOfText(whole: string, text: string): number {
   return row;
 }
 
+// windowSetting turns the generator window on or off for the workspace (read at each New).
+async function windowSetting(on: boolean): Promise<void> {
+  await vscode.workspace.getConfiguration('sorcerer.spellbook').update('window', on, vscode.ConfigurationTarget.Workspace);
+}
+
+// the plan's lines in the window, or the sentence it stopped with
+function planLines(view: ViewModel | undefined): string[] {
+  const plan = view?.plan;
+  if (!plan) return [];
+  return 'stop' in plan ? [plan.stop] : plan.files.map(file => file.line);
+}
+
 // spellbook diagnostics of URI
 function spellbookMarks(uri: vscode.Uri): vscode.Diagnostic[] {
   return vscode.languages.getDiagnostics(uri).filter(d => d.source === 'spellbook');
@@ -82,7 +95,8 @@ describe('spellbook', () => {
     assert.deepEqual(marks.map(d => d.range.start.line), [row], 'one finding, not two');
   });
 
-  it('New previews the plan as coloured documents, applies it, and marks the holes', async () => {
+  it('with_the_window_setting_off_the_quick_picks_run: New previews the plan as coloured documents, applies it, and marks the holes', async () => {
+    await windowSetting(false);
     const said: [string, string][] = [];
     const asked: string[] = [];
     api.useAsker(answers(said, asked));
@@ -176,6 +190,69 @@ describe('spellbook', () => {
     await vscode.window.showTextDocument(doc);
     await vscode.commands.executeCommand('undo');
     await until('the undo', () => (doc.getText() === before ? true : undefined), 5000);
+  });
+
+  it('the_window_generates_a_command_and_writes_its_files', async () => {
+    await windowSetting(true);
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(PLANTED)));
+    const done = vscode.commands.executeCommand('spellbook.new');
+    await api.generate.settled();
+    assert.ok(api.generate.viewModel()?.generators?.some(g => g.id === 'command'), 'the list holds the command generator');
+    await api.generate.post({ pick: 'command' });
+    await api.generate.settled();
+    await api.generate.post({ edit: { input: 'command', text: 'refund_booking' } });
+    await api.generate.settled();
+    const view = api.generate.viewModel();
+    assert.deepEqual(view?.form.find(input => input.name === 'command')?.value, 'refund_booking');
+    assert.ok(planLines(view).some(line => line.startsWith('+ src/bistro/booking/commands/refund_booking.py (')), JSON.stringify(view?.plan));
+    await api.generate.post({ apply: true });
+    await done;
+    assert.ok(existsSync(join(COMMANDS, 'refund_booking.py')) && existsSync(join(COMMANDS, 'refund_booking__test.py')), 'both files are written');
+    await vscode.commands.executeCommand('leaveSnippet');
+  });
+
+  it('the_window_comes_back_as_it_was_after_being_hidden', async () => {
+    const done = vscode.commands.executeCommand('spellbook.new', { generator: 'command' });
+    await api.generate.settled();
+    await api.generate.post({ edit: { input: 'command', text: 'void_booking' } });
+    await api.generate.post({ focus: 'command' });
+    await api.generate.settled();
+    const before = api.generate.viewModel();
+    assert.ok(planLines(before).length > 0, 'the plan is drawn');
+    // another editor in the panel's column hides the page (and its DOM)
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(PLANTED)), { viewColumn: vscode.ViewColumn.Active });
+    await until('the panel hidden', () => (vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputWebview ? undefined : true));
+    api.generate.reveal();
+    await until('the panel shown', () => (vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputWebview ? true : undefined));
+    await api.generate.settled();
+    assert.deepEqual(api.generate.viewModel(), before);
+    await api.generate.post({ close: true });
+    assert.equal(await done, undefined);
+    assert.ok(!existsSync(join(COMMANDS, 'void_booking.py')), 'closing writes nothing');
+  });
+
+  it('new_with_a_generator_and_inputs_opens_the_window_with_the_inputs_given', async () => {
+    // what a key binding's args give, and what a status step's form gives
+    const done = vscode.commands.executeCommand('spellbook.new', { generator: 'command', inputs: { command: 'seat_party' } });
+    await api.generate.settled();
+    const view = api.generate.viewModel();
+    assert.equal(view?.generators, undefined, 'the list is skipped');
+    assert.equal(view?.form.find(input => input.name === 'command')?.value, 'seat_party');
+    assert.ok(planLines(view).some(line => line.startsWith('+ src/bistro/booking/commands/seat_party.py (')), JSON.stringify(view?.plan));
+    // Esc closes it, and nothing is written
+    await api.generate.post({ close: true });
+    assert.equal(await done, undefined);
+    assert.ok(!existsSync(join(COMMANDS, 'seat_party.py')));
+  });
+
+  it('ctrl_s_applies_when_the_panel_is_active', async () => {
+    const done = vscode.commands.executeCommand('spellbook.new', { generator: 'command', inputs: { command: 'seat_party' } });
+    await api.generate.settled();
+    // the command ctrl+s (cmd+s) runs while the panel is active (package.json binds it)
+    await vscode.commands.executeCommand('sorcerer.generate.apply');
+    await done;
+    assert.ok(existsSync(join(COMMANDS, 'seat_party.py')), 'the plan was applied');
+    await vscode.commands.executeCommand('leaveSnippet');
   });
 
   it('the owned region: a save and Spellbook: Sync write a closed file to disk; an open one gets an edit tied to its version', async () => {
