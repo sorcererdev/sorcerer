@@ -482,3 +482,56 @@ fn editing_the_rest_of_a_placeholders_line_keeps_the_hole_open() {
 fn wrapping_a_placeholders_line_keeps_the_hole_open() {
     assert_eq!(open_in_notes("x = todo_x(\n)\n").len(), 1);
 }
+
+/// A project with `src/service.py` and a `method` generator that inserts a function with a block
+/// hole `body` at its end.
+fn service_with_a_method_generator() -> (tempfile::TempDir, PlanRig) {
+    let dir = bistro_project();
+    write_file(dir.path(), "src/service.py", "def keep():\n    return 1\n");
+    write_generator(
+        dir.path(),
+        "method",
+        "name = \"Method\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n\
+         [[edits]]\ninsert = \"src/service.py\"\nat = \"end of file\"\n\
+         text = \"\\n\\ndef {= name =}():\\n    {= ? body: block | the body =}\"\n",
+        &[],
+    );
+    let rig = PlanRig::new(dir.path());
+    (dir, rig)
+}
+
+fn open_names_and_lines(rig: &PlanRig) -> Vec<(String, u32)> {
+    open_after(rig, None)
+        .into_iter()
+        .map(|(name, _, line)| (name, line))
+        .collect()
+}
+
+#[test]
+fn a_second_insert_of_a_hole_keeps_the_earlier_one_open() {
+    let (dir, rig) = service_with_a_method_generator();
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    rig.apply(rig.plan("method", &[("name", "refund")]).unwrap());
+    let text = read(dir.path(), "src/service.py");
+    assert_eq!(text.matches("hole body:").count(), 2, "{text}");
+    let open = open_names_and_lines(&rig);
+    assert_eq!(open.len(), 2, "{open:?}\n{text}");
+}
+
+#[test]
+fn a_filled_hole_inserted_again_is_listed_once() {
+    let (dir, rig) = service_with_a_method_generator();
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    let text = read(dir.path(), "src/service.py");
+    let placeholder = text
+        .lines()
+        .find(|line| line.contains("hole body:"))
+        .unwrap();
+    replace_in(dir.path(), "src/service.py", placeholder.trim(), "return 2");
+    assert_eq!(open_names_and_lines(&rig), []);
+    rig.apply(rig.plan("method", &[("name", "refund")]).unwrap());
+    let open = open_names_and_lines(&rig);
+    let text = read(dir.path(), "src/service.py");
+    assert_eq!(open.len(), 1, "{open:?}\n{text}");
+    assert_eq!(text.matches("hole body:").count(), 1, "{text}");
+}

@@ -526,7 +526,7 @@ one. A list
    record for what was written (with the units each file got whole, `units_written_in`, which
    skips the aggregate records), keeps the
    plan's `issued_timestamp` through `IssuedTimestamps::keep`, and adds the placeholder places to `holes.json`. Rows kept for
-   a file it has just written whole are dropped first (`remembered_outside`): that file replaces
+   a file it has just written whole are dropped first (`holes_after_generation`): that file replaces
    whatever was remembered at its path, so a file deleted by hand and generated again lists each
    hole once.
 5. `open_holes` (through `looked_at_all`) re-reads each saved place and `still_open` finds it: a
@@ -544,8 +544,11 @@ one. A list
    `still_saved`: each open hole at its new line, a filled hole as it was (it is judged again on
    every look, so undoing a fill opens it again, wherever the text has drifted to) and a hole
    whose file is missing as it was (a stash or branch switch may bring the file back; it is not
-   listed meanwhile). Rows leave when a generation writes their file whole or places the
-   same hole name in the same file again (`holes_after_generation`).
+   listed meanwhile). Rows leave only when a generation writes their file whole
+   (`holes_after_generation`). A generation that inserts a hole of a name already saved in that
+   file keeps the earlier row: an insert leaves the earlier placeholder in the file, so both stay
+   open until each is filled, and an earlier row that was filled loses the new placeholder's line
+   to the new row, which is recorded on it (`lines_kept`).
 
 ## A fix, end to end
 

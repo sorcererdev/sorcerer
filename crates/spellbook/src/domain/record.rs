@@ -400,25 +400,22 @@ fn holes_in(holes: &[Hole], files: &[String]) -> Vec<Hole> {
 }
 
 /// The holes to remember after a generation: the saved ones, but with no row in a file written
-/// whole (the new file replaces whatever was remembered at its path) and none for a hole the
-/// generation places again (same file and name: the old row, filled or not, is the stale one),
-/// then the places the generation left.
+/// whole (the new file replaces whatever was remembered at its path), then the places the
+/// generation left. A generation changes an existing file only by inserting, so a placeholder an
+/// earlier one left there is still in the file and its row stays. An old row whose hole was filled
+/// does not take the new placeholder of the same name: the new row is recorded on its line, so
+/// the next look gives the line to it (`lines_kept`).
 ///
-/// Example: `handle` was filled in `a.txt`, and a later generation changes `a.txt` and places
-/// `handle` again: the old `handle` row goes, so `handle` is listed once.
+/// Example: `handle` is open in `a.txt`, and a later generation inserts another `handle` into
+/// `a.txt`: both rows are kept, and `handle` is listed twice until one is filled.
 pub fn holes_after_generation(
     saved: Vec<OpenHole>,
     written: &[String],
     placed: &[OpenHole],
 ) -> Vec<OpenHole> {
-    let placed_again = |hole: &OpenHole| {
-        placed
-            .iter()
-            .any(|new| new.file == hole.file && new.name == hole.name)
-    };
     let kept = saved
         .into_iter()
-        .filter(|hole| !written.contains(&hole.file) && !placed_again(hole));
+        .filter(|hole| !written.contains(&hole.file));
     sorted_open_holes(kept.chain(placed.iter().cloned()).collect())
 }
 
@@ -451,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hole_placed_again_in_a_changed_file_is_remembered_once() {
+    fn a_hole_placed_again_in_a_changed_file_keeps_the_earlier_one() {
         let saved = vec![
             saved_hole("a.txt", "handle", 5, "first"),
             saved_hole("a.txt", "field", 3, "first"),
@@ -467,6 +464,7 @@ mod tests {
             rows,
             [
                 ("a.txt", "field", 3),
+                ("a.txt", "handle", 5),
                 ("a.txt", "handle", 7),
                 ("b.txt", "handle", 9)
             ]
