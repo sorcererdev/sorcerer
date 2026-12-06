@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::domain::next_step::NextStep;
 use crate::domain::sequence::HolesRule;
 
 /// A step's status. The record never says a step is done: only the files, the holes and a check
@@ -419,6 +420,9 @@ pub struct RootStatus {
     /// The generator that makes a new root; left out when no sequence names one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start: Option<StartOffered>,
+    /// What to do next on the root shown; `None` (null) when no root is shown or it is in no
+    /// flow.
+    pub next: Option<NextStep>,
 }
 
 /// One sequence's steps for the root shown.
@@ -509,7 +513,8 @@ impl HoleShown {
 }
 
 /// What Enter on a step does, so the editor decides nothing. Serialised as one of
-/// `{"form": {"generator", "given"}}`, `{"file": {"path", "line"}}` or `{"say": "…"}`.
+/// `{"form": {"generator", "given"}}`, `{"file": {"path", "line"}}` or `{"say": "…"}`; the last
+/// three variants only ever appear in `next.do`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Enter {
@@ -522,6 +527,23 @@ pub enum Enter {
     File { path: String, line: u32 },
     /// Only show this sentence: a done step, or one that waits.
     Say(String),
+    /// Open a file at a hole: the path from the project's root, the line from 1 and the column
+    /// in characters from 1, as the hole is shown. Appears only in `next.do`, never on a status
+    /// row, so an older status buffer never meets it.
+    Hole {
+        path: String,
+        line: u32,
+        column: usize,
+    },
+    /// Run the step's check: the sequence's id, the root as a root input takes it, and the
+    /// step's number from 1, as `spellbook.check` takes them. Appears only in `next.do`.
+    Check {
+        sequence: String,
+        root: String,
+        step: usize,
+    },
+    /// Show the status of this root (as a root input takes it). Appears only in `next.do`.
+    Status { root: String },
 }
 
 /// One root in the status's list of roots, to switch to.
@@ -574,7 +596,8 @@ impl<'a> RootProgress<'a> {
         }
     }
 
-    fn first_not_done(&self) -> Option<&'a StepLine> {
+    /// The first step not done, over every flow in order; `None` when every step is done.
+    pub fn first_not_done(&self) -> Option<&'a StepLine> {
         self.steps
             .iter()
             .copied()

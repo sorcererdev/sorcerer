@@ -29,6 +29,18 @@ fn status_of(wired: &Wired, root: Option<&str>, file: Option<&str>) -> Value {
     serde_json::to_value(status).unwrap()
 }
 
+/// The status as an editor that may not run checks gets it.
+fn status_of_untrusted(wired: &Wired, root: &str) -> Value {
+    let sources = wired.input_sources();
+    let deps = wired.status_deps(&sources);
+    let asked = StatusAsked {
+        root: Some(root.to_string()),
+        file: None,
+    };
+    let status = root_status(&deps, &wired.sequences.all(), &asked, Trusted::No).unwrap();
+    serde_json::to_value(status).unwrap()
+}
+
 fn passing() -> Vec<String> {
     shell_words("echo all good", "echo all good")
 }
@@ -369,8 +381,8 @@ fn the_payload_has_exactly_the_contracts_keys() {
     assert_eq!(
         keys(&status),
         [
-            "done", "feature", "flows", "headline", "label", "problem", "root", "roots", "start",
-            "trusted"
+            "done", "feature", "flows", "headline", "label", "next", "problem", "root", "roots",
+            "start", "trusted"
         ]
     );
     assert_eq!(keys(&status["flows"][0]), ["id", "input", "name", "steps"]);
@@ -394,6 +406,7 @@ fn the_payload_has_exactly_the_contracts_keys() {
         keys(&status["roots"][0]),
         ["feature", "label", "mark", "name", "progress", "shown"]
     );
+    assert_eq!(keys(&status["next"]), ["do", "text"]);
     assert_eq!(status["flows"][0]["id"], "stash");
     assert_eq!(status["flows"][0]["input"], "root");
     assert_eq!(status["trusted"], true);
@@ -537,4 +550,122 @@ fn the_status_drawn_says_its_problem() {
         "{lines:?}"
     );
     assert_eq!(lines[2], "");
+}
+
+// What to do next.
+
+#[test]
+fn next_names_the_first_step_not_started() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let wired = wired_at(dir.path());
+    let status = status_of(&wired, Some("Workout"), None);
+    assert_eq!(
+        status["next"]["text"], "Stash: 1 of 2 done · next: Stow",
+        "{status}"
+    );
+    assert_eq!(
+        status["next"]["do"],
+        json!({"form": {"generator": "stow", "given": {"root": "Workout"}}})
+    );
+}
+
+#[test]
+fn next_goes_to_the_first_open_hole() {
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    write_file(dir.path(), STOW_FILE, "workouts: id\nrows: TODO_BODY\n");
+    let wired = wired_at(dir.path());
+    wired
+        .holes
+        .replace(vec![OpenHole {
+            generation: "g1".into(),
+            generator: "stow".into(),
+            file: STOW_FILE.into(),
+            line: 2,
+            name: "body".into(),
+            kind: "block".into(),
+            instruction: "fill it".into(),
+            guide: None,
+            placeholder: "TODO_BODY".into(),
+            edges: String::new(),
+            frame: Vec::new(),
+        }])
+        .unwrap();
+    let status = status_of(&wired, Some("Workout"), None);
+    assert_eq!(
+        status["next"]["text"], "Stash: 1 of 2 done · Stow: 1 hole open",
+        "{status}"
+    );
+    assert_eq!(
+        status["next"]["do"],
+        json!({"hole": {"path": STOW_FILE, "line": 2, "column": 7}})
+    );
+}
+
+/// The hand stash with Workout's file and its test file there, so step 1 waits only on its check.
+fn hand_stash_with_files() -> tempfile::TempDir {
+    let dir = model_project_with_hand_stash(&passing());
+    write_file(dir.path(), WORKOUT_TEST_FILE, "// tests\n");
+    dir
+}
+
+#[test]
+fn next_runs_a_check_not_run() {
+    let dir = hand_stash_with_files();
+    let wired = wired_at(dir.path());
+    let status = status_of(&wired, Some("Workout"), None);
+    assert_eq!(
+        status["next"]["text"], "Stash: step 1 of 3 · Domain model: run the check",
+        "{status}"
+    );
+    assert_eq!(
+        status["next"]["do"],
+        json!({"check": {"sequence": "stash", "root": "Workout", "step": 1}})
+    );
+}
+
+#[test]
+fn an_untrusted_project_is_told_to_trust_not_to_check() {
+    let dir = hand_stash_with_files();
+    let wired = wired_at(dir.path());
+    let status = status_of_untrusted(&wired, "Workout");
+    assert_eq!(
+        status["next"]["text"],
+        "Stash: step 1 of 3 · Domain model: run \"spellbook trust\" to check",
+        "{status}"
+    );
+    assert_eq!(
+        status["next"]["do"],
+        json!({"say": "the checks run only in a trusted project: run \"spellbook trust\" in it"})
+    );
+}
+
+#[test]
+fn next_when_all_is_done_opens_the_status() {
+    let dir = three_roots();
+    let wired = wired_at(dir.path());
+    let status = status_of(&wired, Some("Routine"), None);
+    assert_eq!(status["next"]["text"], "Stash: done", "{status}");
+    assert_eq!(status["next"]["do"], json!({"status": {"root": "Routine"}}));
+}
+
+#[test]
+fn next_says_what_is_missing() {
+    let dir = model_project_with_hand_stash(&passing());
+    let wired = wired_at(dir.path());
+    let status = status_of(&wired, Some("Workout"), None);
+    assert_eq!(
+        status["next"]["text"], "Stash: step 1 of 3 · Domain model: missing workout_test.rs",
+        "{status}"
+    );
+}
+
+#[test]
+fn there_is_no_next_when_no_root_is_shown() {
+    let dir = model_project_with_stash();
+    std::fs::remove_dir_all(dir.path().join("src")).unwrap();
+    let wired = wired_at(dir.path());
+    let status = status_of(&wired, None, None);
+    assert_eq!(status["next"], Value::Null, "{status}");
 }

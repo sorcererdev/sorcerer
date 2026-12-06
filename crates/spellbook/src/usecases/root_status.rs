@@ -12,13 +12,16 @@ use chrono::{DateTime, FixedOffset};
 use crate::domain::aggregate::Aggregate;
 use crate::domain::aggregate_record::{AggregateRecord, record_problem_text};
 use crate::domain::aggregate_text::not_an_aggregate_text;
+use crate::domain::next_step::{
+    NextPlace, NextStep, NextWhy, all_done_next_text, checks_not_trusted_text, next_text,
+};
 use crate::domain::open_hole_places::placeholder_span;
 use crate::domain::record::OpenHole;
 use crate::domain::sequence::{SEQUENCES_DIR, Sequence, SequenceProblem, Step};
 use crate::domain::step_status::{
-    Enter, FlowShown, HoleNotes, HoleShown, PlaceholderPlace, RootProgress, RootStatus,
-    RootSummary, StartOffered, StepLine, StepStatus, StepWithHoles, Trusted, done_step_text,
-    waits_step_text,
+    CheckState, Enter, FlowShown, HoleNotes, HoleShown, NotYet, PlaceholderPlace, RootProgress,
+    RootStatus, RootSummary, StartOffered, StepLine, StepStatus, StepWithHoles, Trusted,
+    done_step_text, waits_step_text,
 };
 use crate::usecases::find_aggregates::FoundAggregates;
 use crate::usecases::open_holes::holes_still_open;
@@ -84,6 +87,7 @@ pub fn root_status(
             .collect(),
         roots: roots_summarised(&roots, shown, trusted),
         start,
+        next: next_of(root, deps, &holes, trusted),
     })
 }
 
@@ -137,6 +141,7 @@ fn nothing_to_show(
         flows: Vec::new(),
         roots: Vec::new(),
         start,
+        next: None,
     }
 }
 
@@ -218,6 +223,13 @@ impl<'s> RootWorkedOut<'s> {
     fn all_done(&self) -> bool {
         self.progress(Trusted::Yes).all_done()
     }
+
+    /// The flow the step line belongs to.
+    fn flow_of(&self, line: &StepLine) -> Option<&RootInFlow<'s>> {
+        self.in_flows
+            .iter()
+            .find(|in_flow| in_flow.lines.iter().any(|each| std::ptr::eq(each, line)))
+    }
 }
 
 impl RootInFlow<'_> {
@@ -257,6 +269,125 @@ impl RootInFlow<'_> {
             enter_of(step, line, self),
         )
     }
+}
+
+/// What to do next on the root: its first step not done, said and as an action, or that all is
+/// done. `None` when the root has no steps.
+///
+/// Example: Aggregate with Domain model done and Persistence holding 2 open holes says
+/// `Aggregate: 1 of 4 done · Persistence: 2 holes open` and goes to the first of them.
+fn next_of(
+    root: &RootWorkedOut,
+    deps: &StatusDeps,
+    holes: &[OpenHole],
+    trusted: Trusted,
+) -> Option<NextStep> {
+    let progress = root.progress(trusted);
+    let Some(line) = progress.first_not_done() else {
+        return progress.all_done().then(|| all_done_next(root));
+    };
+    let in_flow = root.flow_of(line)?;
+    let step = in_flow.flow.steps.get(line.number - 1)?;
+    let why = why_of(line, trusted);
+    let action = match &why {
+        NextWhy::HolesOpen(_) => first_hole_of(step, in_flow, deps, holes),
+        NextWhy::RunCheck | NextWhy::CheckFailed => Some(check_of(root, in_flow, line)),
+        NextWhy::NotTrusted => Some(Enter::Say(checks_not_trusted_text())),
+        _ => None,
+    };
+    Some(NextStep {
+        text: next_text(&place_of(in_flow, line), &why),
+        action: action.unwrap_or_else(|| enter_of(step, line, in_flow)),
+    })
+}
+
+/// Where the step is in its flow, and how far the flow is.
+fn place_of<'f>(in_flow: &'f RootInFlow, line: &'f StepLine) -> NextPlace<'f> {
+    NextPlace {
+        flow: &in_flow.flow.name,
+        step: &line.name,
+        number: line.number,
+        total: in_flow.lines.len(),
+        done: in_flow
+            .lines
+            .iter()
+            .filter(|each| each.status == StepStatus::Done)
+            .count(),
+    }
+}
+
+/// Run the step's check, as `spellbook.check` takes it.
+fn check_of(root: &RootWorkedOut, in_flow: &RootInFlow, line: &StepLine) -> Enter {
+    Enter::Check {
+        sequence: in_flow.flow.id.clone(),
+        root: root.named.clone(),
+        step: line.number,
+    }
+}
+
+/// Every flow done: say so, and open the status.
+fn all_done_next(root: &RootWorkedOut) -> NextStep {
+    let flows: Vec<&str> = root
+        .in_flows
+        .iter()
+        .map(|in_flow| in_flow.flow.name.as_str())
+        .collect();
+    NextStep {
+        text: all_done_next_text(&flows),
+        action: Enter::Status {
+            root: root.named.clone(),
+        },
+    }
+}
+
+/// Why the step is not done yet: the first reason its status lists (the status orders them:
+/// missing, stale, holes, picks, check). A check that may not run in an untrusted project is
+/// told as `NotTrusted`.
+fn why_of(line: &StepLine, trusted: Trusted) -> NextWhy {
+    let StepStatus::Partial(reasons) = &line.status else {
+        return match &line.status {
+            StepStatus::Waits {
+                tables_stale: Some(_),
+                ..
+            } => NextWhy::TablesStale,
+            _ => NextWhy::NotStarted,
+        };
+    };
+    match reasons.first() {
+        Some(NotYet::Missing(path)) => NextWhy::Missing(path.clone()),
+        Some(NotYet::TablesStale { .. }) => NextWhy::TablesStale,
+        Some(NotYet::HolesOpen { .. }) => NextWhy::HolesOpen(
+            reasons
+                .iter()
+                .map(|reason| match reason {
+                    NotYet::HolesOpen { count, .. } => *count,
+                    _ => 0,
+                })
+                .sum(),
+        ),
+        Some(NotYet::PickNew(name)) => NextWhy::PickNew(name.clone()),
+        Some(NotYet::Check(_)) if trusted == Trusted::No => NextWhy::NotTrusted,
+        Some(NotYet::Check(CheckState::Failed { .. })) => NextWhy::CheckFailed,
+        Some(NotYet::Check(_)) | None => NextWhy::RunCheck,
+    }
+}
+
+/// Where the step's first open hole stands now; `None` when none is open.
+fn first_hole_of(
+    step: &Step,
+    in_flow: &RootInFlow,
+    deps: &StatusDeps,
+    holes: &[OpenHole],
+) -> Option<Enter> {
+    let first = holes_of_step(step, &in_flow.here, holes)
+        .into_iter()
+        .next()?;
+    let shown = hole_shown(deps, first, holes);
+    Some(Enter::Hole {
+        path: shown.file,
+        line: shown.line,
+        column: shown.column,
+    })
 }
 
 /// A flow, with the generations its root input names, read once for every root.
