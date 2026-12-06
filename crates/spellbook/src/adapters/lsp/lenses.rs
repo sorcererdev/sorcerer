@@ -17,7 +17,7 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project::Project;
 use sorcerer_lsp::path_of;
 
-use super::commands::invalid;
+use super::commands::{NEXT, invalid};
 use super::project_paths::project_relative;
 use super::{Server, lock};
 use crate::adapters::generator_dir::project_model_conventions;
@@ -26,9 +26,6 @@ use crate::domain::next_step::checking_text;
 use crate::domain::step_status::{FlowShown, RootStatus};
 use crate::usecases::find_aggregates::{RootInFile, is_under_roots, root_in_file};
 use crate::usecases::root_status::StatusAsked;
-
-/// The command both lenses run.
-const NEXT: &str = "spellbook.next";
 
 impl Server {
     /// `textDocument/codeLens`: in a file that reads as an aggregate, two lenses on the line of

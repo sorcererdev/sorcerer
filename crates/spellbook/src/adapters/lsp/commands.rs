@@ -1,4 +1,4 @@
-//! The fourteen commands the editor's pickers, its generator window, its "what I read" screen,
+//! The fifteen commands the editor's pickers, its generator window, its "what I read" screen,
 //! its step actions and its test keys run, and the capabilities that announce them.
 //!
 //! - `spellbook.generators []`
@@ -28,6 +28,12 @@
 //!   string or null: the root by name, or the one `file` (absolute, or from the project's root)
 //!   belongs to, else the one worked on last. Its steps in every sequence with their holes and
 //!   what Enter does, and every root's progress (`steps.rs`)
+//! - `spellbook.next [root, what?]`: what to do next on a root (the lenses and the first code
+//!   action run it). The editors take it first and do the status's `next.do` themselves; the
+//!   server answers for one that does not: a form is the command line to run (`{ message }`,
+//!   shown), a file or a hole is opened (`{}`), a check is run as `spellbook.check` runs it, a
+//!   sentence is said (`{ message }`), and the status (also when `what` is `"status"`) is shown
+//!   as text and answered `{ status }`. A root that does not read is a `stop`
 //! - `spellbook.open [generator, inputs, show?]`: the step a code action offers over a root.
 //!   sorcerer.nvim runs it itself (its window on the generator, the inputs given); the server
 //!   answers `{ message }`, the command line to run, and with `show` shows it, for VS Code
@@ -96,6 +102,9 @@ pub(super) const STEPS: &str = "spellbook.steps";
 pub(super) const CHECK: &str = "spellbook.check";
 /// The status of a root: its steps in every sequence, and every root's progress (`steps.rs`).
 pub(super) const STATUS: &str = "spellbook.status";
+/// What to do next on a root (`steps.rs`). The editors do it themselves; the server's answer is
+/// for an editor that does not.
+pub(super) const NEXT: &str = "spellbook.next";
 
 /// Runs the tests for a place, a file, every test, the last run or its failures
 /// (`test_runs.rs`).
@@ -108,7 +117,7 @@ pub(super) const TEST_RESULTS: &str = "spellbook.testResults";
 pub(super) const TESTS_FOR: &str = "spellbook.testsFor";
 
 /// Every command the server runs, as the capabilities announce them.
-const COMMANDS: [&str; 14] = [
+const COMMANDS: [&str; 15] = [
     GENERATORS,
     CHOICES,
     FORM,
@@ -119,6 +128,7 @@ const COMMANDS: [&str; 14] = [
     STEPS,
     CHECK,
     STATUS,
+    NEXT,
     TEST,
     TEST_STOP,
     TEST_RESULTS,
@@ -132,7 +142,7 @@ const INIT_NAMES_NO_REGION: &str =
 /// What an apply of an unknown, expired or already applied plan is told.
 const PLAN_GONE: &str = "that plan is gone (plans last ten minutes); make it again";
 
-/// The fourteen commands, and code actions (a finding's fixes, and what was read in an aggregate).
+/// The fifteen commands, and code actions (a finding's fixes, and what was read in an aggregate).
 pub(super) fn capabilities() -> ServerCapabilities {
     ServerCapabilities {
         code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
@@ -176,6 +186,7 @@ impl Server {
             STEPS => reply.send(self.steps(&wired, arguments)),
             CHECK => self.check(&wired, arguments, reply),
             STATUS => reply.send(self.status(&wired, arguments)),
+            NEXT => self.next(&wired, arguments, reply),
             TEST => self.test(&wired, arguments, reply),
             TEST_STOP => reply.send(Ok(self.test_stop())),
             TEST_RESULTS => reply.send(Ok(self.test_results(&wired))),
@@ -381,7 +392,7 @@ impl Server {
     ///
     /// Example: `["persistence", { "root": "Workout" }, true]` shows `run spellbook new
     /// persistence --set root=Workout`.
-    fn open_step(&self, arguments: &[Value]) -> Result<Value, ResponseError> {
+    pub(super) fn open_step(&self, arguments: &[Value]) -> Result<Value, ResponseError> {
         let generator = text_argument(arguments, 0)?;
         let given = given_argument(arguments, 1);
         let message = open_step_text(&generator, &given);

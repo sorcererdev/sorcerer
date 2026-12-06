@@ -17,19 +17,22 @@ use sorcerer_core::adapters::platform::paths::canonical;
 use sorcerer_core::adapters::trust_list::TrustList;
 use sorcerer_lsp::uri_of;
 use spellbook::adapters::lsp::{ServerConfig, serve};
+use spellbook::domain::record::OpenHole;
 use spellbook::domain::step_status::Trusted;
 use spellbook::ports::clock::Clock;
+use spellbook::ports::holes_store::HolesStore;
 use spellbook::ports::sequences::Sequences;
 use spellbook::usecases::sequence_status::sequence_status;
 use support::{
     CATALOG_EXERCISE_PATH, CATALOG_EXERCISE_RS, CLOSE_TABLE_PATH, CLOSE_TABLE_TEST,
-    CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_FILE, PEEK_TOML, PEEK_TXT, PlanRig, ROWS_PATH,
-    ROWS_RS, STOW_FILE, TEMPLATE_PATH, TWO_ROOTS_PATH, TWO_ROOTS_RS, WORKOUT_RECORD,
-    WORKOUT_RECORD_PATH, WORKOUT_RS, bistro_project, bistro_rs_project, bistro_rs_with_regions,
-    bistro_with_listing, bistro_with_the_fix, kept_project, model_project,
-    model_project_with_hundreds_of_roots, model_project_with_peek, model_project_with_stash,
-    model_project_with_stow, model_project_with_verbs, stash_checked_by, test_cache,
-    use_corpus_rules, vendored_project, wired_at, workout_record_with, write_file, write_generator,
+    CLOSE_TABLE_TEST_PATH, EXERCISE_REPO_PATH, PEEK_FILE, PlanRig, ROWS_PATH, ROWS_RS, STOW_FILE,
+    TEMPLATE_PATH, TWO_ROOTS_PATH, TWO_ROOTS_RS, VERB_TXT, VERBS_TOML, WORKOUT_RECORD,
+    WORKOUT_RECORD_PATH, WORKOUT_RS, WORKOUT_TEST_FILE, bistro_project, bistro_rs_project,
+    bistro_rs_with_regions, bistro_with_listing, bistro_with_the_fix, kept_project, model_project,
+    model_project_with_hand_stash, model_project_with_hundreds_of_roots, model_project_with_peek,
+    model_project_with_stash, model_project_with_stow, model_project_with_verbs, stash_checked_by,
+    test_cache, use_corpus_rules, vendored_project, wired_at, workout_record_with, write_file,
+    write_generator,
 };
 use tempfile::TempDir;
 
@@ -308,7 +311,7 @@ fn is_publish_for(message: &Message, uri: &str) -> bool {
 
 // ---- Task B1: the skeleton ----
 
-const COMMANDS: [&str; 14] = [
+const COMMANDS: [&str; 15] = [
     "spellbook.generators",
     "spellbook.choices",
     "spellbook.form",
@@ -319,6 +322,7 @@ const COMMANDS: [&str; 14] = [
     "spellbook.steps",
     "spellbook.check",
     "spellbook.status",
+    "spellbook.next",
     "spellbook.test",
     "spellbook.testStop",
     "spellbook.testResults",
@@ -2980,9 +2984,8 @@ fn form_stop_for_a_reference_without_repository() {
 // ---- the next step over a root ----
 
 #[test]
-fn code_action_offers_each_root_generator_for_the_root() {
-    let dir = model_project_with_stow();
-    write_generator(dir.path(), "peek", PEEK_TOML, &[("peek.txt.dt", PEEK_TXT)]);
+fn the_lightbulb_puts_the_next_step_first() {
+    let dir = model_project_with_stash();
     let s = served(dir.path());
     let actions = code_actions(&s, WORKOUT, 12);
     let titles: Vec<&str> = actions
@@ -2992,11 +2995,13 @@ fn code_action_offers_each_root_generator_for_the_root() {
     assert_eq!(
         titles,
         [
+            "Stash: step 1 of 2 \u{b7} next: Peek",
             "Spellbook: what I read in Workout",
-            "Spellbook: Peek for Workout",
-            "Spellbook: Stow for Workout",
+            "Stash: Stow for Workout (step 2 of 2) \u{b7} waits for step 1",
         ]
     );
+    assert_eq!(actions[0]["command"]["command"], "spellbook.next");
+    assert_eq!(actions[0]["command"]["arguments"], json!(["Workout"]));
     assert_eq!(actions[2]["kind"], "");
     assert_eq!(actions[2]["command"]["command"], "spellbook.open");
     assert_eq!(
@@ -3004,6 +3009,45 @@ fn code_action_offers_each_root_generator_for_the_root() {
         json!(["stow", { "root": "Workout" }, true])
     );
 
+    // as the sequence moves on, the suffix follows and the form of the next step is left out
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let titles = action_titles(&s, WORKOUT);
+    assert_eq!(
+        titles,
+        [
+            "Stash: 1 of 2 done \u{b7} next: Stow",
+            "Spellbook: what I read in Workout",
+            "Stash: Peek for Workout (step 1 of 2) \u{b7} done",
+        ]
+    );
+    s.stop();
+}
+
+#[test]
+fn a_generator_outside_any_sequence_keeps_its_title() {
+    let dir = model_project_with_stash();
+    write_generator(
+        dir.path(),
+        "verbs",
+        VERBS_TOML,
+        &[("verb.txt.dt", VERB_TXT)],
+    );
+    let s = served(dir.path());
+    let titles = action_titles(&s, WORKOUT);
+    assert_eq!(
+        titles.last().map(String::as_str),
+        Some("Spellbook: Verbs for Workout")
+    );
+    assert_eq!(titles.len(), 4, "{titles:?}");
+    s.stop();
+}
+
+#[test]
+fn code_action_offers_each_root_generator_for_the_root() {
+    let dir = model_project_with_stash();
+    let s = served(dir.path());
+    let actions = code_actions(&s, WORKOUT, 12);
+    assert_eq!(actions[2]["command"]["command"], "spellbook.open");
     // VS Code has no command of its own: the server says what to run
     let reply = s.command(
         "spellbook.open",
@@ -3026,6 +3070,98 @@ fn code_action_offers_each_root_generator_for_the_root() {
         note.params["message"],
         "run spellbook new stow --set root=Workout"
     );
+    s.stop();
+}
+
+/// The message the server showed the editor last (`window/showMessage`).
+fn shown_message(s: &Served) -> String {
+    let shown = s
+        .wait_for(
+            WAIT,
+            |m| matches!(m, Message::Notification(n) if n.method == "window/showMessage"),
+        )
+        .expect("a message shown");
+    let Message::Notification(note) = shown else {
+        unreachable!()
+    };
+    note.params["message"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn the_server_answers_next_for_every_kind() {
+    // a form: the command line, shown
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    let s = served(dir.path());
+    let reply = s.command("spellbook.next", json!(["Workout"]));
+    assert_eq!(
+        reply["message"],
+        "run spellbook new stow --set root=Workout"
+    );
+    assert_eq!(
+        shown_message(&s),
+        "run spellbook new stow --set root=Workout"
+    );
+
+    // the status, as one message and as the reply
+    let reply = s.command("spellbook.next", json!(["Workout", "status"]));
+    assert_eq!(reply["status"]["root"], "Workout", "{reply}");
+    assert!(shown_message(&s).starts_with("workouts \u{b7} Workout"));
+
+    // a root that does not read
+    let reply = s.command("spellbook.next", json!(["Nope"]));
+    assert!(reply["stop"].as_str().unwrap().contains("Nope"), "{reply}");
+    s.stop();
+
+    // a hole: the file, with the hole's place selected
+    let dir = model_project_with_stash();
+    write_file(dir.path(), PEEK_FILE, "workout\n");
+    write_file(dir.path(), STOW_FILE, "workouts: id\nrows: TODO_BODY\n");
+    wired_at(dir.path())
+        .holes
+        .replace(vec![OpenHole {
+            generation: "g1".into(),
+            generator: "stow".into(),
+            file: STOW_FILE.into(),
+            line: 2,
+            name: "body".into(),
+            kind: "block".into(),
+            instruction: "fill it".into(),
+            guide: None,
+            placeholder: "TODO_BODY".into(),
+            edges: String::new(),
+            frame: Vec::new(),
+        }])
+        .unwrap();
+    let s = served(dir.path());
+    let reply = s.command("spellbook.next", json!(["Workout"]));
+    assert_eq!(reply, json!({}));
+    let shown = s.shown_document();
+    assert_eq!(shown["uri"], s.uri(STOW_FILE));
+    let at = json!({ "line": 1, "character": 6 });
+    assert_eq!(shown["selection"], json!({ "start": at, "end": at }));
+    s.stop();
+
+    // a check in an untrusted project: said, and none started
+    let dir = model_project_with_hand_stash(&passing_check());
+    write_file(dir.path(), WORKOUT_TEST_FILE, "// tests\n");
+    let s = served(dir.path());
+    let said = "the checks run only in a trusted project: run \"spellbook trust\" in it";
+    for _ in 0..2 {
+        let reply = s.command("spellbook.next", json!(["Workout"]));
+        assert_eq!(reply["message"], said, "{reply}");
+        assert_eq!(shown_message(&s), said);
+    }
+    s.stop();
+
+    // a check in a trusted one: run as `spellbook.check` runs it
+    let dir = model_project_with_hand_stash(&passing_check());
+    write_file(dir.path(), WORKOUT_TEST_FILE, "// tests\n");
+    let s = served(dir.path());
+    spellbook::adapters::sequence_dir::trust_checks(&s.trust, &vendored_project(&s.root)).unwrap();
+    let reply = s.command("spellbook.next", json!(["Workout"]));
+    assert_eq!(reply["trusted"], true, "{reply}");
+    assert_eq!(reply["steps"][0]["status"], "done", "{reply}");
     s.stop();
 }
 

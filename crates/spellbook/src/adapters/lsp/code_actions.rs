@@ -28,7 +28,7 @@ use sorcerer_core::domain::paths::forward_slashes;
 use sorcerer_core::domain::project::Project;
 
 use super::Server;
-use super::commands::{MODEL, OPEN, TEST, TESTS_FOR, invalid};
+use super::commands::{MODEL, NEXT, OPEN, TEST, TESTS_FOR, invalid};
 use super::findings::finding_mark;
 use super::project_paths::project_relative;
 use crate::adapters::checking::Checking;
@@ -37,9 +37,8 @@ use crate::adapters::sequence_dir::checks_trusted;
 use crate::adapters::wiring::Wired;
 use crate::domain::aggregate::NotAnAggregate;
 use crate::domain::finding::{Finding, is_kept_by_sync};
-use crate::domain::generator::Generator;
 use crate::domain::model_conventions::ModelConventions;
-use crate::domain::step_status::Trusted;
+use crate::domain::step_status::{Enter, RootStatus, StepWithHoles, Trusted};
 use crate::ports::generators::Generators;
 use crate::usecases::find_aggregates::{RootInFile, is_under_roots, root_in_file};
 use crate::usecases::fixes_for::{FixOffer, built_in_fix_offer, fixes_for};
@@ -135,8 +134,8 @@ impl Server {
     }
 
     /// "What I read" in the aggregate of a file `roots` matches, or "why it is not read as an
-    /// aggregate", read from the files as the editor has them; for an aggregate, then each step
-    /// over its root.
+    /// aggregate", read from the files as the editor has them; for an aggregate, the next step
+    /// before it and the sequence's steps after it.
     fn model_actions_of(
         &self,
         wired: &Wired,
@@ -148,11 +147,16 @@ impl Server {
         let Some(read) = root_in_file(&view, &wired.shapes, conventions, file) else {
             return Vec::new();
         };
-        let steps = match &read {
-            Ok(root) => step_actions(wired, &root.name),
-            Err(_) => Vec::new(),
+        let Ok(root) = &read else {
+            return vec![model_action(file, read)];
         };
-        std::iter::once(model_action(file, read))
+        let Some((_, status)) = self.status_of_root_file(wired, file) else {
+            return vec![model_action(file, read)];
+        };
+        let next = next_action(&status);
+        let steps = step_actions(wired, &root.name, &status);
+        next.into_iter()
+            .chain(std::iter::once(model_action(file, read)))
             .chain(steps)
             .collect()
     }
@@ -202,36 +206,64 @@ fn model_action(file: &Path, read: Result<RootInFile, NotAnAggregate>) -> CodeAc
     })
 }
 
-/// Each generator that takes a root, in the order the generator picker lists them, as an action
-/// that opens its form with this root given: `Spellbook: Persistence for Workout`.
-fn step_actions(wired: &Wired, root: &str) -> Vec<CodeActionOrCommand> {
-    wired
+/// What to do next on the root: the status's sentence, running `spellbook.next` for the root.
+/// None when the status names no next step.
+fn next_action(status: &RootStatus) -> Option<CodeActionOrCommand> {
+    let (next, root) = (status.next.as_ref()?, status.root.as_ref()?);
+    Some(command_action(&next.text, NEXT, json!(root)))
+}
+
+/// The steps over a root, after the next action and what was read: each step of each flow with
+/// a generator, in the flows' order, with where it stands (`Stash: Stow for Workout (step 2 of 2)
+/// · waits for step 1`), the step the next action opens as a form left out; then each
+/// generator that takes a root and is no flow's step, as `Spellbook: Verbs for Workout`.
+fn step_actions(wired: &Wired, root: &str, status: &RootStatus) -> Vec<CodeActionOrCommand> {
+    let given = status.root.as_deref().unwrap_or(root);
+    let opened_by_next = match status.next.as_ref().map(|next| &next.action) {
+        Some(Enter::Form { generator, .. }) => Some(generator.as_str()),
+        _ => None,
+    };
+    let in_flows = status.flows.iter().flat_map(|flow| {
+        let total = flow.steps.len();
+        flow.steps.iter().filter_map(move |step| {
+            let generator = step.generator.as_deref()?;
+            let is_next = step.status != "done" && opened_by_next == Some(generator);
+            let title = flow_step_title(&flow.name, step, root, total);
+            (!is_next).then(|| open_action(&title, generator, &flow.input, given))
+        })
+    });
+    let outside_flows = wired
         .generators
         .all()
         .into_iter()
         .flatten()
+        .filter(|generator| !is_step_of_a_flow(status, &generator.id))
         .filter_map(|generator| {
             let (input, _) = generator.inputs.iter().find(|(_, input)| input.is_root())?;
-            Some(step_action(&generator, input, root))
-        })
-        .collect()
+            let title = step_title(&generator.name, root);
+            Some(open_action(&title, &generator.id, input, given))
+        });
+    in_flows.chain(outside_flows).collect()
+}
+
+fn is_step_of_a_flow(status: &RootStatus, generator: &str) -> bool {
+    status
+        .flows
+        .iter()
+        .flat_map(|flow| &flow.steps)
+        .any(|step| step.generator.as_deref() == Some(generator))
 }
 
 /// One step: `spellbook.open [generator, { <root input>: root }, true]`; the `true` asks the
 /// server, when the editor sends it there, to show the command line.
-fn step_action(generator: &Generator, input: &str, root: &str) -> CodeActionOrCommand {
-    let title = step_title(&generator.name, root);
+fn open_action(title: &str, generator: &str, input: &str, root: &str) -> CodeActionOrCommand {
     CodeActionOrCommand::CodeAction(CodeAction {
-        title: title.clone(),
+        title: title.to_string(),
         kind: Some(CodeActionKind::EMPTY),
         command: Some(Command {
-            title,
+            title: title.to_string(),
             command: OPEN.into(),
-            arguments: Some(vec![
-                json!(generator.id),
-                json!({ input: root }),
-                json!(true),
-            ]),
+            arguments: Some(vec![json!(generator), json!({ input: root }), json!(true)]),
         }),
         ..CodeAction::default()
     })
@@ -259,6 +291,23 @@ pub(super) const GO_TO_THE_CODE: &str = "spellbook: Go to the code";
 
 fn step_title(generator: &str, root: &str) -> String {
     format!("Spellbook: {generator} for {root}")
+}
+
+/// `Stash: Stow for Workout (step 2 of 2) · waits for step 1`; a done step ends ` · done`, one
+/// that is neither done nor waiting ends after the number.
+fn flow_step_title(flow: &str, step: &StepWithHoles, root: &str, total: usize) -> String {
+    let name = &step.name;
+    let number = step.number;
+    let state = match step.status {
+        "done" => " \u{b7} done".to_string(),
+        "waits" => step
+            .notes
+            .first()
+            .map(|waits| format!(" \u{b7} {waits}"))
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    format!("{flow}: {name} for {root} (step {number} of {total}){state}")
 }
 
 fn what_i_read_title(root: &str) -> String {
