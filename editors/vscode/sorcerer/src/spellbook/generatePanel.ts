@@ -69,6 +69,8 @@ export class GenerateWindow implements vscode.Disposable {
     this.open?.close();
     const generators = await generatorsOf(request);
     if (!generators) return undefined;
+    // another run may have opened its window while this one asked for the generators
+    this.open?.close();
     const window = new OpenWindow(this.context, this.previews, request, generators);
     this.open = window;
     const end = await window.ended;

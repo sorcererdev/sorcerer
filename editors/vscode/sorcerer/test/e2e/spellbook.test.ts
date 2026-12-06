@@ -293,6 +293,20 @@ describe('spellbook', () => {
     await vscode.commands.executeCommand('leaveSnippet');
   });
 
+  it('two_news_at_once_open_one_window', async () => {
+    // a second Generate… while the first still asks for the generators (Enter twice in the
+    // status view): the later one wins, and the first window is closed
+    const first = vscode.commands.executeCommand('spellbook.new', { generator: 'command' });
+    const second = vscode.commands.executeCommand('spellbook.new', { generator: 'command' });
+    assert.equal(await first, undefined, 'the first window was closed by the second');
+    await api.generate.settled();
+    const windows = vscode.window.tabGroups.all.flatMap(group => group.tabs)
+      .filter(tab => tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('sorcerer.generate'));
+    assert.equal(windows.length, 1);
+    await api.generate.post({ close: true });
+    await second;
+  });
+
   it('esc_right_after_apply_still_finishes_the_apply', async () => {
     const done = vscode.commands.executeCommand('spellbook.new', { generator: 'command', inputs: { command: 'hold_table' } });
     await api.generate.settled();
