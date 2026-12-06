@@ -134,6 +134,11 @@ thread.
   `serve::abilities_of`); it answers whether it was sent, so the product falls back to a
   standard message (`say`, `show_document`) for any other editor. `handles(method)` asks the
   same without sending.
+- `refresh_code_lenses()`: `workspace/codeLens/refresh`, which asks the editor to ask for its
+  code lenses again. Sent only to an editor that announced `workspace.codeLens.refreshSupport`
+  (`Abilities::code_lens_refresh`, read in `serve::abilities_of`); to any other it does nothing.
+  The reply is ignored. Spellbook calls it after a save, after an apply, and when a check starts
+  and when it ends, so the lens over a root shows `checking…` and then the new next step.
 - `say(kind, text)`: `window/showMessage`, every time (an answer to what the person just did).
 - `say_once(key, kind, text)`: `window/showMessage`, at most once per key for the life of the
   server; answers whether it was sent.

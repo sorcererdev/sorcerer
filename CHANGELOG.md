@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+A root's own line says what to do next, and a start says it begins a sequence.
+
+### spellbook
+
+- **A code lens over a root says what is next.** In the file of an aggregate the root's line
+  carries `Aggregate: 1 of 4 done · next: Persistence` (and a second lens, `steps`). The words
+  come from the sequence's names, with no model call. `spellbook.status` gains `next { text, do }`
+  for the root shown, and a new command, `spellbook.next [root]`, does it: for an editor with no
+  handler of its own, the server shows the command line for a form, opens the file or the hole,
+  runs the check (only in a trusted project) or says the sentence. The server asks the editor to
+  redraw its lenses after a save, an apply, and when a check starts and ends, only if the editor
+  says it takes that request. The lens is drawn in Neovim with sorcerer.nvim 0.17; VS Code draws
+  it, and a click does the step, with the 0.17 extension.
+- **The lightbulb knows the sequence.** In an aggregate's file the next step comes first, then
+  `what I read`, then each step with where it stands (`Aggregate: Service for Workout (step 3 of
+  4) · waits for step 2`), then the generators that are in no sequence.
+- **A start says it starts a sequence.** `spellbook list` and the generator list say `starts
+  Aggregate (4 steps)` or `Aggregate step 2`; a start's plan opens with `This starts Aggregate: 4
+  steps. After this: …`, and after the apply `Workout starts Aggregate (4 steps). Next: Domain
+  model.` is said.
+
 ## 0.16.3 — 2026-12-05
 
 Fixes from the demo dry run: lackey changes only its own files whole, conjure works on any line and follows `conjure:` notes, claims are re-checked when their code changes.
