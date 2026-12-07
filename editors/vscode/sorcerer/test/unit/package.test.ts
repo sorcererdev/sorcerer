@@ -72,9 +72,9 @@ const OLD_COMMAND_IDS = [
 ];
 
 // every chord of the four separate extensions' manifests, by command, except `ctrl+m u` (see
-// ctrl_m_u_is_bound_once); each was bound in an editor only, except the ones marked `false`, which
-// had no condition
-const OLD_CHORDS: [string, string[], boolean?][] = [
+// ctrl_m_u_is_bound_once); each was bound in an editor only, except the one with its own
+// condition (it had none, and now keeps out of the terminal: ctrl_m_reaches_the_shell_in_the_terminal)
+const OLD_CHORDS: [string, string[], string?][] = [
   ['scry.keys.why', ['ctrl+m w', 'ctrl+m s w']],
   ['scry.keys.review', ['ctrl+m s r']],
   ['scry.keys.dismiss', ['ctrl+m s x']],
@@ -103,7 +103,7 @@ const OLD_CHORDS: [string, string[], boolean?][] = [
   ['lackey.keys.openAnswer', ['ctrl+m l o']],
   ['lackey.keys.dismiss', ['ctrl+m l x']],
   ['lackey.keys.label', ['ctrl+m l l']],
-  ['lackey.task.show', ['ctrl+m l t'], false],
+  ['lackey.task.show', ['ctrl+m l t'], '!terminalFocus'],
 ];
 
 const UNDO_IDS = ['conjure.keys.undoLast', 'spellbook.undoLast', 'lackey.keys.undoLast'];
@@ -134,9 +134,18 @@ test('ctrl_m_u_is_bound_once', () => {
 });
 
 test('every_chord_of_the_four_old_manifests_is_bound_to_the_same_command', () => {
-  for (const [command, keys, inEditorOnly = true] of OLD_CHORDS) {
-    assert.deepEqual(bindings(command), keys.map(key => (inEditorOnly ? { command, key, when: 'editorTextFocus' } : { command, key })), command);
+  for (const [command, keys, when = 'editorTextFocus'] of OLD_CHORDS) {
+    assert.deepEqual(bindings(command), keys.map(key => ({ command, key, when })), command);
   }
+});
+
+test('ctrl_m_reaches_the_shell_in_the_terminal', () => {
+  // with terminal.integrated.allowChords (on by default) a chord that may apply in the terminal
+  // takes its first key there, and ctrl+m (Enter) would never reach the shell
+  const inTerminal = keybindings.filter((k: { key: string; when?: string }) => k.key.startsWith('ctrl+m ')
+    && !(k.when ?? '').includes('editorTextFocus') && !(k.when ?? '').includes('!terminalFocus') && !(k.when ?? '').includes('focusedView')
+    && !(k.when ?? '').includes('activeWebviewPanelId'));
+  assert.deepEqual(inTerminal, []);
 });
 
 test('no_chord_is_bound_twice_in_an_editor', () => {
@@ -225,7 +234,7 @@ test('the_task_view_lives_in_the_sorcerer_container', () => {
   assert.equal(views.explorer, undefined);
   assert.deepEqual(manifest.contributes.viewsContainers.activitybar, [{ id: 'sorcerer', title: 'Sorcerer', icon: 'media/sorcerer.svg' }]);
   assert.deepEqual(views.sorcerer.map((view: { id: string }) => view.id), ['sorcerer.spellbookStatus', 'lackey.task']);
-  assert.deepEqual(bindings('lackey.task.show'), [{ command: 'lackey.task.show', key: 'ctrl+m l t' }]);
+  assert.deepEqual(bindings('lackey.task.show'), [{ command: 'lackey.task.show', key: 'ctrl+m l t', when: '!terminalFocus' }]);
   const names = commands.map((c: { command: string }) => c.command);
   for (const wanted of ['show', 'open', 'goToQuestion', 'diff', 'save', 'saveAll', 'journal', 'stop']) {
     assert.ok(names.includes(`lackey.task.${wanted}`), wanted);
@@ -274,10 +283,8 @@ test('check_the_setup_is_a_command_in_the_palette', () => {
   assert.ok(!menus.commandPalette.some((m: { command: string }) => m.command === 'sorcerer.checkSetup'));
 });
 
-test('ctrl_m_m_and_ctrl_m_b_m_show_the_status', () => {
-  for (const key of ['ctrl+m m', 'ctrl+m b m']) {
-    assert.ok(bindings('sorcerer.status.show').some(k => k.key === key), key);
-  }
+test('ctrl_m_m_and_ctrl_m_b_m_show_the_status_from_anywhere_but_the_terminal', () => {
+  assert.deepEqual(bindings('sorcerer.status.show'), ['ctrl+m m', 'ctrl+m b m'].map(key => ({ command: 'sorcerer.status.show', key, when: '!terminalFocus' })));
   assert.ok(commands.some((c: { command: string }) => c.command === 'sorcerer.status.show'));
 });
 

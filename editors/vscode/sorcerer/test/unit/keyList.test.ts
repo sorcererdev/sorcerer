@@ -96,3 +96,9 @@ test('a_key_with_its_own_mac_chord_shows_that_one_on_macos', () => {
   assert.equal((apply('linux') as { label: string }).label, 'ctrl+s');
   assert.equal((apply('win32') as { label: string }).label, 'ctrl+s');
 });
+
+test('a_key_kept_out_of_the_terminal_says_no_place', () => {
+  // `!terminalFocus` keeps ctrl+m for the shell; the key works everywhere else
+  const shown = keyListItems(manifest, 'linux').find(item => 'label' in item && item.label === 'ctrl+m m');
+  assert.deepEqual(shown, { label: 'ctrl+m m', description: 'Show the spellbook status', command: 'sorcerer.status.show' });
+});

@@ -68,6 +68,10 @@ A root's own line says what to do next, and a start says it begins a sequence.
   root, `n` starts a new root and `Shift+R` asks again. The single-letter keys act only while the
   view has the focus (not in its find box), and then win over the tree's type-to-find. It asks again after a save, an
   apply, and a check.
+- **`ctrl+m` in the integrated terminal is the shell's Enter again.** `ctrl+m l t` (lackey's task
+  view) had no condition, so with VS Code's `terminal.integrated.allowChords` (on by default) the
+  terminal took `ctrl+m` as the start of a chord; it and the new `ctrl+m m` now work anywhere but
+  the terminal.
 - **One extension, Sorcerer (`sorcererdev.sorcerer`), in place of four.** Scry, Conjure,
   Spellbook and Lackey are one extension now, on the Marketplace and on Open VSX. The four old
   ones update to empty extensions that depend on Sorcerer, so it is installed with them; they run

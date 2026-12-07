@@ -66,11 +66,12 @@ function lastWord(id: string): string {
   return (name.match(/[A-Z]?[a-z0-9]+/g)?.pop() ?? name).toLowerCase();
 }
 
-// whereText says where a key works, from its `when`: nothing for a key that works in any editor.
+// whereText says where a key works, from its `when`: nothing for a key that works in any editor,
+// or anywhere but the terminal (which keeps ctrl+m for its shell).
 //
 // Example: `focusedView == 'sorcerer.spellbookStatus'` is `in the status view`.
 function whereText(when: string | undefined): string {
-  if (when === undefined || when === 'editorTextFocus') return '';
+  if (when === undefined || when === 'editorTextFocus' || when === '!terminalFocus') return '';
   if (when.includes(RESULTS_SCHEME)) return 'in the test results';
   if (when.includes(`activeWebviewPanelId == '${GENERATOR_WINDOW}'`)) return 'in the generator window';
   const view = /(?:focusedView|view) == '?([\w.]+)'?/.exec(when)?.[1];

@@ -3649,8 +3649,9 @@ pick opens at its line. `ctrl+m b s` is **spellbook: Sync regions**, and `ctrl+m
 last change when spellbook made it (VS Code's own undo in each file the plan changed, while it is
 still that file's last edit; see [Editors](editor.md#keys)).
 
-The chords work while the cursor is in an editor (`when: editorTextFocus`): in the integrated
-terminal `ctrl+m` is Enter. On macOS `ctrl` is the Control key. On Windows and Linux `ctrl+m` is
+The chords work while the cursor is in an editor (`when: editorTextFocus`); `ctrl+m m` and
+`ctrl+m b m` work anywhere but the integrated terminal. In the terminal `ctrl+m` is Enter, sent
+to the shell. On macOS `ctrl` is the Control key. On Windows and Linux `ctrl+m` is
 VS Code's own "Toggle Tab Key Moves Focus", which it no longer does as the first key of a chord;
 to keep it, or for other keys, rebind in Keyboard Shortcuts or `keybindings.json`, for example
 `{ "key": "ctrl+alt+n", "command": "spellbook.new", "when": "editorTextFocus" }`.

@@ -236,7 +236,9 @@ what a line offers.
   `sorcerer.status.*` keys are spellbook's; general, scry, conjure, spellbook, lackey; a key acting
   in the `spellbook-tests` document is spellbook's) in manifest order, labelled with its `mac`
   chord on macOS where it has one, with the command's title and, from a `when` that limits it
-  (`focusedView == …`, the results document), where it works;
+  (`focusedView == …`, the results document), where it works (`!terminalFocus`, on the chords that
+  work outside an editor, says nothing: it only keeps `ctrl+m` for the terminal's shell, which
+  `terminal.integrated.allowChords` would otherwise take as a chord's first key);
   `src/keyListCommand.ts` shows it in a quick pick, and later keys appear with no code.
   `sorcerer.checkSetup` is `src/setupCheckCommand.ts`: for each tool `setupHeaderText` says the
   binary or why none runs, and `doctorRuns` (`src/shared/setupCheck.ts`, pure) names the
