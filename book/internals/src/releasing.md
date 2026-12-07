@@ -99,7 +99,10 @@ The files:
   stands. A version a registry already holds counts as published (`--skip-duplicate`: vsce 4.1.1
   and ovsx 1.4.0 say so and exit 0), so a re-run after a half-done publish ("Re-run failed jobs",
   or a run by hand with `packages` empty) passes over what each registry took the first time and
-  publishes the rest, stubs included.
+  publishes the rest, stubs included. ovsx counts a version as already there only when Open
+  VSX's refusal ends in `is already published.`; should Open VSX word it otherwise, the re-run
+  fails on Open VSX for sorcerer and holds its stubs back there (nothing is published wrong):
+  publish the stubs alone by hand, `registries=openvsx` with `packages=scry,conjure,spellbook,lackey`.
   **Publishing again by hand:** `gh workflow run publish-vscode.yml -f tag=v<version> -f
   packages=<comma list> -f registries=openvsx` (`packages` from `sorcerer,scry,conjure,spellbook,lackey`,
   empty for every one the tag has; `registries` is `openvsx`, `marketplace` or `both`). It checks
@@ -141,15 +144,24 @@ three hours). So `host`'s "Create GitHub Release" runs `scripts/publish-github-r
    run left, so nobody sees it, and the extension's download offer does not find it, before every
    file is on it;
 2. it uploads the files one at a time (`curl` to the release's `upload_url`, so it can read the
-   answer's headers), two seconds apart, passing over a file the release already has whole and
-   deleting one a failed upload left half-made;
+   answer's headers, with a time limit of 5 minutes plus a second for each 100 KiB), two seconds
+   apart. A file the release already has with the same content is passed over: same name, size
+   and sha256, the asset's `digest` (`sha256:<hex>`, which the releases API gives for each asset).
+   Any other asset of that name is deleted and the file sent again: one a failed upload left
+   half-made, one GitHub kept no digest for, and one whose content differs;
 3. a 403 or 429 for a rate limit waits as long as GitHub says, then sends the file again, for as
    long as GitHub keeps saying wait: its `Retry-After`; else, with `x-ratelimit-remaining: 0`,
    until `x-ratelimit-reset`; else a minute, doubling for each wait of that file, at most 15
-   minutes. No file is given up on while it is only rate limited (the job's own time limit, six
-   hours, is the end);
-4. any other refusal stops it with exit 1 (`::error::<file> was refused …`) and leaves the
-   draft: "Re-run failed jobs" goes on from the files already there;
+   minutes. A server error (5xx) or no answer (a dropped connection, or the upload's time limit:
+   curl's `000`) waits the same minute, doubling, then the half-made asset is deleted and the
+   file sent again. No file is given up on while it is only rate limited or failing on GitHub's
+   side (the job's own time limit, six hours, is the end);
+4. any other refusal (a 4xx that is no rate limit) stops it with exit 1 (`::error::<file> was
+   refused …`) and leaves the draft. A re-run goes on from the draft: "Re-run failed jobs" uses
+   the first attempt's files, so it sends only what is missing; "Re-run all jobs" builds the
+   files again, and each one whose content changed (an archive built anew, and its `.sha256`,
+   whose size is the same whatever the hash) replaces the draft's, so archive and checksum
+   always agree;
 5. with every file on it, `gh release edit --draft=false`, with `--latest` unless it is a
    prerelease, since the README's install lines download from the latest release.
 

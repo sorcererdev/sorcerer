@@ -5,11 +5,16 @@
 #
 # 1. the release is made as a draft, or the draft an earlier run left is taken up: nobody sees it,
 #    and the extension's download offer does not find it, until every file is on it;
-# 2. the files go up one at a time, two seconds apart; a file the release already has whole (a
-#    re-run) is passed over, and one a failed upload left half-made is deleted and sent again;
+# 2. the files go up one at a time, two seconds apart; a file the release already has with the
+#    same content (a re-run: GitHub's sha256 `digest` of the asset is the file's) is passed over,
+#    and any other of that name (half-made by a failed upload, built again by "Re-run all jobs",
+#    or with no digest) is deleted and the file sent again;
 # 3. a refusal for a rate limit waits as long as GitHub says and sends the file again, for as long
 #    as GitHub keeps saying wait (its `Retry-After`; else, with no request left, until its
 #    `x-ratelimit-reset`; else a minute, doubling for each wait of that file, at most 15 minutes);
+#    a server error (5xx) or no answer (a dropped connection, or the upload's time limit) is
+#    waited out the same way, a minute doubling, and the file sent again after its half-made
+#    asset is deleted: no file is given up on;
 # 4. any other refusal stops the script with exit 1 and leaves the draft as it is, so running the
 #    step again goes on from there;
 # 5. once every file is on it, the release is published, and marked latest unless it is a
@@ -34,7 +39,8 @@ main() {
   local release assets upload_url file
   draft_made_or_found || exit 1
   release=$(gh release view "$tag" --json databaseId,uploadUrl) || exit 1
-  assets=$(assets_of "$(jq -r .databaseId <<<"$release")") || exit 1
+  release_id=$(jq -r .databaseId <<<"$release")
+  assets=$(assets_of) || exit 1
   upload_url=$(jq -r '.uploadUrl | sub("\\{.*"; "")' <<<"$release")
   for file in "$folder"/*; do
     if already_there "$file" "$assets"; then continue; fi
@@ -51,47 +57,72 @@ draft_made_or_found() {
     --title "$ANNOUNCEMENT_TITLE" --notes-file "$notes"
 }
 
-# assets_of prints one line per file the release has: name, size, state (`uploaded` once whole)
-# and id, tab-separated. --paginate prints one array a page, which jq reads one after the other.
+# assets_of prints one line per file the release has: name, size, state (`uploaded` once whole),
+# id and digest (`sha256:<hex>`; empty for an asset GitHub kept none for), tab-separated.
+# --paginate prints one array a page, which jq reads one after the other.
 assets_of() {
-  gh api --paginate "$api/releases/$1/assets?per_page=100" | jq -r '.[] | [.name, .size, .state, .id] | @tsv'
+  gh api --paginate "$api/releases/$release_id/assets?per_page=100" | jq -r '.[] | [.name, .size, .state, .id, .digest] | @tsv'
 }
 
+# already_there says whether the release has this file whole and with the same content: the same
+# size and sha256 digest. An asset with no digest is not trusted (it is sent again).
 already_there() {
-  awk -F '\t' -v name="$(basename "$1")" -v size="$(size_of "$1")" \
-    '$1 == name && $2 == size && $3 == "uploaded" { found = 1 } END { exit !found }' <<<"$2"
+  awk -F '\t' -v name="$(basename "$1")" -v size="$(size_of "$1")" -v digest="sha256:$(sha256_of "$1")" \
+    '$1 == name && $2 == size && $3 == "uploaded" && $5 == digest { found = 1 } END { exit !found }' <<<"$2"
 }
 
 # half_made_removed deletes the release's file of that name that is not this one whole; GitHub
 # refuses an upload whose name the release already has, even half-made.
 half_made_removed() {
   local id
-  for id in $(awk -F '\t' -v name="$(basename "$1")" '$1 == name { print $4 }' <<<"$2"); do
-    gh api -X DELETE "$api/releases/assets/$id" || return 1
-  done
+  while read -r id; do
+    gh api -X DELETE "$api/releases/assets/$id" < /dev/null || return 1
+  done < <(awk -F '\t' -v name="$(basename "$1")" '$1 == name { print $4 }' <<<"$2")
 }
 
-# sent_until_taken sends the file until GitHub takes it, waiting out each rate limit; the third
-# argument is how many times this file has waited already.
+# sent_until_taken sends the file until GitHub takes it, waiting out each rate limit, server
+# error and lost answer (after which the half-made asset is deleted); the third argument is how
+# many times this file has waited already.
 sent_until_taken() {
   local status wait
   status=$(send "$1" "$2")
   case "$status" in 2??) return 0 ;; esac
-  if ! wait=$(rate_limit_wait "$status" "$3"); then
+  if ! wait=$(wait_before_sending_again "$status" "$3"); then
     refused_text "$1" "$status"
     return 1
   fi
   waiting_text "$1" "$status" "$wait"
   sleep "$wait"
+  if is_server_failure "$status"; then half_made_removed "$1" "$(assets_of)" || return 1; fi
   sent_until_taken "$1" "$2" $(( $3 + 1 ))
 }
 
 # send uploads the file and prints the HTTP status (000 when no answer came), keeping the answer's
-# headers and body in $work for rate_limit_wait.
+# headers and body in $work for rate_limit_wait. The upload may take 5 minutes plus a second for
+# each 100 KiB (a slow link is still done in time; a stalled one does not hold the job for hours).
 send() {
   curl -sS -X POST -D "$work/headers" -o "$work/body" -w '%{http_code}' \
+    --max-time $(( 300 + $(size_of "$1") / 102400 )) \
     -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
     --data-binary "@$1" "$2?name=$(jq -rn --arg name "$(basename "$1")" '$name | @uri')"
+}
+
+# wait_before_sending_again prints how many seconds to wait before sending again: a server error
+# or no answer waits a minute, doubling (see doubling_wait); a rate limit as rate_limit_wait says.
+# It fails for any other refusal.
+wait_before_sending_again() {
+  if is_server_failure "$1"; then doubling_wait "$2"; else rate_limit_wait "$1" "$2"; fi
+}
+
+# is_server_failure says whether the upload failed on GitHub's side or on the way: a 5xx, or 000
+# (no answer came).
+is_server_failure() {
+  case "$1" in 000 | 5??) return 0 ;; *) return 1 ;; esac
+}
+
+# doubling_wait is a minute, doubling for each wait of that file (the argument), at most 15 minutes.
+doubling_wait() {
+  if [ "$1" -ge 4 ]; then echo 900; else echo $(( 60 << $1 )); fi
 }
 
 # rate_limit_wait prints how many seconds to wait before sending again, as GitHub's guidance for
@@ -110,7 +141,7 @@ rate_limit_wait() {
   elif [ "$remaining" = 0 ] && is_seconds "$reset"; then
     echo $(( reset > now ? reset - now : 1 ))
   elif [ "$1" = 429 ] || grep -q -i 'rate limit' "$work/body"; then
-    if [ "$2" -ge 4 ]; then echo 900; else echo $(( 60 << $2 )); fi
+    doubling_wait "$2"
   else
     return 1
   fi
@@ -128,12 +159,18 @@ size_of() {
   wc -c < "$1" | tr -d ' '
 }
 
+sha256_of() {
+  if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{ print $1 }'
+}
+
 release_published() {
   if [ -n "$PRERELEASE_FLAG" ]; then gh release edit "$tag" --draft=false; else gh release edit "$tag" --draft=false --latest; fi
 }
 
 waiting_text() {
-  echo "$(basename "$1"): rate limited (HTTP $2); sending it again in $3 s"
+  local why="rate limited"
+  if [ "$2" = 000 ]; then why="no answer"; elif is_server_failure "$2"; then why="server error"; fi
+  echo "$(basename "$1"): $why (HTTP $2); sending it again in $3 s"
 }
 
 refused_text() {

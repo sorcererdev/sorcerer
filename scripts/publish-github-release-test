@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Tests scripts/publish-github-release with stand-ins for gh, curl and sleep, which log each call.
 # The stand-in release lives in a folder: `exists` once created, one file per uploaded asset
-# (`<id> <name> <size> <state>`). The stand-in upload answers the next line of $STATE/answers
-# that names its file: `<file> retry-after <seconds>` (403 with Retry-After), `<file> reset
-# <seconds>` (429, no requests left until that many seconds from now), `<file> secondary` (403
-# "secondary rate limit" with no header), `<file> forbidden` (403 that is no rate limit), or
-# `<file> broken` (500, leaving a half-made asset as GitHub does); a file with no line is taken.
+# (`<id> <name> <size> <state> <digest>`, the digest `-` for none, as an asset uploaded before
+# GitHub kept digests). The stand-in upload answers the next line of $STATE/answers that names
+# its file: `<file> retry-after <seconds>` (403 with Retry-After), `<file> reset <seconds>` (429,
+# no requests left until that many seconds from now), `<file> secondary` (403 "secondary rate
+# limit" with no header), `<file> forbidden` (403 that is no rate limit), `<file> broken` (500,
+# leaving a half-made asset as GitHub does) or `<file> dropped` (no answer: curl prints 000 and
+# fails); a file with no line is taken.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 script="$here/publish-github-release"
@@ -23,7 +25,8 @@ case "$1 $2" in
   "release create") touch "$STATE/exists" ;;
   "release edit") ;;
   "api --paginate")
-    jq -R -n '[inputs | split(" ") | {id: (.[0] | tonumber), name: .[1], size: (.[2] | tonumber), state: .[3]}]' \
+    jq -R -n '[inputs | split(" ") | {id: (.[0] | tonumber), name: .[1], size: (.[2] | tonumber), state: .[3],
+      digest: (if .[4] == "-" then null else .[4] end)}]' \
       < <(cat "$STATE"/asset-* 2> /dev/null || true) ;;
   "api -X")
     id=${4##*/}
@@ -34,11 +37,13 @@ FAKE
 
 cat > "$d/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
+digest() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{ print $1 }'; }
 while [ $# -gt 0 ]; do
   case "$1" in
     -D) headers=$2; shift ;;
     -o) body=$2; shift ;;
     --data-binary) file=${2#@}; shift ;;
+    --max-time) echo "max-time $2" >> "$LOG"; shift ;;
     -w | -H | -X) shift ;;
     -*) ;;
     *) url=$1 ;;
@@ -60,8 +65,9 @@ case "${2:-}" in
   reset) printf 'x-ratelimit-remaining: 0\r\nx-ratelimit-reset: %s\r\n' "$(( $(date +%s) + $3 ))" > "$headers"; echo '{"message":"API rate limit exceeded"}' > "$body"; printf 429 ;;
   secondary) echo '{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}' > "$body"; printf 403 ;;
   forbidden) echo '{"message":"Resource not accessible by integration"}' > "$body"; printf 403 ;;
-  broken) echo "$id $name 1 new" > "$STATE/asset-$id"; echo '{"message":"Server Error"}' > "$body"; printf 500 ;;
-  *) echo "$id $name $(wc -c < "$file" | tr -d ' ') uploaded" > "$STATE/asset-$id"; echo '{}' > "$body"; printf 201 ;;
+  broken) echo "$id $name 1 new -" > "$STATE/asset-$id"; echo '{"message":"Server Error"}' > "$body"; printf 500 ;;
+  dropped) printf 000; echo "curl: (56) Recv failure: Connection reset by peer" >&2; exit 56 ;;
+  *) echo "$id $name $(wc -c < "$file" | tr -d ' ') uploaded sha256:$(digest "$file")" > "$STATE/asset-$id"; echo '{}' > "$body"; printf 201 ;;
 esac
 FAKE
 
@@ -120,12 +126,37 @@ grep -q 'release create' "$LOG" && fail "the re-run made a second release"
 grep -q -x 'upload a.tar.gz' "$LOG" && fail "the re-run sent a file the release has"
 [ "$(uploaded)" = "a.tar.gz b.tar.gz c.so " ] || fail "the re-run did not finish: $(uploaded)"
 
-fresh; answers "a.tar.gz broken"
-expect "a server error" 1
-[ "$(cat "$STATE"/asset-* | awk '$4 == "new"' | wc -l | tr -d ' ')" = 1 ] || fail "no half-made asset to clean up"
-expect "the re-run removes the half-made asset" 0
-grep -q '^gh api -X DELETE repos/o/r/releases/assets/' "$LOG" || fail "the half-made asset was not deleted"
+fresh; answers "a.tar.gz broken" "a.tar.gz broken"
+expect "a server error is sent again" 0
+[ "$(grep '^sleep' "$LOG" | grep -v -x 'sleep 2' | tr '\n' ' ')" = "sleep 60 sleep 120 " ] || fail "not a minute, doubling"
+[ "$(grep -c '^gh api -X DELETE repos/o/r/releases/assets/' "$LOG")" = 2 ] || fail "the half-made assets were not deleted"
+[ "$(uploaded)" = "a.tar.gz b.tar.gz c.so " ] || fail "a file was dropped: $(uploaded)"
+[ "$(cat "$STATE"/asset-* | awk '$4 != "uploaded"' | wc -l | tr -d ' ')" = 0 ] || fail "a half-made asset is left"
+
+fresh; answers "b.tar.gz dropped"
+expect "a dropped connection is sent again" 0
+grep -q -x 'sleep 60' "$LOG" || fail "did not wait before sending again"
+[ "$(uploaded)" = "a.tar.gz b.tar.gz c.so " ] || fail "a file was dropped: $(uploaded)"
+grep -q '^max-time [0-9][0-9]*$' "$LOG" || fail "an upload has no time limit"
+
+fresh; mkdir -p "$STATE"; touch "$STATE/exists"; echo "9 a.tar.gz 1 new -" > "$STATE/asset-9"
+expect "a run takes up a draft and removes its half-made asset" 0
+grep -q -x 'gh api -X DELETE repos/o/r/releases/assets/9' "$LOG" || fail "the half-made asset was not deleted"
 [ "$(uploaded)" = "a.tar.gz b.tar.gz c.so " ] || fail "the re-run did not finish: $(uploaded)"
+
+# "Re-run all jobs" builds the files again while the first attempt's draft is there: a file of the
+# same size but other content (every .sha256 file has the same size) is replaced, as is one
+# GitHub kept no digest for; a file whose digest matches is passed over
+fresh; mkdir -p "$STATE"; touch "$STATE/exists"
+size=$(wc -c < "$d/files/a.tar.gz" | tr -d ' ')
+echo "11 a.tar.gz $size uploaded sha256:0000000000000000000000000000000000000000000000000000000000000000" > "$STATE/asset-11"
+echo "12 b.tar.gz $(wc -c < "$d/files/b.tar.gz" | tr -d ' ') uploaded -" > "$STATE/asset-12"
+expect "a re-run whose files were built again" 0
+grep -q -x 'gh api -X DELETE repos/o/r/releases/assets/11' "$LOG" || fail "an asset of the same size and other content was kept"
+grep -q -x 'gh api -X DELETE repos/o/r/releases/assets/12' "$LOG" || fail "an asset with no digest was trusted"
+[ "$(uploaded)" = "a.tar.gz b.tar.gz c.so " ] || fail "the re-run did not finish: $(uploaded)"
+expect "a re-run with every file there" 0
+grep -q '^upload ' "$LOG" && fail "a file whose digest matches was sent again"
 
 fresh; PRERELEASE_FLAG=--prerelease expect "a prerelease" 0
 grep -q '^gh release create v1.0.0 --draft --target abc --prerelease' "$LOG" || fail "not made a prerelease"
