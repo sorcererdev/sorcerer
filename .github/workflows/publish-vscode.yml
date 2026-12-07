@@ -5,8 +5,10 @@
 # 0.17.0 (the Marketplace's `sorcerer` is another publisher's), and scripts/publish-vscode passes
 # over it on the Marketplace with a notice. Called by the
 # generated release.yml after the release is announced (dist-workspace.toml,
-# `post-announce-jobs`), so a missing token fails here alone. Every .vsix is attached to the
-# GitHub release first, for VS Code forks, so a failed publish does not stop that.
+# `post-announce-jobs`), so a missing token fails here alone. Sorcerer Tools' .vsix is attached to
+# the GitHub release first, for VS Code forks, so a failed publish does not stop that. The stubs'
+# are not: a stub only means something through a registry, and `sorcerer-<version>.vsix` was the
+# real extension in 0.17.0, so from 0.17.1 that name must not be an empty stub on a release.
 #
 # One package's failure does not stop the others: each loop goes on and its step fails at the
 # end. Sorcerer Tools goes first, because each stub depends on it, and a registry where it did not
@@ -96,10 +98,17 @@ jobs:
       # CI's vscode job packs with the same script, so this step has run before any release
       - name: Package
         run: scripts/pack-vscode
-      - name: Attach the .vsix files to the release
+      # only sorcerer-tools' .vsix; a run for the stubs alone (or one where it did not pack) has
+      # nothing to attach, and goes on to publish what it has
+      - name: Attach the Sorcerer Tools .vsix to the release
         id: attach
         if: ${{ !cancelled() && steps.choose.outcome == 'success' }}
-        run: gh release upload "$TAG" "$VSIX"/*/*.vsix --clobber
+        run: |
+          if compgen -G "$VSIX/sorcerer-tools/*.vsix" > /dev/null; then
+            gh release upload "$TAG" "$VSIX"/sorcerer-tools/*.vsix --clobber
+          else
+            echo "::notice::no sorcerer-tools .vsix in this run: nothing to attach"
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Marketplace

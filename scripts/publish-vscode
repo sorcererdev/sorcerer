@@ -2,7 +2,7 @@
 # Publishes the packed VS Code packages to one registry, for .github/workflows/publish-vscode.yml.
 # Usage: publish-vscode marketplace|openvsx
 #
-# Reads PACKAGES (the packages in the order they publish, sorcerer-tools first), VSIX (each
+# Reads PACKAGES (the packages to publish; sorcerer-tools goes first whatever its place), VSIX (each
 # package's .vsix in $VSIX/<package>/, as scripts/pack-vscode writes it; a package with no .vsix
 # in its folder did not pack and is passed over), VSCE and OVSX (the programs) and VSCE_PAT or
 # OVSX_PAT.
@@ -35,7 +35,7 @@ EXTENSION=sorcerer-tools
 main() {
   local failed=0 extension_there name
   extension_there=$(extension_there_at_start)
-  for name in $PACKAGES; do
+  for name in $(in_publish_order); do
     if ! taken_here "$name"; then
       say_notice "$name is published on Open VSX only"
     elif [ "$name" != "$EXTENSION" ] && [ "$extension_there" = no ]; then
@@ -52,6 +52,18 @@ main() {
     fi
   done
   exit $failed
+}
+
+# in_publish_order is PACKAGES with sorcerer-tools first: each stub depends on it, so a stub must
+# never reach a registry before the extension's own publish there has said whether it went.
+#
+# Example: PACKAGES="scry sorcerer-tools sorcerer" gives `sorcerer-tools scry sorcerer`.
+in_publish_order() {
+  local name
+  case " $PACKAGES " in *" $EXTENSION "*) echo "$EXTENSION" ;; esac
+  for name in $PACKAGES; do
+    if [ "$name" != "$EXTENSION" ]; then echo "$name"; fi
+  done
 }
 
 # yes when sorcerer-tools is chosen (its own publish, first, decides), else whether the registry

@@ -19,14 +19,15 @@ The VS Code extension is renamed **Sorcerer Tools** (`sorcererdev.sorcerer-tools
 >   ones. Installed 0.17.0 from the release's `.vsix`? Uninstall it and install
 >   `sorcererdev.sorcerer-tools`.
 > - **Nothing else changes:** settings stay `sorcerer.<tool>.…` (and the old names are still read),
->   and keys and command ids are the same. A program Sorcerer 0.17.0 downloaded is not carried
->   over, so Sorcerer Tools offers 0.17.1's download afresh.
+>   and keys and command ids are the same. A program Sorcerer 0.17.0 downloaded is not used; as
+>   with any update, a tool set to `on` is offered 0.17.1's download. The old copy can be deleted
+>   from VS Code's `globalStorage/sorcererdev.sorcerer/` folder.
 
 ### VS Code
 
-- **Sorcerer 0.17.0 still running is told once and left alone.** Until its update and a reload it
-  holds every key and command, so Sorcerer Tools starts none of the four tools beside it (VS Code
-  refuses a command registered twice) and says once: `Sorcerer: Sorcerer 0.17.0
+- **Sorcerer 0.17.0 still running is left alone, and told once in each window.** Until its update
+  and a reload it holds every key and command, so Sorcerer Tools starts none of the four tools
+  beside it (VS Code refuses a command registered twice) and says, once each time a window opens: `Sorcerer: Sorcerer 0.17.0
   (sorcererdev.sorcerer) is still running; update or uninstall it, then reload the window, so
   scry, conjure, spellbook and lackey do not run twice.` An old tool extension still running now
   says the same (`update or uninstall it`).

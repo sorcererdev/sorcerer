@@ -81,13 +81,18 @@ The files:
   Marketplace passes over it with a notice (`::notice::Marketplace: sorcerer is published on Open
   VSX only`), which is no failure. It runs `npm ci` in
   `editors/vscode/sorcerer` and uses that lockfile's `vsce` and `ovsx` (a pinned devDependency)
-  for every package. "Choose the packages" lists them, sorcerer-tools first, and fails before anything
+  for every package. "Choose the packages" lists them, sorcerer-tools first (`scripts/publish-vscode`
+  also publishes it first whatever order it is given, `in_publish_order`), and fails before anything
   is packed on a name the tag does not have or a package whose `version` is not the tag's. Then
   `scripts/pack-vscode` packs each into a folder of its own, `$VSIX/<package>/`, which it makes
   first (vsce takes `--out` for a folder only when the folder exists; a package that does not pack
   leaves its folder with no `.vsix`, which `scripts/publish-vscode` reads as "did not pack"), and
-  every `.vsix` is attached to the release (`gh release upload --clobber`) before any publish, so
-  VS Code forks always get them. Then `scripts/publish-vscode marketplace` (`vsce publish
+  Sorcerer Tools' `.vsix` alone, `sorcerer-tools-<version>.vsix`, is attached to the release
+  (`gh release upload --clobber`) before any publish, so VS Code forks always get it. The stubs'
+  are not attached: a stub only means something through a registry, and `sorcerer-<version>.vsix`
+  was the real extension on the 0.17.0 release, so that name must not become an empty stub. A run
+  with no sorcerer-tools `.vsix` (the stubs alone, or it did not pack) attaches nothing and says
+  so. Then `scripts/publish-vscode marketplace` (`vsce publish
   --skip-duplicate --packagePath … -p $VSCE_PAT`, the Marketplace, publisher `sorcererdev`) and
   `scripts/publish-vscode openvsx` (`ovsx publish --skip-duplicate … -p $OVSX_PAT`, Open VSX, namespace `sorcererdev`, created once with `npx ovsx create-namespace`)
   publish each package. One package's failure does not stop the others: the script says it
@@ -98,8 +103,8 @@ The files:
   (a run for the stubs alone), the stubs go only if the registry already lists it (`vsce show
   sorcererdev.sorcerer-tools --json` with at least one version: without `--json`, `vsce show`
   exits 0 for an extension the Marketplace lacks; or Open VSX's `api/sorcererdev/sorcerer-tools`). `scripts/publish-vscode-test` runs both scripts over
-  stand-ins for `vsce` and `ovsx` (CI runs it); its `vsce` treats `--out` as vsce 4.1.1 does. The attach runs after a failed pack, with the
-  packages that packed, but not when choosing failed; the publishes need the attach. The two
+  stand-ins for `vsce` and `ovsx` (CI runs it); its `vsce` treats `--out` as vsce 4.1.1 does. The attach runs after a failed pack, but not
+  when choosing failed; the publishes need the attach. The two
   secrets are `VSCE_PAT` and `OVSX_PAT`; a missing one fails this job alone and the release
   stands. A version a registry already holds counts as published (`--skip-duplicate`: vsce 4.1.1
   and ovsx 1.4.0 say so and exit 0), so a re-run after a half-done publish ("Re-run failed jobs",

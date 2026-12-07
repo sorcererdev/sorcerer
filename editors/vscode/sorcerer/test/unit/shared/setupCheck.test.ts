@@ -26,5 +26,5 @@ test('a_tool_off_or_blocked_says_why_in_one_line', () => {
   assert.equal(setupHeaderText('conjure', undefined, 'skip'), 'conjure: off, or not installed (set sorcerer.conjure.enabled to "on" to be offered its download)');
   assert.equal(setupHeaderText('spellbook', undefined, 'offerDownload'), 'spellbook: not found; its download is offered');
   assert.equal(setupHeaderText('scry', '/usr/local/bin/scry', 'blockedByOldExtension'),
-    'scry: not started, the old "Scry" extension is still running (uninstall it)');
+    'scry: not started, the old "Scry" extension is still running (update or uninstall it)');
 });

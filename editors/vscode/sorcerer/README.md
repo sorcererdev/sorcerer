@@ -23,6 +23,9 @@ whose old extension is installed is set to `on`. An old extension that still run
 updated) keeps its tool from starting here, and a warning offers to uninstall it. Each old
 extension updates to an empty one that depends on this one and runs nothing: you can leave it, or
 uninstall it, and this extension stays.
+It also replaces Sorcerer 0.17.0 (`sorcererdev.sorcerer`, on Open VSX only), its name before the
+Marketplace refused it: that one updates to an empty extension too, and while 0.17.0 still runs
+this extension starts nothing beside it and says so once in each window.
 `ctrl+m u` is one chord now: it undoes the last change, whichever tool made it, and the next
 `ctrl+m u` the change of the tool before it.
 

@@ -51,7 +51,7 @@ const NOTHING_STARTED: SorcererTestApi = { undoSaid: () => [] };
 //    start; one whose old extension still runs starts nothing (its commands would be registered
 //    twice);
 // 6. each command of a tool that is off or not installed says so, and how to turn it on; a
-//    blocked tool's ids new in Sorcerer say to uninstall the old extension (see
+//    blocked tool's ids new in Sorcerer Tools say to update or uninstall the old extension (see
 //    notStartedCommands).
 //
 // `ctrl+m u` (`sorcerer.undoLast`, and the old ids of the tools whose old extension does not run;
@@ -100,6 +100,28 @@ async function turnOnToolsOfOldExtensionsOnce(context: vscode.ExtensionContext):
   }
 }
 
+// sayOldExtensionsRunning says, once for each old extension that still runs, which tools it keeps
+// from starting here (see oldExtensionsToTell).
+function sayOldExtensionsRunning(running: Record<Tool, OldExtension | undefined>): void {
+  for (const { old, tools } of oldExtensionsToTell(running)) void sayOldExtensionRunning(old, tools);
+}
+
+// sayOldExtensionRunning says that the old extension still runs, with a button that uninstalls
+// it. The installed copy may already be the retired stub, its update waiting for a reload; the
+// stub only depends on this extension (it is no pack, whose members VS Code would uninstall with
+// it), so uninstalling it leaves Sorcerer Tools installed. VS Code refuses to uninstall an
+// extension another one depends on (Sorcerer 0.17.0 while its tool stubs of 0.17.0 are still
+// there), and that refusal is said rather than lost.
+async function sayOldExtensionRunning(old: OldExtension, tools: Tool[]): Promise<void> {
+  const answer = await vscode.window.showWarningMessage(oldExtensionRunningText(old, tools), UNINSTALL);
+  if (answer !== UNINSTALL) return;
+  try {
+    await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', old.id);
+  } catch (err) {
+    void vscode.window.showErrorMessage(notUninstalledText(old, err));
+  }
+}
+
 // binaryOf is the tool's binary: `sorcerer.<tool>.path` (or its old name), else the first found
 // of the usual places (see candidates), the last being where this extension downloads its own
 // version; undefined when there is none.
@@ -119,21 +141,6 @@ function enabledOf(tool: Tool): Enabled {
 function startsHere(plan: { tool: Tool; start: Start }[], tool: Tool): boolean {
   const start = plan.find(step => step.tool === tool)?.start;
   return start === 'run' || start === 'offerDownload';
-}
-
-// sayOldExtensionsRunning says, once for each old extension that still runs, which tools it keeps
-// from starting here (see oldExtensionsToTell).
-function sayOldExtensionsRunning(old: Record<Tool, OldExtension | undefined>): void {
-  for (const { old: extension, tools } of oldExtensionsToTell(old)) void sayOldExtensionRunning(extension, tools);
-}
-
-// sayOldExtensionRunning says that the old extension still runs, with a button that uninstalls
-// it. The installed copy may already be the retired stub, its update waiting for a reload; the
-// stub only depends on this extension (it is no pack, whose members VS Code would uninstall with
-// it), so uninstalling it leaves Sorcerer Tools installed.
-async function sayOldExtensionRunning(old: OldExtension, tools: Tool[]): Promise<void> {
-  const answer = await vscode.window.showWarningMessage(oldExtensionRunningText(old, tools), UNINSTALL);
-  if (answer === UNINSTALL) await vscode.commands.executeCommand('workbench.extensions.uninstallExtension', old.id);
 }
 
 // startedStep carries out one step of the plan and gives the hooks of the tool it started: a
@@ -177,6 +184,11 @@ function registerNotStarted(context: vscode.ExtensionContext, commands: { tool: 
 // the ids of every command this extension's manifest contributes
 function contributedCommands(context: vscode.ExtensionContext): string[] {
   return (context.extension.packageJSON.contributes.commands as { command: string }[]).map(contributed => contributed.command);
+}
+
+// `Sorcerer: Sorcerer 0.17.0 (sorcererdev.sorcerer) was not uninstalled (…); uninstall it from the Extensions view.`
+function notUninstalledText(old: OldExtension, err: unknown): string {
+  return `Sorcerer: ${old.name} was not uninstalled (${errorText(err)}); uninstall it from the Extensions view.`;
 }
 
 function didNotStartText(tool: Tool, err: unknown): string {

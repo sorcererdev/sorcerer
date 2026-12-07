@@ -155,7 +155,7 @@ test('a_blocked_tool_answers_only_the_ids_new_in_sorcerer', () => {
   assert.ok(!answered.some(stand => stand.command.startsWith('spellbook.')), "the old extension's and its server's ids");
   assert.ok(answered.every(stand => stand.start === 'blockedByOldExtension'));
   assert.equal(blockedText('spellbook'),
-    'Sorcerer: spellbook does not run here while the old "Spellbook" extension does; uninstall that extension, then reload the window.');
+    'Sorcerer: spellbook does not run here while the old "Spellbook" extension does; update or uninstall that extension, then reload the window.');
 });
 
 test('the_answer_says_why_the_tool_is_not_running_and_how_to_turn_it_on', () => {

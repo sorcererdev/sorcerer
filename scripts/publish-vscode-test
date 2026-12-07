@@ -102,5 +102,11 @@ PACKAGES="sorcerer" expect "the sorcerer stub alone, by hand, on the Marketplace
 PACKAGES="sorcerer-tools sorcerer" REFUSE="sorcerer-tools" expect "sorcerer-tools refused on Open VSX: the sorcerer stub waits" 1 openvsx
 [ "$(published)" = 1 ] || { echo "FAIL: the sorcerer stub went without sorcerer-tools: $(cat "$LOG")"; exit 1; }
 
+# sorcerer-tools publishes first whatever order PACKAGES has, so a refused one holds every stub back
+PACKAGES="scry sorcerer-tools conjure" expect "sorcerer-tools goes first from any order" 0 marketplace
+grep '^publish' "$LOG" | head -1 | grep -q 'sorcerer-tools-1.0.0.vsix' || { echo "FAIL: sorcerer-tools did not publish first: $(cat "$LOG")"; exit 1; }
+PACKAGES="scry sorcerer-tools" REFUSE="sorcerer-tools" expect "sorcerer-tools listed after a stub and refused: no stub goes" 1 marketplace
+[ "$(published)" = 1 ] || { echo "FAIL: a stub published before sorcerer-tools was refused: $(cat "$LOG")"; exit 1; }
+
 PACKAGES="scry" expect "an unknown registry" 2 nowhere
 echo "pack-vscode, publish-vscode: ok"

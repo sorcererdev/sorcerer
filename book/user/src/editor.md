@@ -181,10 +181,10 @@ uninstall these first; VS Code does not uninstall an extension another one depen
   new name is set, at any level (user, workspace or folder), it wins. VS Code marks the old names
   as deprecated in the Settings editor. They are read until 0.19; move to the new names before
   then.
-- A program an old extension downloaded for you is not carried over: Sorcerer keeps its own, so
-  the first start offers that version's download again (a program on your PATH, or installed with
-  the installers or `cargo install`, is found as before).
-- The first time Sorcerer starts, it sets `sorcerer.<tool>.enabled` to `on` in your user settings
+- A program an old extension downloaded for you is not used: Sorcerer Tools keeps its own, so
+  with `sorcerer.<tool>.enabled` at `on` its first start offers its version's download (a program
+  on your PATH, or installed with the installers or `cargo install`, is found as before).
+- The first time Sorcerer Tools starts, it sets `sorcerer.<tool>.enabled` to `on` in your user settings
   for each tool whose old extension is installed (a value you set already is left alone), so a
   tool you used keeps running and offers its program if none is found. This happens once.
 - An old extension that has not yet updated still runs its tool. Sorcerer Tools then leaves that
@@ -193,8 +193,8 @@ uninstall these first; VS Code does not uninstall an extension another one depen
   window, so scry does not run twice.` Its **Uninstall** button removes the old one; update it
   instead and it becomes the empty extension. Reload, and Sorcerer Tools starts the tool. The
   warning shows each time a window opens or reloads until the old extension is gone. Meanwhile a
-  key new in Sorcerer for that tool (such as `ctrl+m m` for spellbook) says to uninstall the old
-  extension. The other tools start as usual.
+  key new in Sorcerer Tools for that tool (such as `ctrl+m m` for spellbook) says to update or
+  uninstall the old extension. The other tools start as usual.
 
 **Moving from Sorcerer 0.17.0.** 0.17.0 shipped the one extension as **Sorcerer**
 (`sorcererdev.sorcerer`), on Open VSX only: the Marketplace refused the name, which another
@@ -206,8 +206,12 @@ publisher holds. From 0.17.1 it is **Sorcerer Tools** (`sorcererdev.sorcerer-too
   there is nothing to move. If you installed 0.17.0 from the `.vsix` of the GitHub release,
   uninstall it and install Sorcerer Tools.
 - Your settings, keys and commands are the same: they are `sorcerer.<tool>.…` in both.
-- A program Sorcerer 0.17.0 downloaded for you is not carried over: Sorcerer Tools keeps its own,
-  so the first start offers the download of 0.17.1's again.
+- A program Sorcerer 0.17.0 downloaded for you is not used. Each version downloads its own program
+  anyway (into `bin/<version>/` of its storage), so this is no more than any update does: with
+  `sorcerer.<tool>.enabled` at `on`, Sorcerer Tools offers 0.17.1's download; at `whenInstalled`
+  a tool whose program is found nowhere else does not start until you set it to `on` or install
+  the program. The old copy stays in VS Code's `globalStorage/sorcererdev.sorcerer/` folder (the
+  stub keeps that id installed, so VS Code does not clear it); you can delete that folder.
 - While Sorcerer 0.17.0 still runs (before its update and a reload), it holds every key and
   command, so Sorcerer Tools starts none of the four tools and registers nothing, and says so
   once each time a window opens: `Sorcerer: Sorcerer 0.17.0 (sorcererdev.sorcerer) is still
