@@ -270,13 +270,15 @@ function planIsCurrent(state: GenerateState): boolean {
 }
 
 // nextCall is the call due once a reply has come: the first edit that waited, else an Apply
-// that waited for this plan.
+// that waited for this plan. A waiting Apply whose plan stopped is dropped and the stop kept:
+// its sentence and Make the plan again are shown (only an Apply the person presses on a stop
+// asks for the plan again).
 export function nextCall(state: GenerateState, here: string | null): { state: GenerateState; call?: ServerCall } {
   if (state.asked) return { state };
   const [first, ...rest] = state.unsent;
   if (first) return formEditCall({ ...state, unsent: rest }, first, here);
-  if (state.applyWanted && planIsCurrent(state)) return applied(state);
-  return { state };
+  if (!state.applyWanted || !planIsCurrent(state)) return { state };
+  return state.plan && 'stop' in state.plan ? { state: { ...state, applyWanted: false } } : applied(state);
 }
 
 // planDue says whether the form drawn has no plan yet: a generator is picked, its form did not

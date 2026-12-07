@@ -1869,7 +1869,8 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   on a plan that stopped (a plan's stop, or an apply's: the server keeps a plan ten minutes and
   hands it out once) applies nothing and forgets the plan and `planFor`, so the plan is due again;
   the panel's `handle` then asks it at once (`askPlanIfDue`), and the page's **Make the plan
-  again** is a `data-apply` button. The new plan is drawn, never applied by that Apply. While an
+  again** is a `data-apply` button. The new plan is drawn, never applied by that Apply. An Apply
+  that waited for a plan which then stops is dropped in `nextCall`, and the stop stays drawn. While an
   apply is out only the filter and the focus are taken. `viewModel(state)` is what the page draws
   (`follows <uses>` while an input is not in `edited`, the menu's `(none)` and `new…`, a root's
   `read.lines`, `Problem: …` or the help, the plan worded by `fileItems` in `plan.ts`), and

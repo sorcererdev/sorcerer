@@ -151,6 +151,36 @@ test('apply_on_a_plan_that_stopped_forgets_it_and_the_plan_is_due_again', () => 
   assert.deepEqual(callFor(shown, { apply: true }, HERE).call, { command: 'spellbook.apply', arguments: ['p2'] });
 });
 
+test('apply_pressed_before_a_plan_that_stops_shows_the_stop', () => {
+  // ctrl+s inside the plan's wait: the Apply waits, and the plan then stops
+  const waiting = callFor(drawn(), { apply: true }, HERE).state;
+  assert.equal(waiting.applyWanted, true);
+  const asked = planCall(waiting)!;
+  const stopped = afterReply(asked.state, asked.state.generation, { stop: 'a file there already' });
+  const next = nextCall(stopped, HERE);
+  assert.equal(next.call, undefined);
+  assert.deepEqual(viewModel(next.state).plan, { stop: 'a file there already' }, 'the sentence stays, with Make the plan again');
+  assert.equal(next.state.applyWanted, false);
+  assert.equal(planDue(next.state), false);
+});
+
+test('apply_pressed_again_before_a_plan_made_again_that_stops_shows_the_stop', () => {
+  // the plan expired at apply time; Apply asks it again and is pressed once more before it comes
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  const applying = callFor(planned, { apply: true }, HERE).state;
+  const gone = afterReply(applying, applying.generation, { stop: 'that plan is gone (plans last ten minutes); make it again' });
+  const again = callFor(gone, { apply: true }, HERE).state;
+  const replanning = planCall(again)!;
+  const waiting = callFor(replanning.state, { apply: true }, HERE).state;
+  assert.equal(waiting.applyWanted, true);
+  const stopped = afterReply(waiting, waiting.generation, { stop: 'a file changed since' });
+  const next = nextCall(stopped, HERE);
+  assert.equal(next.call, undefined);
+  assert.deepEqual(viewModel(next.state).plan, { stop: 'a file changed since' });
+  assert.equal(next.state.applyWanted, false);
+});
+
 test('closing_the_panel_while_an_apply_is_out_ends_the_window_with_the_apply', () => {
   const asked = planCall(drawn())!;
   const planned = afterReply(asked.state, asked.state.generation, PLAN);
