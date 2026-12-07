@@ -229,7 +229,8 @@ your settings under the old names still work (see [Editors](book/user/src/editor
 
 - **Which tools run.** `sorcerer.<tool>.enabled` (`sorcerer.scry.enabled`, …): `whenInstalled`,
   the default, runs each tool whose program is found and says nothing about the rest; `on` also
-  offers to download a missing program; `off` leaves the tool out.
+  offers to download a missing program; `off` leaves the tool out. A key of a tool that is not
+  running says why, and how to turn it on.
 - **Finding the program.** The extension looks for `scry`, `conjure`, `spellbook` and `lackey`
   in the setting `sorcerer.<tool>.path` (your user settings only), then on PATH, then
   `~/.cargo/bin` and `~/.local/bin`. With a tool `on` and no program found, it offers to

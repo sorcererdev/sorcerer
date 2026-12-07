@@ -456,7 +456,7 @@ line a finished task changed. The keys, the same letters as Neovim's:
 | `ctrl+m l x` | dismiss lackey's answer or verdict on the line |
 | `ctrl+m l r` | go to lackey's question, from any line |
 | `ctrl+m l l` | label what you wrote: the four labels, to pick one |
-| `ctrl+m l t` | the task view: the running task (or the last one still marked), from anywhere |
+| `ctrl+m l t` | the task view: the running task (or the last one still marked), from anywhere but the integrated terminal (where `ctrl+m` is the shell's Enter) |
 | `ctrl+m u` | undo the last change, when a lackey task made it |
 
 In the Command Palette they are under **lackey** (**lackey: Do this**). On macOS `ctrl` is the Control key. Change a binding in Keyboard Shortcuts (search
@@ -469,7 +469,8 @@ The **Lackey task** view sits in the **Sorcerer** side bar (the icon in the acti
 back) and is the VS Code counterpart of
 Neovim's task buffer: it shows one task, the one running or waiting, else the last that still has
 marks, and it follows the task as it works. `ctrl+m l t`, **lackey: Show the task** or a click
-on the status bar reveals it; with no task it says so (`lackey: no task`). It has five rows:
+on the status bar reveals it; with no task it says so (`lackey: no task`). The view is there only
+while lackey runs in the window. It has five rows:
 
 - the **header**: the task's title, then its state (`running`, `waiting for your answer`,
   `waiting for you`, `done`, `kept`, ...), its clock and its spend (`running · 4m12s · $0.61 of

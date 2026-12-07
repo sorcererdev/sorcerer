@@ -59,8 +59,8 @@ jobs:
       # PACKAGES: the chosen ones in the order they publish, sorcerer first; a name that is
       # not a package at this tag, or a package whose version is not the tag's, fails here,
       # before anything is packed. VSIX: each package's .vsix, in a folder of its own
-      # ($VSIX/<package>/). VSCE and OVSX: the extension's own vsce and ovsx (its lockfile pins
-      # them), which pack and publish every package.
+      # ($VSIX/<package>/, which scripts/pack-vscode makes). VSCE and OVSX: the extension's own
+      # vsce and ovsx (its lockfile pins them), which pack and publish every package.
       - name: Choose the packages
         id: choose
         env:
@@ -90,14 +90,9 @@ jobs:
             echo "VSCE=$bin/vsce"
             echo "OVSX=$bin/ovsx"
           } >> "$GITHUB_ENV"
+      # CI's vscode job packs with the same script, so this step has run before any release
       - name: Package
-        run: |
-          failed=0
-          for name in $PACKAGES; do
-            if [ "$name" = sorcerer ]; then dir=editors/vscode/sorcerer; else dir=editors/vscode/retired/$name; fi
-            (cd "$dir" && "$VSCE" package --no-dependencies --out "$VSIX/$name/") || { echo "::error::packing $name failed"; failed=1; }
-          done
-          exit $failed
+        run: scripts/pack-vscode
       - name: Attach the .vsix files to the release
         id: attach
         if: ${{ !cancelled() && steps.choose.outcome == 'success' }}

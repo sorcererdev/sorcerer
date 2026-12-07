@@ -2,7 +2,7 @@ import { relative, sep } from 'node:path';
 import * as vscode from 'vscode';
 import type { LanguageClient } from 'vscode-languageclient/node';
 import { folderHere } from './asker';
-import { afterApplyFromCode, type PendingCheck, pendingOf, saveSettlesStep } from './next';
+import { afterApplyFromCode, nextSupportOf, type PendingCheck, pendingOf, saveSettlesStep } from './next';
 import type { Server } from './newFlow';
 import { runEnter } from './statusActions';
 import { fileInHand, type Shown, type StatusPane } from './statusView';
@@ -25,7 +25,8 @@ export function registerNext(context: vscode.ExtensionContext, clientFor: (folde
 }
 
 // nextHere runs `spellbook.next` in the folder here:
-// 1. a server that does not list `spellbook.next` (before 0.17) is told it needs 0.17;
+// 1. a server still starting says so; one that does not list `spellbook.next` (before 0.17)
+//    is told it needs 0.17;
 // 2. the status of the root given, else of the file in hand, is asked (a stop is said);
 // 3. `what` `status` shows it; no next step says where the root stands; else the step's `do` runs;
 // 4. a form that began a step is remembered for the check.
@@ -34,7 +35,9 @@ async function nextHere(clientFor: (folder: vscode.WorkspaceFolder) => LanguageC
   if (!folder) return;
   const client = clientFor(folder);
   if (!client) return void vscode.window.showWarningMessage(notRunningText(folder));
-  if (!knowsNext(client)) return void vscode.window.showWarningMessage(needsNewerText());
+  const support = nextSupportOf(client.initializeResult);
+  if (support === 'starting') return void vscode.window.showWarningMessage(stillStartingText(folder));
+  if (support === 'older') return void vscode.window.showWarningMessage(needsNewerText());
   const server = pane.serverOf(folder);
   const status = server && await askedStatus(server, root ? [root, null] : [null, fileInHand(folder)], text => void vscode.window.showWarningMessage(text));
   if (!status) return;
@@ -58,11 +61,6 @@ async function doneFromCode(pane: StatusPane, remembered: RememberedChecks, show
   const reply = await runEnter(pane, shown, enter, { by: 'code' });
   const pending = reply && pendingOf(shown.reply, enter);
   if (pending) await remembered.began(shown.folder, pending);
-}
-
-// knowsNext says whether the server lists `spellbook.next` among its commands.
-function knowsNext(client: LanguageClient): boolean {
-  return client.initializeResult?.capabilities.executeCommandProvider?.commands?.includes('spellbook.next') ?? false;
 }
 
 // askedStatus is the reply of `spellbook.status`; undefined for a stop (said with `say`) or a
@@ -132,6 +130,11 @@ function keyOf(folder: vscode.WorkspaceFolder, root: string): string {
 // `spellbook: not running in bistro; see the Output channel "Spellbook"`
 function notRunningText(folder: vscode.WorkspaceFolder): string {
   return `spellbook: not running in ${folder.name}; see the Output channel "Spellbook"`;
+}
+
+// `spellbook: still starting in bistro; try again in a moment`
+function stillStartingText(folder: vscode.WorkspaceFolder): string {
+  return `spellbook: still starting in ${folder.name}; try again in a moment`;
 }
 
 function needsNewerText(): string {

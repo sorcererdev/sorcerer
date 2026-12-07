@@ -58,11 +58,14 @@ pub enum RowEdit {
 /// A change to a tables input, at a table's, a column's or a judgement's address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TableEdit {
-    /// The table or column at the address takes this name.
+    /// The table or column at the address takes this name. An empty name, or the name the
+    /// rules propose, is a put back.
     Rename { address: String, name: String },
-    /// The table or column at the address takes the name the rules propose again.
+    /// The table or column at the address takes the name the rules propose again, over a
+    /// rename given or one the record holds; twice gives the same as once.
     PutBack { address: String },
-    /// The judgement at the address is `inline` or `table`.
+    /// The judgement at the address is `inline` or `table`; any other value is a malformed
+    /// command. `inline` also drops the names given to the value's own table.
     Judge { address: String, value: String },
 }
 

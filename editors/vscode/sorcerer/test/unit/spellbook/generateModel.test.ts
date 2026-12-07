@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  afterReply, callFor, type FormInput, type GenerateState, nextCall, openOn, pageEventOf, planCall, planDue, startState, viewModel, windowOrPrompts,
+  afterReply, callFor, type FormInput, type GenerateState, nextCall, onPanelClosed, openOn, pageEventOf, planCall, planDue, plansNoLongerShown, startState, viewModel, windowOrPrompts,
 } from '../../../src/spellbook/generateModel';
 import type { PageEdit } from '../../../src/spellbook/generateEdits';
 import type { Plan } from '../../../src/spellbook/plan';
@@ -120,11 +120,91 @@ test('apply_before_the_plan_of_the_last_edit_waits_for_it_and_a_later_edit_drops
   assert.equal(again.applyWanted, false);
 });
 
-test('a_plan_that_stops_shows_its_sentence_and_apply_does_nothing', () => {
+test('a_plan_that_stops_shows_its_sentence_and_apply_applies_nothing_and_asks_again', () => {
   const asked = planCall(drawn())!;
   const stopped = afterReply(asked.state, asked.state.generation, { stop: 'Model is missing' });
   assert.deepEqual(viewModel(stopped).plan, { stop: 'Model is missing' });
-  assert.equal(callFor(stopped, { apply: true }, HERE).call, undefined);
+  assert.equal(planDue(stopped), false);
+  const again = callFor(stopped, { apply: true }, HERE);
+  assert.equal(again.call, undefined, 'nothing is applied');
+  assert.equal(viewModel(again.state).plan, undefined, 'the stop is forgotten');
+  assert.deepEqual(planCall(again.state)?.call, { command: 'spellbook.plan', arguments: ['command', { plural: 'tasks' }] });
+});
+
+test('apply_on_a_plan_that_stopped_forgets_it_and_the_plan_is_due_again', () => {
+  // the plan is shown, and the apply stops: the server no longer keeps the plan
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  const applying = callFor(planned, { apply: true }, HERE).state;
+  const gone = afterReply(applying, applying.generation, { stop: 'that plan is gone (plans last ten minutes); make it again' });
+  assert.deepEqual(viewModel(gone).plan, { stop: 'that plan is gone (plans last ten minutes); make it again' });
+  assert.equal(planDue(gone), false);
+  // Apply again asks for the plan, and applies nothing until the new plan is shown
+  const again = callFor(gone, { apply: true }, HERE);
+  assert.equal(again.call, undefined);
+  assert.equal(again.state.plan, undefined);
+  assert.equal(planDue(again.state), true);
+  const replanned = planCall(again.state)!;
+  assert.equal(replanned.call.command, 'spellbook.plan');
+  const shown = afterReply(replanned.state, replanned.state.generation, { ...PLAN, id: 'p2' });
+  assert.equal(nextCall(shown, HERE).call, undefined, 'the new plan is shown, not applied');
+  assert.deepEqual(callFor(shown, { apply: true }, HERE).call, { command: 'spellbook.apply', arguments: ['p2'] });
+});
+
+test('apply_pressed_before_a_plan_that_stops_shows_the_stop', () => {
+  // ctrl+s inside the plan's wait: the Apply waits, and the plan then stops
+  const waiting = callFor(drawn(), { apply: true }, HERE).state;
+  assert.equal(waiting.applyWanted, true);
+  const asked = planCall(waiting)!;
+  const stopped = afterReply(asked.state, asked.state.generation, { stop: 'a file there already' });
+  const next = nextCall(stopped, HERE);
+  assert.equal(next.call, undefined);
+  assert.deepEqual(viewModel(next.state).plan, { stop: 'a file there already' }, 'the sentence stays, with Make the plan again');
+  assert.equal(next.state.applyWanted, false);
+  assert.equal(planDue(next.state), false);
+});
+
+test('apply_pressed_again_before_a_plan_made_again_that_stops_shows_the_stop', () => {
+  // the plan expired at apply time; Apply asks it again and is pressed once more before it comes
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  const applying = callFor(planned, { apply: true }, HERE).state;
+  const gone = afterReply(applying, applying.generation, { stop: 'that plan is gone (plans last ten minutes); make it again' });
+  const again = callFor(gone, { apply: true }, HERE).state;
+  const replanning = planCall(again)!;
+  const waiting = callFor(replanning.state, { apply: true }, HERE).state;
+  assert.equal(waiting.applyWanted, true);
+  const stopped = afterReply(waiting, waiting.generation, { stop: 'a file changed since' });
+  const next = nextCall(stopped, HERE);
+  assert.equal(next.call, undefined);
+  assert.deepEqual(viewModel(next.state).plan, { stop: 'a file changed since' });
+  assert.equal(next.state.applyWanted, false);
+});
+
+test('closing_the_panel_while_an_apply_is_out_ends_the_window_with_the_apply', () => {
+  const asked = planCall(drawn())!;
+  const planned = afterReply(asked.state, asked.state.generation, PLAN);
+  assert.equal(onPanelClosed(planned), 'end now');
+  // the files are being written: what follows an apply (the hole session, the status, the
+  // refused files) still runs once the reply comes
+  const applying = callFor(planned, { apply: true }, HERE).state;
+  assert.equal(onPanelClosed(applying), 'end with the apply');
+});
+
+test('the_previews_of_a_plan_made_again_are_no_longer_shown', () => {
+  // a file of p1 was shown beside; a row is added and the plan is made again as p2
+  const asked = planCall(drawn())!;
+  const first = afterReply(asked.state, asked.state.generation, PLAN);
+  assert.deepEqual(plansNoLongerShown(first, ['p1']), []);
+  const edited = callFor(first, { edit: { input: 'model', text: 'task' } }, HERE).state;
+  assert.deepEqual(plansNoLongerShown(edited, ['p1']), [], 'kept while the new plan is being made');
+  const replied = afterReply(edited, edited.generation, formReply(GIVEN_1, [text('model', { value: 'task' })]));
+  const again = planCall(replied)!;
+  const second = afterReply(again.state, again.state.generation, { ...PLAN, id: 'p2' });
+  assert.deepEqual(plansNoLongerShown(second, ['p1', 'p2']), ['p1']);
+  // a plan that stopped shows no file
+  const stopped = afterReply(again.state, again.state.generation, { stop: 'Model is missing' });
+  assert.deepEqual(plansNoLongerShown(stopped, ['p1']), ['p1']);
 });
 
 test('the_plan_lists_each_file_as_the_plan_preview_words_it', () => {

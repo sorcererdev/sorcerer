@@ -713,7 +713,8 @@
       },
       {
         "command": "lackey.task.show",
-        "key": "ctrl+m l t"
+        "key": "ctrl+m l t",
+        "when": "!terminalFocus"
       },
       {
         "command": "sorcerer.undoLast",
@@ -763,36 +764,33 @@
       },
       {
         "command": "sorcerer.status.show",
-        "key": "ctrl+m m"
+        "key": "ctrl+m m",
+        "when": "!terminalFocus"
       },
       {
         "command": "sorcerer.status.show",
-        "key": "ctrl+m b m"
-      },
-      {
-        "command": "sorcerer.status.enter",
-        "key": "enter",
-        "when": "focusedView == 'sorcerer.spellbookStatus'"
+        "key": "ctrl+m b m",
+        "when": "!terminalFocus"
       },
       {
         "command": "sorcerer.status.check",
         "key": "r",
-        "when": "focusedView == 'sorcerer.spellbookStatus'"
+        "when": "focusedView == 'sorcerer.spellbookStatus' && !inputFocus"
       },
       {
         "command": "sorcerer.status.switchRoot",
         "key": "s",
-        "when": "focusedView == 'sorcerer.spellbookStatus'"
+        "when": "focusedView == 'sorcerer.spellbookStatus' && !inputFocus"
       },
       {
         "command": "sorcerer.status.newRoot",
         "key": "n",
-        "when": "focusedView == 'sorcerer.spellbookStatus'"
+        "when": "focusedView == 'sorcerer.spellbookStatus' && !inputFocus"
       },
       {
         "command": "sorcerer.status.refresh",
         "key": "shift+r",
-        "when": "focusedView == 'sorcerer.spellbookStatus'"
+        "when": "focusedView == 'sorcerer.spellbookStatus' && !inputFocus"
       }
     ],
     "menus": {
@@ -928,11 +926,13 @@
       "sorcerer": [
         {
           "id": "sorcerer.spellbookStatus",
-          "name": "Spellbook status"
+          "name": "Spellbook status",
+          "when": "sorcerer.spellbook.started"
         },
         {
           "id": "lackey.task",
-          "name": "Lackey task"
+          "name": "Lackey task",
+          "when": "sorcerer.lackey.started"
         }
       ]
     },

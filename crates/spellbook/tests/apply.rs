@@ -482,3 +482,120 @@ fn editing_the_rest_of_a_placeholders_line_keeps_the_hole_open() {
 fn wrapping_a_placeholders_line_keeps_the_hole_open() {
     assert_eq!(open_in_notes("x = todo_x(\n)\n").len(), 1);
 }
+
+const SERVICE: &str = "src/service.py";
+const SERVICE_TEXT: &str = "def keep():\n    return 1\n";
+
+/// A project with `src/service.py` and a `method` generator that inserts a function with a block
+/// hole `body` at its end.
+fn service_with_a_method_generator() -> (tempfile::TempDir, PlanRig) {
+    service_with_a_method_inserted_at(
+        "end of file",
+        "\\n\\ndef {= name =}():\\n    {= ? body: block | the body =}",
+    )
+}
+
+/// The same, the function inserted at `at` with this template text.
+fn service_with_a_method_inserted_at(at: &str, text: &str) -> (tempfile::TempDir, PlanRig) {
+    let dir = bistro_project();
+    write_file(dir.path(), SERVICE, SERVICE_TEXT);
+    write_generator(
+        dir.path(),
+        "method",
+        &format!(
+            "name = \"Method\"\nlanguage = \"python\"\n[inputs.name]\ntype = \"ident\"\nprompt = \"The name\"\n\
+             [[edits]]\ninsert = \"{SERVICE}\"\nat = \"{at}\"\ntext = \"{text}\"\n"
+        ),
+        &[],
+    );
+    let rig = PlanRig::new(dir.path());
+    (dir, rig)
+}
+
+fn open_names_and_lines(rig: &PlanRig) -> Vec<(String, u32)> {
+    open_after(rig, None)
+        .into_iter()
+        .map(|(name, _, line)| (name, line))
+        .collect()
+}
+
+#[test]
+fn a_second_insert_of_a_hole_keeps_the_earlier_one_open() {
+    let (dir, rig) = service_with_a_method_generator();
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    rig.apply(rig.plan("method", &[("name", "refund")]).unwrap());
+    let text = read(dir.path(), "src/service.py");
+    assert_eq!(text.matches("hole body:").count(), 2, "{text}");
+    let open = open_names_and_lines(&rig);
+    assert_eq!(open.len(), 2, "{open:?}\n{text}");
+}
+
+#[test]
+fn a_filled_hole_inserted_again_is_listed_once() {
+    let (dir, rig) = service_with_a_method_generator();
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    let text = read(dir.path(), "src/service.py");
+    let placeholder = text
+        .lines()
+        .find(|line| line.contains("hole body:"))
+        .unwrap();
+    replace_in(dir.path(), "src/service.py", placeholder.trim(), "return 2");
+    assert_eq!(open_names_and_lines(&rig), []);
+    rig.apply(rig.plan("method", &[("name", "refund")]).unwrap());
+    let open = open_names_and_lines(&rig);
+    let text = read(dir.path(), "src/service.py");
+    assert_eq!(open.len(), 1, "{open:?}\n{text}");
+    assert_eq!(text.matches("hole body:").count(), 1, "{text}");
+}
+
+#[test]
+fn a_generation_discarded_and_applied_again_lists_its_hole_once() {
+    let (dir, rig) = service_with_a_method_generator();
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    write_file(dir.path(), SERVICE, SERVICE_TEXT);
+    assert_eq!(open_names_and_lines(&rig), []);
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    let open = open_names_and_lines(&rig);
+    assert_eq!(open.len(), 1, "{open:?}");
+    let saved = rig.apply_rig().holes.read().unwrap();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+}
+
+#[test]
+fn an_insert_above_an_earlier_open_hole_keeps_both_open() {
+    let (dir, rig) = service_with_a_method_inserted_at(
+        "start of file",
+        "def {= name =}():\\n    {= ? body: block | the body =}\\n\\n\\n",
+    );
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    rig.apply(rig.plan("method", &[("name", "refund")]).unwrap());
+    let text = read(dir.path(), SERVICE);
+    assert_eq!(text.matches("hole body:").count(), 2, "{text}");
+    let lines: Vec<u32> = open_names_and_lines(&rig)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    assert_eq!(lines, [2, 4], "{text}");
+}
+
+/// The open lines after the method generator inserts `cancel` twice, with identical text.
+fn open_lines_after_the_same_insert_twice(at: &str, text: &str) -> (Vec<u32>, String) {
+    let (dir, rig) = service_with_a_method_inserted_at(at, text);
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    rig.apply(rig.plan("method", &[("name", "cancel")]).unwrap());
+    let lines = open_names_and_lines(&rig)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    (lines, read(dir.path(), SERVICE))
+}
+
+#[test]
+fn the_same_insert_twice_below_its_own_block_keeps_both_holes_open() {
+    let (lines, text) = open_lines_after_the_same_insert_twice(
+        "end of file",
+        "\\n\\ndef {= name =}():\\n    {= ? body: block | the body =}",
+    );
+    assert_eq!(text.matches("hole body:").count(), 2, "{text}");
+    assert_eq!(lines.len(), 2, "{lines:?}\n{text}");
+}

@@ -1363,7 +1363,9 @@ and `spellbook tables` name what was dropped. The generator window, in Neovim an
 shows the tables at [the tables](#the-spellbook-window): a rename, putting the proposed name back
 and a judgement each become one `address=value` pair of the input's value, set by the server
 (putting back a name the record renamed gives the proposed name as a pair, so it wins over the
-record). The record is described under [The files it writes](#the-files-it-writes).
+record, and putting back twice is putting back once). An edit after which the tables would no
+longer lay out (a name that is not snake_case or that another table has) is refused with its
+sentence and not kept. The record is described under [The files it writes](#the-files-it-writes).
 
 A tables input is checked when the generator loads: `of` must name a root input before it
 (`[inputs.tables] of = "aggregate": no root input of that name comes before it (a tables input
@@ -2113,8 +2115,10 @@ to_rows  src/features/workouts/adapters/workout_rows.rs:41  block  the rows of o
 ```
 
 A hole stays open while its placeholder is in the file: a placeholder that says `hole <name>:`
-is found by that text anywhere in the file, a short one (`todo_field`) on its line or within 20
-lines of it. Fill it and it is gone. `spellbook holes FILE…` looks only at those files (`./path`, a path from where you stand or an absolute path inside the project all work; one outside it is refused);
+is found by that text anywhere in the file, a short one (`todo_field`) anywhere too while it
+stands in a line that still reads like the line it was written in (on its own line, between the
+same signs is enough). A short one alone on its line, with nothing else to recognise it by, is
+looked for on its line or within 20 lines of it. Fill it and it is gone. `spellbook holes FILE…` looks only at those files (`./path`, a path from where you stand or an absolute path inside the project all work; one outside it is refused);
 `--json` prints the rows.
 
 ## The other commands
@@ -3496,13 +3500,16 @@ in the folder of the file you are in (with no file open and several folders, it 
 opens the **Generate** window, a tab in the editor area:
 
 ```
-CRUD  change                                          │ + src/features/projects/mod.rs (12 lines)
-Feature   [projects        ▾]  new · will be created │ + migrations/…_create_projects.sql (9 lines)
-Model     [project          ]                        │ ~ src/app.rs (+3 −0)
-Plural    [projects         ]  follows model         │ 1 hole to fill
-Fields    [title:text:unique,owner:ref          ]    │
-                                                     │ [Apply]
-The fields each task has, one per row.               │
+CRUD  change                                                │ + src/features/projects/mod.rs (12 lines)
+Feature   [projects        ▾]  new · will be created        │ + migrations/…_create_projects.sql (9 lines)
+Model     [project          ]                               │ ~ src/app.rs (+3 −0)
+Plural    [projects         ]  follows model                │ 1 hole to fill
+Fields    Name      Kind      Points to  Unique Optional    │
+          [title  ] [text ▾]             [x]    [ ]  Remove │ [Apply]
+          [owner  ] [ref  ▾]  [users  ]  [ ]    [ ]  Remove │
+          Add a row                                         │
+                                                            │
+The fields each task has, one per row.                      │
 ```
 
 1. **Pick the generator.** The window opens on the project's generators, the ones you applied
@@ -3527,18 +3534,29 @@ The fields each task has, one per row.               │
    state (`new`, `left out`, `made`); a made item is ticked and cannot be changed. A **tables**
    input shows the record the names came from, then each table with its columns: every name is a
    text box, and a name you renamed (or the record gave) has **put back**, which returns the name
-   the rules propose; a value that may stay inline or have its own table has a menu for the
-   judgement. Each change is one edit sent to spellbook, which writes the comma text, so
-   a row it could not read stays as you typed it. Tab moves between the
+   the rules propose (typing that name back does the same); a value that may stay inline or have
+   its own table has a menu for the judgement, and choosing `inline` forgets the name you gave
+   its table. A name the tables cannot take (not snake_case, or another table's) is refused with
+   its sentence and not kept: the box keeps what you typed, while the form and the plan keep the
+   last name spellbook took (each letter is an edit, so typing `workouts` where `workouts` is
+   another table's name leaves `workout`). Each change is one edit sent to spellbook, which
+   writes the comma text, so a row it could not read stays as you typed it. Tab moves between the
    inputs. A value you have not typed follows its default; an input you empty is sent empty.
 3. **Read the plan**, beside the form (under it when the tab is narrower than 900 pixels), made
    again 250 ms after each change: each file as `+ path (31 lines)`, `~ path (+3 −1)` or `= path
    (exists, skipped)`, then `1 hole to fill`; or the sentence the plan stops with while an input
    has a problem. A click on a file shows it in the column beside: a new file as a read-only
-   preview coloured as its language, a changed one as VS Code's diff. **Apply** (or `ctrl+s`,
+   preview coloured as its language, a changed one as VS Code's diff; once the plan is made
+   again, those tabs close (click the file again to see the new text). **Apply** (or `ctrl+s`,
    `cmd+s` on macOS, while the window is the active tab) applies the plan of what the form shows:
    pressed before that plan has come, it waits for it, and a change you make meanwhile drops it.
-   `Esc` closes the window and writes nothing. Hidden behind another tab and shown again, the
+   Spellbook keeps a plan ten minutes; when the plan stops, or Apply finds it gone (or a planned
+   file changed since), the sentence is shown with **Make the plan again**. That button, or
+   Apply's key, asks for the plan again without changing an input, and shows it: nothing is
+   written until you apply the new plan. An Apply pressed before a plan that then stops writes
+   nothing, and the sentence is shown. `Esc` closes the window and writes nothing, unless
+   Apply is already writing: then the files are written and step 4 runs as if the window had
+   stayed open (a file the apply refused is said in a warning). Hidden behind another tab and shown again, the
    window comes back as you left it.
 4. **Apply.** The server writes the files, opens the first at its first hole and puts the hole
    marks in Problems (Information, source `spellbook`, code `hole`). The status bar says
@@ -3640,8 +3658,9 @@ pick opens at its line. `ctrl+m b s` is **spellbook: Sync regions**, and `ctrl+m
 last change when spellbook made it (VS Code's own undo in each file the plan changed, while it is
 still that file's last edit; see [Editors](editor.md#keys)).
 
-The chords work while the cursor is in an editor (`when: editorTextFocus`): in the integrated
-terminal `ctrl+m` is Enter. On macOS `ctrl` is the Control key. On Windows and Linux `ctrl+m` is
+The chords work while the cursor is in an editor (`when: editorTextFocus`); `ctrl+m m` and
+`ctrl+m b m` work anywhere but the integrated terminal. In the terminal `ctrl+m` is Enter, sent
+to the shell. On macOS `ctrl` is the Control key. On Windows and Linux `ctrl+m` is
 VS Code's own "Toggle Tab Key Moves Focus", which it no longer does as the first key of a chord;
 to keep it, or for other keys, rebind in Keyboard Shortcuts or `keybindings.json`, for example
 `{ "key": "ctrl+alt+n", "command": "spellbook.new", "when": "editorTextFocus" }`.
@@ -3654,6 +3673,7 @@ way. `spellbook doctor` is the command line's; the extension has no doctor of it
 |---|---|---|
 | `sorcerer.spellbook.enabled` | `"whenInstalled"` | start spellbook when its program is found; `"on"`: also offer the download when it is not; `"off"`: never |
 | `sorcerer.spellbook.path` | `""` | the `spellbook` binary, from your user settings only (not in Restricted Mode) |
+| `sorcerer.spellbook.window` | `true` | **spellbook: Generate…** and a status step open the Generate window; off: the questions come one at a time as quick picks |
 | `sorcerer.spellbook.conjureHoles` | `false` | after **Spellbook: New**, run conjure on the first hole (needs conjure running) |
 | `sorcerer.spellbook.holeSession` | `true` | after **Spellbook: New**, the opened file's holes as snippet placeholders; off: only marked |
 | `sorcerer.spellbook.saveBeforeTest` | `true` | save the file before a test run (see [Tests in VS Code](#tests-in-vs-code)) |
@@ -3668,7 +3688,8 @@ status** view in the **Sorcerer** side bar, the icon in the activity bar that al
 [Lackey task](lackey.md#the-task-view) view. It is the counterpart of
 [the status buffer](#the-status-buffer): from a file of a root it shows that root, from anywhere
 else the root you worked on last. Every sentence in it is spellbook's (`spellbook.status`); the
-extension only draws it.
+extension only draws it. The view is there only while spellbook runs in the window (see
+`sorcerer.spellbook.enabled`); otherwise `ctrl+m m` says why it does not.
 
 The view's title is the root (`workouts · Workout`) and, beside it, the headline (`2 of 4 steps
 done`). Under it:
@@ -3687,21 +3708,23 @@ A click, or `Enter`, does what the server says Enter does on that row: on a step
 form with the root filled in (the Generate window, as **spellbook: Generate…** opens it, on that
 generator with the root given; quick picks without the window), the step's file for a step you do by hand, or a sentence in the status bar for four
 seconds (a step that waits, or is done); on a hole, its file with the placeholder selected. After
-an apply started here no file is opened and no hole session starts by itself: the selection goes
-to the step that was applied, or to its first hole, and in a trusted project a step that left no
+an apply started here no file is opened and no hole session starts by itself: the focus comes
+back to the view (also when you close the window without applying), the selection goes to the
+step that was applied, or to its first hole, and in a trusted project a step that left no
 hole is checked at once. When the keyboard focus is in the view, these single keys work:
 
 | key | does |
 |---|---|
-| `Enter` | open the step or hole, as a click |
-| `r` | check the step under the selection (a note or hole counts as its step; the row has a button too). Earlier steps whose check has not run, or whose files changed, are checked first, skipping any with a hole still open; the run stops at the first failure. In a project you have not trusted (`spellbook trust`) the check does not run, and the server's sentence is shown as a warning |
+| `Enter` | open the focused step or hole, as a click (the tree's own `Enter`: it also selects the row) |
+| `r` | check the step of the **selected** row: the one you last clicked or pressed `Enter` on, or the step an apply started here selected. The arrow keys move only the focus outline, not the selection, so after moving with them press `Enter` first, or use the row's button; with no row selected `r` does nothing. A note or hole counts as its step. Earlier steps whose check has not run, or whose files changed, are checked first, skipping any with a hole still open; the run stops at the first failure. In a project you have not trusted (`spellbook trust`) the check does not run, and the server's sentence is shown as a warning |
 | `s` | pick another root from the list, each with its mark, label and progress (the button in the title bar) |
 | `n` | the form that makes a new root, when the project's sequence names a start (the `+` button in the title bar) |
 | `Shift+R` | ask again (the title bar's refresh button) |
 
 These keys act only while the view has the focus, and then they win over the tree's own
 type-to-find: you cannot type `r`, `s` or `n` to jump to a row starting with that letter (the
-Neovim buffer makes the same trade). Click into the view and use the arrow keys instead.
+Neovim buffer makes the same trade). Click into the view and use the arrow keys instead. In the
+view's find box the letters type as usual.
 
 The view stays on its root while you save files of other roots; run **Show the spellbook status**
 from another root's file, or press `s`, to change root. It asks again 300 ms after a save in the
@@ -3760,7 +3783,7 @@ whole output; any tool that runs the tests writes it):
 | file | what it holds |
 |---|---|
 | `generations.jsonl` | one line per generation applied: its id, time, generator, inputs, files and holes (each file `{ "path", "lines", "status", "units" }`, where `units` is `[{ "name", "fingerprint", "tokens" }]`, the units the generation wrote whole: every unit of a new file; in a changed file, each unit it added whole (a crud adding four more `impl From<…> for AppError` to a file that has four records the four new ones), and each unit an earlier generation wrote that it grew while nobody had edited it; none for a fix. `tokens` is a fingerprint of the unit's tokens alone, which `cargo fmt` and other formatters do not change. scry leaves a unit out of review while its name and either fingerprint are still these. A line from before spellbook kept units has no `units`, and one from before it kept token fingerprints has no `tokens`), and for a fix `"fix": { "rule", "file", "line", "fingerprint", "index" }` and `"changed": [{ "path", "added", "removed", "region" }]` (`region` when an owned region rewrote the file; a `spellbook sync` is a line whose generator is `"sync"`; each line has `"version": 1`) |
-| `holes.json` | the open holes, `{"version": 1, "data": {"holes": [...]}}`, refreshed by `new` and `holes` |
+| `holes.json` | every hole a generation left, open or filled (a filled one opens again when its placeholder comes back), `{"version": 1, "data": {"holes": [...]}}`, refreshed by `new` and `holes` |
 | `timestamp` | one line, the last `{= timestamp =}` spellbook gave a generation it applied (`20261128185719`), so the next one is later; delete it and the next is the clock's time again |
 | `report.json` | the findings of the last check (a baselined one with `"existing": true`), `{"version": 1, "data": {"checked": …, "findings": [...]}}`: rewritten whole by `spellbook check`, a file at a time by the editor's server |
 

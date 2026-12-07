@@ -10,7 +10,7 @@ import { fileInHand } from './statusView';
 import { SYNC } from './plan';
 import { registerFix } from './fixCommand';
 import { registerSync } from './syncCommand';
-import { settingOf } from '../shared/settings';
+import { newSettingOf, settingOf } from '../shared/settings';
 import type { Shared } from '../shared/shared';
 import { BEFORE_SCHEME, PLAN_SCHEME, PlanPreviews } from './planPreview';
 import type { LanguageClient } from 'vscode-languageclient/node';
@@ -80,7 +80,8 @@ export async function generateIn(clientFor: (folder: vscode.WorkspaceFolder) => 
 
 function windowWanted(client: LanguageClient, given: Given): boolean {
   if (given.fix || given.generator === SYNC) return false;
-  const setting = settingOf<boolean>(vscode.workspace.getConfiguration(), 'spellbook', 'window') ?? true;
+  // the window is new in Sorcerer: its setting never had an old name
+  const setting = newSettingOf<boolean>(vscode.workspace.getConfiguration(), 'spellbook', 'window') ?? true;
   return windowOrPrompts(client.initializeResult?.capabilities.executeCommandProvider?.commands, setting) === 'window';
 }
 

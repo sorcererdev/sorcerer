@@ -12,7 +12,7 @@ Each tool runs its own program (`scry`, `conjure`, `spellbook`, `lackey`), found
 `sorcerer.<tool>.enabled` says whether a tool starts in this window: `whenInstalled` (the default)
 starts it when its program is found and says nothing when it is not, `on` starts it and offers to
 download the program when it is not found, and `off` leaves it out. A change applies after a
-reload.
+reload. A key or command of a tool that is not running says why, and how to turn it on.
 
 This extension replaces the four it was made from (`sorcererdev.scry`, `sorcererdev.conjure`,
 `sorcererdev.spellbook` and `sorcererdev.lackey`). Every command id they had is still here. Their

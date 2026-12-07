@@ -231,10 +231,14 @@ what a line offers.
   scry's two keys that are no code action are `src/scry/reviewKeys.ts`: review this file now
   sends `scry.review` to the folder's client, list findings opens Problems.
   `sorcerer.keys` (`ctrl+m h`, `ctrl+m shift+/`) is the key list: `src/keyList.ts`
-  `keyListItems(manifest)` (pure) groups every `contributes.keybindings` entry by the tool its
-  command's id starts with (general, scry, conjure, spellbook, lackey; a key acting in the
-  `spellbook-tests` document is spellbook's) in manifest order, with the command's title and,
-  from a `when` that limits it (`focusedView == …`, the results document), where it works;
+  `keyListItems(manifest, platform)` (pure) groups every `contributes.keybindings` entry by its
+  command's tool (`toolOfCommand` in `src/shared/tools.ts`, so the status view's
+  `sorcerer.status.*` keys are spellbook's; general, scry, conjure, spellbook, lackey; a key acting
+  in the `spellbook-tests` document is spellbook's) in manifest order, labelled with its `mac`
+  chord on macOS where it has one, with the command's title and, from a `when` that limits it
+  (`focusedView == …`, the results document), where it works (`!terminalFocus`, on the chords that
+  work outside an editor, says nothing: it only keeps `ctrl+m` for the terminal's shell, which
+  `terminal.integrated.allowChords` would otherwise take as a chord's first key);
   `src/keyListCommand.ts` shows it in a quick pick, and later keys appear with no code.
   `sorcerer.checkSetup` is `src/setupCheckCommand.ts`: for each tool `setupHeaderText` says the
   binary or why none runs, and `doctorRuns` (`src/shared/setupCheck.ts`, pure) names the
@@ -251,13 +255,21 @@ draw, and holds no state: the extension posts it the form as HTML, escaped in
 **The view container.** `package.json` `contributes.viewsContainers.activitybar` has one container,
 `sorcerer` (icon `media/sorcerer.svg`), and `contributes.views.sorcerer` has two views: the spellbook
 status, `sorcerer.spellbookStatus` (`src/spellbook/statusView.ts`, see *The status in VS Code* in the
-spellbook chapter) and lackey's task, `lackey.task` (the id it had in the Explorer, so `lackey.task.focus` and
-the status bar's click still work). The status view's keys are `contributes.keybindings` entries
-whose `when` is `focusedView == 'sorcerer.spellbookStatus'`, so they act only there; the `sorcerer.status.canStart`
+spellbook chapter; its `when` is the context key `sorcerer.spellbook.started`, which
+`startSpellbook` sets once it has registered the view's provider, so a window without spellbook
+shows no view saying "no data provider") and lackey's task, `lackey.task` (the id it had in the Explorer, so `lackey.task.focus` and
+the status bar's click still work; shown the same way once `startLackey` sets
+`sorcerer.lackey.started`). The status view's keys are `contributes.keybindings` entries
+whose `when` is `focusedView == 'sorcerer.spellbookStatus' && !inputFocus`, so they act only
+there and not while typing in the tree's find box. `Enter` has
+no binding: the tree's own (`list.select`) selects the focused row and runs its `TreeItem.command`,
+`sorcerer.status.enter` with that row. A key binding gets no row, so `r` acts on
+`TreeView.selection`, which the arrow keys do not move (the focused row, `activeItem`, is still a
+proposed API). The `sorcerer.status.canStart`
 context key, set on each draw, shows the `n` button only when the status offers a start. `test/unit/package.test.ts`
 pins the container, the views, the keys and their `when`.
 
-**The extension's layout.** `src/extension.ts` `activate` is the whole start, in three steps:
+**The extension's layout.** `src/extension.ts` `activate` is the whole start, in four steps:
 `turnOnToolsOfOldExtensionsOnce` (the first activation, guarded by the globalState key
 `sorcerer.migrated`, writes `sorcerer.<tool>.enabled: "on"` to the user's settings for each tool
 whose old extension, `sorcererdev.<tool>`, is installed); then the plan, `toolsToStart` in
@@ -268,7 +280,16 @@ the old extension still runs (its `packageJSON` has a `main`; a retired stub has
 (`startedStep`): a blocked tool shows `oldExtensionRunningText` with an **Uninstall** button and
 registers none of its commands (VS Code throws on an id registered twice, which would fail the
 whole activation), and a started one goes through `startedOnItsOwn`, so a start that throws is
-said and the tools after it still start. Each tool's code is `src/<tool>/`, and its entry point is
+said and the tools after it still start; last, `registerNotStarted` registers each id of
+`notStartedCommands(plan, contributed)` (`tools.ts`: the ids of every `skip` tool, by
+`commandsOf`'s prefixes, spellbook's including `sorcerer.status.`, `sorcerer.generate.` and
+`sorcerer.tests.`; of a blocked tool only its ids under `sorcerer.`, since its old extension
+registers the rest, its manifest's and, through its language client, its server's, all under the
+tool's name (`package.test.ts` pins that no v0.16.2 id is under `sorcerer.`); never the `ctrl+m u`
+ids, registered whatever starts) with a handler that shows `notStartedText(tool, enabled)`, or
+`blockedText(tool)` for a blocked tool, so a key
+of a tool that is off or not installed says so where VS Code would say `command 'spellbook.new'
+not found`. Each tool's code is `src/<tool>/`, and its entry point is
 `start<Tool>(context, shared, binary)` in `src/<tool>/start.ts` (`startScry(context, binary)`:
 scry shares nothing); `binary` is what `binaryOf` found, or undefined to offer the download.
 `src/shared/` holds the code the tools share, once each: `binary.ts` (`candidates`, `find`),
@@ -276,7 +297,12 @@ scry shares nothing); `binary` is what `binaryOf` found, or undefined to offer t
 that read the settings and decide what starts: `settings.ts` (`settingOf(reader, tool, key)` reads
 `sorcerer.<tool>.<key>` at any level, folder over workspace over user, and falls back to the old
 name `<tool>.<key>` only when the new one is set nowhere; `newSettingOf` reads only the new name,
-for `enabled`, which had no old one) and `tools.ts`. `Shared` (`src/shared/shared.ts`) is what the
+for the settings that had no old one: `enabled`, scry's `signs` and `text`, spellbook's `window`).
+An old name is read only while `package.json` declares it, which keeps an old `<tool>.path`
+machine-scoped and restricted: an undeclared key has no scope, so a workspace could set it.
+Delete a declaration and its read together; `package.test.ts`
+(`every_setting_read_under_its_old_name_is_declared_and_a_path_is_restricted`) checks every
+`settingOf` read against the manifest. `tools.ts` is the plan. `Shared` (`src/shared/shared.ts`) is what the
 tools hold in common: the one `LastChange` and `isRunning(tool)`, which says from the plan whether
 a tool starts in this window (spellbook asks it whether to offer conjure on a hole). The old
 settings are declared again in `package.json` under "Scry (old names)" and the like, with a

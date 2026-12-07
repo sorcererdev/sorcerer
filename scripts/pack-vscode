@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Packs the VS Code packages, for .github/workflows/publish-vscode.yml and ci.yml (which packs the
+# same way, so a release never packs in a way CI has not run).
+# Usage: pack-vscode
+#
+# Reads PACKAGES (the packages to pack: `sorcerer`, the extension in editors/vscode/sorcerer, and
+# the retired stubs in editors/vscode/retired/<name>), VSIX (where the .vsix files go) and VSCE
+# (the program). Each package's .vsix is written into a folder of its own, $VSIX/<package>/,
+# which this script makes: vsce takes `--out` for a folder only when the folder exists.
+#
+# One package's failure does not stop the others: it is said, its folder stays empty (which
+# scripts/publish-vscode reads as "did not pack"), and the script exits 1 at the end.
+#
+# Example: PACKAGES="sorcerer scry" writes $VSIX/sorcerer/sorcerer-0.17.0.vsix and
+# $VSIX/scry/scry-0.17.0.vsix.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+main() {
+  local failed=0 name
+  for name in $PACKAGES; do
+    mkdir -p "$VSIX/$name"
+    if ! (cd "$(folder_of "$name")" && "$VSCE" package --no-dependencies --out "$VSIX/$name/"); then
+      echo "::error::packing $name failed"
+      failed=1
+    fi
+  done
+  exit $failed
+}
+
+folder_of() {
+  if [ "$1" = sorcerer ]; then echo "$root/editors/vscode/sorcerer"; else echo "$root/editors/vscode/retired/$1"; fi
+}
+
+main

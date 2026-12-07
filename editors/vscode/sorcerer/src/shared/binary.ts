@@ -1,12 +1,12 @@
 import { constants, accessSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 
-// candidates lists where a product's binary (`scry`, `conjure`) may be, best first: the
-// product's path setting when it is not empty, then the product (`scry.exe` on Windows) in each
-// PATH directory, then ~/.cargo/bin
-// (where `cargo install` puts it), ~/.local/bin (where the installers put it; a VS Code
-// opened from the Dock may have neither on its PATH), and last `storage`, the directory where
-// this extension downloads the binary of its own version.
+// candidates lists where a product's binary (`scry`, `conjure`, `spellbook`, `lackey`) may be,
+// best first: the product's path setting when it is not empty, then the product (`scry.exe` on
+// Windows) in each PATH directory, then ~/.cargo/bin (where `cargo install` puts it),
+// ~/.local/bin (where the installers put it; a VS Code opened from the Dock may have neither on
+// its PATH), and last `storage`, the directory where this extension downloads the binary of its
+// own version.
 //
 // Example: candidates('scry', '', { PATH: '/a:/b' }, '/home/me', 'linux', '/store/bin/0.1.0') is
 // ['/a/scry', '/b/scry', '/home/me/.cargo/bin/scry', '/home/me/.local/bin/scry',

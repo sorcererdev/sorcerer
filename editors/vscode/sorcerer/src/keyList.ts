@@ -2,11 +2,13 @@
 // extension binds, built from the manifest's own table of keys, so a key added to `package.json`
 // is listed with no code. keyListCommand.ts shows it.
 
+import { toolOfCommand } from './shared/tools';
+
 // The part of the extension's `package.json` this file reads.
 export interface Manifest {
   contributes: {
     commands: { command: string; title: string }[];
-    keybindings: { command: string; key: string; when?: string }[];
+    keybindings: { command: string; key: string; mac?: string; when?: string }[];
   };
 }
 
@@ -18,24 +20,25 @@ export type KeyListItem = { separator: string } | { label: string; description: 
 const GROUPS = ['general', 'scry', 'conjure', 'spellbook', 'lackey'] as const;
 type Group = (typeof GROUPS)[number];
 
-// The document of the test results, which its own keys (`r`, `f`, `x`, `q`, `⏎`) act in.
+// The document of the test results, which its own keys (`r`, `f`, `x`, `q`, `⏎`) act in; `q` runs
+// VS Code's own command, so only this says it is spellbook's.
 const RESULTS_SCHEME = 'spellbook-tests';
 // The spellbook generator window, a webview panel, which its own key (`ctrl+s`, Apply) acts in.
 const GENERATOR_WINDOW = 'sorcerer.generate';
 
 // keyListItems is the list, a heading for each tool in the order general, scry, conjure,
-// spellbook, lackey, and under it that tool's keys in the order the manifest has them. A tool
-// with no key has no heading.
+// spellbook, lackey, and under it that tool's keys in the order the manifest has them, each as it
+// is pressed on `platform` (a key's `mac` chord on macOS). A tool with no key has no heading.
 //
 // Example: `ctrl+m w` for `scry.keys.why` ("Why is this flagged?") is under `scry` as
 // `{ label: 'ctrl+m w', description: 'Why is this flagged?', command: 'scry.keys.why' }`; `r` in
 // the test results is `Test again (in the test results)` under `spellbook`.
-export function keyListItems(manifest: Manifest): KeyListItem[] {
+export function keyListItems(manifest: Manifest, platform: NodeJS.Platform): KeyListItem[] {
   const { commands, keybindings } = manifest.contributes;
   const titles = new Map(commands.map(c => [c.command, c.title]));
   return GROUPS.flatMap(group => {
     const keys = keybindings.filter(binding => groupOf(binding) === group).map(binding => ({
-      label: binding.key,
+      label: (platform === 'darwin' ? binding.mac : undefined) ?? binding.key,
       description: describing(titles.get(binding.command) ?? titleFromId(binding.command), binding.when),
       command: binding.command,
     }));
@@ -43,12 +46,10 @@ export function keyListItems(manifest: Manifest): KeyListItem[] {
   });
 }
 
-// groupOf is the tool a key belongs to: the one its command's id starts with, else the one
-// whose results document or window it acts in, else `general`.
+// groupOf is the tool a key belongs to: its command's tool (see toolOfCommand), else spellbook
+// for a key of the test results, else `general`.
 function groupOf(binding: { command: string; when?: string }): Group {
-  const owner = GROUPS.find(group => group !== 'general' && binding.command.startsWith(`${group}.`));
-  if (owner) return owner;
-  return binding.when?.includes(RESULTS_SCHEME) || binding.when?.includes(GENERATOR_WINDOW) ? 'spellbook' : 'general';
+  return toolOfCommand(binding.command) ?? (binding.when?.includes(RESULTS_SCHEME) ? 'spellbook' : 'general');
 }
 
 // describing is the title, with where the key works after it when it works in one place only.
@@ -65,11 +66,12 @@ function lastWord(id: string): string {
   return (name.match(/[A-Z]?[a-z0-9]+/g)?.pop() ?? name).toLowerCase();
 }
 
-// whereText says where a key works, from its `when`: nothing for a key that works in any editor.
+// whereText says where a key works, from its `when`: nothing for a key that works in any editor,
+// or anywhere but the terminal (which keeps ctrl+m for its shell).
 //
 // Example: `focusedView == 'sorcerer.spellbookStatus'` is `in the status view`.
 function whereText(when: string | undefined): string {
-  if (when === undefined || when === 'editorTextFocus') return '';
+  if (when === undefined || when === 'editorTextFocus' || when === '!terminalFocus') return '';
   if (when.includes(RESULTS_SCHEME)) return 'in the test results';
   if (when.includes(`activeWebviewPanelId == '${GENERATOR_WINDOW}'`)) return 'in the generator window';
   const view = /(?:focusedView|view) == '?([\w.]+)'?/.exec(when)?.[1];

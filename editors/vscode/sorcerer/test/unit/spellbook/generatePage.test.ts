@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ViewModel } from '../../../src/spellbook/generateModel';
@@ -74,6 +74,18 @@ test('the_plan_lists_files_as_the_server_words_them', () => {
   assert.match(html, /<p class="holes">1 hole to fill<\/p>/);
   assert.match(html, /<button type="button" data-apply>Apply<\/button>/);
   assert.match(formHtml({ ...VIEW, plan: { stop: 'Owner is missing' } }), /<p class="problem" data-key="stop">Owner is missing<\/p>/);
+});
+
+test('a_plan_that_stopped_offers_to_make_it_again', () => {
+  const html = formHtml({ ...VIEW, plan: { stop: 'that plan is gone (plans last ten minutes); make it again' } });
+  assert.match(html, /<p class="problem" data-key="stop">that plan is gone \(plans last ten minutes\); make it again<\/p><button type="button" class="link" data-apply>Make the plan again<\/button>/);
+});
+
+test('a_form_that_stopped_shows_no_plan_being_made', () => {
+  // no plan is asked of a form that stopped (a generator that does not load)
+  const html = formHtml({ ...VIEW, plan: undefined, stop: 'no generator nope' });
+  assert.doesNotMatch(html, /Making the plan/);
+  assert.match(formHtml({ ...VIEW, plan: undefined }), /<p class="waiting">Making the plan…<\/p>/);
 });
 
 test('the_generator_list_has_the_filter_and_a_button_each', () => {
@@ -232,4 +244,13 @@ test('a_locked_input_is_drawn_inert_and_each_list_has_its_own_suggestion_list', 
   const locked = new JSDOM(`<main>${formHtml({ ...view, form: [{ ...fields, locked: true }] })}</main>`).window.document;
   assert.equal(locked.querySelectorAll('fieldset[disabled]').length, 1);
   assert.ok(locked.querySelector('fieldset[disabled] table.rows'));
+});
+
+test('a_lockable_control_has_no_frame_of_its_own', () => {
+  // the browser draws a fieldset with a grooved border, padding and margin; the lock must not
+  // move the table or frame it
+  const css = readFileSync(join(__dirname, '..', '..', '..', '..', 'media', 'generate.css'), 'utf8');
+  const window = new JSDOM(`<style>${css}</style><main>${formHtml(fixtureView('spellbook_rows/plain'))}</main>`).window;
+  const style = window.getComputedStyle(window.document.querySelector('fieldset.many')!);
+  assert.deepEqual([style.borderTopWidth, style.marginTop, style.paddingTop, style.minWidth], ['0px', '0px', '0px', '0px']);
 });

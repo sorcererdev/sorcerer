@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Regenerates .github/workflows/release.yml with dist, then patches the one thing dist 0.34.0
-# writes wrong: a custom job's `uses: $/.github/workflows/<job>.yml`, which GitHub refuses,
-# becomes `uses: ./.github/workflows/<job>.yml`. dist-workspace.toml sets allow-dirty = ["ci"]
-# so dist accepts the patched file; this script is what keeps it generated.
+# Regenerates .github/workflows/release.yml with dist, then patches two things dist 0.34.0 writes:
+# 1. a custom job's `uses: $/.github/workflows/<job>.yml`, which GitHub refuses, becomes
+#    `uses: ./.github/workflows/<job>.yml`;
+# 2. the `host` job's one `gh release create … artifacts/*`, which sends the 360-odd files in one
+#    burst and hits GitHub's secondary rate limit, becomes scripts/publish-github-release (a draft,
+#    the files one at a time, waiting out each rate limit, then published). When dist no longer
+#    writes that line, the script stops, so an upgrade cannot drop the patch unseen.
+# dist-workspace.toml sets allow-dirty = ["ci"] so dist accepts the patched file; this script is
+# what keeps it generated.
 # Usage: release-workflow [--check]   (--check: exit 1 when the committed file differs)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,7 +24,19 @@ trap 'cp "$work/config" "$config"; if [ "$check" = "--check" ]; then cp "$work/c
 # without allow-dirty, dist generate rewrites the file
 grep -v '^allow-dirty' "$work/config" > "$config"
 dist generate --mode=ci > /dev/null 2>&1
-sed 's|uses: \$/\.github/|uses: ./.github/|' "$workflow" > "$work/generated"
+sed 's|uses: \$/\.github/|uses: ./.github/|' "$workflow" > "$work/uses-fixed"
+# shellcheck disable=SC2016 # the lines are the workflow's own text, expanded by GitHub and bash there
+release_in_one_burst='          gh release create "${{ needs.plan.outputs.tag }}" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*'
+# shellcheck disable=SC2016
+release_paced='          scripts/publish-github-release "${{ needs.plan.outputs.tag }}" "$RUNNER_TEMP/notes.txt" artifacts'
+if ! grep -q -x -F "$release_in_one_burst" "$work/uses-fixed"; then
+  echo "release-workflow: dist no longer writes the line it replaces with scripts/publish-github-release:"
+  echo "$release_in_one_burst"
+  echo "find what the host job now runs and update the patch"
+  exit 1
+fi
+awk -v old="$release_in_one_burst" -v new="$release_paced" '$0 == old { print new; next } { print }' \
+  "$work/uses-fixed" > "$work/generated"
 
 if [ "$check" = "--check" ]; then
   if ! diff -u "$work/committed" "$work/generated"; then

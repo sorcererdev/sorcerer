@@ -167,14 +167,14 @@ async function stopFor(folder: vscode.WorkspaceFolder): Promise<void> {
 
 // startLackey starts `lackey lsp` for each workspace folder with `binary`, the one activate found
 // (see binaryOf in extension.ts); with none, it offers to download this extension's version of
-// lackey (no release has it yet, so the offer says the install line) and starts once one is in
-// place. The offer is not awaited: VS Code need not wait for the user.
+// lackey, as the other tools do, and starts once one is in place. The offer is not awaited: VS Code need not wait for the user.
 export function startLackey(context: vscode.ExtensionContext, shared: Shared, binary: string | undefined): LackeyTestApi {
   registerKeys(context);
   registerTaskMarks(context);
   const tree = new TaskTreeView(spelledAsVsCode);
   context.subscriptions.push(tree);
   registerTaskView(context, tree);
+  showTaskView();
   const before = new BeforeTexts();
   context.subscriptions.push(before);
   const parts = { before, tree, shared };
@@ -192,6 +192,12 @@ export function startLackey(context: vscode.ExtensionContext, shared: Shared, bi
     everGhosts: () => all().flatMap(drawing => drawing.ghosts.everDrawn()),
     diffs: () => before.everShown(),
   };
+}
+
+// showTaskView shows the task view, which the manifest hides until lackey starts: a view with no
+// provider would say "There is no data provider registered that can provide view data".
+function showTaskView(): void {
+  void vscode.commands.executeCommand('setContext', 'sorcerer.lackey.started', true);
 }
 
 // serve starts a server for every open folder and for each folder added later.

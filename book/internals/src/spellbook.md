@@ -526,7 +526,7 @@ one. A list
    record for what was written (with the units each file got whole, `units_written_in`, which
    skips the aggregate records), keeps the
    plan's `issued_timestamp` through `IssuedTimestamps::keep`, and adds the placeholder places to `holes.json`. Rows kept for
-   a file it has just written whole are dropped first (`remembered_outside`): that file replaces
+   a file it has just written whole are dropped first (`holes_after_generation`): that file replaces
    whatever was remembered at its path, so a file deleted by hand and generated again lists each
    hole once.
 5. `open_holes` (through `looked_at_all`) re-reads each saved place and `still_open` finds it: a
@@ -534,15 +534,31 @@ one. A list
    `frame` (it must stand between the recorded `edges`; on the recorded line that is enough, so editing
    or wrapping the rest of the line keeps the hole open, and on any other line it also needs the
    pieces of the line it was written in, `HolePlace::frame`, so another method's `()` does not make a filled
-   hole open; a row with no frame, from an old `holes.json`, is looked for only within
-   `NEARBY_LINES`), nearest the recorded line first. `lines_kept` then gives a line found by two
-   rows of the same file, name and placeholder to the one recorded nearer to it, so neighbours
-   with the same text do not pull each other onto one line. `holes.json` is rewritten by
+   hole open; a row with no frame is looked for only within `NEARBY_LINES`: a row from an old
+   `holes.json`, and a placeholder alone on its line or on a line of holes only, whose line has
+   no other pieces), nearest the recorded line first (`Search`; a recorded line past the end of a
+   file that is now shorter starts from its last line, so the whole file is still tried).
+   `lines_kept` then gives a line found by two rows of the same file, name and placeholder to the
+   one recorded nearer to it (`outdoes`; as near, the one recorded further down), so neighbours
+   with the same text do not pull each other onto one line and one placeholder is never two holes. `holes.json` is rewritten by
    `still_saved`: each open hole at its new line, a filled hole as it was (it is judged again on
    every look, so undoing a fill opens it again, wherever the text has drifted to) and a hole
    whose file is missing as it was (a stash or branch switch may bring the file back; it is not
-   listed meanwhile). Rows leave when a generation writes their file whole or places the
-   same hole name in the same file again (`holes_after_generation`).
+   listed meanwhile). A generation's apply (`holes_after_generation`, over
+   `HolesOfTheGeneration` from `apply_plan.rs::holes_of_the_generation`) first moves each saved
+   row of a file it changed to where its line is now (`LinesMoved`, over `change::kept_lines`
+   of the file before and after; a line the change replaced, or one past the end of the text
+   before, stays). The moves are a diff's, not the inserts' own: the same text inserted directly
+   above an identical block (one generation applied twice with the same inputs at `start of
+   file`) is aligned the other way, the earlier row is dropped as the same place as the new
+   one, and the lower placeholder goes unlisted. Below an identical block the diff is right.
+   Fixing it means carrying each file's insert changes in the plan to the apply. Rows then leave only when the generation writes their file whole, or when the
+   generation records a place with the same file, name, placeholder and line (`is_the_place_of`:
+   the same place, as when a generation is applied, discarded and applied again). A generation
+   that inserts a hole of a name already saved in that file keeps the earlier row: an insert
+   leaves the earlier placeholder in the file, and the row moves with it when the insert lands
+   above, so both stay open until each is filled. An earlier row that was filled loses the new
+   placeholder's line to the new row, which is recorded on it (`lines_kept`).
 
 ## A fix, end to end
 
@@ -777,7 +793,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | `spellbook.generators` | none | `[GeneratorSummary]` (with `in_sequence`, a sentence or null, from `sequence_places::in_sequence_text`), each input with its `name`, `type`, `prompt`, `label`, `optional`, `allow_new: true` for an enum that takes new names (left out otherwise; the prompt chain offers `new…`) and, when the generator gives one, `default` (the editors put it in the input box: `vim.ui.input`'s `default`, VS Code's `value` by `textBoxOptions`); a broken generator is left out and logged |
   | `spellbook.choices` | generator, inputs so far, input | `{ choices }` or `{ stop }` |
   | `spellbook.form` | generator, inputs given or edited (a plain name→text map, as `spellbook.open` gives them), `here` (the current file relative to the root, or null) | `{ inputs, given, plan_inputs }` (`form_reply` in `usecases/edit_form.rs`): `inputs` is `FormDescription`'s (`usecases/describe_form.rs`), below, `given` is built from the inputs sent (`FormGiven::from_given`); `{ stop }` only for a generator that does not load |
-  | `spellbook.formEdit` | generator, `given` (what the last reply carried), `here`, `edit` (one of the shapes in "The edits of `formEdit`" below; `FormEdit::read` in `domain/form_edit.rs`) | `{ given, inputs, plan_inputs }` (`edit_form`: the edited input's text worked out, added to `given` with `FormGiven::with_value`, then `form_reply`); `{ stop }` for a `given` of another version (`another_version_text`: open the generator again) or an edit that cannot be made (`EditRefused::Stop`: a row or box past the end, a made box, text a row or a change cannot hold); a malformed-command error for a `given` that is not one, an edit of another shape, or one that does not fit its input (`EditRefused::Malformed`) |
+  | `spellbook.formEdit` | generator, `given` (what the last reply carried), `here`, `edit` (one of the shapes in "The edits of `formEdit`" below; `FormEdit::read` in `domain/form_edit.rs`) | `{ given, inputs, plan_inputs }` (`edit_form`: the edited input's text worked out, added to `given` with `FormGiven::with_value`, then `form_reply`); `{ stop }` for a `given` of another version (`another_version_text`: open the generator again) or an edit that cannot be made (`EditRefused::Stop`: a row or box past the end, a made box, text a row or a change cannot hold, a tables edit after which the tables no longer lay out); a malformed-command error for a `given` that is not one, an edit of another shape, or one that does not fit its input (`EditRefused::Malformed`) |
   | `spellbook.plan` | generator, inputs, and for a fix `{ file, line, rule, index, version }`; the generator `sync` is the regions' refresh (inputs `mode = init` and `region` set one up; a fix argument is ignored) | the `Plan` as JSON (`id`, `files[{path,status,text,lines,region?,set_up?}]`, `notes`, `holes[{name,kind,instruction,source,places[{file,line,text,edges}]}]`; a changed file has `status: "changed"`, `hunks[{header,from,to,lines}]`, `added`, `removed`, `changes`; a fix's plan has `fix{rule,file,line,fingerprint,index,label}`), or `{ stop }` (a missing input adds `input` and `choices`; a finding gone and a fix already applied are stops) |
   | `spellbook.model` | a root's name (`Workout`, `workouts::Workout`) or a file's path (any text with a `/` or `.`), then `show` (true or false) | `{ aggregate, lines, problems }` (`Aggregate::json()`, `read_back_text`, `problem_lines`), `{ not_aggregate, path }` for a file that is not one, or `{ stop }` (no `model.toml`, a broken one, an unknown or shared name: `name_stop_sentence`, which names the file of a root that is not read) |
   | `spellbook.open` | generator, inputs (`{ root: "Workout" }`), `show` | `{ message }`: `run spellbook new persistence --set root=Workout` (`open_step_text`), also shown with `show`. It is what a step's code action runs; sorcerer.nvim registers its own handler (its window on the generator with those inputs given). VS Code's generator window opens from `spellbook.new` and the status view's Enter (`generateIn`, below); the extension does not take this command yet, so VS Code's lightbulb step reaches the server |
@@ -843,7 +859,8 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   "values": { "model": "task", "plural": "" } }`: each input edited, as text (a list's comma
   text, a tables input's `address=value` pairs), `""` for one emptied; an input not there was
   never edited, so its default still follows. `FormGiven::read` takes an empty object as the
-  form before any edit and refuses any `version` but `FORM_GIVEN_VERSION` (1) with
+  form before any edit (and an empty list, which is how an empty Lua table arrives, for the
+  whole `given` or its `values`) and refuses any `version` but `FORM_GIVEN_VERSION` (1) with
   `FormGivenStop::AnotherVersion`, which the server answers `{ "stop": "This form was drawn by
   another spellbook: open the generator again." }`, so a later spellbook can change the shape
   and an editor holding an old one is told to start over rather than misread. `plan_inputs`
@@ -866,7 +883,9 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   them `m20261122120000` and `m20261122120000_init`. Once `stamp` is typed `m1`, all three are
   sent (`m1`, `m1_init`, `src/bistro/m1_init.py`). `spellbook.form`'s `inputs` keep only the
   names the generator declares (`FormGiven::from_given(given, generator)`, `Generator::has_input`),
-  so a built-in sent there does not travel in `given`; a `formEdit` of an input the generator
+  and so does the `given` a `formEdit` sends back (`FormGiven::declared_by`, in `commands.rs`
+  `form_edit`), so a built-in sent in either does not travel in `given` and a `timestamp` a
+  client slipped in is not frozen into `plan_inputs`; a `formEdit` of an input the generator
   lacks is a malformed command (`EditRefused::Malformed`, `unknown_input_text`: `the generator
   shape has no input modle`).
 
@@ -887,7 +906,7 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
   | tick | `{ "input": "methods", "pick": 0, "on": true }` | `log_set` → `add_entry,log_set` |
   | rename | `{ "input": "tables", "rename": { "address": "Workout.entries", "name": "logs" } }` | `` → `Workout.entries=logs` |
   | put back | `{ "input": "tables", "put_back": "Workout.entries" }` | `Workout.entries=logs` → `` |
-  | judge | `{ "input": "tables", "judge": { "address": "Workout.entries.sets.weight", "value": "table" } }` | `` → `Workout.entries.sets.weight=table` |
+  | judge | `{ "input": "tables", "judge": { "address": "Workout.entries.sets.weight", "value": "table" } }` | `` → `Workout.entries.sets.weight=table`; `inline` over `…weight=table,…weight#table=set_weights` → `…weight=inline` |
 
   A row edit (`FormBeforeTheEdit::rows_after`) starts from the list's text as given, else the
   form's `value`, split into rows by `domain/list_rows.rs` (`ListRows::read`, over
@@ -915,10 +934,24 @@ root at initialize) serves `adapters/lsp/` through the host's `Product` trait
 
   A tables edit (`changes_after`) reads the changes as given, else the form's `value`
   (`TableChanges::read`), and sets the pair in its place, else last (`TableChanges::with`, which
-  refuses a value with a `,` or `=` in it), or drops it (`without`). A put back of a name the
-  record renamed (a row `from the record`, which no given pair holds) gives the proposed name as
-  a pair instead, so it wins over the record (`proposed_over_the_record`); renaming to `""`
-  puts back too.
+  refuses a value with a `,` or `=` in it), or drops it (`without`). A put back
+  (`FormBeforeTheEdit::put_back`) is the same whatever is there: it drops the given pair, and
+  when the form described without it still has the row `from the record`, gives the proposed
+  name as a pair, so it wins over the record (`proposed_over_the_record`); put back twice is
+  put back once. A rename to `""`, or to the name the rules propose for the row
+  (`renamed`, `proposed_name`), is a put back, so no `Workout.entries=entries` is kept for a
+  name nobody changed. A judgement (`judged`) is `inline` or `table`, else a malformed command
+  (`a judgement is inline or table, not logs`); `inline` also drops what was given under the
+  value's own table (`TableChanges::without_under` over `judged_table_address`: its name and its
+  columns' names), which no row has once the value is inlined, as sorcerer.nvim did.
+
+  A tables edit after which the tables no longer lay out, where they did before, is a stop with
+  the layout's sentence (`tables_still_laid_out`, comparing `lays_out` before and after): a name
+  the pack's form refuses (`Workout.entries=Logs: a name is snake (logs)`), a name another table
+  has, an address no row has. Kept in `given`, it would leave the reply with `tables: null` and
+  no row to mend it from, for every later edit. A form whose tables did not lay out before the
+  edit (a project problem, or bad `inputs` given to `spellbook.form`) takes it, so a put back
+  can still mend it.
 
   A row or box past the end is a stop with the rows counted from 1 (`Fields has no row 3: it
   has 2.`, `row_stop_text`, `tick_stop_text`); an edit that does not fit its input (a row edit
@@ -1832,11 +1865,16 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   reply comes its `given` is taken, its form is not drawn (the person has typed since), and
   `nextCall` sends the waiting edit with that `given`. An Apply before the plan of the form shown
   waits (`applyWanted`) and an edit drops it; a form that stopped applies nothing, and `planFor`
-  is set only when a plan reply is taken, so an overtaken plan never counts as the form's. While an
+  is set only when a plan reply is taken, so an overtaken plan never counts as the form's. Apply
+  on a plan that stopped (a plan's stop, or an apply's: the server keeps a plan ten minutes and
+  hands it out once) applies nothing and forgets the plan and `planFor`, so the plan is due again;
+  the panel's `handle` then asks it at once (`askPlanIfDue`), and the page's **Make the plan
+  again** is a `data-apply` button. The new plan is drawn, never applied by that Apply. An Apply
+  that waited for a plan which then stops is dropped in `nextCall`, and the stop stays drawn. While an
   apply is out only the filter and the focus are taken. `viewModel(state)` is what the page draws
   (`follows <uses>` while an input is not in `edited`, the menu's `(none)` and `new…`, a root's
   `read.lines`, `Problem: …` or the help, the plan worded by `fileItems` in `plan.ts`), and
-  `pageEventOf` is the only door for the page's messages: any shape but the nine events is
+  `pageEventOf` is the only door for the page's messages: any shape but the ten events is
   dropped, and an `edit` is checked by `pageEditOf` against the shapes of `generateEdits.ts`. `windowOrPrompts(commands, setting)` chooses the window when the handshake's
   `executeCommandProvider.commands` holds `spellbook.formEdit` and `sorcerer.spellbook.window`
   is on.
@@ -1863,18 +1901,29 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   file and a generator, else the field's input), and a node of the same kind, and for a field the same input, is kept,
   so the control a person is using is never replaced (a menu stays open, a composition goes on),
   and the focused field keeps the person's text and caret (the reply may answer an earlier
-  keystroke); a tick box takes the server's state even while it is in use. A focus the script gives itself (on load, or when a menu became a text box) is not
+  keystroke); a tick box takes the server's state even while it is in use. A menu's options are
+  matched by place, so they can move under it (`choose…` goes once a required menu is filled):
+  a menu in use keeps the value it holds, read before its options are patched, while that value
+  is still offered, and any other menu is set to the server's value (no option's `selected` is
+  patched). A focus the script gives itself (on load, or when a menu became a text box) is not
   posted (`focusQuietly`); with `callFor` giving the same state back for a focus already held, and
-  the panel posting only a form that differs from the last, a draw never asks for another. It posts `{ close: true }` on `Esc`; `ctrl+s` is the
+  the panel posting only a form that differs from the last, a draw never asks for another. It posts `{ close: true }` on `Esc`, unless an input method is composing (`isComposing`: its
+  `Esc` cancels the composition); `ctrl+s` is the
   workbench's binding of `sorcerer.generate.apply` (`when: activeWebviewPanelId ==
   'sorcerer.generate'`). Its test runs it in jsdom (`test/unit/spellbook/generateScript.test.ts`).
 - `generatePanel.ts` (`GenerateWindow`, one window at a time) opens the panel with no
   `retainContextWhenHidden`: when it is shown again (`onDidChangeViewState`) the page is drawn
   anew from the state. It sends the model's calls to the folder's client (`serverOf`), asks the
   plan 250 ms after a form is drawn (a `Latest` ticket from `src/shared/latest.ts`), shows a
-  planned file beside it (`PlanPreviews.showOneFile`), keeps the recent generators in the
+  planned file beside it (`PlanPreviews.showOneFile`; after each reply, `forgetOlderPreviews`
+  closes the tabs of the plans `plansNoLongerShown` names, so a tab never shows an older plan's
+  text), keeps the recent generators in the
   workspaceState key `sorcerer.spellbook.recentGenerators` (`recentGenerators.ts`, no cap), and
-  ends with the apply's reply. A form edit the server refuses as a command it does not have (an
+  ends with the apply's reply. A panel closed while the apply is out (`onPanelClosed` in the
+  model says `end with the apply`) does not end the window: `panelClosed` keeps that answer (`closedDuringApply`),
+  nothing more is drawn, and `send` still takes the apply's reply, so `run` answers it and `finish`,
+  the status, the recents and the refused-file warning follow; an apply that stopped is said
+  (`endedWithoutItsPanel`), as there is no page to show it on. A form edit the server refuses as a command it does not have (an
   older spellbook answers InvalidParams, `no command spellbook.formEdit`), or answers with neither
   a form nor a stop, hands the window to the prompts (a spellbook older than
   `formEdit`, should the handshake be wrong); any other failure is shown as the form's stop, and
@@ -1914,7 +1963,9 @@ is visible, and after `spellbook.new` applies, through the `afterApply` argument
 does not pass: `didNotPass`). `statusActions.ts` has `enterRow` (`form` runs `StatusPane.generate` with
 `openFirstHole: false`, which the window or the flow sends as `spellbook.apply [id, { open_first_hole: false
 }]`, through `StatusPane.generate`, which is `generateIn`: the generator window when it can,
-see "The window in VS Code"; `file` opens; `say` is a 4 s status bar message; a hole row opens its
+see "The window in VS Code"; once it ends, applied or not, `generate` and `newRoot` focus the
+view again (`sorcerer.spellbookStatus.focus`: closing the window gives the focus to the editor
+behind it); `file` opens; `say` is a 4 s status bar message; a hole row opens its
 file with the placeholder selected), `runCheckOf`, `switchRoot` and `newRoot` (the start's
 generator, the same way).
 `runEnter` is the same dispatcher for anything the server says to do (`Enter` in `statusTree.ts`,
@@ -1922,7 +1973,7 @@ now also `hole`, `check` and `status`, which only come in `next.do`); a form fro
 (`{ by: 'code' }`) runs `StatusPane.generate` too, without `openFirstHole: false` (`generateFromCode`,
 ending in `finish`), and `runEnter` gives back the apply's reply. `Askers` in `newCommand.ts` is
 the Asker of both this view and `spellbook.new`, so a test answers for both. The test hook is
-`api.spellbook.status: { rows(), ready() }`; its e2e suite is `test/e2e/status.test.ts`, on the
+`api.spellbook.status: { rows(), asksSent(), ready() }`; its e2e suite is `test/e2e/status.test.ts`, on the
 project in `test/fixtures/status-project/`.
 
 #### The next step in VS Code
@@ -1930,11 +1981,13 @@ project in `test/fixtures/status-project/`.
 `nextCommand.ts` (`registerNext`) registers the extension's own `spellbook.next [root?, what?]`
 (the lens, the key `ctrl+m b n`) and `spellbook.open [generator, given]` (the lightbulb's form
 actions); both ids are in `OWN_COMMANDS` of `start.ts`, so the language client does not register the
-server's. `nextHere` checks that the server lists `spellbook.next` (an older one is told it needs
-0.17), asks `spellbook.status` again (the root given, else the file in hand's) and gives
+server's. `nextHere` checks that the server lists `spellbook.next` (`nextSupportOf` in `next.ts`:
+a client whose handshake has not ended is `starting` and says to try again in a moment; an
+older server is told it needs 0.17), asks `spellbook.status` again (the root given, else the file in hand's) and gives
 `status.next.do` to `runEnter` (a form goes through `StatusPane.generate`, so the generator window opens when the server has `spellbook.formEdit`, else the prompts); `what == "status"` calls `StatusPane.showRoot`. A `form` that
 `pendingOf` (`next.ts`, pure) finds as a step's own `enter` is remembered by `RememberedChecks` (per
-folder and root). `RememberedChecks.looked`, on the apply and on each save in that folder, asks
+folder and root). `RememberedChecks.looked`, on the apply and on a save of one of the step's hole files
+with none of them unsaved (`saveSettlesStep` in `next.ts`; a save elsewhere asks nothing), asks
 the status and gives it to `afterApplyFromCode`: `next.do` is that step's check, run it once and
 forget; `next.do` is a hole listed under that step, keep; anything else, forget. A stop on a save is
 silent. The entry is deleted before the check runs, so two saves at once run it once. The lens and

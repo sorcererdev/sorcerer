@@ -399,27 +399,104 @@ fn holes_in(holes: &[Hole], files: &[String]) -> Vec<Hole> {
         .collect()
 }
 
-/// The holes to remember after a generation: the saved ones, but with no row in a file written
-/// whole (the new file replaces whatever was remembered at its path) and none for a hole the
-/// generation places again (same file and name: the old row, filled or not, is the stale one),
-/// then the places the generation left.
+/// The holes to remember after a generation: the saved ones, each moved to where the
+/// generation's inserts put its line, but with no row in a file written whole (the new file
+/// replaces whatever was remembered at its path) and none at a place the generation records
+/// again, then the places the generation left.
 ///
-/// Example: `handle` was filled in `a.txt`, and a later generation changes `a.txt` and places
-/// `handle` again: the old `handle` row goes, so `handle` is listed once.
+/// A generation changes an existing file only by inserting, so a placeholder an earlier one left
+/// there is still in the file and its row stays, moved down when the insert lands above it. A
+/// saved row with the file, name, placeholder and line of a place the generation left is that
+/// same place (a generation applied, discarded and applied again), so only the new row is kept.
+/// An old row whose hole was filled does not take a new placeholder of the same name on another
+/// line: the new row is recorded on it, so the next look gives the line to it (`lines_kept`).
+///
+/// Example: `handle` is open in `a.txt` at line 5, and a later generation inserts 4 lines above
+/// it with another `handle` at line 2: the rows are `handle` at 2 and `handle` at 9, both open
+/// until each is filled.
 pub fn holes_after_generation(
     saved: Vec<OpenHole>,
-    written: &[String],
-    placed: &[OpenHole],
+    generation: &HolesOfTheGeneration,
 ) -> Vec<OpenHole> {
-    let placed_again = |hole: &OpenHole| {
-        placed
-            .iter()
-            .any(|new| new.file == hole.file && new.name == hole.name)
-    };
     let kept = saved
         .into_iter()
-        .filter(|hole| !written.contains(&hole.file) && !placed_again(hole));
-    sorted_open_holes(kept.chain(placed.iter().cloned()).collect())
+        .map(|hole| generation.lines_moved.applied_to(hole))
+        .filter(|hole| !generation.written.contains(&hole.file))
+        .filter(|hole| {
+            !generation
+                .placed
+                .iter()
+                .any(|new| new.is_the_place_of(hole))
+        });
+    sorted_open_holes(kept.chain(generation.placed.iter().cloned()).collect())
+}
+
+/// What a generation did that the saved holes follow: the files it wrote whole, how the lines
+/// of each file it changed moved, and the hole places it left.
+pub struct HolesOfTheGeneration {
+    pub written: Vec<String>,
+    pub lines_moved: LinesMoved,
+    pub placed: Vec<OpenHole>,
+}
+
+/// For each file a generation changed, the line each kept line of its text before the change
+/// is on after it (lines from 1). A line the change replaced, or one past the end of the text
+/// before, is not there and does not move.
+///
+/// The moves come from a diff of the text before and after, not from where the generation's
+/// inserts landed, so they are right whenever the inserted text differs from the lines around
+/// it. One case they get wrong: the same text inserted directly above an identical block (a
+/// generation applied twice with the same inputs at `start of file`). The diff then keeps the
+/// old block as the top one, the earlier row stays on the new placeholder's line and is dropped
+/// as the same place, and the lower placeholder is not listed until the next generation
+/// records it. Below an identical block the diff is right. Moving rows by the inserts' own
+/// changes would need the plan to carry them to the apply.
+///
+/// Example: 4 lines inserted at the top of a file move its line 1 to 5 and its line 5 to 9.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinesMoved(Vec<(String, BTreeMap<u32, u32>)>);
+
+impl LinesMoved {
+    /// The moves of the changed files among these.
+    pub fn of(files: &[&PlannedFile]) -> LinesMoved {
+        LinesMoved(
+            files
+                .iter()
+                .filter(|file| file.status == FileStatus::Changed)
+                .map(|file| {
+                    let now_from_before = kept_lines(&file.before, &file.text)
+                        .into_iter()
+                        .map(|(now, before)| (before, now))
+                        .collect();
+                    (file.path.clone(), now_from_before)
+                })
+                .collect(),
+        )
+    }
+
+    /// The hole with its recorded line moved, when its file changed and the line was kept.
+    pub fn applied_to(&self, hole: OpenHole) -> OpenHole {
+        let moved = self
+            .0
+            .iter()
+            .find(|(path, _)| *path == hole.file)
+            .and_then(|(_, lines)| lines.get(&hole.line).copied());
+        match moved {
+            Some(line) => OpenHole { line, ..hole },
+            None => hole,
+        }
+    }
+}
+
+impl OpenHole {
+    /// Whether the other row is recorded at this row's place: the same file, name, placeholder
+    /// and line.
+    fn is_the_place_of(&self, other: &OpenHole) -> bool {
+        self.file == other.file
+            && self.name == other.name
+            && self.placeholder == other.placeholder
+            && self.line == other.line
+    }
 }
 
 /// Open holes in the order `spellbook holes` lists them: by file, then line, then name.
@@ -450,15 +527,32 @@ mod tests {
         }
     }
 
+    fn generation_placing(placed: Vec<OpenHole>) -> HolesOfTheGeneration {
+        HolesOfTheGeneration {
+            written: Vec::new(),
+            lines_moved: LinesMoved::default(),
+            placed,
+        }
+    }
+
     #[test]
-    fn a_hole_placed_again_in_a_changed_file_is_remembered_once() {
+    fn a_hole_placed_again_at_its_own_place_is_remembered_once() {
+        let saved = vec![saved_hole("a.txt", "handle", 5, "first")];
+        let placed = vec![saved_hole("a.txt", "handle", 5, "second")];
+        let after = holes_after_generation(saved, &generation_placing(placed));
+        let generations: Vec<&str> = after.iter().map(|hole| hole.generation.as_str()).collect();
+        assert_eq!(generations, ["second"]);
+    }
+
+    #[test]
+    fn a_hole_placed_again_in_a_changed_file_keeps_the_earlier_one() {
         let saved = vec![
             saved_hole("a.txt", "handle", 5, "first"),
             saved_hole("a.txt", "field", 3, "first"),
             saved_hole("b.txt", "handle", 9, "first"),
         ];
         let placed = vec![saved_hole("a.txt", "handle", 7, "second")];
-        let after = holes_after_generation(saved, &[], &placed);
+        let after = holes_after_generation(saved, &generation_placing(placed));
         let rows: Vec<(&str, &str, u32)> = after
             .iter()
             .map(|hole| (hole.file.as_str(), hole.name.as_str(), hole.line))
@@ -467,6 +561,7 @@ mod tests {
             rows,
             [
                 ("a.txt", "field", 3),
+                ("a.txt", "handle", 5),
                 ("a.txt", "handle", 7),
                 ("b.txt", "handle", 9)
             ]

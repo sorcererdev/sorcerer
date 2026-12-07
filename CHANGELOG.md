@@ -46,7 +46,19 @@ A root's own line says what to do next, and a start says it begins a sequence.
   judge a table's row (`rename`, `put_back`, `judge`). The server writes the comma text: only the
   edited row is rewritten, so an item it could not read survives; a blank row added and not yet
   filled stops nothing and is not sent to the plan; unticking every box sends `""`. A row or box
-  past the end, a made box, or text a row cannot hold is answered with a sentence.
+  past the end, a made box, or text a row cannot hold is answered with a sentence. A `given`
+  sent back keeps only the generator's inputs, and an empty Lua table (`[]`) is taken as the
+  empty `given`. A tables edit after which the tables would no longer lay out (a name that is
+  not snake_case or that another table has, an address no row has) is a stop and is not kept,
+  so the tables stay editable; choosing `inline` drops the name given to the value's table; a
+  judgement that is neither `inline` nor `table` is a malformed command; put back gives the
+  proposed name however often it is pressed, and a rename to the proposed name is a put back.
+- **A hole is found again in a file now shorter than its recorded line**, instead of reading as
+  filled while its placeholder is still there, and two holes with the same placeholder found on
+  one line no longer count as two. A generation that inserts a hole into a file where a hole of
+  that name is still open keeps the earlier one listed, on its moved line when the insert lands
+  above it, and a generation applied, discarded and applied again lists its holes once. A damaged `holes.json` with a line 0 no longer stops a debug
+  build.
 
 ### VS Code
 
@@ -54,33 +66,41 @@ A root's own line says what to do next, and a start says it begins a sequence.
   project's generators (the ones applied lately in this workspace first, narrowed as you type),
   then the generator's form, one row per input with its help or problem under it, and the plan
   beside it, made again 250 ms after each change. A click on a planned file shows it beside;
-  **Apply** or `ctrl+s` (`cmd+s`) writes; `Esc` closes. A status step's `Enter` opens it on that
-  generator with the root given. A list, tick-box or tables input is its comma text for now.
+  **Apply** or `ctrl+s` (`cmd+s`) writes; a plan that stopped or expired (spellbook keeps one ten
+  minutes) is made again by **Make the plan again**; `Esc` closes (an apply already out still
+  finishes, holes and all). A status step's `Enter` opens it on that
+  generator with the root given.
   `sorcerer.spellbook.window: false`, or a spellbook older than 0.17, gives the one-question-at-
   a-time prompts back; a fix and a sync keep them.
 - **The status view.** A **Spellbook status** view in a new **Sorcerer** side bar (the activity
   bar icon; lackey's **Lackey task** view moved there from the Explorer, and can be dragged back)
   shows where a root's steps stand, as sorcerer.nvim's status buffer does: the steps with their
   files, notes and holes, and a failed check's last lines. `ctrl+m m` (or `ctrl+m b m`) shows it;
-  a click or `Enter` opens the step's form, file or hole, `r` checks the step, `s` switches the
+  a click or `Enter` opens the step's form, file or hole, `r` checks the selected step, `s` switches the
   root, `n` starts a new root and `Shift+R` asks again. The single-letter keys act only while the
-  view has the focus, and then win over the tree's type-to-find. It asks again after a save, an
-  apply, and a check.
+  view has the focus (not in its find box), and then win over the tree's type-to-find. It asks again after a save, an
+  apply, and a check. The view, and lackey's, are shown only while their tool runs in the window.
+- **`ctrl+m` in the integrated terminal is the shell's Enter again.** `ctrl+m l t` (lackey's task
+  view) had no condition, so with VS Code's `terminal.integrated.allowChords` (on by default) the
+  terminal took `ctrl+m` as the start of a chord; it and the new `ctrl+m m` now work anywhere but
+  the terminal.
 - **One extension, Sorcerer (`sorcererdev.sorcerer`), in place of four.** Scry, Conjure,
   Spellbook and Lackey are one extension now, on the Marketplace and on Open VSX. The four old
   ones update to empty extensions that depend on Sorcerer, so it is installed with them; they run
   nothing, and uninstalling one keeps Sorcerer. Every
   command id and key is kept. Settings move to `sorcerer.<tool>.<key>` (`scry.path` is
-  `sorcerer.scry.path`); the old names are still read while the new one is unset.
+  `sorcerer.scry.path`); the old names are still read while the new one is unset, until 0.19.
   `sorcerer.<tool>.enabled` says which tools run: `whenInstalled` (the default: each tool whose
-  program is found), `on` (also offers the download) or `off`. The first start sets `on` for each
-  tool whose old extension was installed. An old extension that has not updated yet keeps its
+  program is found), `on` (also offers the download) or `off`; a key or command of a tool that
+  is not running says why, and how to turn it on. The first start sets `on` for each
+  tool whose old extension was installed. A program an old extension downloaded is not carried
+  over, so the first start offers this version's download again. An old extension that has not updated yet keeps its
   tool from starting in Sorcerer, with a warning (each time a window opens, until it is gone) and an
   **Uninstall** button. `ctrl+m u` is one chord: it undoes the latest change of any tool, and
   pressed again the change of the tool before. The release attaches `sorcerer-<version>.vsix`,
   and CI uploads it as the `sorcerer-vsix` artifact.
-- **Scry's findings are drawn.** A gutter icon by kind (bug, assumption, convention, design, a
-  dimmed one when stale) and the finding's first sentence after the line, in the theme's colour;
+- **Scry's findings are drawn.** A gutter icon by kind (bug, assumption, convention, design; a
+  small grey dot when stale, whatever the kind) and the finding's first sentence after the line, in the theme's colour;
   a spellbook rule finding has a `≡` in the gutter. `sorcerer.scry.signs` and
   `sorcerer.scry.text` switch them (turn the text off when Error Lens shows findings too).
 - **The key list.** **Sorcerer: Show the keys** (`ctrl+m h`, `ctrl+m shift+/`) lists every key

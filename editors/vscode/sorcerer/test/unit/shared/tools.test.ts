@@ -1,6 +1,16 @@
 import * as assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { byTool, type Enabled, firstActivationSettings, oldExtensionRunning, type Tool, toolsToStart } from '../../../src/shared/tools';
+import {
+  blockedText, byTool, commandsOf, type Enabled, firstActivationSettings, notStartedCommands, notStartedText, oldExtensionRunning, TOOLS, type Tool,
+  toolsToStart,
+} from '../../../src/shared/tools';
+
+// every command id the manifest contributes; the tests run from out/test/unit/shared, four below
+// the extension's folder
+const CONTRIBUTED: string[] = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', '..', 'package.json'), 'utf8'))
+  .contributes.commands.map((command: { command: string }) => command.command);
 
 const all = <T>(value: T): Record<Tool, T> => ({ scry: value, conjure: value, spellbook: value, lackey: value });
 
@@ -55,4 +65,46 @@ test('the_first_activation_turns_on_each_tool_whose_old_extension_is_installed',
 
 test('by_tool_makes_one_value_for_each_tool', () => {
   assert.deepEqual(byTool(tool => tool.length), { scry: 4, conjure: 7, spellbook: 9, lackey: 6 });
+});
+
+test('every_contributed_command_belongs_to_one_tool_or_is_registered_whatever_starts', () => {
+  const registeredWhateverStarts = ['sorcerer.undoLast', 'sorcerer.keys', 'sorcerer.checkSetup', 'conjure.keys.undoLast', 'spellbook.undoLast', 'lackey.keys.undoLast'];
+  for (const command of CONTRIBUTED) {
+    const owners = TOOLS.filter(tool => commandsOf(tool, CONTRIBUTED).includes(command));
+    assert.equal(owners.length + (registeredWhateverStarts.includes(command) ? 1 : 0), 1, `${command} belongs to ${owners.join(', ') || 'no tool'}`);
+  }
+  assert.ok(commandsOf('spellbook', CONTRIBUTED).includes('sorcerer.status.show'), "the status view's commands are spellbook's");
+  assert.ok(commandsOf('spellbook', CONTRIBUTED).includes('sorcerer.generate.apply'));
+});
+
+test('a_skipped_tool_answers_its_commands_and_a_blocked_one_leaves_them_to_its_old_extension', () => {
+  const plan = toolsToStart({ ...all<Enabled>('whenInstalled'), lackey: 'off' }, { ...all(true), scry: false, lackey: false }, { ...all(false), conjure: true });
+  assert.deepEqual(plan.map(step => step.start), ['skip', 'blockedByOldExtension', 'run', 'skip']);
+  const answered = notStartedCommands(plan, CONTRIBUTED);
+  assert.deepEqual(answered.map(stand => stand.command), [...commandsOf('scry', CONTRIBUTED), ...commandsOf('lackey', CONTRIBUTED)]);
+  assert.ok(answered.some(stand => stand.tool === 'scry' && stand.command === 'scry.keys.review'));
+  assert.ok(!answered.some(stand => stand.command.startsWith('conjure.')), "the old conjure extension owns conjure's ids");
+  assert.ok(!answered.some(stand => stand.command === 'lackey.keys.undoLast'), 'ctrl+m u is registered whatever starts');
+});
+
+test('a_blocked_tool_answers_only_the_ids_new_in_sorcerer', () => {
+  // the old spellbook extension (0.16) registers its manifest's ids and, through its language
+  // client, the server's commands (spellbook.next, spellbook.open with a 0.17 server): every one
+  // under `spellbook.`. The ids under `sorcerer.` are Sorcerer's own and have no owner.
+  const plan = toolsToStart(all<Enabled>('whenInstalled'), all(true), { ...all(false), spellbook: true });
+  const answered = notStartedCommands(plan, CONTRIBUTED);
+  assert.deepEqual(answered.map(stand => stand.command), commandsOf('spellbook', CONTRIBUTED).filter(command => command.startsWith('sorcerer.')));
+  assert.ok(answered.some(stand => stand.command === 'sorcerer.status.show'));
+  assert.ok(answered.some(stand => stand.command === 'sorcerer.generate.apply'));
+  assert.ok(!answered.some(stand => stand.command.startsWith('spellbook.')), "the old extension's and its server's ids");
+  assert.ok(answered.every(stand => stand.start === 'blockedByOldExtension'));
+  assert.equal(blockedText('spellbook'),
+    'Sorcerer: spellbook does not run here while the old "Spellbook" extension does; uninstall that extension, then reload the window.');
+});
+
+test('the_answer_says_why_the_tool_is_not_running_and_how_to_turn_it_on', () => {
+  assert.equal(notStartedText('spellbook', 'whenInstalled'),
+    'Sorcerer: spellbook is not running because its program was not found; install it, or set sorcerer.spellbook.enabled to "on" to be offered the download, then reload the window.');
+  assert.equal(notStartedText('scry', 'off'),
+    'Sorcerer: scry is not running because sorcerer.scry.enabled is "off"; set it to "whenInstalled" or "on" and reload the window.');
 });

@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { JSDOM, type PageElement, type PageWindow } from 'jsdom';
-import { afterReply, callFor, type GenerateState, pageEventOf, startState, viewModel, type ViewModel } from '../../../src/spellbook/generateModel';
+import { afterReply, callFor, type FormInput, type GenerateState, pageEventOf, startState, viewModel, type ViewModel } from '../../../src/spellbook/generateModel';
+import type { FormItem } from '../../../src/spellbook/generateControls';
 import { formHtml, pageHtml } from '../../../src/spellbook/generatePage';
-import { fixtureView } from './windowFixtures';
+import { fixtureInputs, fixtureView, viewOfInputs } from './windowFixtures';
 
 // the tests run from out/test/unit/spellbook: the script is in the extension's media folder
 const SCRIPT = readFileSync(join(__dirname, '..', '..', '..', '..', 'media', 'generate.js'), 'utf8');
@@ -212,6 +213,14 @@ test('escape_posts_close', () => {
   assert.deepEqual(posted.at(-1), { close: true });
 });
 
+test('escape_during_a_composition_does_not_close', () => {
+  // an input method (Japanese, Chinese) takes Esc to cancel what is being composed
+  const { window, posted } = page();
+  const count = posted.length;
+  field(window, 'model').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true }));
+  assert.equal(posted.length, count);
+});
+
 test('clicking_a_plan_file_posts_show_file', () => {
   const { window, posted } = page();
   window.document.querySelector('[data-show-file]')!.click();
@@ -329,4 +338,100 @@ test('a_focused_cell_drawn_disabled_shows_what_the_server_has_not_what_was_typed
   view.form = view.form.map(input => (input.name === 'fields' ? { ...input, locked: true } : input));
   window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml(view), focus: 'fields', cell: 'box:1:name' } }));
   assert.equal(boxOf(window, { input: 'fields', row: 1, part: 'name' }).value, before, 'the refused typing is not kept');
+});
+
+// ---- menus whose options move under the person ----
+
+const FEATURE: FormInput = {
+  name: 'feature', label: 'Feature', help: '', control: 'menu', value: '', default_uses: [], optional: false, problem: null,
+  choices: [{ value: 'accounts', label: '' }, { value: 'billing', label: '' }, { value: 'projects', label: '' }],
+};
+
+// featureView is the window with one menu, Feature, holding `value`.
+function featureView(value: string, changed: Partial<FormInput> = {}): ViewModel {
+  return viewOfInputs([{ ...FEATURE, ...changed, value }]);
+}
+
+// picked focuses the menu, picks `value` in it as a person does and answers the menu.
+function picked(window: PageWindow, menu: PageElement, value: string): PageElement {
+  menu.focus();
+  menu.value = value;
+  menu.dispatchEvent(new window.Event('change', { bubbles: true }));
+  return menu;
+}
+
+// shown is what a menu shows: the text of its selected option.
+function shown(menu: PageElement): string | undefined {
+  return menu.options[menu.selectedIndex]?.textContent ?? undefined;
+}
+
+test('picking_in_a_menu_that_must_be_filled_keeps_what_was_picked_when_choose_goes', () => {
+  const { window } = page(featureView(''));
+  const feature = picked(window, field(window, 'feature'), 'accounts');
+  // the reply lists the choices without `choose…`: each option moves up one place
+  drawn(window, { ...featureView('accounts'), focus: 'feature' });
+  assert.equal(field(window, 'feature'), feature, 'the menu in use is the same element');
+  assert.equal(feature.value, 'accounts');
+  assert.equal(shown(feature), 'accounts');
+});
+
+test('picking_the_last_option_of_a_menu_that_must_be_filled_keeps_it', () => {
+  const { window } = page(featureView(''));
+  const feature = picked(window, field(window, 'feature'), 'projects');
+  drawn(window, { ...featureView('projects'), focus: 'feature' });
+  assert.equal(feature.value, 'projects');
+  assert.equal(shown(feature), 'projects');
+});
+
+test('picking_the_kind_of_a_new_row_keeps_what_was_picked', () => {
+  const inputs = fixtureInputs('spellbook_rows/plain');
+  const withKind = (kind: string): ViewModel => viewOfInputs(inputs.map(input => (input.name === 'fields'
+    ? { ...input, items: (input.items as FormItem[]).map((item, row) => (row === 0 ? { ...item, parts: { ...item.parts, kind } } : item)) }
+    : input)));
+  const { window } = page(withKind(''));
+  const kind = picked(window, boxOf(window, { input: 'fields', row: 0, part: 'kind' }), 'int');
+  window.dispatchEvent(new window.MessageEvent('message', { data: { form: formHtml(withKind('int')), focus: 'fields', cell: 'box:0:kind' } }));
+  assert.equal(boxOf(window, { input: 'fields', row: 0, part: 'kind' }), kind, 'the cell in use is the same element');
+  assert.equal(kind.value, 'int');
+  assert.equal(shown(kind), 'int: a whole number');
+});
+
+test('a_menu_not_in_use_shows_the_servers_value', () => {
+  const { window } = page({ ...featureView('accounts'), focus: undefined });
+  field(window, 'feature').blur();
+  drawn(window, { ...featureView('billing'), focus: undefined });
+  assert.equal(field(window, 'feature').value, 'billing');
+  // and a menu not in use whose options move takes the server's value, not its old place
+  drawn(window, { ...featureView('billing', { optional: true }), focus: undefined });
+  assert.equal(field(window, 'feature').value, 'billing');
+  assert.equal(shown(field(window, 'feature')), 'billing');
+});
+
+test('a_menu_in_use_whose_held_value_is_gone_shows_the_servers', () => {
+  const { window } = page(featureView('accounts'));
+  const feature = picked(window, field(window, 'feature'), 'billing');
+  // the server no longer offers billing, and holds accounts
+  drawn(window, { ...featureView('accounts', { choices: [{ value: 'accounts', label: '' }, { value: 'projects', label: '' }] }), focus: 'feature' });
+  assert.equal(feature.value, 'accounts');
+  assert.equal(shown(feature), 'accounts');
+});
+
+test('a_menu_in_use_keeps_what_it_holds_when_its_choices_change', () => {
+  const { window } = page(featureView('accounts'));
+  const feature = picked(window, field(window, 'feature'), 'projects');
+  // a draw that answers an earlier edit: a new choice comes before the one held
+  drawn(window, { ...featureView('accounts', { choices: [{ value: 'accounts', label: '' }, { value: 'archive', label: '' }, { value: 'billing', label: '' }, { value: 'projects', label: '' }] }), focus: 'feature' });
+  assert.equal(feature.value, 'projects');
+  assert.equal(shown(feature), 'projects');
+});
+
+test('new_stays_picked_while_the_menu_is_in_use', () => {
+  const view = featureView('accounts', { allow_new: true, optional: true });
+  const { window } = page(view);
+  const feature = field(window, 'feature');
+  feature.focus();
+  feature.selectedIndex = feature.options.length - 1;
+  feature.dispatchEvent(new window.Event('change', { bubbles: true }));
+  drawn(window, { ...view, help: 'Type the new name', focus: 'feature' });
+  assert.equal(shown(feature), 'new…');
 });

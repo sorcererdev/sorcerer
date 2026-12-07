@@ -16,7 +16,7 @@ use crate::domain::list_items::ItemPattern;
 use crate::domain::list_rows::{ListRows, RowStop, row_stop_text};
 use crate::domain::picks::{Made, PickState, TickBox, TickBoxes, tick_stop_text};
 use crate::domain::table_changes::{ChangesStop, TableChanges, changes_stop_text};
-use crate::domain::table_layout::RowStatus;
+use crate::domain::table_layout::{Judgement, RowStatus, judged_table_address};
 use crate::domain::table_layout_text::status_word;
 use crate::usecases::choices_for::InputSources;
 use crate::usecases::describe_form::{Control, FormInput, FormItem, describe_form};
@@ -54,9 +54,13 @@ pub struct EditedForm {
 ///   shows them) with that address set or dropped ([`TableChanges`]).
 ///
 /// An edit naming an input the generator lacks, or one that does not fit its input (a row edit
-/// on a text box), is [`EditRefused::Malformed`], so a client's mistake is not kept in `given`
-/// for good. A row or box past the end, a made box, or text a row or a change cannot hold is
-/// [`EditRefused::Stop`], with the sentence to show.
+/// on a text box, a judgement that is neither `inline` nor `table`), is
+/// [`EditRefused::Malformed`], so a client's mistake is not kept in `given` for good. A row or
+/// box past the end, a made box, or text a row or a change cannot hold is [`EditRefused::Stop`],
+/// with the sentence to show. So is a tables edit after which the tables no longer lay out (a
+/// name the form refuses or another table has, an address no row has): kept, it would leave the
+/// form with no rows to mend it from. A form whose tables did not lay out before the edit takes
+/// it, so a put back can still mend it.
 ///
 /// Example: with `model = task` edited, setting `plural` to `""` gives `plural` the value `""`
 /// (and its problem, `Plural is missing`) where it was `tasks`, and sends `plural = ""` to the
@@ -76,8 +80,14 @@ pub fn edit_form(
         place,
     };
     let text = before.text_after(edit)?;
-    let given = given.with_value(edit.input(), &text);
-    Ok(form_reply(sources, generator, given, place))
+    let after = form_reply(
+        sources,
+        generator,
+        given.clone().with_value(edit.input(), &text),
+        place,
+    );
+    before.tables_still_laid_out(edit, &after)?;
+    Ok(after)
 }
 
 /// Why an edit was not made.
@@ -166,26 +176,44 @@ impl FormBeforeTheEdit<'_> {
         }
         let changes = TableChanges::read(&self.text_now(name, input)?).map_err(changes_refused)?;
         let changed = match edit {
-            TableEdit::Rename { address, name: new } if new.trim().is_empty() => {
-                self.put_back(changes, name, input, address)
-            }
             TableEdit::Rename { address, name: new } => {
-                changes.with(address, new).map_err(changes_refused)
+                self.renamed(changes, name, input, address, new)
             }
             TableEdit::PutBack { address } => self.put_back(changes, name, input, address),
-            TableEdit::Judge { address, value } => {
-                changes.with(address, value).map_err(changes_refused)
-            }
+            TableEdit::Judge { address, value } => judged(changes, address, value),
         };
         changed.map(|changes| changes.written())
     }
 
-    /// The changes with the proposed name back at the address: the change given there dropped,
-    /// or, for a name the record renamed (which no given change holds), the proposed name
-    /// given, so it wins over the record. An emptied name box puts back too.
+    /// The changes with the table or column at the address renamed. An emptied name box, or the
+    /// name the rules propose for that row, is a put back, so a rename to the proposed name is
+    /// not kept as a change.
+    ///
+    /// Example: `Workout.entries` renamed `entries`, which the rules propose, drops the change
+    /// given there instead of giving `Workout.entries=entries`.
+    fn renamed(
+        &self,
+        changes: TableChanges,
+        name: &str,
+        input: &Input,
+        address: &str,
+        new: &str,
+    ) -> Result<TableChanges, EditRefused> {
+        let shown = self.shown(name, input)?;
+        if new.trim().is_empty() || proposed_name(&shown, address) == Some(new.trim()) {
+            return self.put_back(changes, name, input, address);
+        }
+        changes.with(address, new).map_err(changes_refused)
+    }
+
+    /// The changes with the name the rules propose back at the address, whatever was there: the
+    /// change given there is dropped, and when the record still renames the row (its status is
+    /// then `from the record`), the proposed name is given, so it wins over the record. Put
+    /// back twice gives the same as once.
     ///
     /// Example: `Workout.entries=logs` given, put back, is no change; with the record renaming
-    /// `Workout.entries` to `logs` and nothing given, it is `Workout.entries=entries`.
+    /// `Workout.entries` to `workout_entries`, put back gives `Workout.entries=entries`, and so
+    /// does a second put back, or a put back of a `logs` given over that record.
     fn put_back(
         &self,
         changes: TableChanges,
@@ -193,13 +221,40 @@ impl FormBeforeTheEdit<'_> {
         input: &Input,
         address: &str,
     ) -> Result<TableChanges, EditRefused> {
-        if changes.at(address).is_some() {
-            return Ok(changes.without(address));
-        }
-        let shown = self.shown(name, input)?;
+        let without = changes.without(address);
+        let shown = self.shown_over(
+            self.given.clone().with_value(name, &without.written()),
+            name,
+            input,
+        )?;
         match proposed_over_the_record(&shown, address) {
-            Some(proposed) => changes.with(address, &proposed).map_err(changes_refused),
-            None => Ok(changes),
+            Some(proposed) => without.with(address, &proposed).map_err(changes_refused),
+            None => Ok(without),
+        }
+    }
+
+    /// `Ok` unless the edit is a tables edit after which the tables input lays out no tables
+    /// while it did before; then the stop, with the sentence the layout stopped with.
+    fn tables_still_laid_out(
+        &self,
+        edit: &FormEdit,
+        after: &EditedForm,
+    ) -> Result<(), EditRefused> {
+        let FormEdit::Table { input: name, .. } = edit else {
+            return Ok(());
+        };
+        let input = self.declared(name)?;
+        let shown_after = after.inputs.iter().find(|shown| shown.name == *name);
+        match shown_after {
+            Some(after) if !lays_out(after) && lays_out(&self.shown(name, input)?) => {
+                Err(EditRefused::Stop(
+                    after
+                        .problem
+                        .clone()
+                        .unwrap_or_else(|| tables_stopped_text(input.label_text())),
+                ))
+            }
+            _ => Ok(()),
         }
     }
 
@@ -215,7 +270,17 @@ impl FormBeforeTheEdit<'_> {
     /// The input as the form shows it before the edit; a stop when the form leaves it out now
     /// (its `asked_when` does not hold).
     fn shown(&self, name: &str, input: &Input) -> Result<FormInput, EditRefused> {
-        form_reply(self.sources, self.generator, self.given.clone(), self.place)
+        self.shown_over(self.given.clone(), name, input)
+    }
+
+    /// The input as the form shows it over these edits.
+    fn shown_over(
+        &self,
+        given: FormGiven,
+        name: &str,
+        input: &Input,
+    ) -> Result<FormInput, EditRefused> {
+        form_reply(self.sources, self.generator, given, self.place)
             .inputs
             .into_iter()
             .find(|shown| shown.name == name)
@@ -242,30 +307,81 @@ fn tick_boxes_of(shown: &FormInput) -> TickBoxes {
     )
 }
 
+/// The changes with this judgement at the address. Choosing `inline` also drops what was given
+/// under the value's own table (its name, its columns' names), which no row has once the value
+/// is inlined; kept, it would stop the layout.
+///
+/// Example: `…weight=table,…weight#table=set_weights` judged `inline` is `…weight=inline`;
+/// a value such as `logs` is no judgement, and a malformed command.
+fn judged(changes: TableChanges, address: &str, value: &str) -> Result<TableChanges, EditRefused> {
+    let judgement = Judgement::named(value.trim())
+        .ok_or_else(|| EditRefused::Malformed(not_a_judgement_text(value)))?;
+    let judged = changes
+        .with(address, judgement.word())
+        .map_err(changes_refused)?;
+    Ok(match judgement {
+        Judgement::Table => judged,
+        Judgement::Inline => judged.without_under(&judged_table_address(address)),
+    })
+}
+
+/// Whether a tables input lays its tables out (the layout did not stop).
+fn lays_out(shown: &FormInput) -> bool {
+    matches!(
+        &shown.control,
+        Control::Tables(TablesShown {
+            tables: Some(_),
+            ..
+        })
+    )
+}
+
+/// The name the rules propose for the table or column at the address; none for an address the
+/// form does not show.
+fn proposed_name<'f>(shown: &'f FormInput, address: &str) -> Option<&'f str> {
+    table_rows(shown)
+        .into_iter()
+        .find(|(at, _, _)| *at == address)
+        .map(|(_, _, proposed)| proposed)
+}
+
 /// The name the rules propose for the table or column at the address, when the record renamed
 /// it (its status is `from the record`); none for another row or one the form does not show.
 fn proposed_over_the_record(shown: &FormInput, address: &str) -> Option<String> {
+    let from_the_record = status_word(RowStatus::FromRecord);
+    table_rows(shown)
+        .into_iter()
+        .find(|(at, status, _)| *at == address && *status == from_the_record)
+        .map(|(_, _, proposed)| proposed.to_string())
+}
+
+/// Each table and column row a tables input shows, as its address, status and proposed name;
+/// none when the layout stopped.
+fn table_rows(shown: &FormInput) -> Vec<(&str, &str, &str)> {
     let Control::Tables(TablesShown {
         tables: Some(tables),
         ..
     }) = &shown.control
     else {
-        return None;
+        return Vec::new();
     };
-    let from_the_record = status_word(RowStatus::FromRecord);
-    let table_rows = tables
-        .iter()
-        .map(|table| (&table.address, table.status, &table.proposed));
-    let column_rows = tables.iter().flat_map(|table| {
-        table
-            .columns
-            .iter()
-            .map(|column| (&column.address, column.status, &column.proposed))
+    let table_rows = tables.iter().map(|table| {
+        (
+            table.address.as_str(),
+            table.status,
+            table.proposed.as_str(),
+        )
     });
-    table_rows
-        .chain(column_rows)
-        .find(|(at, status, _)| *at == address && *status == from_the_record)
-        .map(|(_, _, proposed)| proposed.clone())
+    let column_rows = tables.iter().flat_map(|table| {
+        table.columns.iter().map(|column| {
+            (
+                column.address.as_str(),
+                column.status,
+                column.proposed.as_str(),
+            )
+        })
+    });
+    table_rows.chain(column_rows).collect()
 }
 
 /// A row edit refused: a part or flag the pattern lacks is the editor's mistake; a row past the
@@ -298,6 +414,16 @@ fn not_tick_boxes_text(input: &str) -> String {
 
 fn not_tables_text(input: &str) -> String {
     format!("the input {input} is not a tables input")
+}
+
+/// `a judgement is inline or table, not logs`.
+fn not_a_judgement_text(value: &str) -> String {
+    format!("a judgement is inline or table, not {value}")
+}
+
+/// `Tables would no longer lay out: change it back.`, when the layout gave no sentence.
+fn tables_stopped_text(label: &str) -> String {
+    format!("{label} would no longer lay out: change it back.")
 }
 
 /// `Methods is not in the form now: draw it again.`

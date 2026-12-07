@@ -10,7 +10,9 @@ import type { Shared } from './shared/shared';
 import { undoLastCommands } from './shared/lastChange';
 import { registerKeyList } from './keyListCommand';
 import { registerCheckSetup } from './setupCheckCommand';
-import { byTool, type Enabled, firstActivationSettings, oldExtensionRunning, type Start, type Tool, toolsToStart } from './shared/tools';
+import {
+  blockedText, byTool, type Enabled, firstActivationSettings, notStartedCommands, notStartedText, oldExtensionRunning, type Start, type Tool, toolsToStart,
+} from './shared/tools';
 import { LastChange, registerUndoLast } from './shared/undoLast';
 import { type SpellbookTestApi, startSpellbook, stopSpellbook } from './spellbook/start';
 
@@ -39,7 +41,10 @@ const UNINSTALL = 'Uninstall';
 //    (see toolsToStart);
 // 3. the tools start in order, each on its own: one that fails is said and the others still
 //    start; one whose old extension still runs starts nothing (its commands would be registered
-//    twice) and says to uninstall the old one.
+//    twice) and says to uninstall the old one;
+// 4. each command of a tool that is off or not installed says so, and how to turn it on; a
+//    blocked tool's ids new in Sorcerer say to uninstall the old extension (see
+//    notStartedCommands).
 //
 // `ctrl+m u` (`sorcerer.undoLast`, and the old ids of the tools whose old extension does not run;
 // see undoLastCommands) is registered whatever starts: it belongs to no one tool, and with none
@@ -48,12 +53,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<Sorcer
   await turnOnToolsOfOldExtensionsOnce(context);
   const binaries = byTool(tool => binaryOf(tool, context));
   const oldRunning = byTool(oldOneRunning);
-  const plan = toolsToStart(byTool(enabledOf), byTool(tool => binaries[tool] !== undefined), oldRunning);
+  const enabled = byTool(enabledOf);
+  const plan = toolsToStart(enabled, byTool(tool => binaries[tool] !== undefined), oldRunning);
   const shared: Shared = { lastChange: new LastChange(), isRunning: tool => startsHere(plan, tool) };
   registerUndoLast(context, shared.lastChange, undoLastCommands(oldRunning));
   registerKeyList(context);
   registerCheckSetup(context, { starts: plan, binaries });
   const hooks = plan.reduce((started, step) => ({ ...started, ...startedStep(step, context, shared, binaries[step.tool]) }), {});
+  registerNotStarted(context, notStartedCommands(plan, contributedCommands(context)), enabled);
   return { ...hooks, undoSaid: () => shared.lastChange.said() };
 }
 
@@ -113,7 +120,8 @@ function startsHere(plan: { tool: Tool; start: Start }[], tool: Tool): boolean {
 }
 
 // startedStep carries out one step of the plan and gives the hooks of the tool it started: a
-// blocked tool says to uninstall its old extension, a skipped one does nothing.
+// blocked tool says to uninstall its old extension, a skipped one does nothing here (its
+// commands are answered by registerNotStarted).
 function startedStep({ tool, start }: { tool: Tool; start: Start }, context: vscode.ExtensionContext, shared: Shared,
   binary: string | undefined): ToolHooks {
   if (start === 'blockedByOldExtension') void sayOldExtensionRunning(tool);
@@ -148,6 +156,21 @@ function start(tool: Tool, context: vscode.ExtensionContext, shared: Shared, bin
     case 'spellbook': return startSpellbook(context, shared, binary);
     case 'lackey': return startLackey(context, shared, binary);
   }
+}
+
+// registerNotStarted answers each command of a tool that is not started with why it is not, and
+// how to turn it on (a blocked tool's: uninstall the old extension).
+function registerNotStarted(context: vscode.ExtensionContext, commands: { tool: Tool; command: string; start: Start }[],
+  enabled: Record<Tool, Enabled>): void {
+  for (const { tool, command, start } of commands) {
+    const text = start === 'blockedByOldExtension' ? blockedText(tool) : notStartedText(tool, enabled[tool]);
+    context.subscriptions.push(vscode.commands.registerCommand(command, () => vscode.window.showInformationMessage(text)));
+  }
+}
+
+// the ids of every command this extension's manifest contributes
+function contributedCommands(context: vscode.ExtensionContext): string[] {
+  return (context.extension.packageJSON.contributes.commands as { command: string }[]).map(contributed => contributed.command);
 }
 
 // `Sorcerer: the old "Scry" extension is still running; uninstall it so scry does not run twice.`

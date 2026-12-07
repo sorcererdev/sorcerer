@@ -137,7 +137,10 @@ and `ANTHROPIC_API_KEY` in your shell's profile and restart VS Code completely.
 | `off` | does not start |
 
 A change applies after a reload (**Developer: Reload Window**). So with nothing set, the
-extension runs exactly the tools whose programs you have installed.
+extension runs exactly the tools whose programs you have installed. The keys and commands of a
+tool that is not running are still there, and say why it is not running and how to turn it on
+(for instance `spellbook is not running because its program was not found; install it, or set
+sorcerer.spellbook.enabled to "on" to be offered the download, then reload the window.`).
 
 **Where it finds each program.** The extension looks for `scry` (`scry.exe` on Windows) in the
 setting `sorcerer.scry.path`, then your PATH, then `~/.cargo/bin`, then `~/.local/bin` (where the
@@ -175,7 +178,11 @@ does not uninstall an extension another one depends on.)
 - Your settings keep working. The old names (`scry.path`, `spellbook.conjureHoles`, …) are read
   while the new one (`sorcerer.scry.path`, `sorcerer.spellbook.conjureHoles`) is unset; once the
   new name is set, at any level (user, workspace or folder), it wins. VS Code marks the old names
-  as deprecated in the Settings editor.
+  as deprecated in the Settings editor. They are read until 0.19; move to the new names before
+  then.
+- A program an old extension downloaded for you is not carried over: Sorcerer keeps its own, so
+  the first start offers that version's download again (a program on your PATH, or installed with
+  the installers or `cargo install`, is found as before).
 - The first time Sorcerer starts, it sets `sorcerer.<tool>.enabled` to `on` in your user settings
   for each tool whose old extension is installed (a value you set already is left alone), so a
   tool you used keeps running and offers its program if none is found. This happens once.
@@ -183,7 +190,9 @@ does not uninstall an extension another one depends on.)
   alone (VS Code refuses a command registered twice), and says so with a warning:
   `Sorcerer: the old "Scry" extension is still running; uninstall it so scry does not run twice.`
   Its **Uninstall** button removes the old one; reload, and Sorcerer starts the tool. The warning
-  shows each time a window opens or reloads until the old extension is gone. The other tools start as usual.
+  shows each time a window opens or reloads until the old extension is gone. Meanwhile a key new
+  in Sorcerer for that tool (such as `ctrl+m m` for spellbook) says to uninstall the old extension.
+  The other tools start as usual.
 
 **Lackey** runs Claude Code (`claude -p`) on your own subscription, so `claude` must be installed
 and signed in; install its program with `sorcerer-lackey-installer`, or `cargo install
@@ -226,7 +235,8 @@ Palette each command's category is its product (**scry: Why is this flagged?**).
 In VS Code `ctrl+m h` (also `ctrl+m shift+/`, which is `ctrl+m ?` on a US keyboard; `ctrl+m h` is
 the one that works on every layout) is **Sorcerer: Show the keys**: a quick pick of every key of
 the extension, grouped by tool, each with what it does and, for a key that works in one place only,
-where (`in the test results`, `in the generator window` for its `ctrl+s`). Choosing one runs it, except a key that works in one place only, which says where to press it. The key list works while the cursor is in an editor, like the other `ctrl+m` chords. The list is built from the extension's own
+where (`in the test results`, `in the generator window` for its `ctrl+s`, `cmd+s` on macOS, as the
+list shows it there). Choosing one runs it, except a key that works in one place only, which says where to press it. The key list works while the cursor is in an editor, like the other `ctrl+m` chords. The list is built from the extension's own
 table of keys, so it never disagrees with the keys. **Sorcerer: Check the setup** writes to the
 `Sorcerer` output channel which program each tool runs, or why it does not (off, not found,
 blocked by an old extension), and what `scry doctor`, `conjure doctor`, `spellbook doctor` and

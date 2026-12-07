@@ -174,6 +174,23 @@ impl TableChanges {
         )
     }
 
+    /// The same changes without any given under this table's address: the table's own name
+    /// (the address itself) and its columns' names (the address, `#`, the column).
+    ///
+    /// Example: `a#table=w,a#table#id=key,a=inline` without what is under `a#table` is `a=inline`.
+    pub fn without_under(&self, table: &str) -> TableChanges {
+        let column_prefix = format!("{table}#");
+        TableChanges(
+            self.0
+                .iter()
+                .filter(|change| {
+                    change.address != table && !change.address.starts_with(&column_prefix)
+                })
+                .cloned()
+                .collect(),
+        )
+    }
+
     /// Whether there are no changes.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -241,6 +258,12 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn without_under_drops_a_tables_name_and_its_columns_only() {
+        let changes = TableChanges::read("a#table=w,a#table#id=key,a=inline,a.b=c").unwrap();
+        assert_eq!(changes.without_under("a#table").written(), "a=inline,a.b=c");
     }
 
     #[test]

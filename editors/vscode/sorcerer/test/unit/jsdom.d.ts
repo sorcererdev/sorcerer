@@ -20,6 +20,7 @@ declare module 'jsdom' {
     querySelector(selectors: string): PageElement | null;
     querySelectorAll(selectors: string): ArrayLike<PageElement> & Iterable<PageElement>;
     focus(): void;
+    blur(): void;
     click(): void;
     setSelectionRange(start: number, end: number): void;
     dispatchEvent(event: unknown): boolean;
@@ -32,10 +33,11 @@ declare module 'jsdom' {
       querySelectorAll(selectors: string): ArrayLike<PageElement> & Iterable<PageElement>;
     };
     Event: new (type: string, init?: { bubbles?: boolean }) => unknown;
-    KeyboardEvent: new (type: string, init?: { key?: string; bubbles?: boolean }) => unknown;
+    KeyboardEvent: new (type: string, init?: { key?: string; bubbles?: boolean; isComposing?: boolean }) => unknown;
     MessageEvent: new (type: string, init?: { data?: unknown }) => unknown;
     dispatchEvent(event: unknown): boolean;
     eval(script: string): unknown;
+    getComputedStyle(element: PageElement): { borderTopWidth: string; marginTop: string; paddingTop: string; minWidth: string };
   }
 
   export class JSDOM {

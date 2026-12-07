@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { afterApplyFromCode, type PendingCheck, pendingOf, saveSettlesStep } from '../../../src/spellbook/next';
+import { afterApplyFromCode, nextSupportOf, type PendingCheck, pendingOf, saveSettlesStep } from '../../../src/spellbook/next';
 import type { Enter, StatusReply, StepShown } from '../../../src/spellbook/statusTree';
 
 const PENDING: PendingCheck = { root: 'Workout', sequence: 'notes', step: 1, files: ['notes/workout.rs'] };
@@ -78,4 +78,12 @@ test('the_save_of_a_hole_file_asks_unless_a_hole_file_is_still_unsaved', () => {
   assert.equal(saveSettlesStep(PENDING, 'notes/workout.rs', ['src/other.rs']), true);
   const two = { ...PENDING, files: ['notes/a.rs', 'notes/b.rs'] };
   assert.equal(saveSettlesStep(two, 'notes/a.rs', ['notes/b.rs']), false);
+});
+
+test('a_server_still_starting_is_told_apart_from_an_older_one', () => {
+  // before the handshake ends the client has no initialize result: that is not an older server
+  assert.equal(nextSupportOf(undefined), 'starting');
+  assert.equal(nextSupportOf({ capabilities: { executeCommandProvider: { commands: ['spellbook.status', 'spellbook.next'] } } }), 'knows next');
+  assert.equal(nextSupportOf({ capabilities: { executeCommandProvider: { commands: ['spellbook.status'] } } }), 'older');
+  assert.equal(nextSupportOf({ capabilities: {} }), 'older');
 });
