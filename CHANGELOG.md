@@ -2,7 +2,18 @@
 
 ## Unreleased
 
-A root's own line says what to do next, and a start says it begins a sequence.
+## 0.17.0 — 2026-12-06
+
+A root's own line says what to do next, a start says it begins a sequence, and the four VS Code
+extensions are now one.
+
+> **VS Code: Scry, Conjure, Spellbook and Lackey are now one extension, Sorcerer
+> (`sorcererdev.sorcerer`).** Updating any of the four installs it, so there is nothing to do.
+> Each old extension becomes an empty one (*Scry (moved to Sorcerer)* and so on) that runs
+> nothing; to remove them, open the Extensions view and uninstall each of the four (Sorcerer
+> stays). Settings under the old names (`scry.path`, `spellbook.conjureHoles`, …) still work;
+> `sorcerer.<tool>.<key>` wins once it is set. A program an old extension downloaded is not
+> carried over, so Sorcerer offers this version's download afresh; there is nothing to migrate.
 
 ### spellbook
 
