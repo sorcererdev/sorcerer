@@ -145,6 +145,7 @@ export function startSpellbook(context: vscode.ExtensionContext, shared: Shared,
   const askers = new Askers(previews);
   const window = new GenerateWindow(context, previews);
   const status = registerStatusView(context, clientFor, askers, shared, clientStarted.event, window);
+  showStatusView();
   registerNew(context, clientFor, previews, askers, shared, () => status.pane.askSoon(), window);
   registerNext(context, clientFor, status.pane);
   registerCheck(context, binaryFound, installText);
@@ -156,6 +157,12 @@ export function startSpellbook(context: vscode.ExtensionContext, shared: Shared,
   if (binary) serve(context, binary, shared);
   else void offerDownload(context, version, storage).then(downloaded => downloaded && serve(context, downloaded, shared));
   return { useAsker: overrides => askers.replace(overrides), holeStatus, status: status.test, generate: window.test };
+}
+
+// showStatusView shows the status view, which the manifest hides until spellbook starts: a view
+// with no provider would say "There is no data provider registered that can provide view data".
+function showStatusView(): void {
+  void vscode.commands.executeCommand('setContext', 'sorcerer.spellbook.started', true);
 }
 
 // serve starts a server for every open folder and for each folder added later.

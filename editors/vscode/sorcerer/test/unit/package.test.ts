@@ -308,6 +308,15 @@ test('enter_is_the_trees_own_in_the_status_view', () => {
   assert.deepEqual(bindings('sorcerer.status.enter'), []);
 });
 
+test('the_status_view_shows_only_once_spellbook_started', () => {
+  // a view with no data provider says "There is no data provider registered…"; spellbook
+  // registers the view's provider when it starts, and says so by this context key
+  const status = views.sorcerer.find((view: { id: string }) => view.id === 'sorcerer.spellbookStatus');
+  assert.equal(status.when, 'sorcerer.spellbook.started');
+  const start = readFileSync(join(EXTENSION, 'src', 'spellbook', 'start.ts'), 'utf8');
+  assert.match(start, /'setContext', 'sorcerer\.spellbook\.started', true/);
+});
+
 test('the_status_buttons_sit_where_the_view_draws_them', () => {
   const titled = (command: string) => menus['view/title'].find((m: { command: string }) => m.command === command)?.when;
   assert.equal(titled('sorcerer.status.switchRoot'), 'view == sorcerer.spellbookStatus');

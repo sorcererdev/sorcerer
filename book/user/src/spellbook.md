@@ -3679,7 +3679,8 @@ status** view in the **Sorcerer** side bar, the icon in the activity bar that al
 [Lackey task](lackey.md#the-task-view) view. It is the counterpart of
 [the status buffer](#the-status-buffer): from a file of a root it shows that root, from anywhere
 else the root you worked on last. Every sentence in it is spellbook's (`spellbook.status`); the
-extension only draws it.
+extension only draws it. The view is there only while spellbook runs in the window (see
+`sorcerer.spellbook.enabled`); otherwise `ctrl+m m` says why it does not.
 
 The view's title is the root (`workouts · Workout`) and, beside it, the headline (`2 of 4 steps
 done`). Under it:

@@ -926,7 +926,8 @@
       "sorcerer": [
         {
           "id": "sorcerer.spellbookStatus",
-          "name": "Spellbook status"
+          "name": "Spellbook status",
+          "when": "sorcerer.spellbook.started"
         },
         {
           "id": "lackey.task",
