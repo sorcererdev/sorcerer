@@ -258,7 +258,8 @@ status, `sorcerer.spellbookStatus` (`src/spellbook/statusView.ts`, see *The stat
 spellbook chapter; its `when` is the context key `sorcerer.spellbook.started`, which
 `startSpellbook` sets once it has registered the view's provider, so a window without spellbook
 shows no view saying "no data provider") and lackey's task, `lackey.task` (the id it had in the Explorer, so `lackey.task.focus` and
-the status bar's click still work). The status view's keys are `contributes.keybindings` entries
+the status bar's click still work; shown the same way once `startLackey` sets
+`sorcerer.lackey.started`). The status view's keys are `contributes.keybindings` entries
 whose `when` is `focusedView == 'sorcerer.spellbookStatus' && !inputFocus`, so they act only
 there and not while typing in the tree's find box. `Enter` has
 no binding: the tree's own (`list.select`) selects the focused row and runs its `TreeItem.command`,

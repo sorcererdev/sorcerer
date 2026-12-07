@@ -79,7 +79,7 @@ A root's own line says what to do next, and a start says it begins a sequence.
   a click or `Enter` opens the step's form, file or hole, `r` checks the selected step, `s` switches the
   root, `n` starts a new root and `Shift+R` asks again. The single-letter keys act only while the
   view has the focus (not in its find box), and then win over the tree's type-to-find. It asks again after a save, an
-  apply, and a check.
+  apply, and a check. The view, and lackey's, are shown only while their tool runs in the window.
 - **`ctrl+m` in the integrated terminal is the shell's Enter again.** `ctrl+m l t` (lackey's task
   view) had no condition, so with VS Code's `terminal.integrated.allowChords` (on by default) the
   terminal took `ctrl+m` as the start of a chord; it and the new `ctrl+m m` now work anywhere but

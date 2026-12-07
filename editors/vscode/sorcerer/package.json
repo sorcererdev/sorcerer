@@ -931,7 +931,8 @@
         },
         {
           "id": "lackey.task",
-          "name": "Lackey task"
+          "name": "Lackey task",
+          "when": "sorcerer.lackey.started"
         }
       ]
     },

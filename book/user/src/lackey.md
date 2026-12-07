@@ -469,7 +469,8 @@ The **Lackey task** view sits in the **Sorcerer** side bar (the icon in the acti
 back) and is the VS Code counterpart of
 Neovim's task buffer: it shows one task, the one running or waiting, else the last that still has
 marks, and it follows the task as it works. `ctrl+m l t`, **lackey: Show the task** or a click
-on the status bar reveals it; with no task it says so (`lackey: no task`). It has five rows:
+on the status bar reveals it; with no task it says so (`lackey: no task`). The view is there only
+while lackey runs in the window. It has five rows:
 
 - the **header**: the task's title, then its state (`running`, `waiting for your answer`,
   `waiting for you`, `done`, `kept`, ...), its clock and its spend (`running · 4m12s · $0.61 of

@@ -317,6 +317,14 @@ test('the_status_view_shows_only_once_spellbook_started', () => {
   assert.match(start, /'setContext', 'sorcerer\.spellbook\.started', true/);
 });
 
+test('the_task_view_shows_only_once_lackey_started', () => {
+  // as the status view: no "There is no data provider registered…" in a window without lackey
+  const task = views.sorcerer.find((view: { id: string }) => view.id === 'lackey.task');
+  assert.equal(task.when, 'sorcerer.lackey.started');
+  const start = readFileSync(join(EXTENSION, 'src', 'lackey', 'start.ts'), 'utf8');
+  assert.match(start, /'setContext', 'sorcerer\.lackey\.started', true/);
+});
+
 test('the_status_buttons_sit_where_the_view_draws_them', () => {
   const titled = (command: string) => menus['view/title'].find((m: { command: string }) => m.command === command)?.when;
   assert.equal(titled('sorcerer.status.switchRoot'), 'view == sorcerer.spellbookStatus');

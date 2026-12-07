@@ -174,6 +174,7 @@ export function startLackey(context: vscode.ExtensionContext, shared: Shared, bi
   const tree = new TaskTreeView(spelledAsVsCode);
   context.subscriptions.push(tree);
   registerTaskView(context, tree);
+  showTaskView();
   const before = new BeforeTexts();
   context.subscriptions.push(before);
   const parts = { before, tree, shared };
@@ -191,6 +192,12 @@ export function startLackey(context: vscode.ExtensionContext, shared: Shared, bi
     everGhosts: () => all().flatMap(drawing => drawing.ghosts.everDrawn()),
     diffs: () => before.everShown(),
   };
+}
+
+// showTaskView shows the task view, which the manifest hides until lackey starts: a view with no
+// provider would say "There is no data provider registered that can provide view data".
+function showTaskView(): void {
+  void vscode.commands.executeCommand('setContext', 'sorcerer.lackey.started', true);
 }
 
 // serve starts a server for every open folder and for each folder added later.
