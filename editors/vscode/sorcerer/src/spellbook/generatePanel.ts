@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { Latest } from '../shared/latest';
 import {
-  afterReply, callFor, type GeneratorEntry, type GenerateState, nextCall, onPanelClosed, openOn, type PageEvent, pageEventOf, planCall, plansNoLongerShown, type ServerCall,
+  afterReply, callFor, type GeneratorEntry, type GenerateState, nextCall, type OnPanelClosed, onPanelClosed, openOn, type PageEvent, pageEventOf, planCall, plansNoLongerShown, type ServerCall,
   startState, viewModel, type ViewModel,
 } from './generateModel';
 import { formHtml, pageHtml } from './generatePage';
@@ -111,8 +111,9 @@ class OpenWindow {
   // the form the page shows, as last posted or set
   private posted: string | undefined;
   private closed = false;
-  // the panel was closed while the apply was out: the window ends with the apply's reply
-  private panelGone = false;
+  // set when the panel was closed while the apply was out (`end with the apply`); undefined
+  // while the panel is open
+  private closedDuringApply: OnPanelClosed | undefined;
   private readonly planTickets = new Latest();
   // the plans whose files were shown, whose previews close with the window
   private readonly shownPlans = new Set<string>();
@@ -140,7 +141,7 @@ class OpenWindow {
   // handle does what a page event says: closing and showing a file are the panel's, the rest
   // goes through the model. An Apply that left the form with no plan is asked the plan at once.
   handle(event: PageEvent): void {
-    if (this.closed || this.panelGone) return;
+    if (this.closed || this.closedDuringApply) return;
     if ('close' in event) return this.close();
     if ('showFile' in event) return void this.showFile(event.showFile);
     this.dispatch(callFor(this.state, event, this.request.here));
@@ -169,7 +170,8 @@ class OpenWindow {
   // and the window ends with the apply's reply (send), with nothing drawn.
   private panelClosed(): void {
     this.visible = false;
-    if (onPanelClosed(this.state) === 'end with the apply') this.panelGone = true;
+    const ends = onPanelClosed(this.state);
+    if (ends === 'end with the apply') this.closedDuringApply = ends;
     else this.ending({ closed: true });
   }
 
@@ -198,7 +200,7 @@ class OpenWindow {
     if (call.command === 'spellbook.apply' && generation === this.state.generation && isApplied(reply)) return this.applied(reply);
     const drawnBefore = this.state.formDrawn;
     this.state = afterReply(this.state, generation, reply);
-    if (this.panelGone) return this.endedWithoutItsPanel();
+    if (this.closedDuringApply) return this.endedWithoutItsPanel();
     this.forgetOlderPreviews();
     this.draw();
     if (this.state.formDrawn !== drawnBefore) this.planSoon();
