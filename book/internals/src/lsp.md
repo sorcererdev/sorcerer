@@ -224,7 +224,7 @@ what a line offers.
   `M.defaults()` is the `keys` table of setup, `M.setup` binds the keys of the tools that are on
   and names the groups for which-key (`name_groups`), and `M.unknown()` is what `:checkhealth
   sorcerer` lists as no key's name.
-- **VS Code**: one extension, `editors/vscode/sorcerer/` (`sorcererdev.sorcerer`), runs all four
+- **VS Code**: one extension, `editors/vscode/sorcerer/` (`sorcererdev.sorcerer-tools`, Sorcerer Tools), runs all four
   tools. Its `package.json` `contributes.keybindings` has one entry a chord (so a command can have
   two: `ctrl+m n` and `ctrl+m c n`) and `contributes.commands` has category = the product, pinned
   by a unit test to `KEYS` in each tool's `src/<tool>/keys.ts` (`test/unit/<tool>/keys.test.ts`).
@@ -269,16 +269,24 @@ proposed API). The `sorcerer.status.canStart`
 context key, set on each draw, shows the `n` button only when the status offers a start. `test/unit/package.test.ts`
 pins the container, the views, the keys and their `when`.
 
-**The extension's layout.** `src/extension.ts` `activate` is the whole start, in four steps:
+**The extension's layout.** `src/extension.ts` `activate` is the whole start, in five steps:
 `turnOnToolsOfOldExtensionsOnce` (the first activation, guarded by the globalState key
 `sorcerer.migrated`, writes `sorcerer.<tool>.enabled: "on"` to the user's settings for each tool
-whose old extension, `sorcererdev.<tool>`, is installed); then the plan, `toolsToStart` in
-`src/shared/tools.ts`, which is pure and gives each tool one `Start`: `blockedByOldExtension` when
-the old extension still runs (its `packageJSON` has a `main`; a retired stub has none, see
-`oldExtensionRunning`), else `skip` for `off`, `run` when the binary was found, `offerDownload` for
-`on` without one and `skip` for `whenInstalled` without one; then each step in order
-(`startedStep`): a blocked tool shows `oldExtensionRunningText` with an **Uninstall** button and
-registers none of its commands (VS Code throws on an id registered twice, which would fail the
+whose old extension, `sorcererdev.<tool>`, is installed); then the old extensions still running,
+`oldExtensionsRunning` in `src/shared/tools.ts` (pure; it is given `vscode.extensions.getExtension`
+as the lookup): for each tool, the `OldExtension` that still runs it. An old extension runs when
+its `packageJSON` has a `main`; a retired stub has none (`oldExtensionRunning`). Sorcerer 0.17.0,
+`OLD_SORCERER` (`sorcererdev.sorcerer`, whose 0.17.1 is a stub), runs all four and wins over a
+tool's own (`ownOldExtension(tool)`, `sorcererdev.<tool>`). `sayOldExtensionsRunning` shows
+`oldExtensionRunningText(old, tools)` once for each of them (`oldExtensionsToTell` groups the tools
+by extension) with an **Uninstall** button for its id. While Sorcerer 0.17.0 runs
+(`oldSorcererRunning`) `activate` stops there and registers nothing at all: 0.17.0 registers every
+id this extension has, `sorcerer.undoLast`, `sorcerer.keys`, `sorcerer.checkSetup` and the
+`sorcerer.status.` ones included, and a second registration throws. Otherwise the plan,
+`toolsToStart`, which is pure and gives each tool one `Start`: `blockedByOldExtension` when its own
+old extension still runs, else `skip` for `off`, `run` when the binary was found, `offerDownload`
+for `on` without one and `skip` for `whenInstalled` without one; then each step in order
+(`startedStep`): a blocked tool registers none of its commands (VS Code throws on an id registered twice, which would fail the
 whole activation), and a started one goes through `startedOnItsOwn`, so a start that throws is
 said and the tools after it still start; last, `registerNotStarted` registers each id of
 `notStartedCommands(plan, contributed)` (`tools.ts`: the ids of every `skip` tool, by
@@ -308,11 +316,14 @@ a tool starts in this window (spellbook asks it whether to offer conjure on a ho
 settings are declared again in `package.json` under "Scry (old names)" and the like, with a
 `deprecationMessage`, so VS Code still reads them for `settingOf`. The retired extensions are
 `editors/vscode/retired/<tool>/`: a `package.json` with no `main`, no `activationEvents`, no
-`contributes`, and `extensionDependencies: ["sorcererdev.sorcerer"]`, so updating one installs
-Sorcerer and runs nothing (`test/unit/retired.test.ts`). A dependency and not an `extensionPack`:
+`contributes`, and `extensionDependencies: ["sorcererdev.sorcerer-tools"]`, so updating one installs
+Sorcerer Tools and runs nothing (`test/unit/retired.test.ts`). `retired/sorcerer/` is the fifth,
+for Sorcerer 0.17.0 (`sorcererdev.sorcerer`), the one extension's name before the Marketplace
+refused it (another publisher holds `sorcerer` there); it is published on Open VSX alone
+([Releasing](releasing.md)). A dependency and not an `extensionPack`:
 VS Code uninstalls every member of a pack with the pack, so a person tidying up the stub, or the
 warning's **Uninstall** pressed while the stub's update waits for a reload, would remove Sorcerer
-too; it never uninstalls an extension's dependencies. A dependency the registry lacks fails the
+Tools too; it never uninstalls an extension's dependencies. A dependency the registry lacks fails the
 stub's install, so the old extension stays.
 
 **Tests.** `t` (the tests for the code under the cursor), `T` (the file's tests), `j` (go to the

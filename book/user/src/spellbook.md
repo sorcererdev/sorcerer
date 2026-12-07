@@ -3485,9 +3485,9 @@ scheme's diagnostic groups (`SorcererTestPassed`, `SorcererTestFailed`, … to o
 
 ## In VS Code
 
-The **Sorcerer** extension (`sorcererdev.sorcerer`, which replaces the Spellbook extension
+The **Sorcerer Tools** extension (`sorcererdev.sorcerer-tools`, which replaces the Spellbook extension
 `sorcererdev.spellbook`) does what the Neovim plugin does. Install it from the Marketplace
-(`code --install-extension sorcererdev.sorcerer`; forks get it from Open VSX) and the program
+(`code --install-extension sorcererdev.sorcerer-tools`; forks get it from Open VSX) and the program
 with `sorcerer-spellbook-installer` or `cargo install sorcerer-spellbook`. The extension finds
 `spellbook` as it finds scry and conjure (the `sorcerer.spellbook.path` user setting, then `PATH`,
 `~/.cargo/bin`, `~/.local/bin`, then the one it downloaded); with none it starts no spellbook and

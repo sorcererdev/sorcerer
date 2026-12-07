@@ -41,7 +41,7 @@ describe('status', () => {
   const asked: string[] = [];
 
   before(async () => {
-    api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).spellbook!;
+    api = (await vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate() as SorcererTestApi).spellbook!;
     // the person's answers: nothing is asked (the root is given), and the plan is applied
     api.useAsker({
       pickChoice: async input => { asked.push(input.name); return undefined; },
@@ -141,7 +141,7 @@ describe('next', () => {
   const asked: string[] = [];
 
   before(async () => {
-    api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).spellbook!;
+    api = (await vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate() as SorcererTestApi).spellbook!;
     api.useAsker({
       pickChoice: async input => { asked.push(input.name); return undefined; },
       askText: async input => { asked.push(input.name); return undefined; },

@@ -1,9 +1,9 @@
 {
   "name": "conjure",
-  "displayName": "Conjure (moved to Sorcerer)",
-  "description": "Conjure now ships in Sorcerer (sorcererdev.sorcerer). This update installs it; this extension runs nothing, and uninstalling it keeps Sorcerer.",
+  "displayName": "Conjure (moved to Sorcerer Tools)",
+  "description": "Conjure now ships in Sorcerer Tools (sorcererdev.sorcerer-tools). This update installs it; this extension runs nothing, and uninstalling it keeps Sorcerer Tools.",
   "publisher": "sorcererdev",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -17,6 +17,6 @@
     "Other"
   ],
   "extensionDependencies": [
-    "sorcererdev.sorcerer"
+    "sorcererdev.sorcerer-tools"
   ]
 }

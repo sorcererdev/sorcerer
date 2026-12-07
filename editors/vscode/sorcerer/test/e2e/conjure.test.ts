@@ -93,7 +93,7 @@ function textOf(uri: vscode.Uri): string | undefined {
 describe('conjure (fake claude)', () => {
   it('Conjure here lands in the buffers, marks the changed line, and Undo puts it back, within 20 s', async () => {
     const said = messagesSaid();
-    const api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).conjure!;
+    const api = (await vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate() as SorcererTestApi).conjure!;
     const ws = process.env.CONJURE_E2E_WS!;
     const uri = vscode.Uri.file(join(ws, 'a.py'));
     const doc = await vscode.workspace.openTextDocument(uri);
@@ -132,7 +132,7 @@ describe('conjure (fake claude)', () => {
 
   it('one_ctrl_m_u_undoes_the_latest_change_whichever_tool_made_it', async () => {
     const said = messagesSaid();
-    const sorcerer = await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi;
+    const sorcerer = await vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate() as SorcererTestApi;
     const ws = process.env.CONJURE_E2E_WS!;
     const a = vscode.Uri.file(join(ws, 'a.py'));
     const b = vscode.Uri.file(join(ws, 'b.py'));

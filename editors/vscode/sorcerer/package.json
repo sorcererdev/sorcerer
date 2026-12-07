@@ -1,9 +1,9 @@
 {
-  "name": "sorcerer",
-  "displayName": "Sorcerer",
+  "name": "sorcerer-tools",
+  "displayName": "Sorcerer Tools",
   "description": "Sorcerer in VS Code: scry reviews what you save, conjure writes small changes, spellbook generates code with holes to fill, and lackey is a coding agent whose whole interface is your editor",
   "publisher": "sorcererdev",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

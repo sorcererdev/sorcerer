@@ -1,9 +1,9 @@
 {
   "name": "spellbook",
-  "displayName": "Spellbook (moved to Sorcerer)",
-  "description": "Spellbook now ships in Sorcerer (sorcererdev.sorcerer). This update installs it; this extension runs nothing, and uninstalling it keeps Sorcerer.",
+  "displayName": "Spellbook (moved to Sorcerer Tools)",
+  "description": "Spellbook now ships in Sorcerer Tools (sorcererdev.sorcerer-tools). This update installs it; this extension runs nothing, and uninstalling it keeps Sorcerer Tools.",
   "publisher": "sorcererdev",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -17,6 +17,6 @@
     "Other"
   ],
   "extensionDependencies": [
-    "sorcererdev.sorcerer"
+    "sorcererdev.sorcerer-tools"
   ]
 }

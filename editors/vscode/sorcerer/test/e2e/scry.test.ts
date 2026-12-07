@@ -7,7 +7,7 @@ import type { SorcererTestApi } from '../../src/extension';
 describe('scry (fake server)', () => {
   it('a save puts the server\'s finding on its line, source scry, within 20 s', async () => {
     // the extension starts once VS Code has finished starting up: start it now
-    await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate();
+    await vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate();
     const uri = vscode.Uri.file(join(process.env.SCRY_E2E_WS!, 'a.py'));
     const doc = await vscode.workspace.openTextDocument(uri);
     const editor = await vscode.window.showTextDocument(doc);
@@ -31,7 +31,7 @@ describe('scry (fake server)', () => {
   });
 
   it('a save shows the unit being reviewed after its first line, and takes it away when the review ends', async () => {
-    const api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).scry!;
+    const api = (await vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate() as SorcererTestApi).scry!;
     const uri = vscode.Uri.file(join(process.env.SCRY_E2E_WS!, 'a.py'));
     const doc = await vscode.workspace.openTextDocument(uri);
     const editor = await vscode.window.showTextDocument(doc);
@@ -52,7 +52,7 @@ describe('scry (fake server)', () => {
   });
 
   it('a_fake_finding_gets_its_decoration', async () => {
-    const api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).scry!;
+    const api = (await vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate() as SorcererTestApi).scry!;
     const uri = vscode.Uri.file(join(process.env.SCRY_E2E_WS!, 'a.py'));
     const editor = await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
     // the finding is published at the first save: change and save until it is drawn

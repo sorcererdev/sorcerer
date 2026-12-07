@@ -44,11 +44,85 @@ function startOf(enabled: Enabled, binaryFound: boolean, oldRunning: boolean): S
   return enabled === 'on' ? 'offerDownload' : 'skip';
 }
 
-// oldExtensionRunning says whether one of the four separate extensions (`sorcererdev.scry`, …)
-// is installed as the real thing. Its retired stub has no `main` and runs nothing, so it does
-// not count; `undefined` is an extension that is not installed.
-export function oldExtensionRunning(old: { packageJSON: { main?: string } } | undefined): boolean {
+// An extension from before Sorcerer Tools that may still be installed: `id` is what VS Code knows
+// it by, `name` how the user knows it.
+export interface OldExtension {
+  id: string;
+  name: string;
+}
+
+// Sorcerer 0.17.0, the one extension before it was renamed Sorcerer Tools in 0.17.1 (the
+// Marketplace keeps the name `sorcerer` for another publisher). It ran all four tools under the
+// same command ids as this extension, its own `sorcerer.` ones among them. From 0.17.1 the id is
+// a retired stub that runs nothing.
+export const OLD_SORCERER: OldExtension = { id: 'sorcererdev.sorcerer', name: 'Sorcerer 0.17.0 (sorcererdev.sorcerer)' };
+
+// ownOldExtension is the tool's own extension from before the four became one.
+//
+// Example: scry's is `{ id: 'sorcererdev.scry', name: 'the old "Scry" extension' }`.
+export function ownOldExtension(tool: Tool): OldExtension {
+  return { id: `sorcererdev.${tool}`, name: `the old "${tool[0].toUpperCase()}${tool.slice(1)}" extension` };
+}
+
+// What VS Code says of an installed extension, as much as is read here; `undefined` is one that
+// is not installed.
+type Installed = { packageJSON: { main?: string } } | undefined;
+
+// oldExtensionsRunning is, for each tool, the extension from before Sorcerer Tools that still
+// runs it, or undefined when none does. `installed` looks an extension up by its id, as
+// `vscode.extensions.getExtension` does. Sorcerer 0.17.0 runs all four, so it is the answer for
+// each tool when it runs; otherwise a tool's own old extension is, when it runs.
+//
+// Example: Sorcerer 0.17.0 installed gives OLD_SORCERER for all four tools; its 0.17.1 stub
+// installed beside the real `sorcererdev.scry` 0.16 gives scry `sorcererdev.scry` and the other
+// three undefined.
+export function oldExtensionsRunning(installed: (id: string) => Installed): Record<Tool, OldExtension | undefined> {
+  const sorcererRuns = oldExtensionRunning(installed(OLD_SORCERER.id));
+  return byTool(tool => {
+    if (sorcererRuns) return OLD_SORCERER;
+    return oldExtensionRunning(installed(ownOldExtension(tool).id)) ? ownOldExtension(tool) : undefined;
+  });
+}
+
+// oldExtensionRunning says whether an old extension is installed as the real thing. Its retired
+// stub has no `main` and runs nothing, so it does not count (from 0.17.1 `sorcererdev.sorcerer`
+// is such a stub; only 0.17.0 had a `main`); `undefined` is an extension that is not installed.
+export function oldExtensionRunning(old: Installed): boolean {
   return old?.packageJSON.main !== undefined;
+}
+
+// oldSorcererRunning says whether Sorcerer 0.17.0 still runs. It registers every command id this
+// extension has, not only the tools' (`sorcerer.undoLast`, `sorcerer.keys`, `sorcerer.checkSetup`
+// too), and VS Code throws on a second registration, so this extension then registers nothing.
+export function oldSorcererRunning(oldRunning: Record<Tool, OldExtension | undefined>): boolean {
+  return TOOLS.some(tool => oldRunning[tool]?.id === OLD_SORCERER.id);
+}
+
+// oldExtensionsToTell is each old extension still running, once, with the tools it keeps from
+// starting here, so the user is told of each extension once and not once for each tool.
+//
+// Example: Sorcerer 0.17.0 running gives one, `{ old: OLD_SORCERER, tools: ['scry', 'conjure',
+// 'spellbook', 'lackey'] }`; the old Scry and Lackey extensions running give two.
+export function oldExtensionsToTell(oldRunning: Record<Tool, OldExtension | undefined>): { old: OldExtension; tools: Tool[] }[] {
+  const running = TOOLS.flatMap(tool => oldRunning[tool] ?? []);
+  const distinct = running.filter((old, index) => running.findIndex(earlier => earlier.id === old.id) === index);
+  return distinct.map(old => ({ old, tools: TOOLS.filter(tool => oldRunning[tool]?.id === old.id) }));
+}
+
+// oldExtensionRunningText is what the user is told, once, of an old extension still running.
+// Updating it works as well as uninstalling it: its update is the retired stub, which runs
+// nothing.
+//
+// Example: `Sorcerer: Sorcerer 0.17.0 (sorcererdev.sorcerer) is still running; update or
+// uninstall it, then reload the window, so scry, conjure, spellbook and lackey do not run twice.`
+export function oldExtensionRunningText(old: OldExtension, tools: readonly Tool[]): string {
+  const verb = tools.length === 1 ? 'does' : 'do';
+  return `Sorcerer: ${old.name} is still running; update or uninstall it, then reload the window, so ${listText(tools)} ${verb} not run twice.`;
+}
+
+// `scry`, `scry and lackey`, `scry, conjure and lackey`
+function listText(tools: readonly Tool[]): string {
+  return tools.length === 1 ? tools[0] : `${tools.slice(0, -1).join(', ')} and ${tools[tools.length - 1]}`;
 }
 
 // firstActivationSettings is what the first activation writes to the user's settings: `on` for

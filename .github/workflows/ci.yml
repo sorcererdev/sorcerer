@@ -99,7 +99,7 @@ jobs:
       - if: matrix.os == 'ubuntu-latest' && github.event_name == 'pull_request'
         run: scripts/book-check origin/${{ github.base_ref }}
   vscode:
-    # the end-to-end tests of the one VS Code extension, sorcererdev.sorcerer, each suite in a
+    # the end-to-end tests of the one VS Code extension, sorcererdev.sorcerer-tools, each suite in a
     # VS Code of its own (test/e2e/run.ts). ubuntu runs all six suites; windows runs all but
     # `scry`, whose fake server is Python, which VS Code's client cannot start on Windows (its
     # `scry-download` suite runs the real scry built here, served as a local release). conjure
@@ -154,7 +154,7 @@ jobs:
         env:
           SORCERER_E2E_SUITES: scry-download,conjure,spellbook,model,status,lackey
       # the extension and each retired stub, packed as publish-vscode.yml packs them (one script);
-      # a stub is a manifest that only depends on sorcererdev.sorcerer, and packing it catches a
+      # a stub is a manifest that only depends on sorcererdev.sorcerer-tools, and packing it catches a
       # manifest the registries would refuse
       - if: matrix.os == 'ubuntu-latest'
         working-directory: .
@@ -162,10 +162,10 @@ jobs:
           VSCE: ${{ github.workspace }}/editors/vscode/sorcerer/node_modules/.bin/vsce
           VSIX: ${{ runner.temp }}/vsix
         run: |
-          PACKAGES="sorcerer $(ls editors/vscode/retired)" scripts/pack-vscode
+          PACKAGES="sorcerer-tools $(ls editors/vscode/retired)" scripts/pack-vscode
       - if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v4
         with:
           name: sorcerer-vsix
-          path: ${{ runner.temp }}/vsix/sorcerer/*.vsix
+          path: ${{ runner.temp }}/vsix/sorcerer-tools/*.vsix
           if-no-files-found: error

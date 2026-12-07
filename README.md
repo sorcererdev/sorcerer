@@ -215,17 +215,18 @@ On a finding, the same menu has **Show why**, **Show code** and **Dismiss**.
 
 ### VS Code
 
-Install **Sorcerer** (`sorcererdev.sorcerer`), one extension for scry, conjure, spellbook and
-lackey, from the Extensions view (the Marketplace; VS Code forks such as VSCodium and Cursor get
-it from Open VSX), or from a terminal:
+Install **Sorcerer Tools** (`sorcererdev.sorcerer-tools`), one extension for scry, conjure,
+spellbook and lackey, from the Extensions view (the Marketplace; VS Code forks such as VSCodium
+and Cursor get it from Open VSX), or from a terminal:
 
 ```sh
-code --install-extension sorcererdev.sorcerer
+code --install-extension sorcererdev.sorcerer-tools
 ```
 
 It replaces the four extensions `sorcererdev.scry`, `sorcererdev.conjure`,
-`sorcererdev.spellbook` and `sorcererdev.lackey`: updating one of those installs Sorcerer, and
-your settings under the old names still work (see [Editors](book/user/src/editor.md#vs-code)).
+`sorcererdev.spellbook` and `sorcererdev.lackey`, and Open VSX's `sorcererdev.sorcerer` (0.17.0):
+updating one of those installs Sorcerer Tools, and your settings under the old names still work
+(see [Editors](book/user/src/editor.md#vs-code)).
 
 - **Which tools run.** `sorcerer.<tool>.enabled` (`sorcerer.scry.enabled`, …): `whenInstalled`,
   the default, runs each tool whose program is found and says nothing about the rest; `on` also

@@ -1,6 +1,7 @@
-# Sorcerer for VS Code
+# Sorcerer Tools for VS Code
 
-[Sorcerer](https://github.com/sorcererdev/sorcerer) in VS Code, in one extension (`sorcererdev.sorcerer`):
+[Sorcerer](https://github.com/sorcererdev/sorcerer) in VS Code, in one extension, Sorcerer Tools (`sorcererdev.sorcerer-tools`; its settings and commands are
+`sorcerer.…`, as before):
 
 - **scry** reviews what you save and puts each verified finding on its line;
 - **conjure** writes one small change through the editor, and offers Undo, Try harder and Show why;
@@ -241,7 +242,7 @@ file**, since the tests run on what is on disk.
 Install the extension from the Marketplace (VS Code forks such as VSCodium get it from Open VSX), if you have not:
 
 ```sh
-code --install-extension sorcererdev.sorcerer
+code --install-extension sorcererdev.sorcerer-tools
 ```
 
 and the program. macOS and Linux:
@@ -358,12 +359,12 @@ deny. With VS Code's *Do Not Disturb* on, the notification is hidden in the noti
 
 ### Install
 
-Install the extension from the Marketplace. VS Code forks such as VSCodium and Cursor use Open
-VSX, which does not list Lackey yet: install the `.vsix` attached to the GitHub release (0.3.0 and every
-release after) with `codium --install-extension sorcerer-<version>.vsix`.
+Install the extension from the Marketplace (VS Code forks such as VSCodium and Cursor get it from
+Open VSX), or the `.vsix` attached to the GitHub release with `codium --install-extension
+sorcerer-tools-<version>.vsix`.
 
 ```sh
-code --install-extension sorcererdev.sorcerer
+code --install-extension sorcererdev.sorcerer-tools
 ```
 
 and the program. macOS and Linux:
