@@ -88,17 +88,28 @@ export function toolOfCommand(command: string): Tool | undefined {
   return TOOLS.find(tool => COMMAND_PREFIXES[tool].some(prefix => command.startsWith(prefix)));
 }
 
-// notStartedCommands is each command that answers with why its tool is not running: the commands
-// of every tool the plan skips, so a key or a palette entry of a tool that is off or not installed
-// says so, where VS Code would say only "command 'spellbook.new' not found". A tool blocked by
-// its old extension gets none: that extension registers those ids itself, and VS Code throws on
-// a second registration, which would stop this extension's activation.
+// notStartedCommands is each command that answers with why its tool is not running, with how
+// that tool starts:
+// - every command of a tool the plan skips, so a key or a palette entry of a tool that is off or
+//   not installed says so, where VS Code would say only "command 'spellbook.new' not found";
+// - of a tool blocked by its old extension, only the ids new in Sorcerer (under `sorcerer.`,
+//   such as the status view's). The old extension registers the rest itself, its manifest's and,
+//   through its language client, its server's (all under the tool's name, `spellbook.next` among
+//   them), and VS Code throws on a second registration, which would stop this activation.
 //
-// Example: scry skipped and conjure blocked gives `{ tool: 'scry', command: 'scry.keys.why' }`
-// and the rest of scry's, and none of conjure's.
-export function notStartedCommands(plan: readonly { tool: Tool; start: Start }[], contributed: readonly string[]): { tool: Tool; command: string }[] {
-  return plan.filter(step => step.start === 'skip').flatMap(({ tool }) => commandsOf(tool, contributed).map(command => ({ tool, command })));
+// Example: scry skipped and spellbook blocked gives `{ tool: 'scry', command: 'scry.keys.why',
+// start: 'skip' }` and the rest of scry's, then `sorcerer.status.show` and spellbook's other
+// `sorcerer.` ids, none of its `spellbook.` ones.
+export function notStartedCommands(plan: readonly { tool: Tool; start: Start }[], contributed: readonly string[]): { tool: Tool; command: string; start: Start }[] {
+  return plan.flatMap(({ tool, start }) => {
+    const answered = start === 'skip' ? commandsOf(tool, contributed)
+      : start === 'blockedByOldExtension' ? commandsOf(tool, contributed).filter(command => command.startsWith(SORCERER_OWN)) : [];
+    return answered.map(command => ({ tool, command, start }));
+  });
 }
+
+// The start of the ids Sorcerer added under its own name: no 0.16 extension registers one.
+const SORCERER_OWN = 'sorcerer.';
 
 // notStartedText is what a skipped tool's command says: a tool is skipped when it is off, or
 // when it starts only once installed and its program was not found.
@@ -107,4 +118,13 @@ export function notStartedText(tool: Tool, enabled: Enabled): string {
     return `Sorcerer: ${tool} is not running because sorcerer.${tool}.enabled is "off"; set it to "whenInstalled" or "on" and reload the window.`;
   }
   return `Sorcerer: ${tool} is not running because its program was not found; install it, or set sorcerer.${tool}.enabled to "on" to be offered the download, then reload the window.`;
+}
+
+// blockedText is what a command new in Sorcerer says while its tool is blocked by its old
+// extension.
+// Example: `Sorcerer: spellbook does not run here while the old "Spellbook" extension does;
+// uninstall that extension, then reload the window.`
+export function blockedText(tool: Tool): string {
+  const name = tool[0].toUpperCase() + tool.slice(1);
+  return `Sorcerer: ${tool} does not run here while the old "${name}" extension does; uninstall that extension, then reload the window.`;
 }

@@ -24,7 +24,8 @@ function bindings(command: string): { command: string; key: string; when?: strin
   return keybindings.filter((k: { command: string }) => k.command === command);
 }
 
-// every command id the four separate extensions contributed (scry, conjure, spellbook, lackey)
+// every command id the four separate extensions contributed (scry, conjure, spellbook, lackey), as
+// their manifests at v0.16.2 list them
 const OLD_COMMAND_IDS = [
   'scry.keys.why',
   'scry.keys.review',
@@ -119,6 +120,8 @@ test('the_extension_is_sorcererdev_sorcerer_of_the_workspace_version', () => {
 
 test('every_old_command_id_is_still_contributed', () => {
   const contributed = commands.map((c: { command: string }) => c.command);
+  // a blocked tool answers its ids under `sorcerer.` (notStartedCommands): no old extension has one
+  assert.deepEqual(OLD_COMMAND_IDS.filter(id => id.startsWith('sorcerer.')), []);
   for (const id of OLD_COMMAND_IDS) assert.ok(contributed.includes(id), id);
   assert.equal(new Set(contributed).size, contributed.length, 'no id is contributed twice');
 });

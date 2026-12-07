@@ -11,7 +11,7 @@ import { undoLastCommands } from './shared/lastChange';
 import { registerKeyList } from './keyListCommand';
 import { registerCheckSetup } from './setupCheckCommand';
 import {
-  byTool, type Enabled, firstActivationSettings, notStartedCommands, notStartedText, oldExtensionRunning, type Start, type Tool, toolsToStart,
+  blockedText, byTool, type Enabled, firstActivationSettings, notStartedCommands, notStartedText, oldExtensionRunning, type Start, type Tool, toolsToStart,
 } from './shared/tools';
 import { LastChange, registerUndoLast } from './shared/undoLast';
 import { type SpellbookTestApi, startSpellbook, stopSpellbook } from './spellbook/start';
@@ -42,7 +42,8 @@ const UNINSTALL = 'Uninstall';
 // 3. the tools start in order, each on its own: one that fails is said and the others still
 //    start; one whose old extension still runs starts nothing (its commands would be registered
 //    twice) and says to uninstall the old one;
-// 4. each command of a tool that is off or not installed says so, and how to turn it on (see
+// 4. each command of a tool that is off or not installed says so, and how to turn it on; a
+//    blocked tool's ids new in Sorcerer say to uninstall the old extension (see
 //    notStartedCommands).
 //
 // `ctrl+m u` (`sorcerer.undoLast`, and the old ids of the tools whose old extension does not run;
@@ -158,11 +159,12 @@ function start(tool: Tool, context: vscode.ExtensionContext, shared: Shared, bin
 }
 
 // registerNotStarted answers each command of a tool that is not started with why it is not, and
-// how to turn it on.
-function registerNotStarted(context: vscode.ExtensionContext, commands: { tool: Tool; command: string }[],
+// how to turn it on (a blocked tool's: uninstall the old extension).
+function registerNotStarted(context: vscode.ExtensionContext, commands: { tool: Tool; command: string; start: Start }[],
   enabled: Record<Tool, Enabled>): void {
-  for (const { tool, command } of commands) {
-    context.subscriptions.push(vscode.commands.registerCommand(command, () => vscode.window.showInformationMessage(notStartedText(tool, enabled[tool]))));
+  for (const { tool, command, start } of commands) {
+    const text = start === 'blockedByOldExtension' ? blockedText(tool) : notStartedText(tool, enabled[tool]);
+    context.subscriptions.push(vscode.commands.registerCommand(command, () => vscode.window.showInformationMessage(text)));
   }
 }
 

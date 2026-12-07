@@ -190,7 +190,9 @@ does not uninstall an extension another one depends on.)
   alone (VS Code refuses a command registered twice), and says so with a warning:
   `Sorcerer: the old "Scry" extension is still running; uninstall it so scry does not run twice.`
   Its **Uninstall** button removes the old one; reload, and Sorcerer starts the tool. The warning
-  shows each time a window opens or reloads until the old extension is gone. The other tools start as usual.
+  shows each time a window opens or reloads until the old extension is gone. Meanwhile a key new
+  in Sorcerer for that tool (such as `ctrl+m m` for spellbook) says to uninstall the old extension.
+  The other tools start as usual.
 
 **Lackey** runs Claude Code (`claude -p`) on your own subscription, so `claude` must be installed
 and signed in; install its program with `sorcerer-lackey-installer`, or `cargo install

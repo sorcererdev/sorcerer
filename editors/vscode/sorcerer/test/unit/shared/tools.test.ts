@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  byTool, commandsOf, type Enabled, firstActivationSettings, notStartedCommands, notStartedText, oldExtensionRunning, TOOLS, type Tool,
+  blockedText, byTool, commandsOf, type Enabled, firstActivationSettings, notStartedCommands, notStartedText, oldExtensionRunning, TOOLS, type Tool,
   toolsToStart,
 } from '../../../src/shared/tools';
 
@@ -85,6 +85,21 @@ test('a_skipped_tool_answers_its_commands_and_a_blocked_one_leaves_them_to_its_o
   assert.ok(answered.some(stand => stand.tool === 'scry' && stand.command === 'scry.keys.review'));
   assert.ok(!answered.some(stand => stand.command.startsWith('conjure.')), "the old conjure extension owns conjure's ids");
   assert.ok(!answered.some(stand => stand.command === 'lackey.keys.undoLast'), 'ctrl+m u is registered whatever starts');
+});
+
+test('a_blocked_tool_answers_only_the_ids_new_in_sorcerer', () => {
+  // the old spellbook extension (0.16) registers its manifest's ids and, through its language
+  // client, the server's commands (spellbook.next, spellbook.open with a 0.17 server): every one
+  // under `spellbook.`. The ids under `sorcerer.` are Sorcerer's own and have no owner.
+  const plan = toolsToStart(all<Enabled>('whenInstalled'), all(true), { ...all(false), spellbook: true });
+  const answered = notStartedCommands(plan, CONTRIBUTED);
+  assert.deepEqual(answered.map(stand => stand.command), commandsOf('spellbook', CONTRIBUTED).filter(command => command.startsWith('sorcerer.')));
+  assert.ok(answered.some(stand => stand.command === 'sorcerer.status.show'));
+  assert.ok(answered.some(stand => stand.command === 'sorcerer.generate.apply'));
+  assert.ok(!answered.some(stand => stand.command.startsWith('spellbook.')), "the old extension's and its server's ids");
+  assert.ok(answered.every(stand => stand.start === 'blockedByOldExtension'));
+  assert.equal(blockedText('spellbook'),
+    'Sorcerer: spellbook does not run here while the old "Spellbook" extension does; uninstall that extension, then reload the window.');
 });
 
 test('the_answer_says_why_the_tool_is_not_running_and_how_to_turn_it_on', () => {

@@ -283,8 +283,11 @@ whole activation), and a started one goes through `startedOnItsOwn`, so a start 
 said and the tools after it still start; last, `registerNotStarted` registers each id of
 `notStartedCommands(plan, contributed)` (`tools.ts`: the ids of every `skip` tool, by
 `commandsOf`'s prefixes, spellbook's including `sorcerer.status.`, `sorcerer.generate.` and
-`sorcerer.tests.`; never a blocked tool's, whose old extension owns them, nor the `ctrl+m u` ids,
-registered whatever starts) with a handler that shows `notStartedText(tool, enabled)`, so a key
+`sorcerer.tests.`; of a blocked tool only its ids under `sorcerer.`, since its old extension
+registers the rest, its manifest's and, through its language client, its server's, all under the
+tool's name (`package.test.ts` pins that no v0.16.2 id is under `sorcerer.`); never the `ctrl+m u`
+ids, registered whatever starts) with a handler that shows `notStartedText(tool, enabled)`, or
+`blockedText(tool)` for a blocked tool, so a key
 of a tool that is off or not installed says so where VS Code would say `command 'spellbook.new'
 not found`. Each tool's code is `src/<tool>/`, and its entry point is
 `start<Tool>(context, shared, binary)` in `src/<tool>/start.ts` (`startScry(context, binary)`:
