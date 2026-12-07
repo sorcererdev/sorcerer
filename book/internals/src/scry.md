@@ -858,8 +858,8 @@ are under `editors/vscode/sorcerer/`.
   first one given winning as `signs.lua` draws one sign a line; the code is the type, with
   `-stale` after it when the code changed since, and any other code is `other`. `firstSentence`
   is the first line to the first `.`, `!` or `?` and a space, cut to `width - 1` characters and
-  `…`; `test/fixtures/first_sentence.json` holds its cases, taken from sorcerer.nvim's
-  `tests/signs_spec.lua`, and the unit test reads them. `src/scry/scryMarks.ts` draws them:
+  `…`; `test/fixtures/first_sentence.json` holds its cases, which include those of sorcerer.nvim's
+  `tests/signs_spec.lua` (Neovim does not read this file yet), and the unit test reads them. `src/scry/scryMarks.ts` draws them:
   one decoration type for each kind (and stale), whole-line, with a light and a dark SVG
   gutter icon (`media/scry-<kind>-<light|dark>.svg`) and the words as `after` text in a
   `ThemeColor` (`editorError.foreground`, `editorWarning.foreground`, `editorInfo.foreground`,

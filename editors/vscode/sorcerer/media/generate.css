@@ -126,6 +126,14 @@ h1 {
 }
 
 /* a list's rows, tick boxes and tables */
+/* the fieldset is there only to lock them: no frame of its own */
+fieldset.many {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
 .label {
   display: block;
 }

@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Tests scripts/publish-github-release with stand-ins for gh, curl and sleep, which log each call.
+# The stand-in release lives in a folder: `exists` once created, one file per uploaded asset
+# (`<id> <name> <size> <state>`). The stand-in upload answers the next line of $STATE/answers
+# that names its file: `<file> retry-after <seconds>` (403 with Retry-After), `<file> reset
+# <seconds>` (429, no requests left until that many seconds from now), `<file> secondary` (403
+# "secondary rate limit" with no header), `<file> forbidden` (403 that is no rate limit), or
+# `<file> broken` (500, leaving a half-made asset as GitHub does); a file with no line is taken.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+script="$here/publish-github-release"
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+mkdir -p "$d/bin" "$d/files"
+
+cat > "$d/bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+echo "gh $*" >> "$LOG"
+case "$1 $2" in
+  "release view")
+    [ -f "$STATE/exists" ] || { echo "release not found" >&2; exit 1; }
+    echo '{"databaseId":7,"uploadUrl":"https://uploads.example/repos/o/r/releases/7/assets{?name,label}"}' ;;
+  "release create") touch "$STATE/exists" ;;
+  "release edit") ;;
+  "api --paginate")
+    jq -R -n '[inputs | split(" ") | {id: (.[0] | tonumber), name: .[1], size: (.[2] | tonumber), state: .[3]}]' \
+      < <(cat "$STATE"/asset-* 2> /dev/null || true) ;;
+  "api -X")
+    id=${4##*/}
+    rm "$STATE/asset-$id" ;;
+  *) echo "fake gh: unexpected $*" >&2; exit 2 ;;
+esac
+FAKE
+
+cat > "$d/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -D) headers=$2; shift ;;
+    -o) body=$2; shift ;;
+    --data-binary) file=${2#@}; shift ;;
+    -w | -H | -X) shift ;;
+    -*) ;;
+    *) url=$1 ;;
+  esac
+  shift
+done
+name=${url##*name=}
+echo "upload $name" >> "$LOG"
+answer=$(grep -m1 "^$name " "$STATE/answers" 2> /dev/null || true)
+if [ -n "$answer" ]; then
+  awk -v a="$answer" 'BEGIN { done = 0 } $0 == a && !done { done = 1; next } { print }' "$STATE/answers" > "$STATE/answers.left"
+  mv "$STATE/answers.left" "$STATE/answers"
+fi
+set -- $answer
+id=$(( $(cat "$STATE/next-id" 2> /dev/null || echo 100) + 1 )); echo "$id" > "$STATE/next-id"
+: > "$headers"
+case "${2:-}" in
+  retry-after) printf 'Retry-After: %s\r\n' "$3" > "$headers"; echo '{"message":"You have exceeded a secondary rate limit."}' > "$body"; printf 403 ;;
+  reset) printf 'x-ratelimit-remaining: 0\r\nx-ratelimit-reset: %s\r\n' "$(( $(date +%s) + $3 ))" > "$headers"; echo '{"message":"API rate limit exceeded"}' > "$body"; printf 429 ;;
+  secondary) echo '{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}' > "$body"; printf 403 ;;
+  forbidden) echo '{"message":"Resource not accessible by integration"}' > "$body"; printf 403 ;;
+  broken) echo "$id $name 1 new" > "$STATE/asset-$id"; echo '{"message":"Server Error"}' > "$body"; printf 500 ;;
+  *) echo "$id $name $(wc -c < "$file" | tr -d ' ') uploaded" > "$STATE/asset-$id"; echo '{}' > "$body"; printf 201 ;;
+esac
+FAKE
+
+cat > "$d/bin/sleep" <<'FAKE'
+#!/usr/bin/env bash
+echo "sleep $1" >> "$LOG"
+FAKE
+chmod +x "$d/bin/"*
+
+for name in a.tar.gz b.tar.gz c.so; do echo "$name" > "$d/files/$name"; done
+echo "the notes" > "$d/notes.txt"
+export PATH="$d/bin:$PATH" LOG="$d/log" STATE="$d/state" GH_TOKEN=t GITHUB_REPOSITORY=o/r \
+  RELEASE_COMMIT=abc ANNOUNCEMENT_TITLE="v1.0.0" PRERELEASE_FLAG=""
+
+fresh() { rm -rf "$STATE"; mkdir -p "$STATE"; }
+answers() { printf '%s\n' "$@" > "$STATE/answers"; }
+expect() { # NAME WANTED_EXIT
+  : > "$LOG"
+  set +e; out=$("$script" v1.0.0 "$d/notes.txt" "$d/files" 2>&1); got=$?; set -e
+  if [ "$got" != "$2" ]; then echo "FAIL $1: exit $got, wanted $2 ($out)"; cat "$LOG"; exit 1; fi
+}
+uploaded() { cat "$STATE"/asset-* 2> /dev/null | awk '$4 == "uploaded" { print $2 }' | sort | tr '\n' ' '; }
+fail() { echo "FAIL: $1"; cat "$LOG"; exit 1; }
+
+fresh
+expect "a first run" 0
+[ "$(uploaded)" = "a.tar.gz b.tar.gz c.so " ] || fail "not every file uploaded: $(uploaded)"
+head -1 "$LOG" | grep -q '^gh release view v1.0.0' || fail "did not look for the release first"
+grep -q '^gh release create v1.0.0 --draft --target abc --title v1.0.0 --notes-file' "$LOG" || fail "the release was not made a draft"
+tail -1 "$LOG" | grep -q -x 'gh release edit v1.0.0 --draft=false --latest' || fail "not undrafted and latest at the end"
+[ "$(grep -c '^sleep 2$' "$LOG")" = 3 ] || fail "uploads not paced two seconds apart"
+
+fresh; answers "b.tar.gz retry-after 7"
+expect "rate limited with Retry-After" 0
+grep -q -x 'sleep 7' "$LOG" || fail "did not wait the Retry-After"
+[ "$(uploaded)" = "a.tar.gz b.tar.gz c.so " ] || fail "a file was dropped: $(uploaded)"
+
+fresh; answers "a.tar.gz secondary" "a.tar.gz secondary" "a.tar.gz secondary"
+expect "a secondary limit with no header" 0
+[ "$(grep '^sleep' "$LOG" | grep -v -x 'sleep 2' | tr '\n' ' ')" = "sleep 60 sleep 120 sleep 240 " ] || fail "not a minute, doubling"
+[ "$(uploaded)" = "a.tar.gz b.tar.gz c.so " ] || fail "a file was dropped: $(uploaded)"
+
+fresh; answers "c.so reset 30"
+expect "no requests left until the reset" 0
+wait=$(grep '^sleep' "$LOG" | grep -v -x 'sleep 2' | awk '{ print $2 }')
+[ "$wait" -ge 29 ] && [ "$wait" -le 31 ] || fail "did not wait for the reset: $wait"
+
+fresh; answers "b.tar.gz forbidden"
+expect "a refusal that is no rate limit" 1
+grep -q 'b.tar.gz' <<<"$out" || fail "the refused file not said: $out"
+grep -q 'release edit' "$LOG" && fail "the draft was published with a file missing"
+[ "$(uploaded)" = "a.tar.gz " ] || fail "went on after the refusal: $(uploaded)"
+
+expect "the re-run after it" 0
+grep -q 'release create' "$LOG" && fail "the re-run made a second release"
+grep -q -x 'upload a.tar.gz' "$LOG" && fail "the re-run sent a file the release has"
+[ "$(uploaded)" = "a.tar.gz b.tar.gz c.so " ] || fail "the re-run did not finish: $(uploaded)"
+
+fresh; answers "a.tar.gz broken"
+expect "a server error" 1
+[ "$(cat "$STATE"/asset-* | awk '$4 == "new"' | wc -l | tr -d ' ')" = 1 ] || fail "no half-made asset to clean up"
+expect "the re-run removes the half-made asset" 0
+grep -q '^gh api -X DELETE repos/o/r/releases/assets/' "$LOG" || fail "the half-made asset was not deleted"
+[ "$(uploaded)" = "a.tar.gz b.tar.gz c.so " ] || fail "the re-run did not finish: $(uploaded)"
+
+fresh; PRERELEASE_FLAG=--prerelease expect "a prerelease" 0
+grep -q '^gh release create v1.0.0 --draft --target abc --prerelease' "$LOG" || fail "not made a prerelease"
+tail -1 "$LOG" | grep -q -x 'gh release edit v1.0.0 --draft=false' || fail "a prerelease marked latest"
+
+echo "publish-github-release: ok"

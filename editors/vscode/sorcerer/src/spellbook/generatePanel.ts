@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import { Latest } from '../shared/latest';
 import {
-  afterReply, callFor, type GeneratorEntry, type GenerateState, nextCall, openOn, type PageEvent, pageEventOf, planCall, type ServerCall,
+  afterReply, callFor, type GeneratorEntry, type GenerateState, nextCall, onPanelClosed, openOn, type PageEvent, pageEventOf, planCall, plansNoLongerShown, type ServerCall,
   startState, viewModel, type ViewModel,
 } from './generateModel';
 import { formHtml, pageHtml } from './generatePage';
@@ -69,6 +69,8 @@ export class GenerateWindow implements vscode.Disposable {
     this.open?.close();
     const generators = await generatorsOf(request);
     if (!generators) return undefined;
+    // another run may have opened its window while this one asked for the generators
+    this.open?.close();
     const window = new OpenWindow(this.context, this.previews, request, generators);
     this.open = window;
     const end = await window.ended;
@@ -109,6 +111,8 @@ class OpenWindow {
   // the form the page shows, as last posted or set
   private posted: string | undefined;
   private closed = false;
+  // the panel was closed while the apply was out: the window ends with the apply's reply
+  private panelGone = false;
   private readonly planTickets = new Latest();
   // the plans whose files were shown, whose previews close with the window
   private readonly shownPlans = new Set<string>();
@@ -128,18 +132,19 @@ class OpenWindow {
       if (event) this.handle(event);
     });
     this.panel.onDidChangeViewState(({ webviewPanel }) => this.shownAgain(webviewPanel.visible));
-    this.panel.onDidDispose(() => this.ending({ closed: true }));
+    this.panel.onDidDispose(() => this.panelClosed());
     const { generator, inputs } = request.given;
     if (generator) this.dispatch(openOn(this.state, generator, inputs ?? {}, request.here));
   }
 
   // handle does what a page event says: closing and showing a file are the panel's, the rest
-  // goes through the model.
+  // goes through the model. An Apply that left the form with no plan is asked the plan at once.
   handle(event: PageEvent): void {
-    if (this.closed) return;
+    if (this.closed || this.panelGone) return;
     if ('close' in event) return this.close();
     if ('showFile' in event) return void this.showFile(event.showFile);
     this.dispatch(callFor(this.state, event, this.request.here));
+    if ('apply' in event) this.askPlanIfDue();
   }
 
   view(): ViewModel {
@@ -154,8 +159,18 @@ class OpenWindow {
     this.panel.reveal();
   }
 
+  // close closes the panel; a window whose apply is out still ends with the apply's reply
+  // (panelClosed).
   close(): void {
     this.panel.dispose();
+  }
+
+  // panelClosed ends the window as closed, unless its apply is out: the files are being written,
+  // and the window ends with the apply's reply (send), with nothing drawn.
+  private panelClosed(): void {
+    this.visible = false;
+    if (onPanelClosed(this.state) === 'end with the apply') this.panelGone = true;
+    else this.ending({ closed: true });
   }
 
   // dispatch takes the model's new state, draws it when it changed, and sends its call.
@@ -169,8 +184,10 @@ class OpenWindow {
   // send sends one call and takes its reply:
   // 1. a server that does not answer the window's commands hands the window to the prompts;
   // 2. an apply that wrote the files ends the window;
-  // 3. any other reply goes through the model (which drops one overtaken), and a form newly
-  //    drawn has its plan asked after the wait; then the call that waited for this reply is sent.
+  // 3. any other reply goes through the model (which drops one overtaken); a window whose panel
+  //    was closed during its apply then ends; else the previews of a plan no longer shown close,
+  //    a form newly drawn has its plan asked after the wait, and the call that waited for this
+  //    reply is sent.
   private async send(call: ServerCall): Promise<void> {
     const generation = this.state.generation;
     this.busy += 1;
@@ -181,9 +198,26 @@ class OpenWindow {
     if (call.command === 'spellbook.apply' && generation === this.state.generation && isApplied(reply)) return this.applied(reply);
     const drawnBefore = this.state.formDrawn;
     this.state = afterReply(this.state, generation, reply);
+    if (this.panelGone) return this.endedWithoutItsPanel();
+    this.forgetOlderPreviews();
     this.draw();
     if (this.state.formDrawn !== drawnBefore) this.planSoon();
     this.dispatch(nextCall(this.state, this.request.here));
+  }
+
+  // askPlanIfDue asks the plan now when the form drawn has none (Apply on a plan that stopped,
+  // or pressed inside the 250 ms wait); the wait then finds nothing due.
+  private askPlanIfDue(): void {
+    const asked = planCall(this.state);
+    if (asked) this.dispatch(asked);
+  }
+
+  // forgetOlderPreviews closes the preview tabs of the plans the window no longer shows.
+  private forgetOlderPreviews(): void {
+    for (const id of plansNoLongerShown(this.state, [...this.shownPlans])) {
+      this.shownPlans.delete(id);
+      void this.previews.forget(id);
+    }
   }
 
   // planSoon asks the plan once the form has been quiet for 250 ms (a later change takes a newer
@@ -205,6 +239,14 @@ class OpenWindow {
     if (picked) void this.context.workspaceState.update(RECENT, remembered(this.context.workspaceState.get<string[]>(RECENT) ?? [], picked));
     if (reply.refused) this.request.say('warn', refusedText(reply.refused));
     this.ending({ applied: reply });
+  }
+
+  // endedWithoutItsPanel ends a window closed during its apply once the apply stopped: the
+  // sentence has no page to show on, so it is said.
+  private endedWithoutItsPanel(): void {
+    const plan = this.state.plan;
+    if (plan && 'stop' in plan) this.request.say('warn', plan.stop);
+    this.ending({ closed: true });
   }
 
   private ending(end: WindowEnd): void {

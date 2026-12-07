@@ -2,6 +2,8 @@
 // node's test runner covers it); extension.ts reads the settings, the binaries and the old
 // extensions, and starts what this says.
 
+import { undoLastCommands } from './lastChange';
+
 // The four tools this extension runs.
 export type Tool = 'scry' | 'conjure' | 'spellbook' | 'lackey';
 
@@ -56,4 +58,53 @@ export function oldExtensionRunning(old: { packageJSON: { main?: string } } | un
 // Example: scry and spellbook installed gives `{ scry: 'on', spellbook: 'on' }`.
 export function firstActivationSettings(oldInstalled: Record<Tool, boolean>): Partial<Record<Tool, 'on'>> {
   return Object.fromEntries(TOOLS.filter(tool => oldInstalled[tool]).map(tool => [tool, 'on' as const]));
+}
+
+// The start of the command ids that belong to each tool. The status view, the generator window
+// and the test results are spellbook's, under `sorcerer.`.
+const COMMAND_PREFIXES: Record<Tool, readonly string[]> = {
+  scry: ['scry.'],
+  conjure: ['conjure.'],
+  spellbook: ['spellbook.', 'sorcerer.status.', 'sorcerer.generate.', 'sorcerer.tests.'],
+  lackey: ['lackey.'],
+};
+
+// commandsOf is the tool's own ids among the `contributed` commands: those its start registers.
+// The old `ctrl+m u` ids are left out, since they are registered whatever starts (see
+// undoLastCommands).
+//
+// Example: for spellbook, `spellbook.new`, …, `sorcerer.status.show`, …, but not
+// `spellbook.undoLast`.
+export function commandsOf(tool: Tool, contributed: readonly string[]): string[] {
+  const registeredWhateverStarts = undoLastCommands(byTool(() => false));
+  return contributed.filter(command => toolOfCommand(command) === tool && !registeredWhateverStarts.includes(command));
+}
+
+// toolOfCommand is the tool a command id belongs to, by how the id starts, or undefined for an id
+// of no one tool.
+//
+// Example: `sorcerer.status.show` is spellbook's; `sorcerer.keys` is no tool's.
+export function toolOfCommand(command: string): Tool | undefined {
+  return TOOLS.find(tool => COMMAND_PREFIXES[tool].some(prefix => command.startsWith(prefix)));
+}
+
+// notStartedCommands is each command that answers with why its tool is not running: the commands
+// of every tool the plan skips, so a key or a palette entry of a tool that is off or not installed
+// says so, where VS Code would say only "command 'spellbook.new' not found". A tool blocked by
+// its old extension gets none: that extension registers those ids itself, and VS Code throws on
+// a second registration, which would stop this extension's activation.
+//
+// Example: scry skipped and conjure blocked gives `{ tool: 'scry', command: 'scry.keys.why' }`
+// and the rest of scry's, and none of conjure's.
+export function notStartedCommands(plan: readonly { tool: Tool; start: Start }[], contributed: readonly string[]): { tool: Tool; command: string }[] {
+  return plan.filter(step => step.start === 'skip').flatMap(({ tool }) => commandsOf(tool, contributed).map(command => ({ tool, command })));
+}
+
+// notStartedText is what a skipped tool's command says: a tool is skipped when it is off, or
+// when it starts only once installed and its program was not found.
+export function notStartedText(tool: Tool, enabled: Enabled): string {
+  if (enabled === 'off') {
+    return `Sorcerer: ${tool} is not running because sorcerer.${tool}.enabled is "off"; set it to "whenInstalled" or "on" and reload the window.`;
+  }
+  return `Sorcerer: ${tool} is not running because its program was not found; install it, or set sorcerer.${tool}.enabled to "on" to be offered the download, then reload the window.`;
 }

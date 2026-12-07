@@ -260,7 +260,12 @@ describe('spellbook', () => {
     // opened with (no value typed yet); the page it is given on coming back has the value, the
     // plan and the focus (what the page script puts on screen from it is covered in jsdom,
     // generateScript.test.ts)
-    const page = api.generate.html() ?? '';
+    // the tab and the panel's view state reach the extension as two messages: the page is set
+    // anew on the second, which may come after the tab is seen as active
+    const page = await until('the page drawn anew', () => {
+      const html = api.generate.html() ?? '';
+      return html.includes('value="void_booking"') ? html : undefined;
+    });
     assert.match(page, /data-input="command"[^>]* value="void_booking"/);
     assert.match(page, /<main id="generate" data-focus="command" data-focus-cell="">/);
     assert.match(page, /data-show-file="src\/bistro\/booking\/commands\/void_booking.py"/);
@@ -290,6 +295,32 @@ describe('spellbook', () => {
     await vscode.commands.executeCommand('sorcerer.generate.apply');
     await done;
     assert.ok(existsSync(join(COMMANDS, 'seat_party.py')), 'the plan was applied');
+    await vscode.commands.executeCommand('leaveSnippet');
+  });
+
+  it('two_news_at_once_open_one_window', async () => {
+    // a second Generate… while the first still asks for the generators (Enter twice in the
+    // status view): the one whose generators come last opens, and the other's window is closed
+    const runs = [1, 2].map(() => vscode.commands.executeCommand('spellbook.new', { generator: 'command' }));
+    await Promise.race(runs);
+    await api.generate.settled();
+    const windows = vscode.window.tabGroups.all.flatMap(group => group.tabs)
+      .filter(tab => tab.input instanceof vscode.TabInputWebview && tab.input.viewType.includes('sorcerer.generate'));
+    assert.equal(windows.length, 1);
+    await api.generate.post({ close: true });
+    await Promise.all(runs);
+  });
+
+  it('esc_right_after_apply_still_finishes_the_apply', async () => {
+    const done = vscode.commands.executeCommand('spellbook.new', { generator: 'command', inputs: { command: 'hold_table' } });
+    await api.generate.settled();
+    // the habit of save-then-close: Esc before the server has answered the apply
+    await api.generate.post({ apply: true });
+    await api.generate.post({ close: true });
+    // New ends once the apply's reply has been followed up (before, it ended on the close, while
+    // the server was still writing)
+    await done;
+    assert.ok(existsSync(join(COMMANDS, 'hold_table.py')), 'the plan was applied before New ended');
     await vscode.commands.executeCommand('leaveSnippet');
   });
 

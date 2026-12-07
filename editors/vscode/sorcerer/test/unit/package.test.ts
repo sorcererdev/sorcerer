@@ -1,5 +1,5 @@
 import * as assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -72,9 +72,9 @@ const OLD_COMMAND_IDS = [
 ];
 
 // every chord of the four separate extensions' manifests, by command, except `ctrl+m u` (see
-// ctrl_m_u_is_bound_once); each was bound in an editor only, except the ones marked `false`, which
-// had no condition
-const OLD_CHORDS: [string, string[], boolean?][] = [
+// ctrl_m_u_is_bound_once); each was bound in an editor only, except the one with its own
+// condition (it had none, and now keeps out of the terminal: ctrl_m_reaches_the_shell_in_the_terminal)
+const OLD_CHORDS: [string, string[], string?][] = [
   ['scry.keys.why', ['ctrl+m w', 'ctrl+m s w']],
   ['scry.keys.review', ['ctrl+m s r']],
   ['scry.keys.dismiss', ['ctrl+m s x']],
@@ -103,7 +103,7 @@ const OLD_CHORDS: [string, string[], boolean?][] = [
   ['lackey.keys.openAnswer', ['ctrl+m l o']],
   ['lackey.keys.dismiss', ['ctrl+m l x']],
   ['lackey.keys.label', ['ctrl+m l l']],
-  ['lackey.task.show', ['ctrl+m l t'], false],
+  ['lackey.task.show', ['ctrl+m l t'], '!terminalFocus'],
 ];
 
 const UNDO_IDS = ['conjure.keys.undoLast', 'spellbook.undoLast', 'lackey.keys.undoLast'];
@@ -112,6 +112,9 @@ test('the_extension_is_sorcererdev_sorcerer_of_the_workspace_version', () => {
   assert.equal(manifest.name, 'sorcerer');
   assert.equal(manifest.publisher, 'sorcererdev');
   assert.equal(manifest.version, workspaceVersion());
+  // the lockfile names the version twice; a bump that forgets them leaves `npm ci` the old one
+  const lock = JSON.parse(readFileSync(join(EXTENSION, 'package-lock.json'), 'utf8'));
+  assert.deepEqual([lock.version, lock.packages[''].version], [workspaceVersion(), workspaceVersion()], 'package-lock.json');
 });
 
 test('every_old_command_id_is_still_contributed', () => {
@@ -131,9 +134,18 @@ test('ctrl_m_u_is_bound_once', () => {
 });
 
 test('every_chord_of_the_four_old_manifests_is_bound_to_the_same_command', () => {
-  for (const [command, keys, inEditorOnly = true] of OLD_CHORDS) {
-    assert.deepEqual(bindings(command), keys.map(key => (inEditorOnly ? { command, key, when: 'editorTextFocus' } : { command, key })), command);
+  for (const [command, keys, when = 'editorTextFocus'] of OLD_CHORDS) {
+    assert.deepEqual(bindings(command), keys.map(key => ({ command, key, when })), command);
   }
+});
+
+test('ctrl_m_reaches_the_shell_in_the_terminal', () => {
+  // with terminal.integrated.allowChords (on by default) a chord that may apply in the terminal
+  // takes its first key there, and ctrl+m (Enter) would never reach the shell
+  const inTerminal = keybindings.filter((k: { key: string; when?: string }) => k.key.startsWith('ctrl+m ')
+    && !(k.when ?? '').includes('editorTextFocus') && !(k.when ?? '').includes('!terminalFocus') && !(k.when ?? '').includes('focusedView')
+    && !(k.when ?? '').includes('activeWebviewPanelId'));
+  assert.deepEqual(inTerminal, []);
 });
 
 test('no_chord_is_bound_twice_in_an_editor', () => {
@@ -149,6 +161,33 @@ test('the_path_settings_are_machine_scoped_and_restricted_under_both_names', () 
   const paths = ['scry', 'conjure', 'spellbook', 'lackey'].flatMap(tool => [`sorcerer.${tool}.path`, `${tool}.path`]);
   for (const path of paths) assert.equal(settings[path].scope, 'machine', path);
   assert.deepEqual(manifest.capabilities.untrustedWorkspaces.restrictedConfigurations, paths);
+});
+
+// readsUnderOldNames is every setting the code reads through settingOf, which falls back to the
+// old name, as that old name: `settingOf<boolean>(…, 'spellbook', 'conjureHoles')` is
+// `spellbook.conjureHoles`, and a read whose tool is a variable (`binaryOf`'s `tool, 'path'`) is
+// the key of all four tools.
+function readsUnderOldNames(): string[] {
+  const sources = readdirSync(join(EXTENSION, 'src'), { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.ts'));
+  const reads = sources.flatMap(file => [...readFileSync(join(EXTENSION, 'src', file), 'utf8')
+    .matchAll(/(?<![\w])settingOf<[^>]+>\([^,]+,\s*('?)(\w+)\1,\s*'(\w+)'\)/g)]);
+  return reads.flatMap(([, quote, tool, key]) => (quote ? [tool] : ['scry', 'conjure', 'spellbook', 'lackey']).map(each => `${each}.${key}`));
+}
+
+// settingOf reads an old name, which no manifest declares once its entry is gone: an undeclared
+// key has no scope, so a workspace's settings could set it (`"scry.path": "./evil"` would choose
+// the program the extension runs). So the old name is read only while the manifest declares it.
+test('every_setting_read_under_its_old_name_is_declared_and_a_path_is_restricted', () => {
+  const reads = readsUnderOldNames();
+  assert.ok(reads.includes('scry.path') && reads.includes('spellbook.conjureHoles'), `the reads are found: ${reads}`);
+  for (const old of reads) {
+    assert.ok(OLD_SETTINGS.includes(old), `${old} is read under its old name but is not an old setting (read it with newSettingOf)`);
+    assert.ok(settings[old], `${old} is declared`);
+    if (old.endsWith('.path')) {
+      assert.equal(settings[old].scope, 'machine', old);
+      assert.ok(manifest.capabilities.untrustedWorkspaces.restrictedConfigurations.includes(old), `${old} is restricted`);
+    }
+  }
 });
 
 test('each_old_setting_is_declared_again_as_deprecated_beside_its_new_name', () => {
@@ -195,7 +234,7 @@ test('the_task_view_lives_in_the_sorcerer_container', () => {
   assert.equal(views.explorer, undefined);
   assert.deepEqual(manifest.contributes.viewsContainers.activitybar, [{ id: 'sorcerer', title: 'Sorcerer', icon: 'media/sorcerer.svg' }]);
   assert.deepEqual(views.sorcerer.map((view: { id: string }) => view.id), ['sorcerer.spellbookStatus', 'lackey.task']);
-  assert.deepEqual(bindings('lackey.task.show'), [{ command: 'lackey.task.show', key: 'ctrl+m l t' }]);
+  assert.deepEqual(bindings('lackey.task.show'), [{ command: 'lackey.task.show', key: 'ctrl+m l t', when: '!terminalFocus' }]);
   const names = commands.map((c: { command: string }) => c.command);
   for (const wanted of ['show', 'open', 'goToQuestion', 'diff', 'save', 'saveAll', 'journal', 'stop']) {
     assert.ok(names.includes(`lackey.task.${wanted}`), wanted);
@@ -244,26 +283,38 @@ test('check_the_setup_is_a_command_in_the_palette', () => {
   assert.ok(!menus.commandPalette.some((m: { command: string }) => m.command === 'sorcerer.checkSetup'));
 });
 
-test('ctrl_m_m_and_ctrl_m_b_m_show_the_status', () => {
-  for (const key of ['ctrl+m m', 'ctrl+m b m']) {
-    assert.ok(bindings('sorcerer.status.show').some(k => k.key === key), key);
-  }
+test('ctrl_m_m_and_ctrl_m_b_m_show_the_status_from_anywhere_but_the_terminal', () => {
+  assert.deepEqual(bindings('sorcerer.status.show'), ['ctrl+m m', 'ctrl+m b m'].map(key => ({ command: 'sorcerer.status.show', key, when: '!terminalFocus' })));
   assert.ok(commands.some((c: { command: string }) => c.command === 'sorcerer.status.show'));
 });
 
 // the keys of the status view, by command
 const STATUS_KEYS: [string, string][] = [
-  ['sorcerer.status.enter', 'enter'],
   ['sorcerer.status.check', 'r'],
   ['sorcerer.status.switchRoot', 's'],
   ['sorcerer.status.newRoot', 'n'],
   ['sorcerer.status.refresh', 'shift+r'],
 ];
 
-test('the_status_keys_act_only_in_the_status_view', () => {
+test('the_status_keys_act_only_in_the_status_view_and_not_in_its_find_box', () => {
   for (const [command, key] of STATUS_KEYS) {
-    assert.deepEqual(bindings(command), [{ command, key, when: "focusedView == 'sorcerer.spellbookStatus'" }], command);
+    assert.deepEqual(bindings(command), [{ command, key, when: "focusedView == 'sorcerer.spellbookStatus' && !inputFocus" }], command);
   }
+});
+
+test('enter_is_the_trees_own_in_the_status_view', () => {
+  // the tree's own Enter selects the focused row and runs its command (sorcerer.status.enter with
+  // that row); a key binding would replace it and act on the selection, which the arrows do not move
+  assert.deepEqual(bindings('sorcerer.status.enter'), []);
+});
+
+test('the_status_view_shows_only_once_spellbook_started', () => {
+  // a view with no data provider says "There is no data provider registered…"; spellbook
+  // registers the view's provider when it starts, and says so by this context key
+  const status = views.sorcerer.find((view: { id: string }) => view.id === 'sorcerer.spellbookStatus');
+  assert.equal(status.when, 'sorcerer.spellbook.started');
+  const start = readFileSync(join(EXTENSION, 'src', 'spellbook', 'start.ts'), 'utf8');
+  assert.match(start, /'setContext', 'sorcerer\.spellbook\.started', true/);
 });
 
 test('the_status_buttons_sit_where_the_view_draws_them', () => {

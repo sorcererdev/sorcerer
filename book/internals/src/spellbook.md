@@ -1865,11 +1865,15 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   reply comes its `given` is taken, its form is not drawn (the person has typed since), and
   `nextCall` sends the waiting edit with that `given`. An Apply before the plan of the form shown
   waits (`applyWanted`) and an edit drops it; a form that stopped applies nothing, and `planFor`
-  is set only when a plan reply is taken, so an overtaken plan never counts as the form's. While an
+  is set only when a plan reply is taken, so an overtaken plan never counts as the form's. Apply
+  on a plan that stopped (a plan's stop, or an apply's: the server keeps a plan ten minutes and
+  hands it out once) applies nothing and forgets the plan and `planFor`, so the plan is due again;
+  the panel's `handle` then asks it at once (`askPlanIfDue`), and the page's **Make the plan
+  again** is a `data-apply` button. The new plan is drawn, never applied by that Apply. While an
   apply is out only the filter and the focus are taken. `viewModel(state)` is what the page draws
   (`follows <uses>` while an input is not in `edited`, the menu's `(none)` and `new…`, a root's
   `read.lines`, `Problem: …` or the help, the plan worded by `fileItems` in `plan.ts`), and
-  `pageEventOf` is the only door for the page's messages: any shape but the nine events is
+  `pageEventOf` is the only door for the page's messages: any shape but the ten events is
   dropped, and an `edit` is checked by `pageEditOf` against the shapes of `generateEdits.ts`. `windowOrPrompts(commands, setting)` chooses the window when the handshake's
   `executeCommandProvider.commands` holds `spellbook.formEdit` and `sorcerer.spellbook.window`
   is on.
@@ -1896,18 +1900,29 @@ The Generate window is a webview panel, in `editors/vscode/sorcerer/src/spellboo
   file and a generator, else the field's input), and a node of the same kind, and for a field the same input, is kept,
   so the control a person is using is never replaced (a menu stays open, a composition goes on),
   and the focused field keeps the person's text and caret (the reply may answer an earlier
-  keystroke); a tick box takes the server's state even while it is in use. A focus the script gives itself (on load, or when a menu became a text box) is not
+  keystroke); a tick box takes the server's state even while it is in use. A menu's options are
+  matched by place, so they can move under it (`choose…` goes once a required menu is filled):
+  a menu in use keeps the value it holds, read before its options are patched, while that value
+  is still offered, and any other menu is set to the server's value (no option's `selected` is
+  patched). A focus the script gives itself (on load, or when a menu became a text box) is not
   posted (`focusQuietly`); with `callFor` giving the same state back for a focus already held, and
-  the panel posting only a form that differs from the last, a draw never asks for another. It posts `{ close: true }` on `Esc`; `ctrl+s` is the
+  the panel posting only a form that differs from the last, a draw never asks for another. It posts `{ close: true }` on `Esc`, unless an input method is composing (`isComposing`: its
+  `Esc` cancels the composition); `ctrl+s` is the
   workbench's binding of `sorcerer.generate.apply` (`when: activeWebviewPanelId ==
   'sorcerer.generate'`). Its test runs it in jsdom (`test/unit/spellbook/generateScript.test.ts`).
 - `generatePanel.ts` (`GenerateWindow`, one window at a time) opens the panel with no
   `retainContextWhenHidden`: when it is shown again (`onDidChangeViewState`) the page is drawn
   anew from the state. It sends the model's calls to the folder's client (`serverOf`), asks the
   plan 250 ms after a form is drawn (a `Latest` ticket from `src/shared/latest.ts`), shows a
-  planned file beside it (`PlanPreviews.showOneFile`), keeps the recent generators in the
+  planned file beside it (`PlanPreviews.showOneFile`; after each reply, `forgetOlderPreviews`
+  closes the tabs of the plans `plansNoLongerShown` names, so a tab never shows an older plan's
+  text), keeps the recent generators in the
   workspaceState key `sorcerer.spellbook.recentGenerators` (`recentGenerators.ts`, no cap), and
-  ends with the apply's reply. A form edit the server refuses as a command it does not have (an
+  ends with the apply's reply. A panel closed while the apply is out (`onPanelClosed` in the
+  model says `end with the apply`) does not end the window: `panelClosed` marks it `panelGone`,
+  nothing more is drawn, and `send` still takes the apply's reply, so `run` answers it and `finish`,
+  the status, the recents and the refused-file warning follow; an apply that stopped is said
+  (`endedWithoutItsPanel`), as there is no page to show it on. A form edit the server refuses as a command it does not have (an
   older spellbook answers InvalidParams, `no command spellbook.formEdit`), or answers with neither
   a form nor a stop, hands the window to the prompts (a spellbook older than
   `formEdit`, should the handshake be wrong); any other failure is shown as the form's stop, and
@@ -1947,7 +1962,9 @@ is visible, and after `spellbook.new` applies, through the `afterApply` argument
 does not pass: `didNotPass`). `statusActions.ts` has `enterRow` (`form` runs `StatusPane.generate` with
 `openFirstHole: false`, which the window or the flow sends as `spellbook.apply [id, { open_first_hole: false
 }]`, through `StatusPane.generate`, which is `generateIn`: the generator window when it can,
-see "The window in VS Code"; `file` opens; `say` is a 4 s status bar message; a hole row opens its
+see "The window in VS Code"; once it ends, applied or not, `generate` and `newRoot` focus the
+view again (`sorcerer.spellbookStatus.focus`: closing the window gives the focus to the editor
+behind it); `file` opens; `say` is a 4 s status bar message; a hole row opens its
 file with the placeholder selected), `runCheckOf`, `switchRoot` and `newRoot` (the start's
 generator, the same way).
 `runEnter` is the same dispatcher for anything the server says to do (`Enter` in `statusTree.ts`,
@@ -1955,7 +1972,7 @@ now also `hole`, `check` and `status`, which only come in `next.do`); a form fro
 (`{ by: 'code' }`) runs `StatusPane.generate` too, without `openFirstHole: false` (`generateFromCode`,
 ending in `finish`), and `runEnter` gives back the apply's reply. `Askers` in `newCommand.ts` is
 the Asker of both this view and `spellbook.new`, so a test answers for both. The test hook is
-`api.spellbook.status: { rows(), ready() }`; its e2e suite is `test/e2e/status.test.ts`, on the
+`api.spellbook.status: { rows(), asksSent(), ready() }`; its e2e suite is `test/e2e/status.test.ts`, on the
 project in `test/fixtures/status-project/`.
 
 #### The next step in VS Code
@@ -1963,11 +1980,13 @@ project in `test/fixtures/status-project/`.
 `nextCommand.ts` (`registerNext`) registers the extension's own `spellbook.next [root?, what?]`
 (the lens, the key `ctrl+m b n`) and `spellbook.open [generator, given]` (the lightbulb's form
 actions); both ids are in `OWN_COMMANDS` of `start.ts`, so the language client does not register the
-server's. `nextHere` checks that the server lists `spellbook.next` (an older one is told it needs
-0.17), asks `spellbook.status` again (the root given, else the file in hand's) and gives
+server's. `nextHere` checks that the server lists `spellbook.next` (`nextSupportOf` in `next.ts`:
+a client whose handshake has not ended is `starting` and says to try again in a moment; an
+older server is told it needs 0.17), asks `spellbook.status` again (the root given, else the file in hand's) and gives
 `status.next.do` to `runEnter` (a form goes through `StatusPane.generate`, so the generator window opens when the server has `spellbook.formEdit`, else the prompts); `what == "status"` calls `StatusPane.showRoot`. A `form` that
 `pendingOf` (`next.ts`, pure) finds as a step's own `enter` is remembered by `RememberedChecks` (per
-folder and root). `RememberedChecks.looked`, on the apply and on each save in that folder, asks
+folder and root). `RememberedChecks.looked`, on the apply and on a save of one of the step's hole files
+with none of them unsaved (`saveSettlesStep` in `next.ts`; a save elsewhere asks nothing), asks
 the status and gives it to `afterApplyFromCode`: `next.do` is that step's check, run it once and
 forget; `next.do` is a hole listed under that step, keep; anything else, forget. A stop on a save is
 silent. The entry is deleted before the check runs, so two saves at once run it once. The lens and

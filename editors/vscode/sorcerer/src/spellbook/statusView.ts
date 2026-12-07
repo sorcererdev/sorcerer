@@ -36,8 +36,8 @@ export interface Shown {
 }
 
 // registerStatusView makes the view `sorcerer.spellbookStatus` and its commands (`ctrl+m m` shows
-// it; in the view, `⏎` opens, `r` checks, `s` switches the root, `n` starts a new root, `R`
-// asks again). It returns the pane (the New flow tells it when it wrote files) and the hook the
+// it; in the view, the tree's own Enter opens the focused row through the row's command, `r`
+// checks the selected row, `s` switches the root, `n` starts a new root, `Shift+R` asks again). It returns the pane (the New flow tells it when it wrote files) and the hook the
 // end-to-end tests read.
 export function registerStatusView(context: vscode.ExtensionContext, clientFor: (folder: vscode.WorkspaceFolder) => LanguageClient | undefined,
   askers: Askers, shared: Shared, clientStarted: vscode.Event<vscode.WorkspaceFolder>, window: GenerateWindow): { pane: StatusPane; test: StatusTestApi } {

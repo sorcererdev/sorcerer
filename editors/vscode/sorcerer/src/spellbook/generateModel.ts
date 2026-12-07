@@ -185,11 +185,13 @@ export function openOn(state: GenerateState, generator: string, inputs: Record<s
 // callFor is what one page event does: the state after it, and the call it asks, if any.
 // 1. a pick asks the generator's form; `change` goes back to the list;
 // 2. an edit is sent with the `given` of the last reply, or waits while a form reply is out;
-// 3. Apply applies the plan when it is the plan of the form shown, else waits for it;
+// 3. Apply applies the plan when it is the plan of the form shown, else waits for it; on a plan
+//    that stopped it asks for the plan again;
 // 4. the filter, the focus and `new…` only change what is drawn; a focus already held changes
 //    nothing, and the same state comes back (the panel then draws nothing);
 // 5. while an apply is out, only the filter and the focus are taken: the files are being
-//    written, and the window closes once they are.
+//    written, and the window closes once they are (even when its panel was closed meanwhile,
+//    onPanelClosed).
 // Showing a file and closing are the panel's, and change nothing here.
 export function callFor(state: GenerateState, event: PageEvent, here: string | null): { state: GenerateState; call?: ServerCall } {
   if ('focus' in event) return { state: focused(state, event.focus) };
@@ -246,13 +248,15 @@ function formEditCall(state: GenerateState, edit: PageEdit, here: string | null)
   };
 }
 
-// applied asks `spellbook.apply` when the plan shown is the plan of the form shown; a plan that
-// stopped, or a form that stopped, applies nothing (its sentence is on screen); otherwise Apply
-// waits for the plan.
+// applied asks `spellbook.apply` when the plan shown is the plan of the form shown; a form that
+// stopped applies nothing (its sentence is on screen); otherwise Apply waits for the plan.
+// Apply on a plan that stopped (or an apply that stopped: the server keeps a plan ten minutes)
+// applies nothing and forgets it, so the plan is due again and the panel asks it at once; the
+// new plan is shown, and applied only by the next Apply.
 function applied(state: GenerateState): { state: GenerateState; call?: ServerCall } {
   if (state.asked === 'apply' || !state.picked || state.formStop !== undefined) return { state };
   if (!planIsCurrent(state)) return { state: { ...state, applyWanted: true } };
-  if (!state.plan || 'stop' in state.plan) return { state };
+  if (!state.plan || 'stop' in state.plan) return { state: { ...state, plan: undefined, planFor: undefined } };
   const options = state.openFirstHole === false ? [{ open_first_hole: false }] : [];
   return {
     state: { ...state, generation: state.generation + 1, asked: 'apply', applyWanted: false },
@@ -292,6 +296,26 @@ export function planCall(state: GenerateState): { state: GenerateState; call: Se
     state: { ...state, generation: state.generation + 1, asked: 'plan' },
     call: { command: 'spellbook.plan', arguments: [state.picked, state.planInputs] },
   };
+}
+
+// plansNoLongerShown is, of the plans whose files were shown beside the window, those it no
+// longer shows: their preview tabs would show an older plan's text under the same file name.
+// The plan drawn is kept, and so is every one while no plan reply has come since (an edit
+// leaves the last plan on screen until the next is made).
+// Example: with p1 and p2 shown and the plan p2 drawn, p1.
+export function plansNoLongerShown(state: GenerateState, shown: readonly string[]): string[] {
+  if (!state.plan) return [];
+  const drawnPlan = 'id' in state.plan ? state.plan.id : undefined;
+  return shown.filter(id => id !== drawnPlan);
+}
+
+// How closing the panel ends the window: at once, or, while an apply is out, with the apply's
+// reply. The files are being written then, and what follows an apply (the hole session, the
+// status asked again, a file the apply refused) must still run; only the drawing stops.
+export type OnPanelClosed = 'end now' | 'end with the apply';
+
+export function onPanelClosed(state: GenerateState): OnPanelClosed {
+  return state.asked === 'apply' ? 'end with the apply' : 'end now';
 }
 
 // afterReply is the state once the reply to call number `generation` has come. A reply to an

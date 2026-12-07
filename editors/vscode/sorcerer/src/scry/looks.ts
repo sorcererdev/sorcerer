@@ -1,7 +1,7 @@
 // How scry's findings look in an editor (no editor code, so node's test runner covers it):
 // which kind each finding is, and the words that go after its line. scryMarks.ts draws them.
-// The shared cases of `firstSentence` (test/fixtures/first_sentence.json) are the ones the Neovim
-// plugin's `signs.lua` is tested with.
+// The cases of `firstSentence` (test/fixtures/first_sentence.json) include those the Neovim
+// plugin's `signs.lua` is tested with (`tests/signs_spec.lua`; Neovim does not read this file yet).
 
 // The kinds of finding scry gives, as the code of its diagnostic names them; any other code is `other`.
 export type IssueType = 'bug' | 'assumption' | 'convention' | 'design' | 'other';

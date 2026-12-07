@@ -9,7 +9,7 @@ export function registerKeyList(context: vscode.ExtensionContext): void {
 }
 
 async function showKeys(context: vscode.ExtensionContext): Promise<void> {
-  const items = keyListItems(context.extension.packageJSON).map(item => 'separator' in item
+  const items = keyListItems(context.extension.packageJSON, process.platform).map(item => 'separator' in item
     ? { label: item.separator, kind: vscode.QuickPickItemKind.Separator }
     : item);
   const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Sorcerer keys: choose one to run it', matchOnDescription: true });
