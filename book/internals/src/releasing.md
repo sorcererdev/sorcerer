@@ -162,6 +162,9 @@ three hours). So `host`'s "Create GitHub Release" runs `scripts/publish-github-r
    files again, and each one whose content changed (an archive built anew, and its `.sha256`,
    whose size is the same whatever the hash) replaces the draft's, so archive and checksum
    always agree;
+   A release that is already published is never touched: the script says `<tag> is already
+   published` and ends with exit 0, deleting and sending nothing, because people may be
+   downloading its files. To add a file to one, `gh release upload <tag> <file>` by hand;
 5. with every file on it, `gh release edit --draft=false`, with `--latest` unless it is a
    prerelease, since the README's install lines download from the latest release.
 

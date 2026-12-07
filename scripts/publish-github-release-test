@@ -2,7 +2,7 @@
 # Tests scripts/publish-github-release with stand-ins for gh, curl and sleep, which log each call.
 # The stand-in release lives in a folder: `exists` once created, one file per uploaded asset
 # (`<id> <name> <size> <state> <digest>`, the digest `-` for none, as an asset uploaded before
-# GitHub kept digests). The stand-in upload answers the next line of $STATE/answers that names
+# GitHub kept digests), and `published` once it is no draft. The stand-in upload answers the next line of $STATE/answers that names
 # its file: `<file> retry-after <seconds>` (403 with Retry-After), `<file> reset <seconds>` (429,
 # no requests left until that many seconds from now), `<file> secondary` (403 "secondary rate
 # limit" with no header), `<file> forbidden` (403 that is no rate limit), `<file> broken` (500,
@@ -21,7 +21,8 @@ echo "gh $*" >> "$LOG"
 case "$1 $2" in
   "release view")
     [ -f "$STATE/exists" ] || { echo "release not found" >&2; exit 1; }
-    echo '{"databaseId":7,"uploadUrl":"https://uploads.example/repos/o/r/releases/7/assets{?name,label}"}' ;;
+    draft=true; [ -f "$STATE/published" ] && draft=false
+    echo '{"databaseId":7,"isDraft":'$draft',"uploadUrl":"https://uploads.example/repos/o/r/releases/7/assets{?name,label}"}' ;;
   "release create") touch "$STATE/exists" ;;
   "release edit") ;;
   "api --paginate")
@@ -161,5 +162,13 @@ grep -q '^upload ' "$LOG" && fail "a file whose digest matches was sent again"
 fresh; PRERELEASE_FLAG=--prerelease expect "a prerelease" 0
 grep -q '^gh release create v1.0.0 --draft --target abc --prerelease' "$LOG" || fail "not made a prerelease"
 tail -1 "$LOG" | grep -q -x 'gh release edit v1.0.0 --draft=false' || fail "a prerelease marked latest"
+
+# a release people already see is left as it is: a re-run of a finished release (or of one
+# published by hand) deletes and sends nothing, even with a file that differs
+fresh; touch "$STATE/exists" "$STATE/published"
+echo "21 a.tar.gz 1 uploaded sha256:0000000000000000000000000000000000000000000000000000000000000000" > "$STATE/asset-21"
+expect "a run on a published release" 0
+grep -q 'DELETE\|^upload \|release edit\|release create' "$LOG" && fail "a published release was changed"
+grep -q 'v1.0.0 is already published' <<<"$out" || fail "did not say the release is already published: $out"
 
 echo "publish-github-release: ok"

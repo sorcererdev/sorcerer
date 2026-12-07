@@ -5,6 +5,8 @@
 #
 # 1. the release is made as a draft, or the draft an earlier run left is taken up: nobody sees it,
 #    and the extension's download offer does not find it, until every file is on it;
+#    a release that is already published is left as it is, with nothing deleted or sent: people
+#    may be downloading its files;
 # 2. the files go up one at a time, two seconds apart; a file the release already has with the
 #    same content (a re-run: GitHub's sha256 `digest` of the asset is the file's) is passed over,
 #    and any other of that name (half-made by a failed upload, built again by "Re-run all jobs",
@@ -38,7 +40,11 @@ trap 'rm -rf "$work"' EXIT
 main() {
   local release assets upload_url file
   draft_made_or_found || exit 1
-  release=$(gh release view "$tag" --json databaseId,uploadUrl) || exit 1
+  release=$(gh release view "$tag" --json databaseId,uploadUrl,isDraft) || exit 1
+  if [ "$(jq -r .isDraft <<<"$release")" != true ]; then
+    already_published_text
+    exit 0
+  fi
   release_id=$(jq -r .databaseId <<<"$release")
   assets=$(assets_of) || exit 1
   upload_url=$(jq -r '.uploadUrl | sub("\\{.*"; "")' <<<"$release")
@@ -84,7 +90,7 @@ half_made_removed() {
 # error and lost answer (after which the half-made asset is deleted); the third argument is how
 # many times this file has waited already.
 sent_until_taken() {
-  local status wait
+  local status wait assets
   status=$(send "$1" "$2")
   case "$status" in 2??) return 0 ;; esac
   if ! wait=$(wait_before_sending_again "$status" "$3"); then
@@ -93,7 +99,10 @@ sent_until_taken() {
   fi
   waiting_text "$1" "$status" "$wait"
   sleep "$wait"
-  if is_server_failure "$status"; then half_made_removed "$1" "$(assets_of)" || return 1; fi
+  if is_server_failure "$status"; then
+    assets=$(assets_of) || return 1
+    half_made_removed "$1" "$assets" || return 1
+  fi
   sent_until_taken "$1" "$2" $(( $3 + 1 ))
 }
 
@@ -171,6 +180,10 @@ waiting_text() {
   local why="rate limited"
   if [ "$2" = 000 ]; then why="no answer"; elif is_server_failure "$2"; then why="server error"; fi
   echo "$(basename "$1"): $why (HTTP $2); sending it again in $3 s"
+}
+
+already_published_text() {
+  echo "::notice::$tag is already published, so nothing was deleted or sent; to add a file to it, upload that file by hand (gh release upload $tag <file>)"
 }
 
 refused_text() {
