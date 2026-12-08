@@ -2,22 +2,26 @@
 # Publishes the packed VS Code packages to one registry, for .github/workflows/publish-vscode.yml.
 # Usage: publish-vscode marketplace|openvsx
 #
-# Reads PACKAGES (the packages in the order they publish, sorcerer first), VSIX (each package's
-# .vsix in $VSIX/<package>/, as scripts/pack-vscode writes it; a package with no .vsix in its
-# folder did not pack and is passed over), VSCE and OVSX (the programs) and VSCE_PAT or OVSX_PAT.
+# Reads PACKAGES (the packages to publish; sorcerer-tools goes first whatever its place), VSIX (each
+# package's .vsix in $VSIX/<package>/, as scripts/pack-vscode writes it; a package with no .vsix
+# in its folder did not pack and is passed over), VSCE and OVSX (the programs) and VSCE_PAT or
+# OVSX_PAT.
 #
 # A version the registry already holds counts as published, so a re-run publishes what is left.
 #
-# One package's failure does not stop the others: it is said and the script exits 1 at the end.
-# The one exception is Sorcerer itself. Each stub depends on sorcererdev.sorcerer, so a stub
-# published to a registry that lacks Sorcerer would leave its users with nothing; when sorcerer
-# is chosen and did not pack or publish here, the stubs are not published here either. When
-# sorcerer is not chosen (a run by hand for the stubs alone), the stubs go only if the registry
-# already lists it.
+# Not every registry takes every package: the `sorcerer` stub goes to Open VSX alone (see
+# only_on_open_vsx), and the Marketplace passes over it with a notice.
 #
-# Example: PACKAGES="sorcerer scry" where the Marketplace refuses sorcerer says
-# `Marketplace: sorcerer failed` and `Marketplace: scry not published: sorcerer is not there`,
-# and exits 1.
+# One package's failure does not stop the others: it is said and the script exits 1 at the end.
+# The one exception is Sorcerer Tools itself. Each stub depends on sorcererdev.sorcerer-tools, so
+# a stub published to a registry that lacks it would leave its users with nothing; when
+# sorcerer-tools is chosen and did not pack or publish here, the stubs are not published here
+# either. When it is not chosen (a run by hand for the stubs alone), the stubs go only if the
+# registry already lists it.
+#
+# Example: PACKAGES="sorcerer-tools scry sorcerer" where the Marketplace refuses sorcerer-tools
+# says `Marketplace: sorcerer-tools failed`, `Marketplace: scry not published: sorcerer-tools is
+# not there` and `Marketplace: sorcerer is published on Open VSX only`, and exits 1.
 set -uo pipefail
 registry=${1:-}
 case "$registry" in
@@ -25,30 +29,61 @@ case "$registry" in
   *) echo "usage: publish-vscode marketplace|openvsx" >&2; exit 2 ;;
 esac
 
+# the extension every stub depends on
+EXTENSION=sorcerer-tools
+
 main() {
-  local failed=0 sorcerer_there name
-  sorcerer_there=$(sorcerer_there_at_start)
-  for name in $PACKAGES; do
-    if [ "$name" != sorcerer ] && [ "$sorcerer_there" = no ]; then
-      say_error "$name not published: sorcerer is not there"
+  local failed=0 extension_there name
+  extension_there=$(extension_there_at_start)
+  for name in $(in_publish_order); do
+    if ! taken_here "$name"; then
+      say_notice "$name is published on Open VSX only"
+    elif [ "$name" != "$EXTENSION" ] && [ "$extension_there" = no ]; then
+      say_error "$name not published: $EXTENSION is not there"
       failed=1
     elif ! packed "$name"; then
       say_error "$name did not pack"
       failed=1
-      if [ "$name" = sorcerer ]; then sorcerer_there=no; fi
+      if [ "$name" = "$EXTENSION" ]; then extension_there=no; fi
     elif ! publish "$VSIX/$name"/*.vsix; then
       say_error "$name failed"
       failed=1
-      if [ "$name" = sorcerer ]; then sorcerer_there=no; fi
+      if [ "$name" = "$EXTENSION" ]; then extension_there=no; fi
     fi
   done
   exit $failed
 }
 
-# yes when sorcerer is chosen (its own publish, first, decides), else whether the registry lists it
-sorcerer_there_at_start() {
-  case " $PACKAGES " in *" sorcerer "*) echo yes; return ;; esac
+# in_publish_order is PACKAGES with sorcerer-tools first: each stub depends on it, so a stub must
+# never reach a registry before the extension's own publish there has said whether it went.
+#
+# Example: PACKAGES="scry sorcerer-tools sorcerer" gives `sorcerer-tools scry sorcerer`.
+in_publish_order() {
+  local name
+  case " $PACKAGES " in *" $EXTENSION "*) echo "$EXTENSION" ;; esac
+  for name in $PACKAGES; do
+    if [ "$name" != "$EXTENSION" ]; then echo "$name"; fi
+  done
+}
+
+# yes when sorcerer-tools is chosen (its own publish, first, decides), else whether the registry
+# lists it
+extension_there_at_start() {
+  case " $PACKAGES " in *" $EXTENSION "*) echo yes; return ;; esac
   if listed; then echo yes; else echo no; fi
+}
+
+# whether this registry takes the package: the Marketplace takes all but those only on Open VSX
+taken_here() {
+  [ "$registry" = openvsx ] || ! only_on_open_vsx "$1"
+}
+
+# The packages Open VSX alone takes. `sorcerer` is the stub of sorcererdev.sorcerer, Sorcerer
+# 0.17.0, which only Open VSX published: the Marketplace keeps a name for one publisher across all
+# of them, and `sorcerer` there is another publisher's. The stub moves Open VSX users over to
+# Sorcerer Tools.
+only_on_open_vsx() {
+  [ "$1" = sorcerer ]
 }
 
 packed() {
@@ -65,17 +100,21 @@ publish() {
   esac
 }
 
-# whether the registry lists sorcererdev.sorcerer. `vsce show` exits 0 for an extension the
+# whether the registry lists sorcererdev.sorcerer-tools. `vsce show` exits 0 for an extension the
 # Marketplace does not have, printing `undefined` with --json, which jq refuses.
 listed() {
   case "$registry" in
-    marketplace) "$VSCE" show sorcererdev.sorcerer --json | jq -e '.versions | length > 0' > /dev/null 2>&1 ;;
-    openvsx) curl -fsS https://open-vsx.org/api/sorcererdev/sorcerer > /dev/null ;;
+    marketplace) "$VSCE" show "sorcererdev.$EXTENSION" --json | jq -e '.versions | length > 0' > /dev/null 2>&1 ;;
+    openvsx) curl -fsS "https://open-vsx.org/api/sorcererdev/$EXTENSION" > /dev/null ;;
   esac
 }
 
 say_error() {
   echo "::error::$(registry_name): $1"
+}
+
+say_notice() {
+  echo "::notice::$(registry_name): $1"
 }
 
 registry_name() {

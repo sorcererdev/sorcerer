@@ -66,7 +66,7 @@ fulfilled by the test file alone), the note's line still comes out of the functi
 step that changes nothing leaves the note.
 Only notes in or above the function being changed go; a note elsewhere stays.
 
-**VS Code.** The **Sorcerer** extension (`sorcererdev.sorcerer`, `editors/vscode/sorcerer`, which
+**VS Code.** The **Sorcerer Tools** extension (`sorcererdev.sorcerer-tools`, `editors/vscode/sorcerer`, which
 replaces the Conjure extension `sorcererdev.conjure`) starts `conjure lsp` for each workspace
 folder. It finds the binary from the `sorcerer.conjure.path` setting (or its old name,
 `conjure.path`; user settings only, so a workspace's settings cannot choose the program it runs),

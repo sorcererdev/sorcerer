@@ -67,7 +67,7 @@ function spellbookMarks(uri: vscode.Uri): vscode.Diagnostic[] {
 describe('spellbook', () => {
   let api: NonNullable<SorcererTestApi['spellbook']>;
   before(async () => {
-    api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).spellbook!;
+    api = (await vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate() as SorcererTestApi).spellbook!;
   });
 
   it('Check puts the finding of a file not open in Problems', async () => {

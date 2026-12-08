@@ -68,7 +68,7 @@ Everything a newcomer needs, in order. The rest of this chapter is reference.
    }
    ```
 
-   VS Code: install the **Sorcerer** extension (`code --install-extension sorcererdev.sorcerer`).
+   VS Code: install the **Sorcerer Tools** extension (`code --install-extension sorcererdev.sorcerer-tools`).
    More in [In Neovim](#in-neovim) and [In VS Code](#in-vs-code).
 
 6. **Your first offer.** Open a file of a code language sorcerer ships ([Languages](languages.md);
@@ -417,11 +417,11 @@ answered: put it in your status line to see it there. `:checkhealth sorcerer` ch
 
 ## In VS Code
 
-Install the **Sorcerer** extension (`sorcererdev.sorcerer`, which replaces the Lackey extension
+Install the **Sorcerer Tools** extension (`sorcererdev.sorcerer-tools`, which replaces the Lackey extension
 `sorcererdev.lackey`) from the Extensions view (the Marketplace), or `code --install-extension
-sorcererdev.sorcerer`. VS Code forks such as VSCodium and Cursor get it from Open VSX, which lists
+sorcererdev.sorcerer-tools`. VS Code forks such as VSCodium and Cursor get it from Open VSX, which lists
 it too. Each release also attaches the `.vsix` (`codium --install-extension
-sorcerer-<version>.vsix`), or build it from a clone (`npm ci && npm run package` in
+sorcerer-tools-<version>.vsix`), or build it from a clone (`npm ci && npm run package` in
 `editors/vscode/sorcerer`). It finds `lackey` from the `sorcerer.lackey.path` user setting (or its
 old name, `lackey.path`), then your PATH, `~/.cargo/bin` and `~/.local/bin`; with none it starts
 no lackey and says nothing, unless `sorcerer.lackey.enabled` is `on`, when it offers to download

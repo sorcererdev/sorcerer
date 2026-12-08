@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  blockedText, byTool, commandsOf, type Enabled, firstActivationSettings, notStartedCommands, notStartedText, oldExtensionRunning, TOOLS, type Tool,
-  toolsToStart,
+  blockedText, byTool, commandsOf, type Enabled, firstActivationSettings, notStartedCommands, notStartedText, OLD_SORCERER, oldExtensionRunning,
+  oldExtensionRunningText, oldExtensionsRunning, oldExtensionsToTell, oldSorcererRunning, ownOldExtension, TOOLS, type Tool, toolsToStart,
 } from '../../../src/shared/tools';
 
 // every command id the manifest contributes; the tests run from out/test/unit/shared, four below
@@ -58,6 +58,62 @@ test('an_old_extension_runs_only_when_it_is_there_and_has_a_main', () => {
   assert.equal(oldExtensionRunning({ packageJSON: { main: './dist/extension.js' } }), true);
 });
 
+// What VS Code would say of these extensions, by id: the real Sorcerer 0.17.0 has a `main`, its
+// 0.17.1 stub has none, and a tool's own 0.16 extension has one.
+type Installed = { packageJSON: { version: string; main?: string } };
+const SORCERER_0_17_0: Installed = { packageJSON: { version: '0.17.0', main: './dist/extension.js' } };
+const SORCERER_STUB: Installed = { packageJSON: { version: '0.17.1' } };
+const OLD_TOOL_0_16: Installed = { packageJSON: { version: '0.16.3', main: './dist/extension.js' } };
+
+function installedOnly(extensions: Record<string, Installed>) {
+  return (id: string) => extensions[id];
+}
+
+// how each tool starts with every tool on and found, given what else is installed
+function startsBeside(extensions: Record<string, Installed>): string[] {
+  const old = oldExtensionsRunning(installedOnly(extensions));
+  return toolsToStart(all<Enabled>('on'), all(true), byTool(tool => old[tool] !== undefined)).map(step => step.start);
+}
+
+test('sorcerer_0_17_0_still_running_blocks_all_four_tools_and_is_told_once', () => {
+  const old = oldExtensionsRunning(installedOnly({ 'sorcererdev.sorcerer': SORCERER_0_17_0 }));
+  assert.deepEqual(old, all(OLD_SORCERER));
+  assert.equal(oldSorcererRunning(old), true, 'activate then registers nothing');
+  assert.deepEqual(startsBeside({ 'sorcererdev.sorcerer': SORCERER_0_17_0 }), Array(4).fill('blockedByOldExtension'));
+  const told = oldExtensionsToTell(old);
+  assert.deepEqual(told, [{ old: OLD_SORCERER, tools: ['scry', 'conjure', 'spellbook', 'lackey'] }]);
+  assert.equal(oldExtensionRunningText(told[0].old, told[0].tools),
+    'Sorcerer: Sorcerer 0.17.0 (sorcererdev.sorcerer) is still running; update or uninstall it, then reload the window, so scry, conjure, spellbook and lackey do not run twice.');
+});
+
+test('sorcerer_0_17_0_wins_over_a_tools_own_old_extension', () => {
+  const old = oldExtensionsRunning(installedOnly({ 'sorcererdev.sorcerer': SORCERER_0_17_0, 'sorcererdev.scry': OLD_TOOL_0_16 }));
+  assert.deepEqual(oldExtensionsToTell(old), [{ old: OLD_SORCERER, tools: ['scry', 'conjure', 'spellbook', 'lackey'] }]);
+});
+
+test('the_sorcerer_stub_of_0_17_1_or_no_old_sorcerer_lets_every_tool_run', () => {
+  for (const extensions of [{ 'sorcererdev.sorcerer': SORCERER_STUB }, {}] as Record<string, Installed>[]) {
+    const old = oldExtensionsRunning(installedOnly(extensions));
+    assert.deepEqual(old, all(undefined));
+    assert.equal(oldSorcererRunning(old), false);
+    assert.deepEqual(oldExtensionsToTell(old), []);
+    assert.deepEqual(startsBeside(extensions), Array(4).fill('run'));
+  }
+});
+
+test('a_tools_own_old_extension_blocks_that_tool_alone_and_each_is_told_once', () => {
+  const extensions = { 'sorcererdev.sorcerer': SORCERER_STUB, 'sorcererdev.scry': OLD_TOOL_0_16, 'sorcererdev.lackey': OLD_TOOL_0_16 };
+  const old = oldExtensionsRunning(installedOnly(extensions));
+  assert.equal(oldSorcererRunning(old), false);
+  assert.deepEqual(startsBeside(extensions), ['blockedByOldExtension', 'run', 'run', 'blockedByOldExtension']);
+  assert.deepEqual(oldExtensionsToTell(old), [
+    { old: ownOldExtension('scry'), tools: ['scry'] },
+    { old: ownOldExtension('lackey'), tools: ['lackey'] },
+  ]);
+  assert.equal(oldExtensionRunningText(ownOldExtension('scry'), ['scry']),
+    'Sorcerer: the old "Scry" extension is still running; update or uninstall it, then reload the window, so scry does not run twice.');
+});
+
 test('the_first_activation_turns_on_each_tool_whose_old_extension_is_installed', () => {
   assert.deepEqual(firstActivationSettings({ scry: true, conjure: false, spellbook: true, lackey: false }), { scry: 'on', spellbook: 'on' });
   assert.deepEqual(firstActivationSettings(all(false)), {});
@@ -99,7 +155,7 @@ test('a_blocked_tool_answers_only_the_ids_new_in_sorcerer', () => {
   assert.ok(!answered.some(stand => stand.command.startsWith('spellbook.')), "the old extension's and its server's ids");
   assert.ok(answered.every(stand => stand.start === 'blockedByOldExtension'));
   assert.equal(blockedText('spellbook'),
-    'Sorcerer: spellbook does not run here while the old "Spellbook" extension does; uninstall that extension, then reload the window.');
+    'Sorcerer: spellbook does not run here while the old "Spellbook" extension does; update or uninstall that extension, then reload the window.');
 });
 
 test('the_answer_says_why_the_tool_is_not_running_and_how_to_turn_it_on', () => {

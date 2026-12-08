@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## 0.17.1 — 2026-12-07
+
+The VS Code extension is renamed **Sorcerer Tools** (`sorcererdev.sorcerer-tools`).
+
+> **VS Code: the one extension is now Sorcerer Tools (`sorcererdev.sorcerer-tools`).** 0.17.0
+> shipped it as Sorcerer (`sorcererdev.sorcerer`), but the Marketplace refused that name: it keeps
+> a name for one publisher across all of them, and another publisher holds `sorcerer`. So 0.17.0
+> reached Open VSX only, and the Marketplace still has the four old extensions at 0.16.3.
+>
+> - **Marketplace (VS Code):** updating Scry, Conjure, Spellbook or Lackey installs Sorcerer
+>   Tools; each old one becomes an empty extension, *Scry (moved to Sorcerer Tools)* and so on,
+>   that runs nothing and can be uninstalled.
+> - **Open VSX (VSCodium, Cursor and other forks):** Sorcerer 0.17.0 updates to an empty extension
+>   too, *Sorcerer (moved to Sorcerer Tools)*, which installs Sorcerer Tools; so do the four old
+>   ones. Installed 0.17.0 from the release's `.vsix`? Uninstall it and install
+>   `sorcererdev.sorcerer-tools`.
+> - **Nothing else changes:** settings stay `sorcerer.<tool>.…` (and the old names are still read),
+>   and keys and command ids are the same. A program Sorcerer 0.17.0 downloaded is not used; as
+>   with any update, a tool set to `on` is offered 0.17.1's download. The old copy can be deleted
+>   from VS Code's `globalStorage/sorcererdev.sorcerer/` folder.
+
+### VS Code
+
+- **Sorcerer 0.17.0 still running is left alone, and told once in each window.** Until its update
+  and a reload it holds every key and command, so Sorcerer Tools starts none of the four tools
+  beside it (VS Code refuses a command registered twice) and says, once each time a window opens: `Sorcerer: Sorcerer 0.17.0
+  (sorcererdev.sorcerer) is still running; update or uninstall it, then reload the window, so
+  scry, conjure, spellbook and lackey do not run twice.` An old tool extension still running now
+  says the same (`update or uninstall it`).
+
 ## 0.17.0 — 2026-12-06
 
 A root's own line says what to do next, a start says it begins a sequence, and the four VS Code

@@ -80,7 +80,7 @@ describe('lackey (fake claude)', () => {
 
   before(async () => {
     answerQuestionsFromTheQueue();
-    api = (await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as SorcererTestApi).lackey!;
+    api = (await vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate() as SorcererTestApi).lackey!;
     doc = await vscode.workspace.openTextDocument(uri);
     await vscode.window.showTextDocument(doc);
   });

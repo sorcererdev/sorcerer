@@ -195,7 +195,7 @@ async function scryDownloadSuite(base: string): Promise<void> {
     await launch(base, ws, { testFile: 'download', binaries: { scry: undefined } }, {
       SCRY_E2E_WS: ws,
       SCRY_RELEASES_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-      SCRY_E2E_BINARY_AT: join(base, 'ud', 'User', 'globalStorage', 'sorcererdev.sorcerer', 'bin', version, SCRY_EXE),
+      SCRY_E2E_BINARY_AT: join(base, 'ud', 'User', 'globalStorage', 'sorcererdev.sorcerer-tools', 'bin', version, SCRY_EXE),
       ...withoutModel(),
     });
   } finally {

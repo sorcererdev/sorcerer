@@ -1,3 +1,3 @@
-# Spellbook (moved to Sorcerer)
+# Spellbook (moved to Sorcerer Tools)
 
-Spellbook now ships in Sorcerer (`sorcererdev.sorcerer`), which this update installs. This extension runs nothing: you can leave it, or uninstall it, and Sorcerer stays.
+Spellbook now ships in Sorcerer Tools (`sorcererdev.sorcerer-tools`), which this update installs. This extension runs nothing: you can leave it, or uninstall it, and Sorcerer Tools stays.

@@ -38,7 +38,7 @@ async function until<T>(what: string, ms: number, check: () => T | undefined): P
 describe('scry (downloaded)', () => {
   it('offers the download, installs the checked binary, and the real server answers a save', async () => {
     // the extension starts once VS Code has finished starting up: start it now, stubs in place
-    await vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate();
+    await vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate();
     const offer = await until('the offer', 60_000, () => said.info.find(m => /is not installed/.test(m)));
     assert.match(offer, /^scry \d+\.\d+\.\d+\S* is not installed\. Download it \(\d+ MB, from github\.com\/sorcererdev\/sorcerer releases\)\?$/);
     const binary = process.env.SCRY_E2E_BINARY_AT!;

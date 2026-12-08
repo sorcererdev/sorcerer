@@ -109,8 +109,11 @@ const OLD_CHORDS: [string, string[], string?][] = [
 
 const UNDO_IDS = ['conjure.keys.undoLast', 'spellbook.undoLast', 'lackey.keys.undoLast'];
 
-test('the_extension_is_sorcererdev_sorcerer_of_the_workspace_version', () => {
-  assert.equal(manifest.name, 'sorcerer');
+// `sorcerer-tools`, not `sorcerer`: the Marketplace keeps a name for one publisher across all of
+// them, and `sorcerer` is another publisher's
+test('the_extension_is_sorcererdev_sorcerer_tools_of_the_workspace_version', () => {
+  assert.equal(manifest.name, 'sorcerer-tools');
+  assert.equal(manifest.displayName, 'Sorcerer Tools');
   assert.equal(manifest.publisher, 'sorcererdev');
   assert.equal(manifest.version, workspaceVersion());
   // the lockfile names the version twice; a bump that forgets them leaves `npm ci` the old one

@@ -1,0 +1,22 @@
+{
+  "name": "sorcerer",
+  "displayName": "Sorcerer (moved to Sorcerer Tools)",
+  "description": "Sorcerer is now Sorcerer Tools (sorcererdev.sorcerer-tools). This update installs it; this extension runs nothing, and uninstalling it keeps Sorcerer Tools.",
+  "publisher": "sorcererdev",
+  "version": "0.17.1",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sorcererdev/sorcerer",
+    "directory": "editors/vscode/retired/sorcerer"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionDependencies": [
+    "sorcererdev.sorcerer-tools"
+  ]
+}

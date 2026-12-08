@@ -5,7 +5,7 @@ import type { SorcererTestApi } from '../../src/extension';
 // the model suite: spellbook on a small project with a model.toml and one aggregate, `Workout`
 describe('what spellbook read', () => {
   it('what_spellbook_read_opens_as_a_document_beside_the_code', async () => {
-    await (vscode.extensions.getExtension('sorcererdev.sorcerer')!.activate() as Promise<SorcererTestApi>);
+    await (vscode.extensions.getExtension('sorcererdev.sorcerer-tools')!.activate() as Promise<SorcererTestApi>);
     const code = await vscode.window.showTextDocument(vscode.Uri.joinPath(vscode.workspace.workspaceFolders![0].uri, 'src/features/workouts/domain/workout.rs'));
     // the server starts after the extension: ask until it answers
     const deadline = Date.now() + 60_000;

@@ -1,6 +1,6 @@
 // Check the setup's pure part (no editor code, so node's test runner covers it): which tools get
 // a `doctor` run, and the line that heads each tool's answer. setupCheckCommand.ts runs it.
-import type { Start, Tool } from './tools';
+import { ownOldExtension, type Start, type Tool } from './tools';
 
 // One `<tool> doctor` to run.
 export interface DoctorRun {
@@ -28,7 +28,7 @@ export function setupHeaderText(tool: Tool, binary: string | undefined, start: S
   switch (start) {
     case 'run': return `${tool}: ${binary ?? 'no binary'}`;
     case 'offerDownload': return `${tool}: not found; its download is offered`;
-    case 'blockedByOldExtension': return `${tool}: not started, the old "${tool[0].toUpperCase()}${tool.slice(1)}" extension is still running (uninstall it)`;
+    case 'blockedByOldExtension': return `${tool}: not started, ${ownOldExtension(tool).name} is still running (update or uninstall it)`;
     case 'skip': return binary !== undefined ? `${tool}: off` : `${tool}: off, or not installed (set sorcerer.${tool}.enabled to "on" to be offered its download)`;
   }
 }

@@ -3,16 +3,16 @@
 # same way, so a release never packs in a way CI has not run).
 # Usage: pack-vscode
 #
-# Reads PACKAGES (the packages to pack: `sorcerer`, the extension in editors/vscode/sorcerer, and
-# the retired stubs in editors/vscode/retired/<name>), VSIX (where the .vsix files go) and VSCE
-# (the program). Each package's .vsix is written into a folder of its own, $VSIX/<package>/,
+# Reads PACKAGES (the packages to pack: `sorcerer-tools`, the extension in editors/vscode/sorcerer,
+# and the retired stubs in editors/vscode/retired/<name>, `sorcerer` among them), VSIX (where the
+# .vsix files go) and VSCE (the program). Each package's .vsix is written into a folder of its own, $VSIX/<package>/,
 # which this script makes: vsce takes `--out` for a folder only when the folder exists.
 #
 # One package's failure does not stop the others: it is said, its folder stays empty (which
 # scripts/publish-vscode reads as "did not pack"), and the script exits 1 at the end.
 #
-# Example: PACKAGES="sorcerer scry" writes $VSIX/sorcerer/sorcerer-0.17.0.vsix and
-# $VSIX/scry/scry-0.17.0.vsix.
+# Example: PACKAGES="sorcerer-tools scry" writes $VSIX/sorcerer-tools/sorcerer-tools-0.17.1.vsix
+# and $VSIX/scry/scry-0.17.1.vsix.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -29,7 +29,7 @@ main() {
 }
 
 folder_of() {
-  if [ "$1" = sorcerer ]; then echo "$root/editors/vscode/sorcerer"; else echo "$root/editors/vscode/retired/$1"; fi
+  if [ "$1" = sorcerer-tools ]; then echo "$root/editors/vscode/sorcerer"; else echo "$root/editors/vscode/retired/$1"; fi
 }
 
 main

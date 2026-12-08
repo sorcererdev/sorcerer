@@ -877,8 +877,8 @@ are under `editors/vscode/sorcerer/`.
   `OfferEnding`): no target or no release (404) is said with the install line; offline or a
   server error is said; Download runs `install` under a progress notification and then
   `serve`s. **`src/shared/offer.ts`** `remembered(ending)` decides which endings keep the offer quiet
-  for this version (the `globalState` key `scry.declined` of `sorcererdev.sorcerer` holds that version; an answer
-  given to the old `sorcererdev.scry` is not carried over): "I'll install
+  for this version (the `globalState` key `scry.declined` of `sorcererdev.sorcerer-tools` holds that version; an answer
+  given to the old `sorcererdev.scry`, or to Sorcerer 0.17.0's `sorcererdev.sorcerer`, is not carried over): "I'll install
   it myself", no release, no target. A failed download, a mismatch, an unreachable release or
   a dismissed offer is offered again on the next start (user ruling, 2026-11-22).
 

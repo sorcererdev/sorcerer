@@ -1,17 +1,22 @@
-# Publishes the VS Code extension Sorcerer (sorcererdev.sorcerer) and the four retired ones
-# (scry, conjure, spellbook, lackey: stubs that run nothing and depend on sorcererdev.sorcerer,
-# so an old install moves over) to the Marketplace (VSCE_PAT) and Open VSX (OVSX_PAT). Called by the
+# Publishes the VS Code extension Sorcerer Tools (sorcererdev.sorcerer-tools) and the retired ones
+# (scry, conjure, spellbook, lackey and sorcerer: stubs that run nothing and depend on
+# sorcererdev.sorcerer-tools, so an old install moves over) to the Marketplace (VSCE_PAT) and Open
+# VSX (OVSX_PAT). The `sorcerer` stub goes to Open VSX alone: only Open VSX published Sorcerer
+# 0.17.0 (the Marketplace's `sorcerer` is another publisher's), and scripts/publish-vscode passes
+# over it on the Marketplace with a notice. Called by the
 # generated release.yml after the release is announced (dist-workspace.toml,
-# `post-announce-jobs`), so a missing token fails here alone. Every .vsix is attached to the
-# GitHub release first, for VS Code forks, so a failed publish does not stop that.
+# `post-announce-jobs`), so a missing token fails here alone. Sorcerer Tools' .vsix is attached to
+# the GitHub release first, for VS Code forks, so a failed publish does not stop that. The stubs'
+# are not: a stub only means something through a registry, and `sorcerer-<version>.vsix` was the
+# real extension in 0.17.0, so from 0.17.1 that name must not be an empty stub on a release.
 #
 # One package's failure does not stop the others: each loop goes on and its step fails at the
-# end. Sorcerer goes first, because each stub depends on it, and a registry where Sorcerer did not
+# end. Sorcerer Tools goes first, because each stub depends on it, and a registry where it did not
 # publish gets no stub (scripts/publish-vscode). Every package's version must be the tag's.
 #
 # Run by hand (Actions, publish-vscode) to publish later to one registry or some packages:
-# `tag` is the release tag whose code is built, `packages` a comma list (empty: sorcerer and
-# every stub the tag has), `registries` is openvsx, marketplace or both.
+# `tag` is the release tag whose code is built, `packages` a comma list (empty: sorcerer-tools
+# and every stub the tag has), `registries` is openvsx, marketplace or both.
 name: publish-vscode
 on:
   workflow_call:
@@ -26,7 +31,7 @@ on:
         required: true
         type: string
       packages:
-        description: Comma list from sorcerer,scry,conjure,spellbook,lackey (empty is every one the tag has)
+        description: Comma list from sorcerer-tools,scry,conjure,spellbook,lackey,sorcerer (empty is every one the tag has; sorcerer goes to Open VSX only)
         required: false
         default: ''
         type: string
@@ -56,7 +61,7 @@ jobs:
           node-version: 22
       - run: npm ci
         working-directory: editors/vscode/sorcerer
-      # PACKAGES: the chosen ones in the order they publish, sorcerer first; a name that is
+      # PACKAGES: the chosen ones in the order they publish, sorcerer-tools first; a name that is
       # not a package at this tag, or a package whose version is not the tag's, fails here,
       # before anything is packed. VSIX: each package's .vsix, in a folder of its own
       # ($VSIX/<package>/, which scripts/pack-vscode makes). VSCE and OVSX: the extension's own
@@ -66,7 +71,7 @@ jobs:
         env:
           CHOSEN: ${{ inputs.packages }}
         run: |
-          all=sorcerer
+          all=sorcerer-tools
           for dir in editors/vscode/retired/*/; do
             if [ -d "$dir" ]; then all="$all $(basename "$dir")"; fi
           done
@@ -79,7 +84,7 @@ jobs:
             case "$chosen" in *" $name "*) ordered="$ordered $name" ;; esac
           done
           for name in $ordered; do
-            if [ "$name" = sorcerer ]; then dir=editors/vscode/sorcerer; else dir=editors/vscode/retired/$name; fi
+            if [ "$name" = sorcerer-tools ]; then dir=editors/vscode/sorcerer; else dir=editors/vscode/retired/$name; fi
             version=$(jq -r .version "$dir/package.json")
             if [ "v$version" != "$TAG" ]; then echo "::error::$name is version $version at $TAG; a package publishes its release's version"; exit 1; fi
           done
@@ -93,10 +98,17 @@ jobs:
       # CI's vscode job packs with the same script, so this step has run before any release
       - name: Package
         run: scripts/pack-vscode
-      - name: Attach the .vsix files to the release
+      # only sorcerer-tools' .vsix; a run for the stubs alone (or one where it did not pack) has
+      # nothing to attach, and goes on to publish what it has
+      - name: Attach the Sorcerer Tools .vsix to the release
         id: attach
         if: ${{ !cancelled() && steps.choose.outcome == 'success' }}
-        run: gh release upload "$TAG" "$VSIX"/*/*.vsix --clobber
+        run: |
+          if compgen -G "$VSIX/sorcerer-tools/*.vsix" > /dev/null; then
+            gh release upload "$TAG" "$VSIX"/sorcerer-tools/*.vsix --clobber
+          else
+            echo "::notice::no sorcerer-tools .vsix in this run: nothing to attach"
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Marketplace
