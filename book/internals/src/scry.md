@@ -840,9 +840,9 @@ are under `editors/vscode/sorcerer/`.
   arch)` is the target triple (five, as `dist-workspace.toml` builds; anything else is
   `undefined`); `assetFor(product, target)` is `sorcerer-<product>-<target>.zip` on Windows, else `.tar.gz`;
   `releaseBase(product, env)` is GitHub's `releases/download`, or `<PRODUCT>_RELEASES_URL` (`SCRY_RELEASES_URL` (the e2e test's
-  local release; not documented for users)); `releaseSize(url)` asks with a `HEAD` for the
+  local release; not documented for users)); `releaseSize(url, proxies)` asks with a `HEAD` for the
   offer's size (`undefined` only on 404 or 410: no such release; any other status throws);
-  `install(base, product, version, target, storage)` fetches the archive (at most 200 MB, `bodyUpTo`)
+  `install(base, product, version, target, storage, proxies)` fetches the archive (at most 200 MB, `bodyUpTo`)
   and its `.sha256`, compares the sum (`sumOf` reads cargo-dist's `<hex> *<name>`) before
   anything is written, unpacks with `tar -xf` in a scratch directory under `bin/` (Windows'
   own `System32\tar.exe`, which reads `.zip`; `tarProgram`), refuses a tree holding any
@@ -852,7 +852,29 @@ are under `editors/vscode/sorcerer/`.
   (`movedInto`; when another window has just put the same version there and Windows refuses
   to replace the running file, that one is used), removes the scratch directory, other
   versions' directories and scratch directories over an hour old (`removeLeftovers`), and
-  returns the binary's path. A mismatch throws and writes nothing.
+  returns the binary's path. A mismatch throws and writes nothing. Every request goes through
+  `fetchedVia(url, init, proxies)`: with no proxy chosen it is Node's global `fetch` (which VS
+  Code 1.96 and later patches to find a proxy itself, system settings and PAC files included:
+  `http.fetchAdditionalSupport`, on by default, with `http.proxySupport`; VS Code 1.91 to 1.95,
+  which `engines.vscode` still allows, patch only `http`/`https`, not `fetch`); with one chosen it is
+  `undici`'s own `fetch` with a `ProxyAgent` (CONNECT through the proxy; `requestTls` and
+  `proxyTls` check certificates unless `http.proxyStrictSSL` is false). `undici` is pinned to 6.x
+  because VS Code 1.91 runs Node 20.14 and undici 7 needs 20.18; esbuild bundles it into
+  `dist/extension.js` (the `.vsix` is packed `--no-dependencies`).
+- **`src/shared/proxy.ts`**: which proxy, pure. `proxySourcesOf(http, env)` reads VS Code's
+  `http.proxy` and `http.proxyStrictSSL` (each `start.ts` passes
+  `vscode.workspace.getConfiguration('http')` and `process.env`) into a `ProxySources`;
+  `proxyFor(url, sources)` is the `ChosenProxy` (`url`, `strictSSL`) or `undefined` for direct:
+  a host `NO_PROXY` names goes direct (`*`, a domain and every host under it, an optional
+  `:port`; `bypassed`, `namesHost`), else `http.proxy`, else `HTTPS_PROXY` for
+  an https address and `HTTP_PROXY` for http, either falling back to `ALL_PROXY` (upper-case
+  names first: the rules reqwest follows for the grammar download, so the two agree).
+  `test/unit/shared/proxy.test.ts` covers the choice; `test/unit/scry/download.test.ts`'s
+  `a chosen proxy carries the size check and the download` runs both requests through a local
+  CONNECT proxy (`tunnellingProxyTo`) to a host that does not exist. The grammar download (Rust,
+  `release_client` in `crates/sorcerer-core/src/adapters/grammar.rs`) leaves reqwest's own proxy
+  lookup on: `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`/`NO_PROXY` from the environment, no system
+  settings (reqwest is built without default features), and never VS Code's `http.proxy`.
 - **The looks**: `src/scry/looks.ts` is pure: `looksOf(diagnostics, width)` makes one `LineLook`
   (`line`, `type` of `IssueType`, `stale`, `text`) for each line with a `scry` diagnostic, the
   first one given winning as `signs.lua` draws one sign a line; the code is the type, with

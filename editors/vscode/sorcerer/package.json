@@ -966,6 +966,7 @@
     "package": "vsce package --no-dependencies"
   },
   "dependencies": {
+    "undici": "^6.29.2",
     "vscode-languageclient": "^11.0.0"
   },
   "devDependencies": {

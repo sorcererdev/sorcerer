@@ -78,12 +78,24 @@ sha256. For a mirror, set `SCRY_RELEASES_URL`, `CONJURE_RELEASES_URL`, `SPELLBOO
 or `LACKEY_RELEASES_URL` in the environment VS Code starts in, to a folder laid out like
 GitHub's `releases/download`. These variables are for the extension's download only.
 
+Behind a proxy, the extension's download goes through VS Code's `http.proxy` setting when it is
+set, else the `HTTPS_PROXY` (or `ALL_PROXY`) of the environment VS Code starts in; a host named
+in `NO_PROXY` is fetched directly. (`HTTP_PROXY` is for `http://` addresses only, such as a
+mirror, as in curl.) Put a user name and password in the address
+(`http://user:password@proxy.example:8080`) if your proxy needs them. `http.proxyStrictSSL` set to
+`false` skips the certificate check, for a proxy that re-signs traffic with a certificate your
+system does not trust. With neither set, VS Code 1.96 and later still find a proxy your system
+settings or a PAC file name; older versions go direct.
+
 **The grammars.** The first time a tool meets a language it downloads that language's grammar
 library (a prebuilt `.so`, `.dylib` or `.dll`) from the same release, checks its sha256 and
 keeps it in the grammar cache above. If the download fails for any reason, it fetches the
 grammar's source with `git` and compiles it with the first of `cc`, `gcc` or `clang` on your
 `PATH`. With neither a network nor a compiler, that language fails to load; `scry doctor`
-says which. To prepare an offline machine, run `scry doctor` once in a project with the same languages, using the same sorcerer
+says which. The grammar download goes through the proxy in `HTTPS_PROXY` (or `ALL_PROXY`), with
+`NO_PROXY` as above, in the environment the tool runs in; it does not read VS Code's
+`http.proxy` setting or your system's proxy settings. In VS Code the tools inherit the
+environment VS Code was started in, so set `HTTPS_PROXY` there, or copy the cache over as below. To prepare an offline machine, run `scry doctor` once in a project with the same languages, using the same sorcerer
 version, on a machine that can reach GitHub and has the same operating system and processor, then copy the cache folder over.
 
 **The models and Jev.** Claude Code is run as a program (`claude`) and reaches Anthropic by

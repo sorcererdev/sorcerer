@@ -248,6 +248,12 @@ back on the next start. Closing the offer without an answer also brings it back.
 with no release at all (a build of your own from main, say) is told the install line once. On a machine the release has no binary for
 (Linux on 32-bit ARM, Windows on ARM), it says once to use `cargo install sorcerer-scry`.
 
+Behind a proxy, the download (the size check and the files) goes through VS Code's `http.proxy`
+when it is set, else `HTTPS_PROXY` (or `ALL_PROXY`) from the environment VS Code started in,
+except for hosts in `NO_PROXY`; `http.proxyStrictSSL` set to `false` skips the certificate check.
+With none of these, VS Code 1.96 and later use the proxy your system settings or a PAC file
+name; VS Code 1.91 to 1.95 go direct. See [Behind a proxy, or offline](install.md#behind-a-proxy-or-offline).
+
 ## Keys
 
 Both editors have the same keys: under `<leader>m` in Neovim and after `ctrl+m` in VS Code
