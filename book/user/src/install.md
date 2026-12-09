@@ -44,9 +44,12 @@ per version, so a new extension version fetches its own.
 
 1. **The programs.** Delete `scry`, `conjure`, `spellbook` and `lackey` from the folder the
    installer used (`~/.local/bin` by default). If you used Rust, `cargo uninstall sorcerer-scry`
-   and so on. The shell and PowerShell installers may also have added `~/.local/bin` to your
-   PATH (a line in your shell profiles that sources `~/.local/bin/env`; on Windows, your user
-   PATH): remove that if nothing else lives there.
+   and so on. The shell installer also put `~/.local/bin` on your PATH: for each tool it added
+   the line `. "$HOME/.config/sorcerer-<tool>/env.sh"` to `~/.profile`, `~/.bashrc` and
+   `~/.zshrc`, and wrote `~/.config/sorcerer-<tool>/` and
+   `~/.config/fish/conf.d/sorcerer-<tool>.env.fish`. Remove those lines and files. The
+   PowerShell installer adds `~/.local/bin` to your user PATH on Windows: remove it there if
+   nothing else lives in that folder.
 2. **The grammar cache.** Grammars are downloaded once and kept for every project:
    - Linux and macOS: `~/.cache/sorcerer/grammars` (or `$XDG_CACHE_HOME/sorcerer/grammars` when
      that is set);
