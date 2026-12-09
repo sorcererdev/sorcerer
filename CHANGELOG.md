@@ -9,7 +9,7 @@ Docs for newcomers: what you need before you install (accounts, platforms, Jev),
   minus `NO_PROXY` and `http.noProxy`; before, it went direct. VS Code 1.96 and later proxy it
   themselves, as before.
 - **A folder that is no project says what to do:** `no project at <dir>: …; run git init or
-  create .sorcerer/ there`.
+  create .sorcerer/ in the project's top folder`.
 - **The release page opens with how to install:** the four installer lines for each system, and
   which of its many files you do not need.
 
