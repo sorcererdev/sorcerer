@@ -4,6 +4,15 @@
 
 Docs for newcomers: what you need before you install (accounts, platforms, Jev), a privacy and data section, upgrade, uninstall and offline notes, a troubleshooting chapter, running scry on your own project, issue forms, a security policy and a fuller CONTRIBUTING.
 
+- **The VS Code extension's download honours your proxy.** Offering and downloading a program now
+  goes through VS Code's `http.proxy` (with `http.proxyStrictSSL`), else `HTTPS_PROXY` /
+  `ALL_PROXY` from the environment, minus `NO_PROXY`; before, it went through a proxy only on VS
+  Code 1.96 or later, which find one themselves.
+- **A folder that is no project says what to do:** `no project at <dir>: …; run git init or
+  create .sorcerer/ there`.
+- **The release page opens with how to install:** the four installer lines for each system, and
+  which of its many files you do not need.
+
 ## 0.17.1 — 2026-12-07
 
 The VS Code extension is renamed **Sorcerer Tools** (`sorcererdev.sorcerer-tools`).
