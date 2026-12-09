@@ -129,8 +129,16 @@ The files:
   through the publisher's management page, Open VSX through an issue on
   `EclipseFdn/open-vsx.org`), and Open VSX alone `sorcererdev.sorcerer` too. Once both show it, the stubs can leave `editors/vscode/retired/`,
   and the workflow stops publishing them by itself.
-- **`.github/workflows/smoke.yml`**: run by hand after a release (Actions, smoke, with the
-  version). On a bare `ubuntu:24.04` container it installs with the README's shell line,
+- **`.github/workflows/smoke.yml`**: runs by itself when a Release run for a tag ends
+  (`workflow_run` on `Release`, `types: [completed]`, any conclusion but cancelled), and by hand
+  (Actions, smoke, with the version). Not `release: published`: the release is published with
+  the Release run's `GITHUB_TOKEN`, and an event that token causes starts no other workflow. Its
+  `version` job takes the input, or the tag the Release run was for
+  (`github.event.workflow_run.head_branch`, `v0.17.1` → `0.17.1`), refuses anything that is no
+  version, and passes over a prerelease's tag (the README's lines install the latest release)
+  and a Release run for a pull request; every other job needs it. A Release run that failed in a
+  publish job still smokes, since its release is out; one that failed before publishing fails
+  the version checks, which install the previous release. On a bare `ubuntu:24.04` container it installs with the README's shell line,
   installs conjure, spellbook and lackey with their lines too, checks that no `cc` and no `cargo` are there and that `scry --version`, `conjure --version`, `spellbook --version` and `lackey --version` are the version (no lackey task runs: it needs a signed-in `claude`), and
   runs `scripts/smoke-review`: the bistro demo with case b01's planted bug and a TypeScript
   corner (`corpus/languages/typescript/base` under `web/`) and a Ruby one
@@ -139,7 +147,19 @@ The files:
   where doctor's languages row must name `typescript` and `ruby` as `downloaded`, no grammar may say
   `built with`, and `scry` must exit 1. On
   `windows-latest` it installs the four with the PowerShell lines, checks their versions and runs `scry doctor` on the bistro
-  demo with the same two corners, under the same checks of the languages row.
+  demo with the same two corners, under the same checks of the languages row. On `macos-14`
+  (Apple silicon) it installs the four with the shell lines, checks their versions and runs
+  `scripts/smoke-review --doctor-only`: the same project and doctor checks, stopping before the
+  review, so no model is called. `registries` runs `scripts/smoke-registries <version>`: the
+  version must be listed by the VS Code Marketplace (`sorcererdev.sorcerer-tools`, through the
+  gallery's `extensionquery` API), Open VSX (`api/sorcererdev/sorcerer-tools/<version>`) and
+  crates.io (`sorcerer-scry`, `sorcerer-conjure`, `sorcerer-spellbook`, `sorcerer-lackey`). The
+  publish jobs may still be running and the Marketplace lists a version only once it has scanned
+  it, so each is asked every minute for at most 30 minutes (`SMOKE_WAIT_MINUTES`), then the job
+  fails naming each one missing; `scripts/smoke-registries-test` runs it over stand-ins for
+  `curl`, `sleep` and `date` (CI runs it). `cargo-install`, once `registries` passed, runs
+  `cargo install --locked sorcerer-scry --version <version>` on `ubuntu-latest` and checks
+  `scry --version`.
 
 A rehearsal without a tag: `dist plan` lists every file; `dist build --artifacts=local
 --target <this machine>` builds this machine's archive in `target/distrib/`.

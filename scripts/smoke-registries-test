@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Tests scripts/smoke-registries with stand-ins for curl and sleep, so nothing reaches a registry.
+# The stand-in curl lists the version on a registry once that registry has been asked
+# $STATE/<registry>-after times (marketplace, openvsx, crates; 0 or no file: at once), and logs
+# each call. The stand-ins for sleep and date keep a clock in $STATE/clock that sleep moves on, so
+# the 30-minute wait passes at once and a broken run ends instead of spinning.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+script="$here/smoke-registries"
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+mkdir -p "$d/bin"
+
+cat > "$d/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+for arg in "$@"; do case "$arg" in https://*) url=$arg ;; esac; done
+case "${url:-}" in
+  *marketplace.visualstudio.com*) registry=marketplace ;;
+  *open-vsx.org*) registry=openvsx ;;
+  *crates.io*) registry=crates ;;
+  *) echo "fake curl: unexpected $*" >&2; exit 2 ;;
+esac
+echo "curl $url" >> "$LOG"
+asked=$(( $(cat "$STATE/$registry-asked" 2> /dev/null || echo 0) + 1 ))
+echo "$asked" > "$STATE/$registry-asked"
+live=false
+[ "$asked" -gt "$(cat "$STATE/$registry-after" 2> /dev/null || echo 0)" ] && live=true
+if [ "$registry" = marketplace ]; then
+  if $live; then echo '{"results":[{"extensions":[{"versions":[{"version":"1.2.3"},{"version":"1.2.2"}]}]}]}'
+  else echo '{"results":[{"extensions":[{"versions":[{"version":"1.2.2"}]}]}]}'; fi
+elif $live; then printf 200; else printf 404; fi
+FAKE
+
+cat > "$d/bin/sleep" <<'FAKE'
+#!/usr/bin/env bash
+echo "sleep $1" >> "$LOG"
+echo $(( $(cat "$STATE/clock") + $1 )) > "$STATE/clock"
+FAKE
+
+cat > "$d/bin/date" <<'FAKE'
+#!/usr/bin/env bash
+cat "$STATE/clock"
+FAKE
+chmod +x "$d/bin/"*
+export PATH="$d/bin:$PATH" LOG="$d/log" STATE="$d/state"
+
+fresh() { rm -rf "$STATE"; mkdir -p "$STATE"; echo 1000000 > "$STATE/clock"; : > "$LOG"; }
+run() { # WANTED_EXIT
+  set +e; out=$(SMOKE_WAIT_MINUTES=${WAIT:-30} "$script" 1.2.3 2>&1); got=$?; set -e
+  [ "$got" = "$1" ] || { echo "FAIL: exit $got, wanted $1 ($out)"; cat "$LOG"; exit 1; }
+}
+fail() { echo "FAIL: $1"; echo "$out"; cat "$LOG"; exit 1; }
+
+fresh
+run 0
+grep -q -x '1.2.3 is live on the Marketplace, Open VSX and crates.io' <<<"$out" || fail "did not say it is live"
+grep -q '^sleep' "$LOG" && fail "waited with every registry listing it"
+[ "$(grep -c 'crates.io/api/v1/crates/sorcerer-' "$LOG")" = 4 ] || fail "not the four crates"
+grep -q -x 'curl https://open-vsx.org/api/sorcererdev/sorcerer-tools/1.2.3' "$LOG" || fail "not Open VSX's address"
+
+# the Marketplace lists it only on the third ask: two waits of a minute, then live
+fresh; echo 2 > "$STATE/marketplace-after"
+run 0
+[ "$(grep -c -x 'sleep 60' "$LOG")" = 2 ] || fail "did not wait a minute between asks"
+grep -q 'waiting for 1.2.3 on: VS Code Marketplace (sorcererdev.sorcerer-tools)$' <<<"$out" || fail "did not say what it waits for"
+
+# a registry that never lists it: the wait ends and the registry is named
+fresh; echo 1000 > "$STATE/openvsx-after"
+WAIT=0 run 1
+grep -q -x '::error::1.2.3 is not on Open VSX (sorcererdev.sorcerer-tools) after 0 minutes; see that publish job.s run' <<<"$out" \
+  || fail "did not name the missing registry"
+grep -q 'Marketplace' <<<"$(grep '::error::' <<<"$out")" && fail "named a registry that has it"
+
+# the wait is bounded: 30 minutes of asking each minute, then it gives up
+fresh; echo 1000 > "$STATE/crates-after"
+run 1
+[ "$(grep -c -x 'sleep 60' "$LOG")" = 30 ] || fail "did not wait 30 minutes, a minute at a time"
+grep -q 'crates.io (sorcerer-scry) after 30 minutes' <<<"$out" || fail "did not name the missing crate"
+
+echo "smoke-registries: ok"

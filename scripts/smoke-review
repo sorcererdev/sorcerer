@@ -11,7 +11,9 @@
 # scry exits 1 (a finding shown). It prints doctor's rows, the review and `scry cost`.
 # It checks `conjure --version` too (conjure is installed with its README line; no live conjure
 # call).
-# Usage: scripts/smoke-review   (scry and conjure on PATH)
+# With --doctor-only it stops after doctor's checks: no review, no model call, no key spent
+# (the macOS job; doctor still needs ANTHROPIC_API_KEY and JEV_API_KEY set to be green).
+# Usage: scripts/smoke-review [--doctor-only]   (scry and conjure on PATH)
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -52,6 +54,8 @@ if grep -E '^languages .*built with' <<<"$doctor" > /dev/null; then
   echo "a grammar was built, not downloaded"
   exit 1
 fi
+
+if [ "${1:-}" = --doctor-only ]; then exit 0; fi
 
 echo "== scry"
 set +e
