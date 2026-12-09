@@ -4,7 +4,9 @@
 
 Please report a vulnerability privately, not in a public issue. Use GitHub's private
 vulnerability reporting: on the [Security tab](https://github.com/sorcererdev/sorcerer/security)
-choose **Report a vulnerability**.
+choose **Report a vulnerability**. If that button is missing, open a
+[public issue](https://github.com/sorcererdev/sorcerer/issues/new/choose) that asks for a private
+contact and gives no details of the problem.
 
 Say which tool and version (`scry --version`), what you did and what happened. Do not include
 other people's code or secrets.

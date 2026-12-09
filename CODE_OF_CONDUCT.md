@@ -5,5 +5,5 @@ This project follows the
 Everyone taking part in its issues, pull requests and discussions is expected to follow it.
 
 To report behaviour that breaks it, use GitHub's private vulnerability report (the Security tab
-of the repository, *Report a vulnerability*) and say that it is a conduct report, or open an
+of the repository, *Report a vulnerability*) and say that it is a conduct report, or, if that button is missing, open an
 issue that does not name the person involved and asks a maintainer to contact you.

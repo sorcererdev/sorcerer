@@ -19,12 +19,12 @@ table below is a symptom, what it means, and the fix.
 
 ## Grammars
 
-Scry downloads each language's grammar once, from this project's GitHub release, and keeps it in
+A tool downloads each language's grammar once, from this project's GitHub release, and keeps it in
 a cache ([where](install.md#uninstall)). If the download fails it compiles the grammar instead.
 
 | you see | it means | do this |
 |---|---|---|
-| `python load (downloaded)` | fetched prebuilt: all is well | nothing |
+| `python load (downloaded)` | fetched prebuilt: all is well (a later run says `(cached)`) | nothing |
 | `rust load (built with cc)` | the download did not work, so it compiled the grammar here | nothing, once: the result is cached |
 | a language fails to load and no compiler is named | the download failed (offline, a proxy, no release for this version) and there is no C compiler on PATH | with a network, run again. Or install a compiler: `xcode-select --install` (macOS), `apt install gcc` (Linux), MinGW-w64 gcc (Windows). Or download on another machine; see [Behind a proxy, or offline](install.md#behind-a-proxy-or-offline) |
 | `there is no place for the grammar cache: neither XDG_CACHE_HOME nor HOME is set` | no home directory in the environment | set `HOME` (Windows: `LOCALAPPDATA`) |
@@ -33,7 +33,7 @@ a cache ([where](install.md#uninstall)). If the download fails it compiles the g
 
 | you see | it means | do this |
 |---|---|---|
-| `scry: the day's cap stopped 2 units; they wait for the next run` | the day's spending cap (`budget_per_day`, $3.00 by default) ran out before every unit was reviewed. Units already reviewed are kept. With `--budget`, the message says "the budget or the day's cap" | run `scry` again: it takes the units it held back. With `--budget`, give a larger number; for the day, raise `budget_per_day` under `[scry]` or wait for tomorrow |
+| `scry: the day's cap stopped 2 units; they wait for the next run` | (a unit is a function, method or class) the day's spending cap (`budget_per_day`, $3.00 by default) ran out before every unit was reviewed. Units already reviewed are kept. With `--budget`, the message says "the budget or the day's cap" | run `scry` again: it takes the units it held back. With `--budget`, give a larger number; for the day, raise `budget_per_day` under `[scry]` or wait for tomorrow |
 | exit code 1 | scry found something: open findings are in scope. It is not an error | `scry why ID`, then fix it or `scry dismiss ID` |
 | exit code 2 | scry could not run (no Jev key, no provider, a bad `--since`), or no finding is open but a call failed or a cap held work back | read the line on stderr |
 | `scry: review failed for src/a.py: …` | one review call failed; its units are looked at again next run | run again; if it repeats, read `scry log` |

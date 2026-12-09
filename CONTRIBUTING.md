@@ -17,7 +17,7 @@ the network. Run it again when a pin in `crates/sorcerer-core/library/languages/
 ## Setting up
 
 - **Rust.** `rust-toolchain.toml` asks for the `stable` channel with `rustfmt` and `clippy`, and
-  the workspace uses edition 2024. No minimum version is declared beyond that.
+  the workspace uses edition 2024. No minimum version is declared; edition 2024 needs Rust 1.85 or newer.
 - **For `scripts/test-grammars`:** a C compiler and network access (it fetches grammar sources).
   Nothing else in the tests touches the network or calls a model.
 - **mdbook,** to build the two books (`mdbook build book/user`, `mdbook build book/internals`).
@@ -68,8 +68,13 @@ npm run build
 npm run test:e2e
 ```
 
-The end-to-end tests need the servers built first (`cargo build -p sorcerer-scry -p
-sorcerer-conjure -p sorcerer-spellbook`, plus the fake `claude` binaries the job builds).
+The end-to-end tests need the programs built first:
+
+```sh
+cargo build -p sorcerer-scry -p sorcerer-conjure -p sorcerer-spellbook
+cargo build -p sorcerer-models --bin fake-claude
+cargo build -p sorcerer-lackey --features fake-claude
+```
 
 ## Style and layout
 

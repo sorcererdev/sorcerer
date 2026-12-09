@@ -8,7 +8,8 @@ to upgrade, remove and install without a network.
 
 - **git.** Every tool finds your project and your changes through it.
 - **A model account:** Claude Code signed in (`claude` works in your terminal), or
-  `ANTHROPIC_API_KEY` set. On a Claude Code login the work is Claude Code usage and counts against
+  `ANTHROPIC_API_KEY` set. Lackey runs Claude Code itself, so it needs `claude` signed in; an API
+  key alone is not enough for it. On a Claude Code login the work is Claude Code usage and counts against
   your plan's limits; with an API key, Anthropic bills you.
 - **A Jev key** (`JEV_API_KEY`), free from [typesafe.ai](https://typesafe.ai). Jev is a hosted
   service that answers sorcerer's yes-or-no questions (is this finding a nitpick, are these two
@@ -43,7 +44,9 @@ per version, so a new extension version fetches its own.
 
 1. **The programs.** Delete `scry`, `conjure`, `spellbook` and `lackey` from the folder the
    installer used (`~/.local/bin` by default). If you used Rust, `cargo uninstall sorcerer-scry`
-   and so on.
+   and so on. The shell and PowerShell installers may also have added `~/.local/bin` to your
+   PATH (a line in your shell profiles that sources `~/.local/bin/env`; on Windows, your user
+   PATH): remove that if nothing else lives there.
 2. **The grammar cache.** Grammars are downloaded once and kept for every project:
    - Linux and macOS: `~/.cache/sorcerer/grammars` (or `$XDG_CACHE_HOME/sorcerer/grammars` when
      that is set);
@@ -70,18 +73,18 @@ put the program on your `PATH`, or in VS Code set `sorcerer.<tool>.path` (for ex
 `sorcerer.scry.path`) to its full path in your user settings.
 
 The VS Code extension downloads a program only when you turn its tool `on` and none is found.
-It fetches `v<extension version>/sorcerer-<tool>-<target>` from GitHub releases and checks its
+It asks first, then fetches `v<extension version>/sorcerer-<tool>-<target>` from GitHub releases and checks its
 sha256. For a mirror, set `SCRY_RELEASES_URL`, `CONJURE_RELEASES_URL`, `SPELLBOOK_RELEASES_URL`
 or `LACKEY_RELEASES_URL` in the environment VS Code starts in, to a folder laid out like
 GitHub's `releases/download`. These variables are for the extension's download only.
 
-**The grammars.** The first time scry meets a language it downloads that language's grammar
+**The grammars.** The first time a tool meets a language it downloads that language's grammar
 library (a prebuilt `.so`, `.dylib` or `.dll`) from the same release, checks its sha256 and
 keeps it in the grammar cache above. If the download fails for any reason, it fetches the
 grammar's source with `git` and compiles it with the first of `cc`, `gcc` or `clang` on your
 `PATH`. With neither a network nor a compiler, that language fails to load; `scry doctor`
-says which. To prepare an offline machine, run `scry doctor` once in a project on a machine that
-can reach GitHub and has the same operating system and processor, then copy the cache folder over.
+says which. To prepare an offline machine, run `scry doctor` once in a project with the same languages, using the same sorcerer
+version, on a machine that can reach GitHub and has the same operating system and processor, then copy the cache folder over.
 
 **The models and Jev.** Claude Code is run as a program (`claude`) and reaches Anthropic by
 itself; the Anthropic API is `api.anthropic.com`; Jev is `api.typesafe.ai`, with no setting to

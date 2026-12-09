@@ -1,6 +1,5 @@
 name: First-run feedback
 description: How getting started went, good or bad
-labels: ["feedback"]
 body:
   - type: markdown
     attributes:

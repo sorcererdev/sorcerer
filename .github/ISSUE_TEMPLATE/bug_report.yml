@@ -1,5 +1,6 @@
 name: Bug report
 description: Something does not work, or a finding or change is wrong
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
@@ -56,6 +57,7 @@ body:
         - Claude Code (claude on PATH)
         - Anthropic API (ANTHROPIC_API_KEY)
         - OpenAI-compatible server
+        - None (spellbook only)
         - Other
     validations:
       required: true

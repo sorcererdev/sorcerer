@@ -18,7 +18,7 @@ Code login or Anthropic API key.
 
 **Languages:** 31 (25 code languages reviewed and conjured in, including Python, Rust,
 TypeScript, JavaScript, Go, Java, C#, C, C++, Kotlin, Swift, Ruby and PHP, and 6 formats
-that get spellbook's rules and lackey's comments: HTML, CSS, Markdown, YAML, TOML and JSON).
+that get spellbook's rules (and, except JSON, lackey's comments): HTML, CSS, Markdown, YAML, TOML and JSON).
 [Languages](book/user/src/languages.md) has the list and what each tool does in each; any
 other tree-sitter language is [two files away](book/user/src/adding-a-language.md).
 
@@ -41,7 +41,8 @@ other tree-sitter language is [two files away](book/user/src/adding-a-language.m
 
 - **git.** The tools find your project and your changes through it.
 - **A model account:** [Claude Code](https://claude.com/claude-code) signed in (`claude` works
-  in your terminal), or `ANTHROPIC_API_KEY` set. On a Claude Code login, sorcerer's work is
+  in your terminal), or `ANTHROPIC_API_KEY` set. Lackey runs Claude Code itself, so it needs
+  `claude` signed in; an API key alone is not enough for it. On a Claude Code login, sorcerer's work is
   Claude Code usage and counts against your plan's limits; with an API key, Anthropic bills you.
 - **A free Jev key** from [typesafe.ai](https://typesafe.ai), set as `JEV_API_KEY`. Jev is a
   hosted service that answers sorcerer's yes-or-no questions: is this finding a nitpick, are
@@ -92,7 +93,7 @@ If that says "command not found", `~/.local/bin` is not on your PATH yet.
 **Upgrade:** run the same install line again (`cargo install --force …` with Rust).
 **Uninstall:** delete the programs, the grammar cache and each project's `.sorcerer/state/`.
 **Behind a proxy or offline:** download the archive yourself and put the program on your PATH.
-The first time scry meets a language it downloads that language's grammar once from GitHub
+The first time a tool meets a language it downloads that language's grammar once from GitHub
 releases and caches it, and compiles it with a C compiler if the download fails. The paths and
 the details are in [Install, upgrade and uninstall](book/user/src/install.md).
 
@@ -101,7 +102,7 @@ the details are in [Install, upgrade and uninstall](book/user/src/install.md).
 You need the model account and the Jev key from [Before you start](#before-you-start), set once.
 Put `JEV_API_KEY` in your shell profile (`~/.zshrc`, `~/.bashrc`).
 
-The block below needs a POSIX shell (on Windows, Git Bash or WSL) and a git `user.name` and
+The block below needs a Unix shell such as bash or zsh (on Windows, Git Bash or WSL) and a git `user.name` and
 `user.email` (`git config --global user.name …`), or its `git commit` fails.
 
 Then try it on a small project. Make one:
@@ -217,7 +218,7 @@ scry --since main --budget 0.50    # review what your branch changed since it le
 `--budget` is the most this run may spend, in dollars (by default a day's cap of $3.00 holds
 too). On a big branch the run may stop short and say so on stderr:
 `scry: the day's cap stopped 12 units; they wait for the next run` (with `--budget` it says "the
-budget or the day's cap"). The units it held back are not lost: run the same command again, with a
+budget or the day's cap"). A *unit* is a function, method or class: scry reviews one at a time. The units it held back are not lost: run the same command again, with a
 larger `--budget` or the next day, and it reviews only what is left. `scry -v` shows what each run
 did, and `scry cost` what you have spent.
 
@@ -366,7 +367,7 @@ Sorcerer spends your model account, and keeps its own count.
 
 ## Privacy and data
 
-Your code stays on your machine except where it goes to one of three places:
+Your code stays on your machine except where sorcerer's own code sends it to one of three places:
 
 - **The model you chose:** Claude Code on your login, Anthropic's API, or an
   OpenAI-compatible server at the address you set. It gets your changed code, your rules and the
@@ -378,8 +379,13 @@ Your code stays on your machine except where it goes to one of three places:
   <!-- OWNER: confirm what typesafe.ai keeps of Jev input -->
 - **GitHub:** grammar libraries, and in the VS Code extension, program downloads.
 
+Lackey's agent may also search and fetch the web. A project's own `.sorcerer/config.toml` can set
+a provider's `url` or `runner`; the editor asks you to trust such a project, but **the command
+line does not**, so read a cloned project's config before you run a tool in it
+([trust](book/user/src/scry.md#trust)).
+
 There is no telemetry and no analytics in this repository. Jev is required for scry, so there is
-no offline mode. The run logs under `.sorcerer/state/` hold code snippets and prompts: **redact
+scry has no offline mode. The run logs under `.sorcerer/state/` hold code snippets and prompts: **redact
 them before you paste one into a public issue.** The details, per tool, are in
 [Privacy and data](book/user/src/what-sorcerer-is.md#privacy-and-data).
 

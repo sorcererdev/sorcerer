@@ -25,8 +25,8 @@ scores. It costs nothing and runs in CI.
   the section, `c` and the latest change, `d` and the session's changes, `e` two requests: Jev
   picks the changes that matter, then classifies; a suffix picks the wording, `6` the shipped
   one) and writes the answers; `python3 -I tools/score.py RUN_DIR [KIND_CUT ADDRESSED_CUT]` scores
-  them with the old rule. The report with the table is
-  the triage-context report of 2026-11-27 in `notes/durandal`.
+  them with the old rule. With this context triage offered 34 of 37
+  asks, against 12 with the text alone.
 
 The labels are the author's: a claim stated as a comment (`# this never raises`) and an
 explaining comment are a soft border, and Jev mostly reads both as the file's own content.

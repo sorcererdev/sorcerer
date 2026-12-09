@@ -58,7 +58,7 @@ Set `OPENAI_API_KEY` when the server needs a key, and add `prices = { sonnet = [
 
 ## Privacy and data
 
-Your code stays on your machine except where this section says it goes. Sorcerer calls three
+Your code stays on your machine except where this section says it goes. Sorcerer's own code calls three
 kinds of place on the network, and no others. This list comes from the code in this repository:
 every address the tools and the VS Code extension reach.
 
@@ -67,9 +67,18 @@ rules, and whatever files the model reads to check a claim.
 
 - With `claude` on your PATH (the default), sorcerer starts Claude Code in your project and
   Claude Code talks to Anthropic on your login.
-- With `ANTHROPIC_API_KEY`, sorcerer calls Anthropic's API (`https://api.anthropic.com`).
-- With an `openai-compatible` provider, sorcerer calls the `url` you wrote, such as a local Ollama.
+- With `ANTHROPIC_API_KEY`, sorcerer calls Anthropic's API (`https://api.anthropic.com`, or the
+  `url` set under `[model.providers.anthropic]`).
+- With an `openai-compatible` provider, sorcerer calls the `url` in the config, such as a local Ollama.
   That keeps this part on your machine, but not the next.
+- Lackey's tasks run Claude Code as an agent that may search the web and fetch web pages
+  (WebSearch, WebFetch) without asking, and run a command you approve; what those send is the
+  agent's choice and can quote your code. Scry and conjure turn both web tools off.
+
+A project's own `.sorcerer/config.toml` can set a provider's `url` or `runner`. The editor asks
+you to [trust](scry.md#trust) such a project first; **the command line does not**: running a tool
+in a repository is consent. Read a cloned project's `.sorcerer/config.toml` before you run scry,
+conjure or lackey in it.
 
 A model never reads `.env` files (templates such as `.env.example` excepted), `.sorcerer/state/`,
 `.git/`, anything outside the project, or your `not_evidence` paths
@@ -89,7 +98,7 @@ texts, not your repository:
 - **lackey** sends what you write in a comment or instruction, where it is, **the whole file it
   is in**, the section it sits under and the session's changes; and, to place an answer or sort
   a final text, that text and the earlier instruction it may continue.
-- **spellbook** sends nothing: it calls no model.
+- **spellbook** sends Jev nothing: it calls no model.
 
 Jev is required, not optional: scry does not run without a key, so **there is no offline
 path** for scry.
@@ -100,15 +109,15 @@ Read them at [typesafe.ai](https://typesafe.ai) before you send Jev code you may
 
 **3. GitHub.** Grammar libraries, the programs and git sources:
 
-- The first time scry meets a language it downloads that language's prebuilt grammar from this
+- The first time a tool meets a language it downloads that language's prebuilt grammar from this
   project's GitHub release (`github.com/sorcererdev/sorcerer/releases`), or, when that fails,
   fetches the grammar's source with `git` from `github.com` and compiles it. You can read
   [where this goes](install.md#behind-a-proxy-or-offline).
-- The VS Code extension downloads a tool's program from the same releases, only when you set
-  that tool `on` and none is found.
+- The VS Code extension, when you set a tool `on` and none is found, checks the size of the
+  program on the same releases, asks you, and then downloads it.
 - A spellbook pack you list in config is fetched with `git` from the address you give.
 
-Nothing else is sent anywhere. There is no telemetry and no analytics: no code in this repository
+Nothing else is sent by sorcerer's own code. There is no telemetry and no analytics: no code in this repository
 reports usage, crashes or versions to anyone. (The Neovim plugin is a separate repository,
 `sorcerer.nvim`, and is not covered by this statement.)
 
