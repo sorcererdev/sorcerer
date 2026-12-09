@@ -179,6 +179,18 @@ three hours). So `host`'s "Create GitHub Release" runs `scripts/publish-github-r
 5. with every file on it, `gh release edit --draft=false`, with `--latest` unless it is a
    prerelease, since the README's install lines download from the latest release.
 
+**The notes open with an Install block.** The draft is made with dist's announcement
+(`announcement_github_body`, the CHANGELOG section) behind a fixed block, `install_text` in
+`scripts/publish-github-release` (`notes_with_install_block`): the README's four shell and four
+PowerShell installer lines, links to the README's Install and to `book/user/src/install.md`, a
+line saying the `.so`, `.dylib` and `.dll` files are grammar libraries the tools fetch by
+themselves, and one saying `sorcerer-tools-<version>.vsix` is the VS Code extension, best
+installed from the Marketplace or Open VSX. The block lives in the script, not in
+`release.yml`, so `dist generate` (`scripts/release-workflow`) cannot lose it.
+`scripts/publish-github-release-test` checks the notes open with it, end with dist's text, and
+that each installer line is a line of `README.md` word for word: change the README's lines and the
+test says to change the block too. A draft taken up by a re-run keeps the notes it was made with.
+
 About 360 files two seconds apart take 12 to 20 minutes. GitHub does not publish its exact
 limits for release uploads; the pacing is the one that worked by hand for 0.16.3.
 
@@ -190,7 +202,8 @@ the release by hand from the run's files:
    `announcement_title` in `dist-manifest.json`.
 2. `gh release create v<version> --verify-tag --draft --title … --notes-file …` (or keep the
    draft the job left), then `gh release upload` the files one at a time, a second or two
-   apart, retrying a refused one after two minutes.
+   apart, retrying a refused one after two minutes. Put the Install block first in the notes
+   file (copy it from `install_text` in `scripts/publish-github-release`).
 3. Once every file is on it, `gh release edit v<version> --draft=false --latest`.
 4. `announce` and the publish jobs were skipped, so run them by hand:
    `gh workflow run publish-crates.yml -f tag=v<version>` and

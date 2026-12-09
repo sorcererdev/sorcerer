@@ -22,6 +22,11 @@
 # 5. once every file is on it, the release is published, and marked latest unless it is a
 #    prerelease (the README's install lines download from the latest release).
 #
+# The notes are dist's announcement with an Install block before it (install_text): the README's
+# four installer lines for each system, where the install chapter is, and what the grammar
+# libraries and the .vsix among the 360-odd files are, so a visitor to the release page knows
+# which file to take. scripts/publish-github-release-test checks each line is still the README's.
+#
 # Usage: publish-github-release <tag> <notes file> <folder of files>
 # Reads RELEASE_COMMIT, ANNOUNCEMENT_TITLE, PRERELEASE_FLAG (`--prerelease` or empty),
 # GITHUB_REPOSITORY and GH_TOKEN.
@@ -39,6 +44,7 @@ trap 'rm -rf "$work"' EXIT
 
 main() {
   local release assets upload_url file
+  notes_with_install_block > "$work/notes"
   draft_made_or_found || exit 1
   release=$(gh release view "$tag" --json databaseId,uploadUrl,isDraft) || exit 1
   if [ "$(jq -r .isDraft <<<"$release")" != true ]; then
@@ -60,7 +66,13 @@ main() {
 draft_made_or_found() {
   gh release view "$tag" > /dev/null 2>&1 && return
   gh release create "$tag" --draft --target "$RELEASE_COMMIT" ${PRERELEASE_FLAG:+"$PRERELEASE_FLAG"} \
-    --title "$ANNOUNCEMENT_TITLE" --notes-file "$notes"
+    --title "$ANNOUNCEMENT_TITLE" --notes-file "$work/notes"
+}
+
+notes_with_install_block() {
+  install_text
+  echo
+  cat "$notes"
 }
 
 # assets_of prints one line per file the release has: name, size, state (`uploaded` once whole),
@@ -174,6 +186,42 @@ sha256_of() {
 
 release_published() {
   if [ -n "$PRERELEASE_FLAG" ]; then gh release edit "$tag" --draft=false; else gh release edit "$tag" --draft=false --latest; fi
+}
+
+# install_text is the block the release notes open with. Its installer lines are the README's
+# (## Install), word for word.
+install_text() {
+  cat <<'TEXT'
+## Install
+
+macOS and Linux:
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-scry-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-conjure-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-spellbook-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-lackey-installer.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-scry-installer.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-conjure-installer.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-spellbook-installer.ps1 | iex"
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-lackey-installer.ps1 | iex"
+```
+
+Install the tools you want (scry alone is a fine start). Upgrading, uninstalling, other
+platforms and installing behind a proxy: [Install](https://github.com/sorcererdev/sorcerer#install)
+in the README and the [install chapter](https://github.com/sorcererdev/sorcerer/blob/main/book/user/src/install.md).
+
+- **You do not need most of the files below.** The `.so`, `.dylib` and `.dll` files (and their
+  `.sha256`) are grammar libraries: each tool downloads the ones it needs by itself.
+- **`sorcerer-tools-<version>.vsix` is the VS Code extension.** Install *Sorcerer Tools*
+  (`sorcererdev.sorcerer-tools`) from the Marketplace or Open VSX instead, so it updates itself;
+  the `.vsix` is for machines that cannot reach either.
+TEXT
 }
 
 waiting_text() {

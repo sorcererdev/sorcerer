@@ -23,7 +23,9 @@ case "$1 $2" in
     [ -f "$STATE/exists" ] || { echo "release not found" >&2; exit 1; }
     draft=true; [ -f "$STATE/published" ] && draft=false
     echo '{"databaseId":7,"isDraft":'$draft',"uploadUrl":"https://uploads.example/repos/o/r/releases/7/assets{?name,label}"}' ;;
-  "release create") touch "$STATE/exists" ;;
+  "release create")
+    touch "$STATE/exists"
+    while [ $# -gt 0 ]; do [ "$1" = --notes-file ] && cp "$2" "$STATE/notes"; shift; done ;;
   "release edit") ;;
   "api --paginate")
     jq -R -n '[inputs | split(" ") | {id: (.[0] | tonumber), name: .[1], size: (.[2] | tonumber), state: .[3],
@@ -100,6 +102,18 @@ head -1 "$LOG" | grep -q '^gh release view v1.0.0' || fail "did not look for the
 grep -q '^gh release create v1.0.0 --draft --target abc --title v1.0.0 --notes-file' "$LOG" || fail "the release was not made a draft"
 tail -1 "$LOG" | grep -q -x 'gh release edit v1.0.0 --draft=false --latest' || fail "not undrafted and latest at the end"
 [ "$(grep -c '^sleep 2$' "$LOG")" = 3 ] || fail "uploads not paced two seconds apart"
+
+# the notes open with the Install block, then dist's announcement as it was; every installer
+# line in the block is the README's, word for word
+grep -q -x '## Install' <(head -1 "$STATE/notes") || fail "the notes do not open with the Install block"
+tail -1 "$STATE/notes" | grep -q -x 'the notes' || fail "dist's notes are not after the block"
+installer_lines=$(grep -E '^(curl|powershell) ' "$STATE/notes")
+[ "$(wc -l <<<"$installer_lines" | tr -d ' ')" = 8 ] || fail "not the four shell and four PowerShell lines: $installer_lines"
+while read -r line; do
+  grep -q -x -F "$line" "$here/../README.md" || fail "an installer line is not the README's: $line"
+done <<<"$installer_lines"
+grep -q 'grammar libraries' "$STATE/notes" || fail "the notes do not say what the .so/.dylib/.dll files are"
+grep -q 'sorcerer-tools-<version>.vsix' "$STATE/notes" || fail "the notes do not say what the .vsix is"
 
 fresh; answers "b.tar.gz retry-after 7"
 expect "rate limited with Retry-After" 0
