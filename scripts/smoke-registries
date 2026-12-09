@@ -4,10 +4,12 @@
 # (sorcererdev.sorcerer-tools) on the VS Code Marketplace and on Open VSX, and the four tools'
 # crates (sorcerer-scry, sorcerer-conjure, sorcerer-spellbook, sorcerer-lackey) on crates.io.
 #
-# Those are published by other jobs (publish-vscode.yml, publish-crates.yml) that may finish
-# after this starts, and the Marketplace lists a new version only once it has scanned it, so
-# each registry is asked again every minute until every one has the version, for at most
-# SMOKE_WAIT_MINUTES (30 by default). Then it exits 1 naming what is still missing.
+# They are published by the Release run's post-announce jobs (publish-vscode.yml,
+# publish-crates.yml), which have ended when smoke starts after that run; but the Marketplace
+# lists a new version only once it has scanned it, and a registry's answers can lag its publish
+# by a few minutes (and a run by hand may start sooner). So each registry is asked again every
+# minute until every one has the version, for at most SMOKE_WAIT_MINUTES (30 by default). Then it
+# exits 1 naming what is still missing.
 #
 # Usage: smoke-registries <version>   (such as 0.17.1)
 #

@@ -134,9 +134,11 @@ The files:
   (Actions, smoke, with the version). Not `release: published`: the release is published with
   the Release run's `GITHUB_TOKEN`, and an event that token causes starts no other workflow. Its
   `version` job takes the input, or the tag the Release run was for
-  (`github.event.workflow_run.head_branch`, `v0.17.1` → `0.17.1`), refuses anything that is no
-  version, and passes over a prerelease's tag (the README's lines install the latest release)
-  and a Release run for a pull request; every other job needs it. A Release run that failed in a
+  (`github.event.workflow_run.head_branch`, `v0.17.1` → `0.17.1`), both read through `env`;
+  it passes over a prerelease's tag (the README's lines install the latest release), refuses a
+  prerelease given by hand, and refuses anything but digits and dots
+  (`^[0-9]+\.[0-9]+\.[0-9]+$`). A Release run for a pull request is passed over. Every other job
+  needs it and reads the version as `VERSION` from `env`, never pasted into a script. A Release run that failed in a
   publish job still smokes, since its release is out; one that failed before publishing fails
   the version checks, which install the previous release. On a bare `ubuntu:24.04` container it installs with the README's shell line,
   installs conjure, spellbook and lackey with their lines too, checks that no `cc` and no `cargo` are there and that `scry --version`, `conjure --version`, `spellbook --version` and `lackey --version` are the version (no lackey task runs: it needs a signed-in `claude`), and
@@ -154,12 +156,14 @@ The files:
   version must be listed by the VS Code Marketplace (`sorcererdev.sorcerer-tools`, through the
   gallery's `extensionquery` API), Open VSX (`api/sorcererdev/sorcerer-tools/<version>`) and
   crates.io (`sorcerer-scry`, `sorcerer-conjure`, `sorcerer-spellbook`, `sorcerer-lackey`). The
-  publish jobs may still be running and the Marketplace lists a version only once it has scanned
-  it, so each is asked every minute for at most 30 minutes (`SMOKE_WAIT_MINUTES`), then the job
+  publish jobs are the Release run's own post-announce jobs, so they have ended, but the
+  Marketplace lists a version only once it has scanned it and a registry can lag its publish by
+  minutes, so each is asked every minute for at most 30 minutes (`SMOKE_WAIT_MINUTES`), then the job
   fails naming each one missing; `scripts/smoke-registries-test` runs it over stand-ins for
   `curl`, `sleep` and `date` (CI runs it). `cargo-install`, once `registries` passed, runs
   `cargo install --locked sorcerer-scry --version <version>` on `ubuntu-latest` and checks
-  `scry --version`.
+  `scry --version`; crates.io's index can trail the API `registries` asked, so a `could not
+  find` is tried again a minute later, at most five times, under a 30-minute job limit.
 
 A rehearsal without a tag: `dist plan` lists every file; `dist build --artifacts=local
 --target <this machine>` builds this machine's archive in `target/distrib/`.
@@ -207,9 +211,11 @@ line saying the `.so`, `.dylib` and `.dll` files are grammar libraries the tools
 themselves, and one saying `sorcerer-tools-<version>.vsix` is the VS Code extension, best
 installed from the Marketplace or Open VSX. The block lives in the script, not in
 `release.yml`, so `dist generate` (`scripts/release-workflow`) cannot lose it.
-`scripts/publish-github-release-test` checks the notes open with it, end with dist's text, and
-that each installer line is a line of `README.md` word for word: change the README's lines and the
-test says to change the block too. A draft taken up by a re-run keeps the notes it was made with.
+A prerelease's notes add a line after it (`prerelease_text`): the lines install the latest
+release, not this one. `scripts/publish-github-release-test` checks the notes open with it, end
+with dist's text, that each installer line is a line of `README.md` word for word and each of the
+README's installer lines is in the block: change the README's lines and the test says to change
+the block too. A draft taken up by a re-run keeps the notes it was made with.
 
 About 360 files two seconds apart take 12 to 20 minutes. GitHub does not publish its exact
 limits for release uploads; the pacing is the one that worked by hand for 0.16.3.

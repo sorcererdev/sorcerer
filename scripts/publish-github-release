@@ -25,7 +25,7 @@
 # The notes are dist's announcement with an Install block before it (install_text): the README's
 # four installer lines for each system, where the install chapter is, and what the grammar
 # libraries and the .vsix among the 360-odd files are, so a visitor to the release page knows
-# which file to take. scripts/publish-github-release-test checks each line is still the README's.
+# which file to take; a prerelease's notes say the lines install the latest release instead. scripts/publish-github-release-test checks each line is still the README's.
 #
 # Usage: publish-github-release <tag> <notes file> <folder of files>
 # Reads RELEASE_COMMIT, ANNOUNCEMENT_TITLE, PRERELEASE_FLAG (`--prerelease` or empty),
@@ -44,7 +44,7 @@ trap 'rm -rf "$work"' EXIT
 
 main() {
   local release assets upload_url file
-  notes_with_install_block > "$work/notes"
+  notes_with_install_block > "$work/notes" || exit 1
   draft_made_or_found || exit 1
   release=$(gh release view "$tag" --json databaseId,uploadUrl,isDraft) || exit 1
   if [ "$(jq -r .isDraft <<<"$release")" != true ]; then
@@ -69,8 +69,11 @@ draft_made_or_found() {
     --title "$ANNOUNCEMENT_TITLE" --notes-file "$work/notes"
 }
 
+# notes_with_install_block prints the notes: the Install block, a line for a prerelease (whose
+# page the README's lines, which install the latest release, do not match), then dist's text.
 notes_with_install_block() {
   install_text
+  if [ -n "$PRERELEASE_FLAG" ]; then prerelease_text; fi
   echo
   cat "$notes"
 }
@@ -222,6 +225,11 @@ in the README and the [install chapter](https://github.com/sorcererdev/sorcerer/
   (`sorcererdev.sorcerer-tools`) from the Marketplace or Open VSX instead, so it updates itself;
   the `.vsix` is for machines that cannot reach either.
 TEXT
+}
+
+prerelease_text() {
+  echo
+  echo "**This is a prerelease:** the lines above install the latest release, not this one. To try this one, download its archive for your machine below and put the program on your PATH."
 }
 
 waiting_text() {
