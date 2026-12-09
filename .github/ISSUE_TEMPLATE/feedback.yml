@@ -1,0 +1,29 @@
+name: First-run feedback
+description: How getting started went, good or bad
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Trying sorcerer for the first time? Tell us how it went. You do not need a bug.
+        Do not paste code or logs you would not show a stranger.
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried
+      description: Which tool, on what kind of project, in which editor.
+    validations:
+      required: true
+  - type: textarea
+    id: stuck
+    attributes:
+      label: Where you got stuck, or what was unclear
+  - type: input
+    id: time
+    attributes:
+      label: How long from install to your first result
+      placeholder: about 10 minutes, or "I gave up after an hour"
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
