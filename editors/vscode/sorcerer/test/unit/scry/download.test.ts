@@ -2,7 +2,8 @@ import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, accessSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { type AddressInfo, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ const EXE = process.platform === 'win32' ? 'scry.exe' : 'scry';
 const TARGET = 'x86_64-unknown-linux-gnu';
 const ASSET = `sorcerer-scry-${TARGET}.tar.gz`;
 // no proxy set anywhere: every request goes direct to the local server
-const DIRECT: ProxySources = { proxySetting: '', strictSSL: true, env: {} };
+const DIRECT: ProxySources = { proxying: 'extension', proxySetting: '', certificates: 'checked', noProxySetting: [], env: {} };
 
 test('targets_for_the_five_platforms', () => {
   assert.equal(targetFor('darwin', 'arm64'), 'aarch64-apple-darwin');
@@ -62,7 +63,7 @@ test('sum_reads_cargo_dists_format', () => {
 });
 
 // A release served from memory: path -> body.
-const servers: Server[] = [];
+const servers: { close(): unknown }[] = [];
 after(() => servers.forEach(s => s.close()));
 
 async function serve(files: Record<string, Buffer | string>): Promise<string> {
@@ -177,7 +178,7 @@ test('a chosen proxy carries the size check and the download', async () => {
   const { url: proxy, asked } = await tunnellingProxyTo(release);
   // the release's host does not exist: only the proxy can reach it
   const base = 'http://release.invalid';
-  const throughProxy: ProxySources = { proxySetting: '', strictSSL: true, env: { HTTP_PROXY: proxy } };
+  const throughProxy: ProxySources = { ...DIRECT, env: { HTTP_PROXY: proxy } };
   const storage = scratch();
   assert.equal(await releaseSize(assetUrl(base, 'scry', '0.1.0', TARGET), throughProxy), archive.length);
   const binary = await install(base, 'scry', '0.1.0', TARGET, storage, throughProxy);
@@ -185,6 +186,44 @@ test('a chosen proxy carries the size check and the download', async () => {
   assert.ok(asked.length >= 1 && asked.every(target => target === 'release.invalid:80'), `asked for ${asked.join(', ')}`);
   rmSync(storage, { recursive: true, force: true });
 });
+
+// a release served over https with a certificate nobody vouches for, reached through the proxy:
+// refused while certificates are checked (the default), taken only when `http.proxyStrictSSL` is
+// false. openssl makes the certificate; a machine without it skips the test.
+test('certificates are checked through a proxy unless strict SSL is off', { skip: !hasOpenssl() }, async () => {
+  const release = await servedOverHttps({ [`/v0.1.0/${ASSET}`]: Buffer.alloc(1234) });
+  const { url: proxy } = await tunnellingProxyTo(release);
+  const url = assetUrl('https://release.invalid', 'scry', '0.1.0', TARGET);
+  const checked: ProxySources = { ...DIRECT, env: { HTTPS_PROXY: proxy } };
+  await assert.rejects(releaseSize(url, checked), (err: Error) => /certificate|self.signed/i.test(`${err.message} ${String(err.cause)}`));
+  assert.equal(await releaseSize(url, { ...checked, certificates: 'unchecked' }), 1234);
+});
+
+function hasOpenssl(): boolean {
+  try {
+    execFileSync('openssl', ['version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// servedOverHttps serves files over https on 127.0.0.1 with a self-signed certificate for
+// release.invalid, made by openssl for this test.
+async function servedOverHttps(files: Record<string, Buffer | string>): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), 'scry-tls-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=release.invalid',
+    '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stdio: 'ignore' });
+  const server = createHttpsServer({ key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) }, (req, res) => {
+    const body = files[req.url ?? ''];
+    if (body === undefined) res.writeHead(404).end();
+    else res.writeHead(200, { 'content-length': Buffer.byteLength(body) }).end(body);
+  });
+  rmSync(dir, { recursive: true, force: true });
+  servers.push(server);
+  await new Promise<void>(res => server.listen(0, '127.0.0.1', res));
+  return `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
 
 // tunnellingProxyTo is a local proxy that answers every CONNECT by joining the client to the
 // server at `to`, whatever host was asked for, and records each host asked for.

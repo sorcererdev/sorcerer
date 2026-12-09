@@ -248,11 +248,13 @@ back on the next start. Closing the offer without an answer also brings it back.
 with no release at all (a build of your own from main, say) is told the install line once. On a machine the release has no binary for
 (Linux on 32-bit ARM, Windows on ARM), it says once to use `cargo install sorcerer-scry`.
 
-Behind a proxy, the download (the size check and the files) goes through VS Code's `http.proxy`
-when it is set, else `HTTPS_PROXY` (or `ALL_PROXY`) from the environment VS Code started in,
-except for hosts in `NO_PROXY`; `http.proxyStrictSSL` set to `false` skips the certificate check.
-With none of these, VS Code 1.96 and later use the proxy your system settings or a PAC file
-name; VS Code 1.91 to 1.95 go direct. See [Behind a proxy, or offline](install.md#behind-a-proxy-or-offline).
+Behind a proxy, the download (the size check and the files) uses VS Code's own proxy support on
+VS Code 1.96 and later (`http.proxy`, the environment, the system's settings and PAC files,
+`http.noProxy`, the system's certificates). On VS Code 1.91 to 1.95 the extension sends it through
+`http.proxy` when it is set, else `HTTPS_PROXY` (or `ALL_PROXY`) from the environment VS Code
+started in, except for hosts in `NO_PROXY` or `http.noProxy`. A certificate error behind a proxy
+is fixed by trusting your company's certificate, not by turning `http.proxyStrictSSL` off; see
+[Behind a proxy, or offline](install.md#behind-a-proxy-or-offline).
 
 ## Keys
 

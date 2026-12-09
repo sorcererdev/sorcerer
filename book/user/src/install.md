@@ -81,14 +81,27 @@ sha256. For a mirror, set `SCRY_RELEASES_URL`, `CONJURE_RELEASES_URL`, `SPELLBOO
 or `LACKEY_RELEASES_URL` in the environment VS Code starts in, to a folder laid out like
 GitHub's `releases/download`. These variables are for the extension's download only.
 
-Behind a proxy, the extension's download goes through VS Code's `http.proxy` setting when it is
-set, else the `HTTPS_PROXY` (or `ALL_PROXY`) of the environment VS Code starts in; a host named
-in `NO_PROXY` is fetched directly. (`HTTP_PROXY` is for `http://` addresses only, such as a
-mirror, as in curl.) Put a user name and password in the address
-(`http://user:password@proxy.example:8080`) if your proxy needs them. `http.proxyStrictSSL` set to
-`false` skips the certificate check, for a proxy that re-signs traffic with a certificate your
-system does not trust. With neither set, VS Code 1.96 and later still find a proxy your system
-settings or a PAC file name; older versions go direct.
+Behind a proxy, on VS Code 1.96 and later the extension's download uses VS Code's own proxy
+support, as every extension's `fetch` does there: `http.proxy`, the `HTTPS_PROXY` of the
+environment VS Code starts in, your system's proxy settings or PAC file, `http.noProxy`, proxy
+logins and your system's certificate store. On VS Code 1.91 to 1.95 (or with
+`http.fetchAdditionalSupport` turned off) the extension chooses the proxy itself: `http.proxy`
+when it is set, else `HTTPS_PROXY` (or `ALL_PROXY`), except for a host named in `NO_PROXY` or
+`http.noProxy`. (`HTTP_PROXY` is for `http://` addresses only, such as a mirror, as in curl.) A
+proxy written without a scheme (`proxy.corp:3128`) is taken as `http://`; a SOCKS proxy is not
+used (the log says so). Put a user name and password in the address
+(`http://user:password@proxy.example:8080`) if your proxy needs them; NTLM and Kerberos logins
+and PAC files need VS Code 1.96 or later. `http.proxySupport` set to `off` turns the proxy off for
+the download too.
+
+If the download fails with a certificate error (`unable to get local issuer certificate`, `self
+signed certificate`), your proxy re-signs traffic with your company's own certificate. On VS
+Code 1.96 and later the system's certificate store is used, so that usually works once the
+certificate is installed there. On older versions, update VS Code, or start it with
+`NODE_EXTRA_CA_CERTS` set to a file holding that certificate (PEM). Do not turn
+`http.proxyStrictSSL` off for this: it stops checking the certificates of GitHub too, and the
+`.sha256` the download is checked against comes over the same connection, so anyone between you
+and GitHub could swap both the program and its sum.
 
 **The grammars.** The first time a tool meets a language it downloads that language's grammar
 library (a prebuilt `.so`, `.dylib` or `.dll`) from the same release, checks its sha256 and

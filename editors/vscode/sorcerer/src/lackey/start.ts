@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { LanguageClient, type LanguageClientOptions, type ServerOptions, State } from 'vscode-languageclient/node';
 import { parseNote, parseShowDiff, type ShownDiff } from './diff';
 import { assetUrl, install, releaseBase, releaseSize, targetFor } from '../shared/download';
-import { proxySourcesOf } from '../shared/proxy';
+import { currentProxySources } from '../shared/proxySources';
 import { type Ghost, parseGhost } from './ghost';
 import { Ghosts } from './ghosts';
 import { Working } from '../shared/inline';
@@ -234,7 +234,7 @@ async function offered(version: string, storage: string): Promise<{ ending: Offe
   }
   let size: number | undefined;
   try {
-    size = await releaseSize(assetUrl(releaseBase('lackey', process.env), 'lackey', version, target), proxySourcesOf(vscode.workspace.getConfiguration('http'), process.env));
+    size = await releaseSize(assetUrl(releaseBase('lackey', process.env), 'lackey', version, target), currentProxySources());
   } catch (err) {
     void vscode.window.showWarningMessage(unreachableText(version, err));
     return { ending: 'unreachable' };
@@ -260,7 +260,7 @@ async function downloaded(version: string, target: string, storage: string): Pro
   try {
     return await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Downloading lackey ${version}` },
-      () => install(releaseBase('lackey', process.env), 'lackey', version, target, storage, proxySourcesOf(vscode.workspace.getConfiguration('http'), process.env)),
+      () => install(releaseBase('lackey', process.env), 'lackey', version, target, storage, currentProxySources()),
     );
   } catch (err) {
     void vscode.window.showErrorMessage(`lackey was not installed: ${errorText(err)}. ${installText()}`);

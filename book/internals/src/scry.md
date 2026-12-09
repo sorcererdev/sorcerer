@@ -853,28 +853,42 @@ are under `editors/vscode/sorcerer/`.
   to replace the running file, that one is used), removes the scratch directory, other
   versions' directories and scratch directories over an hour old (`removeLeftovers`), and
   returns the binary's path. A mismatch throws and writes nothing. Every request goes through
-  `fetchedVia(url, init, proxies)`: with no proxy chosen it is Node's global `fetch` (which VS
-  Code 1.96 and later patches to find a proxy itself, system settings and PAC files included:
-  `http.fetchAdditionalSupport`, on by default, with `http.proxySupport`; VS Code 1.91 to 1.95,
-  which `engines.vscode` still allows, patch only `http`/`https`, not `fetch`); with one chosen it is
-  `undici`'s own `fetch` with a `ProxyAgent` (CONNECT through the proxy; `requestTls` and
-  `proxyTls` check certificates unless `http.proxyStrictSSL` is false). `undici` is pinned to 6.x
-  because VS Code 1.91 runs Node 20.14 and undici 7 needs 20.18; esbuild bundles it into
-  `dist/extension.js` (the `.vsix` is packed `--no-dependencies`).
-- **`src/shared/proxy.ts`**: which proxy, pure. `proxySourcesOf(http, env)` reads VS Code's
-  `http.proxy` and `http.proxyStrictSSL` (each `start.ts` passes
-  `vscode.workspace.getConfiguration('http')` and `process.env`) into a `ProxySources`;
-  `proxyFor(url, sources)` is the `ChosenProxy` (`url`, `strictSSL`) or `undefined` for direct:
-  a host `NO_PROXY` names goes direct (`*`, a domain and every host under it, an optional
-  `:port`; `bypassed`, `namesHost`), else `http.proxy`, else `HTTPS_PROXY` for
-  an https address and `HTTP_PROXY` for http, either falling back to `ALL_PROXY` (upper-case
-  names first: the rules reqwest follows for the grammar download, so the two agree).
-  `test/unit/shared/proxy.test.ts` covers the choice; `test/unit/scry/download.test.ts`'s
-  `a chosen proxy carries the size check and the download` runs both requests through a local
-  CONNECT proxy (`tunnellingProxyTo`) to a host that does not exist. The grammar download (Rust,
-  `release_client` in `crates/sorcerer-core/src/adapters/grammar.rs`) leaves reqwest's own proxy
-  lookup on: `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`/`NO_PROXY` from the environment, no system
-  settings (reqwest is built without default features), and never VS Code's `http.proxy`.
+  `answered(url, init, proxies, read)`, the way `proxyFor` says: `global` is Node's global
+  `fetch`, which VS Code 1.96 and later patch to find a proxy themselves (release notes of 1.96,
+  "Proxy support for Node.js `fetch` API"; `http.fetchAdditionalSupport`, on by default, with
+  `http.proxySupport`; microsoft/vscode 3d41ba214c), with PAC files, `http.noProxy`,
+  NTLM/Kerberos and the system's certificates; VS Code 1.91 to 1.95, which `engines.vscode` still
+  allows, patch only `http`/`https`, not `fetch`. `through` is the bundled `undici`'s own `fetch`
+  with a `ProxyAgent` (CONNECT through the proxy; `requestTls` and `proxyTls` check certificates
+  unless `http.proxyStrictSSL` is false), destroyed once `read` is done; `unsupported` (a SOCKS
+  proxy) goes as `global` and `console.warn`s (`unsupportedProxyText`). The proxy is chosen for
+  the first address only: GitHub's redirect to `objects.githubusercontent.com` goes the same way.
+  `undici` is pinned to 6.x (Node >= 18.17) because undici 7 needs Node 20.18.1, newer than VS Code
+  1.91's (Electron 29.4.0, Node 20.9.0); esbuild bundles it into `dist/extension.js` (the
+  `.vsix` is packed `--no-dependencies`). The bundled undici is a copy apart from the one inside
+  Node: its `Response` has the same shape and is cast.
+- **`src/shared/proxy.ts`**: which proxy, pure. `proxySourcesOf(http, env, vscodeVersion)`
+  makes a `ProxySources`: `proxying` (`FetchProxying`: `vscode` from 1.96 unless
+  `http.fetchAdditionalSupport` is false, `off` when `http.proxySupport` is `off`, else
+  `extension`; `fetchProxyingOf`), `http.proxy`, `certificates` (`Certificates`, `unchecked` only
+  for `http.proxyStrictSSL: false`), `http.noProxy` and the environment.
+  **`src/shared/proxySources.ts`** `currentProxySources()` calls it with
+  `vscode.workspace.getConfiguration('http')`, `process.env` and `vscode.version`, for the four
+  `start.ts`. `proxyFor(url, sources)` is a `ProxyChoice`: `global` unless `proxying` is
+  `extension`; then a host `NO_PROXY` or `http.noProxy` names goes `global` (`*`, a domain and
+  every host under it, an optional `:port`, no address ranges; `bypassed`, `namesHost`), else
+  `http.proxy`, else `HTTPS_PROXY` for an https address and `HTTP_PROXY` for http, either falling
+  back to `ALL_PROXY` (upper-case names first, an empty value as unset: as curl and reqwest read
+  them); a value without a scheme gets `http://`, and one neither http nor https is
+  `unsupported`. `test/unit/shared/proxy.test.ts` covers the choice;
+  `test/unit/scry/download.test.ts`'s `a chosen proxy carries the size check and the download`
+  runs both requests through a local CONNECT proxy (`tunnellingProxyTo`) to a host that does not
+  exist, and `certificates are checked through a proxy unless strict SSL is off` does it to an
+  https server with a self-signed certificate (made by `openssl`; skipped without it). The
+  grammar download (Rust, `release_client` in `crates/sorcerer-core/src/adapters/grammar.rs`)
+  leaves reqwest's own proxy lookup on: `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`/`NO_PROXY` from
+  the environment, no system settings (reqwest is built without default features), and never
+  VS Code's `http.proxy`.
 - **The looks**: `src/scry/looks.ts` is pure: `looksOf(diagnostics, width)` makes one `LineLook`
   (`line`, `type` of `IssueType`, `stale`, `text`) for each line with a `scry` diagnostic, the
   first one given winning as `signs.lua` draws one sign a line; the code is the type, with
