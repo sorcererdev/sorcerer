@@ -7,8 +7,8 @@ it ([The server](#the-server)).
 
 ## Where conjure came from
 
-The engine is olifant's measured step (`src/Olifant/Server/Step.hs` in the olifant repository)
-ported onto sorcerer's layers with no language named. The system prompt in
+The engine is the measured step of olifant (the maintainer's earlier, separate project that
+sorcerer grew from), ported onto sorcerer's layers with no language named. The system prompt in
 `domain/change_prompt.rs` is olifant's `stepSystem` word for word, on one line; the situation's
 layout in `domain/situation.rs` is its `situationText` line by line. The model reads "one small
 step" because that is what was measured; nothing the person sees says "step": the verb is
@@ -75,8 +75,8 @@ Conjure is in five layers (see [Architecture](architecture.md)).
 - `context_choice.rs`: ordering the related files, all of them whole: `Closeness`
   (`UsedByTheUnit`, `Imported`, `BesideAnImport`, `DeclaringAnImport`), `closest_first` (an import
   whose names the unit uses moves up), `mentions_word`. Why a fixed order and not
-  a model's pick: measured in `notes/durandal/conjure-context-choice-report-2026-11-27.md` (Jev
-  picking the files dropped `ports/mod.rs` on the add-port step and said "no change" 6 of 8 times).
+  a model's pick: it was measured, and Jev picking the files dropped `ports/mod.rs` on the
+  add-port step and said "no change" 6 of 8 times.
 - `scry_notes.rs`: conjure's own reading of scry's findings file: `StoredFinding`,
   `StoredFindings` (`Versioned`, version 2), `FindingsRead`, `notes_near`, `ScryNote`.
   `rules.rs`: `rules_text` over `context`, `include` and `[[rule]] text` of `.sorcerer/scry.toml`

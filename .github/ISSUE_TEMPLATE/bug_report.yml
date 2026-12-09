@@ -1,0 +1,83 @@
+name: Bug report
+description: Something does not work, or a finding or change is wrong
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Run the tool's doctor first (`scry doctor`, `conjure doctor`, `spellbook doctor` or
+        `lackey doctor`): it says what to fix for most first-run problems, and the
+        [troubleshooting chapter](https://github.com/sorcererdev/sorcerer/blob/main/book/user/src/troubleshooting.md)
+        has a table of what you see.
+
+        **Run logs and findings hold your code and prompts.** Read what you paste and remove
+        anything you would not show a stranger.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `scry --version`, `conjure --version`, `spellbook --version` and `lackey --version` (the ones you installed).
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and processor
+      placeholder: macOS 15 arm64, Ubuntu 24.04 x86-64, Windows 11 x86-64
+    validations:
+      required: true
+  - type: input
+    id: editor
+    attributes:
+      label: Editor and extension version
+      description: For example VS Code 1.95 with Sorcerer Tools 0.17.1, Neovim 0.10 with sorcerer.nvim, or "command line only".
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed
+      options:
+        - Shell or PowerShell installer
+        - cargo install
+        - Downloaded archive
+        - Built from a checkout
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Model provider
+      options:
+        - Claude Code (claude on PATH)
+        - Anthropic API (ANTHROPIC_API_KEY)
+        - OpenAI-compatible server
+        - None (spellbook only)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor output
+      description: The tool's `doctor` output, run in the project.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Run log (redacted)
+      description: The relevant part of `scry log`, or of `conjure log`. It contains code snippets and prompts; redact before pasting.
+      render: markdown
+  - type: textarea
+    id: config
+    attributes:
+      label: Config
+      description: Your `.sorcerer/config.toml`, if you have one, with anything private removed.
+      render: toml

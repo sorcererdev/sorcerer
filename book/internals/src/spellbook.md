@@ -1,7 +1,7 @@
 # Spellbook
 
 `crates/spellbook/` is the package `sorcerer-spellbook`: the library `spellbook` and the program
-`spellbook`. It comes from olifant, whose `olifant gen` wrote a convention's files from a
+`spellbook`. It comes from olifant (the maintainer's earlier, separate project), whose `olifant gen` wrote a convention's files from a
 generator directory; spellbook keeps olifant's `generator.toml` keys and its error sentences,
 and replaces olifant's tab stops with **holes**: placeholders that parse and say what belongs
 there, so a person, an agent or conjure can fill them.

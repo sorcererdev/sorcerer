@@ -1,31 +1,64 @@
 # Sorcerer
 
-Small tools that read your code alongside you. **scry** reviews what you changed and puts each
-finding on its line. **conjure** writes one small change where you ask, and marks it so you can
-undo it. **spellbook** (conventions as data): generators write every file of a convention, with holes
-that say what belongs there, and rules check that the conventions hold, with fixes.
-**lackey** is a coding agent whose whole interface is your editor: you write in your code, it
-answers there or offers to do it, and works in your buffers when you accept. It runs Claude Code
-(`claude -p`) on your own subscription, so it needs `claude` installed and signed in. They share
-one core and talk through files in `.sorcerer/`.
+Sorcerer is a set of small tools that read your code in your editor and on the command line;
+**start with scry, which reviews your uncommitted change** before you push.
 
-**The user book** has a chapter for each: [Scry](book/user/src/scry.md) (and
+| tool | what it does, in plain words | start here? |
+|---|---|---|
+| **scry** (review) | reads what you changed and puts each problem it can stand behind on its line | yes |
+| **lackey** (editor agent) | a coding agent with no chat: you write a request in your code, it answers or does it there | if you want an agent in your editor |
+| **conjure** (one small edit) | writes one small change where you ask, in your buffer, with an Undo | for one change at a time |
+| **spellbook** (project conventions) | writes every file of a repeated pattern from a template, and checks the pattern holds | if you have repeated file patterns |
+
+They share one core and talk through files in `.sorcerer/`. The tools run on your own Claude
+Code login or Anthropic API key.
+
+**Status:** pre-1.0. Config, output and editor keys may change between releases; see the
+[CHANGELOG](CHANGELOG.md). Lackey is the newest, an early release. Windows, macOS and Linux.
+
+**Languages:** 31 (25 code languages reviewed and conjured in, including Python, Rust,
+TypeScript, JavaScript, Go, Java, C#, C, C++, Kotlin, Swift, Ruby and PHP, and 6 formats
+that get spellbook's rules (and, except JSON, lackey's comments): HTML, CSS, Markdown, YAML, TOML and JSON).
+[Languages](book/user/src/languages.md) has the list and what each tool does in each; any
+other tree-sitter language is [two files away](book/user/src/adding-a-language.md).
+
+**Contents:** [Before you start](#before-you-start) · [Install](#install) ·
+[Get started](#get-started) (on [your own project](#on-your-own-project)) ·
+[Privacy and data](#privacy-and-data) · [In your editor](#in-your-editor) ·
+[What it costs](#what-it-costs) · [When something is wrong](#when-something-is-wrong) ·
+[Feedback](#feedback) · [For contributors](#for-contributors)
+
+**The user book** has a chapter for each tool: [Scry](book/user/src/scry.md) (and
 [in your editor](book/user/src/editor.md)), [Conjure](book/user/src/conjure.md),
-[Spellbook](book/user/src/spellbook.md), [Lackey](book/user/src/lackey.md), plus
+[Lackey](book/user/src/lackey.md), [Spellbook](book/user/src/spellbook.md), plus
 [what Sorcerer is](book/user/src/what-sorcerer-is.md),
-[languages](book/user/src/languages.md) and [configuration](book/user/src/configuration.md). Here to try Lackey? Go to
+[install, upgrade and uninstall](book/user/src/install.md),
+[configuration](book/user/src/configuration.md) and
+[troubleshooting](book/user/src/troubleshooting.md). Here to try Lackey? Go to
 [Get started > Lackey](#lackey), then [its chapter](book/user/src/lackey.md).
 
-**Status:** scry, conjure, spellbook and lackey (the newest, an early release); Windows, macOS and Linux; early (0.3).
+## Before you start
 
-**Languages:** Python, Rust, TypeScript, TSX, JavaScript, Go, Java, C#, Bash and SQL are reviewed
-and conjured in; HTML, CSS, Markdown, YAML, TOML and JSON get spellbook's rules, generators and
-regions and lackey's comments (JSON has no comments, so no regions). [Languages](book/user/src/languages.md) has what each tool does in
-each; any other tree-sitter language is [two files away](book/user/src/adding-a-language.md).
+- **git.** The tools find your project and your changes through it.
+- **A model account:** [Claude Code](https://claude.com/claude-code) signed in (`claude` works
+  in your terminal), or `ANTHROPIC_API_KEY` set. Lackey runs Claude Code itself, so it needs
+  `claude` signed in; an API key alone is not enough for it. On a Claude Code login, sorcerer's work is
+  Claude Code usage and counts against your plan's limits; with an API key, Anthropic bills you.
+- **A free Jev key** from [typesafe.ai](https://typesafe.ai), set as `JEV_API_KEY`. Jev is a
+  hosted service that answers sorcerer's yes-or-no questions: is this finding a nitpick, are
+  these two the same, is this text a request. **Scry does not run without it.** Lackey runs
+  without it but offers only empty function bodies. Conjure uses it only to check code its
+  writer dropped on a retry. Spellbook calls no model and needs no key. What Jev is sent is in
+  [Privacy and data](#privacy-and-data).
+- **A machine we build for:** macOS (Apple silicon or Intel), Linux (x86-64 or arm64, glibc) or
+  Windows (x86-64). There is no musl (Alpine) build and no Windows on Arm build; `cargo install`
+  builds from source elsewhere.
+- **For the editors:** VS Code 1.91 or newer, or Neovim 0.10 or newer.
 
 ## Install
 
-Each tool is one program. Install the ones you want (you can start with just scry).
+Each tool is one program. Install the ones you want (you can start with just scry; the VS Code
+extension runs whichever you installed).
 
 macOS and Linux:
 
@@ -57,15 +90,20 @@ scry --version
 
 If that says "command not found", `~/.local/bin` is not on your PATH yet.
 
+**Upgrade:** run the same install line again (`cargo install --force …` with Rust).
+**Uninstall:** delete the programs, the grammar cache and each project's `.sorcerer/state/`.
+**Behind a proxy or offline:** download the archive yourself and put the program on your PATH.
+The first time a tool meets a language it downloads that language's grammar once from GitHub
+releases and caches it, and compiles it with a C compiler if the download fails. The paths and
+the details are in [Install, upgrade and uninstall](book/user/src/install.md).
+
 ## Get started
 
-You need two things besides the programs, both set up once.
+You need the model account and the Jev key from [Before you start](#before-you-start), set once.
+Put `JEV_API_KEY` in your shell profile (`~/.zshrc`, `~/.bashrc`).
 
-1. **A model account.** Either [Claude Code](https://claude.com/claude-code) on your PATH and
-   signed in (`claude` works in your terminal), or `ANTHROPIC_API_KEY` set. Scry and conjure
-   both use it.
-2. **A Jev key.** Jev is the checker that confirms a finding before scry shows it. Sign up at
-   typesafe.ai (free) and set `JEV_API_KEY` in your shell profile (`~/.zshrc`, `~/.bashrc`).
+The block below needs a Unix shell such as bash or zsh (on Windows, Git Bash or WSL) and a git `user.name` and
+`user.email` (`git config --global user.name …`), or its `git commit` fails.
 
 Then try it on a small project. Make one:
 
@@ -126,6 +164,14 @@ src/cart.py:9  bug  average divides the total by len(prices) - 1 instead of len(
 Your wording and id will differ. When scry has nothing to say it prints nothing. It exits 1 while
 a finding is open, so it works in scripts and hooks.
 
+**No output?** The model can miss a mistake, and a run with nothing to say prints nothing. `scry -v`
+streams what the run did, and `scry log` prints the last run's log: its *Scope* section shows
+which files were looked at. Change the file again and rerun.
+
+Scry creates `.sorcerer/state/` in the project to remember what it found and spent. That folder
+holds its own `.gitignore` (a single `*`), so git never shows it, and scry writes nothing else
+until you add config.
+
 **The everyday commands:**
 
 ```sh
@@ -158,6 +204,23 @@ haiku · $0.000 · 2 s
 
 To get the change into your file, use conjure in an editor (below): it lands in your buffer,
 unsaved, with an Undo.
+
+### On your own project
+
+Do the same in a repository of yours:
+
+```sh
+cd your-repo
+scry doctor                        # every row ok; a row that is not says what to fix
+scry --since main --budget 0.50    # review what your branch changed since it left main
+```
+
+`--budget` is the most this run may spend, in dollars (by default a day's cap of $3.00 holds
+too). On a big branch the run may stop short and say so on stderr:
+`scry: the day's cap stopped 12 units; they wait for the next run` (with `--budget` it says "the
+budget or the day's cap"). A *unit* is a function, method or class: scry reviews one at a time. The units it held back are not lost: run the same command again, with a
+larger `--budget` or the next day, and it reviews only what is left. `scry -v` shows what each run
+did, and `scry cost` what you have spent.
 
 ### Lackey
 
@@ -240,7 +303,7 @@ updating one of those installs Sorcerer Tools, and your settings under the old n
   lackey's offer, `ctrl+m n` asks conjure for the next step, `ctrl+m u` undoes the last change
   (whichever tool made it; again, the one before), and each product has a group (`ctrl+m s` scry, `ctrl+m c` conjure, `ctrl+m b` spellbook,
   `ctrl+m l` lackey); the table is in [Editors](book/user/src/editor.md#keys).
-- **Keys.** VS Code copies the environment of your login shell when it starts. Put
+- **API keys.** VS Code copies the environment of your login shell when it starts. Put
   `JEV_API_KEY` and `ANTHROPIC_API_KEY` in your shell's profile (`~/.zshrc`, `~/.profile`),
   then quit VS Code completely and start it again. Started from a launcher or the Dock, it may
   not see keys set only in a terminal session.
@@ -302,20 +365,53 @@ Sorcerer spends your model account, and keeps its own count.
 
 `scry cost` and `conjure cost` show what was spent, a day a row.
 
+## Privacy and data
+
+Your code stays on your machine except where sorcerer's own code sends it to one of three places:
+
+- **The model you chose:** Claude Code on your login, Anthropic's API, or an
+  OpenAI-compatible server at the address you set. It gets your changed code, your rules and the
+  files it reads (never `.env` files or `.sorcerer/state/`).
+- **Jev, at `api.typesafe.ai`:** short texts, not your repository: for scry, each finding, the
+  code it cites and your project's rules; for lackey, what you wrote and **the whole file** it is
+  in; for conjure, only a retry's dropped code. What Typesafe keeps of it is set by its own terms
+  at [typesafe.ai](https://typesafe.ai).
+  <!-- OWNER: confirm what typesafe.ai keeps of Jev input -->
+- **GitHub:** grammar libraries, and in the VS Code extension, program downloads.
+
+Lackey's agent may also search and fetch the web. A project's own `.sorcerer/config.toml` can set
+a provider's `url` or `runner`; the editor asks you to trust such a project, but **the command
+line does not**, so read a cloned project's config before you run a tool in it
+([trust](book/user/src/scry.md#trust)).
+
+There is no telemetry and no analytics in this repository. Jev is required for scry, so there is
+scry has no offline mode. The run logs under `.sorcerer/state/` hold code snippets and prompts: **redact
+them before you paste one into a public issue.** The details, per tool, are in
+[Privacy and data](book/user/src/what-sorcerer-is.md#privacy-and-data).
+
 ## When something is wrong
+
+Start with the doctor: `scry doctor`, `conjure doctor`, `spellbook doctor` or `lackey doctor`.
+Each prints a row for each thing the tool needs and says what to do about a row that is not `ok`;
+run it in the terminal you start your editor from. The
+[troubleshooting chapter](book/user/src/troubleshooting.md) has a table of what you see, what it
+means and the fix, including Claude Code not signed in, a missing or refused Jev key, a grammar
+that will not download, and a review the day's cap cut short. In short:
 
 - **`lackey doctor`** checks `claude`, the model provider, `JEV_API_KEY`, its config and the
   trust; a `warn` row means lackey runs but does less.
-- **`scry doctor` / `conjure doctor`** check git, your keys, the model, the languages and the
-  trust, one row each, and say what to do about a row that is not `ok`.
 - **The editor shows nothing.** Run the doctor in the same terminal you start the editor from;
   then check that the editor can find the program and the keys (the VS Code and Neovim notes
   above).
 - **Run logs.** Every review writes a Markdown log to `.sorcerer/state/scry/runs/` in the
   project: what it looked at, what it asked, what it spent. `scry log` prints the latest;
-  `conjure log` shows the last changes the editor recorded.
-- **Still stuck?** Open an issue at https://github.com/sorcererdev/sorcerer/issues with the
-  doctor's output and the run log.
+  `conjure log` shows the last changes the editor recorded. They contain code.
+
+## Feedback
+
+Issues are the channel: [bug reports and first-run feedback](https://github.com/sorcererdev/sorcerer/issues/new/choose)
+both have a form. Include the doctor's output; for the run log, read it first and redact code you
+would not show a stranger. Security problems: see [SECURITY.md](SECURITY.md).
 
 ## For contributors
 
@@ -329,4 +425,5 @@ in Python and Rust (`corpus/scry/`).
 
 ## License
 
-Apache-2.0. Contributions carry a DCO sign-off; see `CONTRIBUTING.md`.
+Apache-2.0. Contributions carry a DCO sign-off; see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md).
