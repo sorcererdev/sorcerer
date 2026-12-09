@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Docs for newcomers: what you need before you install (accounts, platforms, Jev), a privacy and data section, upgrade, uninstall and offline notes, a troubleshooting chapter, running scry on your own project, issue forms, a security policy and a fuller CONTRIBUTING.
+
 ## 0.17.1 — 2026-12-07
 
 The VS Code extension is renamed **Sorcerer Tools** (`sorcererdev.sorcerer-tools`).
