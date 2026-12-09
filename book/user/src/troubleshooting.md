@@ -10,6 +10,7 @@ table below is a symptom, what it means, and the fix.
 | you see | it means | do this |
 |---|---|---|
 | `command not found: scry` | the installer put the program in `~/.local/bin`, which is not on your PATH yet | open a new terminal or run the `source` line the installer printed; or add `~/.local/bin` to PATH |
+| `no project at <folder>: no .sorcerer/ directory and no git repository above it; run git init or create .sorcerer/ there` | the tool looks for the project's root: this folder or the nearest one above it with a `.sorcerer/` (else a git repository), and found neither | run it inside your project, or make the folder one: `git init`, or `mkdir .sorcerer` |
 | `provider FAIL no model provider: put claude on PATH or set ANTHROPIC_API_KEY` | sorcerer found no model | install Claude Code and run `claude` once to sign in, or set `ANTHROPIC_API_KEY` |
 | `…exited exit status: 1 with no JSON reply: Not logged in` | `claude` is on your PATH but not signed in | run `claude` in a terminal and log in; then try again |
 | `jev: no key; set JEV_API_KEY` (`scry doctor`: `jev FAIL`; `lackey doctor`: `jev warn`) | no Jev key in the environment | sign up (free) at [typesafe.ai](https://typesafe.ai) and put `export JEV_API_KEY=…` in your shell profile; open a new terminal. In an editor, quit it completely and start it again, since it reads the keys from the environment it started in |

@@ -8,7 +8,7 @@ pub enum Error {
     Config { file: PathBuf, why: String },
     #[error("unknown key `{key}` in [{table}]")]
     UnknownKey { table: String, key: String },
-    #[error("no project at {}: no .sorcerer/ directory and no git repository above it", from.display())]
+    #[error("no project at {}: no .sorcerer/ directory and no git repository above it; run git init or create .sorcerer/ there", from.display())]
     NoProject { from: PathBuf },
     #[error("language {name}: {why}")]
     Language { name: String, why: String },
