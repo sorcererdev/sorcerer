@@ -199,6 +199,9 @@ jobs:
       - name: cargo install from crates.io
         shell: bash
         run: |
+          # `shell: bash` runs with -e and pipefail: without this, a failed install ends the
+          # step before its log is read, and nothing is tried again
+          set +e
           for attempt in 1 2 3 4 5; do
             cargo install --locked sorcerer-scry --version "$VERSION" 2>&1 | tee "$RUNNER_TEMP/install.log"
             status=${PIPESTATUS[0]}
