@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { LanguageClient, type LanguageClientOptions, type ServerOptions, State } from 'vscode-languageclient/node';
 import { assetUrl, install, releaseBase, releaseSize, targetFor } from '../shared/download';
+import { currentProxySources } from '../shared/proxySources';
 import { registerConjuredMarks } from './conjuredMarks';
 import { Working } from '../shared/inline';
 import { registerKeys } from './keyActions';
@@ -118,7 +119,7 @@ async function offered(version: string, storage: string): Promise<{ ending: Offe
   }
   let size: number | undefined;
   try {
-    size = await releaseSize(assetUrl(releaseBase('conjure', process.env), 'conjure', version, target));
+    size = await releaseSize(assetUrl(releaseBase('conjure', process.env), 'conjure', version, target), currentProxySources());
   } catch (err) {
     void vscode.window.showWarningMessage(unreachableText(version, err));
     return { ending: 'unreachable' };
@@ -144,7 +145,7 @@ async function downloaded(version: string, target: string, storage: string): Pro
   try {
     return await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Downloading conjure ${version}` },
-      () => install(releaseBase('conjure', process.env), 'conjure', version, target, storage),
+      () => install(releaseBase('conjure', process.env), 'conjure', version, target, storage, currentProxySources()),
     );
   } catch (err) {
     void vscode.window.showErrorMessage(`conjure was not installed: ${errorText(err)}. ${installText()}`);

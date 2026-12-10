@@ -33,8 +33,10 @@ fn no_sorcerer_dir_and_no_git_is_one_sentence() {
     let d = tempfile::TempDir::new().unwrap();
     let e = Project::open(d.path()).unwrap_err();
     assert!(
-        e.to_string()
-            .contains("no .sorcerer/ directory and no git repository"),
+        e.to_string().contains(
+            "no .sorcerer/ directory and no git repository above it; \
+             run git init or create .sorcerer/ in the project's top folder"
+        ),
         "{e}"
     );
 }

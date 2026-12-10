@@ -129,8 +129,18 @@ The files:
   through the publisher's management page, Open VSX through an issue on
   `EclipseFdn/open-vsx.org`), and Open VSX alone `sorcererdev.sorcerer` too. Once both show it, the stubs can leave `editors/vscode/retired/`,
   and the workflow stops publishing them by itself.
-- **`.github/workflows/smoke.yml`**: run by hand after a release (Actions, smoke, with the
-  version). On a bare `ubuntu:24.04` container it installs with the README's shell line,
+- **`.github/workflows/smoke.yml`**: runs by itself when a Release run for a tag ends
+  (`workflow_run` on `Release`, `types: [completed]`, any conclusion but cancelled), and by hand
+  (Actions, smoke, with the version). Not `release: published`: the release is published with
+  the Release run's `GITHUB_TOKEN`, and an event that token causes starts no other workflow. Its
+  `version` job takes the input, or the tag the Release run was for
+  (`github.event.workflow_run.head_branch`, `v0.17.1` → `0.17.1`), both read through `env`;
+  it passes over a prerelease's tag (the README's lines install the latest release), refuses a
+  prerelease given by hand, and refuses anything but digits and dots
+  (`^[0-9]+\.[0-9]+\.[0-9]+$`). A Release run for a pull request is passed over. Every other job
+  needs it and reads the version as `VERSION` from `env`, never pasted into a script. A Release run that failed in a
+  publish job still smokes, since its release is out; one that failed before publishing fails
+  the version checks, which install the previous release. On a bare `ubuntu:24.04` container it installs with the README's shell line,
   installs conjure, spellbook and lackey with their lines too, checks that no `cc` and no `cargo` are there and that `scry --version`, `conjure --version`, `spellbook --version` and `lackey --version` are the version (no lackey task runs: it needs a signed-in `claude`), and
   runs `scripts/smoke-review`: the bistro demo with case b01's planted bug and a TypeScript
   corner (`corpus/languages/typescript/base` under `web/`) and a Ruby one
@@ -139,7 +149,21 @@ The files:
   where doctor's languages row must name `typescript` and `ruby` as `downloaded`, no grammar may say
   `built with`, and `scry` must exit 1. On
   `windows-latest` it installs the four with the PowerShell lines, checks their versions and runs `scry doctor` on the bistro
-  demo with the same two corners, under the same checks of the languages row.
+  demo with the same two corners, under the same checks of the languages row. On `macos-14`
+  (Apple silicon) it installs the four with the shell lines, checks their versions and runs
+  `scripts/smoke-review --doctor-only`: the same project and doctor checks, stopping before the
+  review, so no model is called. `registries` runs `scripts/smoke-registries <version>`: the
+  version must be listed by the VS Code Marketplace (`sorcererdev.sorcerer-tools`, through the
+  gallery's `extensionquery` API), Open VSX (`api/sorcererdev/sorcerer-tools/<version>`) and
+  crates.io (`sorcerer-scry`, `sorcerer-conjure`, `sorcerer-spellbook`, `sorcerer-lackey`). The
+  publish jobs are the Release run's own post-announce jobs, so they have ended, but the
+  Marketplace lists a version only once it has scanned it and a registry can lag its publish by
+  minutes, so each is asked every minute for at most 30 minutes (`SMOKE_WAIT_MINUTES`), then the job
+  fails naming each one missing; `scripts/smoke-registries-test` runs it over stand-ins for
+  `curl`, `sleep` and `date` (CI runs it). `cargo-install`, once `registries` passed, runs
+  `cargo install --locked sorcerer-scry --version <version>` on `ubuntu-latest` and checks
+  `scry --version`; crates.io's index can trail the API `registries` asked, so a `could not
+  find` is tried again a minute later, at most five times, under a 30-minute job limit.
 
 A rehearsal without a tag: `dist plan` lists every file; `dist build --artifacts=local
 --target <this machine>` builds this machine's archive in `target/distrib/`.
@@ -179,6 +203,20 @@ three hours). So `host`'s "Create GitHub Release" runs `scripts/publish-github-r
 5. with every file on it, `gh release edit --draft=false`, with `--latest` unless it is a
    prerelease, since the README's install lines download from the latest release.
 
+**The notes open with an Install block.** The draft is made with dist's announcement
+(`announcement_github_body`, the CHANGELOG section) behind a fixed block, `install_text` in
+`scripts/publish-github-release` (`notes_with_install_block`): the README's four shell and four
+PowerShell installer lines, links to the README's Install and to `book/user/src/install.md`, a
+line saying the `.so`, `.dylib` and `.dll` files are grammar libraries the tools fetch by
+themselves, and one saying `sorcerer-tools-<version>.vsix` is the VS Code extension, best
+installed from the Marketplace or Open VSX. The block lives in the script, not in
+`release.yml`, so `dist generate` (`scripts/release-workflow`) cannot lose it.
+A prerelease's notes add a line after it (`prerelease_text`): the lines install the latest
+release, not this one. `scripts/publish-github-release-test` checks the notes open with it, end
+with dist's text, that each installer line is a line of `README.md` word for word and each of the
+README's installer lines is in the block: change the README's lines and the test says to change
+the block too. A draft taken up by a re-run keeps the notes it was made with.
+
 About 360 files two seconds apart take 12 to 20 minutes. GitHub does not publish its exact
 limits for release uploads; the pacing is the one that worked by hand for 0.16.3.
 
@@ -190,7 +228,8 @@ the release by hand from the run's files:
    `announcement_title` in `dist-manifest.json`.
 2. `gh release create v<version> --verify-tag --draft --title … --notes-file …` (or keep the
    draft the job left), then `gh release upload` the files one at a time, a second or two
-   apart, retrying a refused one after two minutes.
+   apart, retrying a refused one after two minutes. Put the Install block first in the notes
+   file (copy it from `install_text` in `scripts/publish-github-release`).
 3. Once every file is on it, `gh release edit v<version> --draft=false --latest`.
 4. `announce` and the publish jobs were skipped, so run them by hand:
    `gh workflow run publish-crates.yml -f tag=v<version>` and

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { ExecuteCommandRequest, LanguageClient, type LanguageClientOptions, type ServerOptions, ShowMessageNotification } from 'vscode-languageclient/node';
 import { registerCheck } from './checkCommand';
 import { assetUrl, install, releaseBase, releaseSize, targetFor } from '../shared/download';
+import { currentProxySources } from '../shared/proxySources';
 import { holeDecoration, placeholderLook, registerHoleMarks } from './holeMarks';
 import { type GenerateTestApi, GenerateWindow } from './generatePanel';
 import { holeStatus } from './holeSession';
@@ -199,7 +200,7 @@ async function offered(version: string, storage: string): Promise<{ ending: Offe
   }
   let size: number | undefined;
   try {
-    size = await releaseSize(assetUrl(releaseBase('spellbook', process.env), 'spellbook', version, target));
+    size = await releaseSize(assetUrl(releaseBase('spellbook', process.env), 'spellbook', version, target), currentProxySources());
   } catch (err) {
     void vscode.window.showWarningMessage(unreachableText(version, err));
     return { ending: 'unreachable' };
@@ -225,7 +226,7 @@ async function downloaded(version: string, target: string, storage: string): Pro
   try {
     return await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: `Downloading spellbook ${version}` },
-      () => install(releaseBase('spellbook', process.env), 'spellbook', version, target, storage),
+      () => install(releaseBase('spellbook', process.env), 'spellbook', version, target, storage, currentProxySources()),
     );
   } catch (err) {
     void vscode.window.showErrorMessage(`spellbook was not installed: ${errorText(err)}. ${installText()}`);

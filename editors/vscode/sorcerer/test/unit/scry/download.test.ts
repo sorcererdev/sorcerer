@@ -2,16 +2,20 @@ import * as assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, accessSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
-import { type AddressInfo } from 'node:net';
+import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import { type AddressInfo, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { assetFor, assetUrl, binDir, bodyUpTo, install, releaseBase, releaseSize, sumOf, tarProgram, targetFor } from '../../../src/shared/download';
+import { type ProxySources } from '../../../src/shared/proxy';
 
 const EXE = process.platform === 'win32' ? 'scry.exe' : 'scry';
 const TARGET = 'x86_64-unknown-linux-gnu';
 const ASSET = `sorcerer-scry-${TARGET}.tar.gz`;
+// no proxy set anywhere: every request goes direct to the local server
+const DIRECT: ProxySources = { proxying: 'extension', proxySetting: '', certificates: 'checked', noProxySetting: [], env: {} };
 
 test('targets_for_the_five_platforms', () => {
   assert.equal(targetFor('darwin', 'arm64'), 'aarch64-apple-darwin');
@@ -59,7 +63,7 @@ test('sum_reads_cargo_dists_format', () => {
 });
 
 // A release served from memory: path -> body.
-const servers: Server[] = [];
+const servers: { close(): unknown }[] = [];
 after(() => servers.forEach(s => s.close()));
 
 async function serve(files: Record<string, Buffer | string>): Promise<string> {
@@ -110,7 +114,7 @@ test('a_mismatched_sum_deletes_and_says_so', async () => {
   const archive = archiveWith('#!/bin/sh\necho hi\n');
   const base = await serve({ [`/v0.1.0/${ASSET}`]: archive, [`/v0.1.0/${ASSET}.sha256`]: `${'0'.repeat(64)}  ${ASSET}\n` });
   const storage = scratch();
-  await assert.rejects(install(base, 'scry', '0.1.0', TARGET, storage),
+  await assert.rejects(install(base, 'scry', '0.1.0', TARGET, storage, DIRECT),
     { message: "the download's checksum did not match; nothing was installed" });
   assert.ok(!existsSync(join(binDir(storage, '0.1.0'), EXE)), 'no binary');
   const left = existsSync(join(storage, 'bin')) ? readdirSync(join(storage, 'bin')) : [];
@@ -124,7 +128,7 @@ test('conjure_is_downloaded_and_unpacked_under_its_own_name', async () => {
   const archive = archiveWith('conjure body', asset, {}, false, conjure);
   const base = await serve({ [`/v0.1.0/${asset}`]: archive, [`/v0.1.0/${asset}.sha256`]: `${sha256(archive)}  ${asset}\n` });
   const storage = scratch();
-  const binary = await install(base, 'conjure', '0.1.0', TARGET, storage);
+  const binary = await install(base, 'conjure', '0.1.0', TARGET, storage, DIRECT);
   assert.equal(binary, join(binDir(storage, '0.1.0'), conjure));
   assert.equal(readFileSync(binary, 'utf8'), 'conjure body');
   rmSync(storage, { recursive: true, force: true });
@@ -133,7 +137,7 @@ test('conjure_is_downloaded_and_unpacked_under_its_own_name', async () => {
 test('a missing release says which file was not found', async () => {
   const base = await serve({});
   const storage = scratch();
-  await assert.rejects(install(base, 'scry', '9.9.9', TARGET, storage), /HTTP 404/);
+  await assert.rejects(install(base, 'scry', '9.9.9', TARGET, storage, DIRECT), /HTTP 404/);
   rmSync(storage, { recursive: true, force: true });
 });
 
@@ -146,7 +150,7 @@ test('a_matching_download_unpacks_and_is_executable', async () => {
   const twoHoursAgo = new Date(Date.now() - 2 * 3600_000);
   utimesSync(join(storage, 'bin', '.download-old'), twoHoursAgo, twoHoursAgo);
   const base = await serve({ [`/v0.1.0/${ASSET}`]: archive, [`/v0.1.0/${ASSET}.sha256`]: `${sha256(archive)}  ${ASSET}\n` });
-  const binary = await install(base, 'scry', '0.1.0', TARGET, storage);
+  const binary = await install(base, 'scry', '0.1.0', TARGET, storage, DIRECT);
   assert.equal(binary, join(binDir(storage, '0.1.0'), EXE));
   assert.equal(readFileSync(binary, 'utf8'), '#!/bin/sh\necho hi\n');
   if (process.platform !== 'win32') accessSync(binary, constants.X_OK);
@@ -156,8 +160,8 @@ test('a_matching_download_unpacks_and_is_executable', async () => {
 
 test('the size is asked for without a download; a missing release has none', async () => {
   const base = await serve({ [`/v0.1.0/${ASSET}`]: Buffer.alloc(12_345_678) });
-  assert.equal(await releaseSize(assetUrl(base, 'scry', '0.1.0', TARGET)), 12_345_678);
-  assert.equal(await releaseSize(assetUrl(base, 'scry', '9.9.9', TARGET)), undefined);
+  assert.equal(await releaseSize(assetUrl(base, 'scry', '0.1.0', TARGET), DIRECT), 12_345_678);
+  assert.equal(await releaseSize(assetUrl(base, 'scry', '9.9.9', TARGET), DIRECT), undefined);
 });
 
 test('the size check fails, not "no release", on a server error', async () => {
@@ -165,13 +169,88 @@ test('the size check fails, not "no release", on a server error', async () => {
   servers.push(server);
   await new Promise<void>(res => server.listen(0, '127.0.0.1', res));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  await assert.rejects(releaseSize(assetUrl(base, 'scry', '0.1.0', TARGET)), /HTTP 503/);
+  await assert.rejects(releaseSize(assetUrl(base, 'scry', '0.1.0', TARGET), DIRECT), /HTTP 503/);
 });
+
+test('a chosen proxy carries the size check and the download', async () => {
+  const archive = archiveWith('#!/bin/sh\necho hi\n');
+  const release = await serve({ [`/v0.1.0/${ASSET}`]: archive, [`/v0.1.0/${ASSET}.sha256`]: `${sha256(archive)}  ${ASSET}\n` });
+  const { url: proxy, asked } = await tunnellingProxyTo(release);
+  // the release's host does not exist: only the proxy can reach it
+  const base = 'http://release.invalid';
+  const throughProxy: ProxySources = { ...DIRECT, env: { HTTP_PROXY: proxy } };
+  const storage = scratch();
+  assert.equal(await releaseSize(assetUrl(base, 'scry', '0.1.0', TARGET), throughProxy), archive.length);
+  const binary = await install(base, 'scry', '0.1.0', TARGET, storage, throughProxy);
+  assert.equal(readFileSync(binary, 'utf8'), '#!/bin/sh\necho hi\n');
+  assert.ok(asked.length >= 1 && asked.every(target => target === 'release.invalid:80'), `asked for ${asked.join(', ')}`);
+  rmSync(storage, { recursive: true, force: true });
+});
+
+// a release served over https with a certificate nobody vouches for, reached through the proxy:
+// refused while certificates are checked (the default), taken only when `http.proxyStrictSSL` is
+// false. openssl makes the certificate; a machine without it skips the test.
+test('certificates are checked through a proxy unless strict SSL is off', { skip: !hasOpenssl() }, async () => {
+  const release = await servedOverHttps({ [`/v0.1.0/${ASSET}`]: Buffer.alloc(1234) });
+  const { url: proxy } = await tunnellingProxyTo(release);
+  const url = assetUrl('https://release.invalid', 'scry', '0.1.0', TARGET);
+  const checked: ProxySources = { ...DIRECT, env: { HTTPS_PROXY: proxy } };
+  await assert.rejects(releaseSize(url, checked), (err: Error) => /certificate|self.signed/i.test(`${err.message} ${String(err.cause)}`));
+  assert.equal(await releaseSize(url, { ...checked, certificates: 'unchecked' }), 1234);
+});
+
+function hasOpenssl(): boolean {
+  try {
+    execFileSync('openssl', ['version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// servedOverHttps serves files over https on 127.0.0.1 with a self-signed certificate for
+// release.invalid, made by openssl for this test.
+async function servedOverHttps(files: Record<string, Buffer | string>): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), 'scry-tls-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=release.invalid',
+    '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stdio: 'ignore' });
+  const server = createHttpsServer({ key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) }, (req, res) => {
+    const body = files[req.url ?? ''];
+    if (body === undefined) res.writeHead(404).end();
+    else res.writeHead(200, { 'content-length': Buffer.byteLength(body) }).end(body);
+  });
+  rmSync(dir, { recursive: true, force: true });
+  servers.push(server);
+  await new Promise<void>(res => server.listen(0, '127.0.0.1', res));
+  return `https://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+// tunnellingProxyTo is a local proxy that answers every CONNECT by joining the client to the
+// server at `to`, whatever host was asked for, and records each host asked for.
+async function tunnellingProxyTo(to: string): Promise<{ url: string; asked: string[] }> {
+  const asked: string[] = [];
+  const target = new URL(to);
+  const proxy = createServer();
+  proxy.on('connect', (req, client, head) => {
+    asked.push(req.url ?? '');
+    const upstream = connect(Number(target.port), target.hostname, () => {
+      client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      upstream.write(head);
+      upstream.pipe(client);
+      client.pipe(upstream);
+    });
+    upstream.on('error', () => client.destroy());
+    client.on('error', () => upstream.destroy());
+  });
+  servers.push(proxy);
+  await new Promise<void>(res => proxy.listen(0, '127.0.0.1', res));
+  return { url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, asked };
+}
 
 async function installed(asset: string, target: string, archive: Buffer): Promise<{ storage: string; result: Promise<string> }> {
   const storage = scratch();
   const base = await serve({ [`/v0.1.0/${asset}`]: archive, [`/v0.1.0/${asset}.sha256`]: `${sha256(archive)} *${asset}\n` });
-  return { storage, result: install(base, 'scry', '0.1.0', target, storage) };
+  return { storage, result: install(base, 'scry', '0.1.0', target, storage, DIRECT) };
 }
 
 // GNU tar (Linux) writes no .zip; the Windows CI job unpacks a real one end to end

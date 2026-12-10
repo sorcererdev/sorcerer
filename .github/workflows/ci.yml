@@ -85,6 +85,8 @@ jobs:
       - if: matrix.os == 'ubuntu-latest'
         run: bash scripts/publish-github-release-test
       - if: matrix.os == 'ubuntu-latest'
+        run: bash scripts/smoke-registries-test
+      - if: matrix.os == 'ubuntu-latest'
         run: cargo publish --workspace --dry-run
       - if: matrix.os == 'ubuntu-latest'
         uses: taiki-e/install-action@v2

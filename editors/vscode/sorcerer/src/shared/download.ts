@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { fetch as fetchThroughProxy, ProxyAgent } from 'undici';
+import { proxyFor, type ProxySources } from './proxy';
 
 // The download of a product's (scry's, conjure's, spellbook's, lackey's) own release: which
 // archive fits this machine, fetching it and its sum, and unpacking the checked binary into the
@@ -83,9 +85,10 @@ const STALE_SCRATCH_MS = 3_600_000;
 //    binary into place, make it executable, and clear the scratch directory whatever happened;
 // 4. remove other versions' binaries, which this extension version never runs, and scratch
 //    directories a killed VS Code left.
-export async function install(base: string, product: string, version: string, target: string, storage: string): Promise<string> {
+// Both fetches are sent the way proxyFor says for `proxies` (see answered).
+export async function install(base: string, product: string, version: string, target: string, storage: string, proxies: ProxySources): Promise<string> {
   const url = assetUrl(base, product, version, target);
-  const [archive, sumText] = await Promise.all([fetched(url, MAX_ARCHIVE_BYTES), fetched(`${url}.sha256`, 4096)]);
+  const [archive, sumText] = await Promise.all([fetched(url, MAX_ARCHIVE_BYTES, proxies), fetched(`${url}.sha256`, 4096, proxies)]);
   if (sumOf(sumText.toString('utf8')) !== createHash('sha256').update(archive).digest('hex')) {
     throw new Error("the download's checksum did not match; nothing was installed");
   }
@@ -102,12 +105,14 @@ export async function install(base: string, product: string, version: string, ta
 
 // releaseSize asks for a version's archive without downloading it: its size in bytes (0 when
 // the server does not say), or undefined when the release has no such file (HTTP 404 or 410:
-// no release for this version, say). Any other answer, and a network failure, is an error.
-export async function releaseSize(url: string): Promise<number | undefined> {
-  const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(30_000) });
-  if (response.status === 404 || response.status === 410) return undefined;
-  if (!response.ok) throw new Error(`HTTP ${response.status} from ${url}`);
-  return Number(response.headers.get('content-length') ?? 0);
+// no release for this version, say). Any other answer, and a network failure, is an error. The
+// request is sent the way proxyFor says for `proxies` (see answered).
+export async function releaseSize(url: string, proxies: ProxySources): Promise<number | undefined> {
+  return answered(url, { method: 'HEAD', signal: AbortSignal.timeout(30_000) }, proxies, async (response) => {
+    if (response.status === 404 || response.status === 410) return undefined;
+    if (!response.ok) throw new Error(`HTTP ${response.status} from ${url}`);
+    return Number(response.headers.get('content-length') ?? 0);
+  });
 }
 
 // bodyUpTo reads a response's body, refusing one longer than max bytes as it arrives, so a
@@ -128,10 +133,39 @@ export async function bodyUpTo(response: Response, max: number, what: string): P
 
 // fetched is the body of a URL (at most max bytes), or an error naming the URL and the HTTP
 // status.
-async function fetched(url: string, max: number): Promise<Buffer> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(300_000) });
-  if (!response.ok) throw new Error(`could not download ${url}: HTTP ${response.status}`);
-  return bodyUpTo(response, max, url);
+async function fetched(url: string, max: number, proxies: ProxySources): Promise<Buffer> {
+  return answered(url, { signal: AbortSignal.timeout(300_000) }, proxies, async (response) => {
+    if (!response.ok) throw new Error(`could not download ${url}: HTTP ${response.status}`);
+    return bodyUpTo(response, max, url);
+  });
+}
+
+// answered sends a request and hands its response to `read`, the way proxyFor says:
+// - 'global' uses Node's global fetch, which VS Code 1.96 and later send through the proxy they
+//   find themselves (their `http.fetchAdditionalSupport`), and older versions send direct;
+// - 'unsupported' does the same, and says in the log that the proxy was not used;
+// - 'through' uses the bundled undici's own fetch with a ProxyAgent, closed once `read` is done.
+// The proxy is chosen for `url` alone: a redirect (GitHub sends downloads on to
+// objects.githubusercontent.com) goes the same way, whatever NO_PROXY says of its host.
+async function answered<T>(url: string, init: { method?: string; signal: AbortSignal }, proxies: ProxySources, read: (response: Response) => Promise<T>): Promise<T> {
+  const choice = proxyFor(url, proxies);
+  if (choice.route !== 'through') {
+    if (choice.route === 'unsupported') console.warn(unsupportedProxyText(choice.url));
+    return read(await fetch(url, init));
+  }
+  const tls = { rejectUnauthorized: choice.certificates === 'checked' };
+  const dispatcher = new ProxyAgent({ uri: choice.url, requestTls: tls, proxyTls: tls });
+  try {
+    // the bundled undici is a copy of its own, apart from the one inside Node; its Response has
+    // the same shape, only declared apart
+    return await read((await fetchThroughProxy(url, { ...init, dispatcher })) as unknown as Response);
+  } finally {
+    await dispatcher.destroy();
+  }
+}
+
+function unsupportedProxyText(url: string): string {
+  return `Sorcerer: the proxy ${url.replace(/\/\/[^@/]*@/, '//')} is not http or https, so the download does not use it`;
 }
 
 // unpacked writes a checked archive into scratch, unpacks it there, and moves the binary to

@@ -26,12 +26,13 @@ like: a config format such as TOML, a markup language such as Markdown) still ha
 files out (`no units` in the run log) and conjure does not run in them, and neither loads its
 grammar, so editing a README costs nothing and downloads nothing.
 
-The grammars of the languages sorcerer ships come prebuilt: the first time scry needs one, it
-downloads the file for your platform from the release of your scry's version on GitHub,
-checks its SHA-256 against the release's checksum, and keeps it in your cache. If that cannot
-work (offline, behind a proxy, or a scry built from source whose version has no release), it
-compiles the grammar instead, as below. With no C compiler either, scry says why the download
-failed and what to install:
+The grammars of the languages sorcerer ships come prebuilt: the first time any of the four tools
+(scry, conjure, spellbook or lackey) needs one, it downloads the file for your platform from the
+release of its own version on GitHub, checks its SHA-256 against the release's checksum, and
+keeps it in the cache the four share, so the others find it there. If that cannot work
+(offline, behind a proxy that `HTTPS_PROXY` does not name, or a tool built from source whose
+version has no release), it compiles the grammar instead, as below. With no C compiler either,
+the tool says why the download failed and what to install:
 `couldn't download the python grammar (no release for 0.1.0); install a C compiler: xcode-select --install`.
 
 A grammar of your project's own is always compiled on your machine, so you need a C compiler

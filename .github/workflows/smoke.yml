@@ -1,12 +1,29 @@
 # After a release: install it the way the README says, on machines with nothing else, and see
-# it work. Run by hand (Actions → smoke → Run workflow, with the version just released).
+# it work. Runs by itself when a Release run for a tag ends (a cancelled one excepted), and by
+# hand (Actions → smoke → Run workflow, with the version).
 #
+# Why workflow_run: the release is published with the Release run's GITHUB_TOKEN, and an event
+# that token causes (`release: published`) starts no other workflow. A Release run for a pull
+# request publishes nothing and is passed over; so is a prerelease's tag, since the README's lines
+# install the latest release (a prerelease given by hand is refused). The version must be digits
+# and dots, and reaches the scripts only through `env`. A Release run that failed part way still smokes: its release may be
+# out (a failed registry publish comes after it), and if it is not, the version check says so.
+#
+# version: the version, from the input or from the tag the Release run was for (v0.17.1 → 0.17.1).
 # linux: a bare ubuntu:24.04 container (no Rust, no C compiler); the README's shell lines (scry, conjure, spellbook and
 #   lackey; the last three get `--version`, no live call: lackey needs a signed-in claude); one
 #   live review of the bistro demo with a planted bug (scripts/smoke-review, at most $0.20).
 # windows: the README's PowerShell lines; `scry doctor` on the bistro demo with a TypeScript
 #   corner and a Ruby one (corpus/languages/typescript/base, corpus/languages/ruby/base); no live review.
-# Both check that every grammar was downloaded, not compiled, typescript's and ruby's among them.
+# macos: macos-14 (Apple silicon); the README's shell lines, the four `--version`s and the same
+#   doctor (scripts/smoke-review --doctor-only); no live review.
+# All three check that every grammar was downloaded, not compiled, typescript's and ruby's among them.
+# registries: the version is on the VS Code Marketplace and Open VSX (sorcererdev.sorcerer-tools)
+#   and crates.io (the four tools), asked each minute for at most 30 minutes: the Marketplace
+#   lists a version only once it has scanned it (scripts/smoke-registries).
+# cargo-install: once crates.io has it, `cargo install --locked sorcerer-scry` of the version builds
+#   and says its version; a "could not find" (the index behind the API) is tried again, a minute
+#   apart, at most five times.
 name: smoke
 on:
   workflow_dispatch:
@@ -15,13 +32,47 @@ on:
         description: "the version just released, such as 0.1.0"
         required: true
         type: string
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
 jobs:
+  version:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion != 'cancelled')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        shell: bash
+        env:
+          INPUT: ${{ inputs.version }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          version=${INPUT:-${TAG#v}}
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
+            if [ -n "$INPUT" ]; then
+              echo "::error::$version is a prerelease; the README's lines install the latest release, so it cannot be smoked"
+              exit 1
+            fi
+            echo "::notice::$version is a prerelease; the README's lines install the latest release, so there is nothing to smoke"
+            exit 0
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the version must be digits and dots, such as 0.17.1 (input and tag as given are not repeated here)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
   linux:
+    needs: version
+    if: needs.version.outputs.version != ''
     runs-on: ubuntu-latest
     container: ubuntu:24.04
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates git
       - uses: actions/checkout@v4
@@ -42,18 +93,21 @@ jobs:
       - name: the version asked for
         shell: bash
         run: |
-          test "$(scry --version)" = "scry ${{ inputs.version }}"
-          test "$(conjure --version)" = "conjure ${{ inputs.version }}"
-          test "$(spellbook --version)" = "spellbook ${{ inputs.version }}"
-          test "$(lackey --version)" = "lackey ${{ inputs.version }}"
+          test "$(scry --version)" = "scry $VERSION"
+          test "$(conjure --version)" = "conjure $VERSION"
+          test "$(spellbook --version)" = "spellbook $VERSION"
+          test "$(lackey --version)" = "lackey $VERSION"
       - name: one live review
         shell: bash
         run: scripts/smoke-review
   windows:
+    needs: version
+    if: needs.version.outputs.version != ''
     runs-on: windows-latest
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - name: install with the README's line
@@ -68,13 +122,13 @@ jobs:
         shell: pwsh
         run: |
           $version = scry --version
-          if ($version -ne "scry ${{ inputs.version }}") { throw "scry --version says $version" }
+          if ($version -ne "scry $env:VERSION") { throw "scry --version says $version" }
           $conjure = conjure --version
-          if ($conjure -ne "conjure ${{ inputs.version }}") { throw "conjure --version says $conjure" }
+          if ($conjure -ne "conjure $env:VERSION") { throw "conjure --version says $conjure" }
           $spellbook = spellbook --version
-          if ($spellbook -ne "spellbook ${{ inputs.version }}") { throw "spellbook --version says $spellbook" }
+          if ($spellbook -ne "spellbook $env:VERSION") { throw "spellbook --version says $spellbook" }
           $lackey = lackey --version
-          if ($lackey -ne "lackey ${{ inputs.version }}") { throw "lackey --version says $lackey" }
+          if ($lackey -ne "lackey $env:VERSION") { throw "lackey --version says $lackey" }
       - name: doctor on the bistro demo
         shell: pwsh
         run: |
@@ -93,3 +147,68 @@ jobs:
           if (-not ($doctor | Select-String -Pattern '^languages +ok .*typescript.*downloaded')) { throw "the languages row does not name typescript as downloaded" }
           if (-not ($doctor | Select-String -Pattern '^languages +ok .*ruby.*downloaded')) { throw "the languages row does not name ruby as downloaded" }
           if ($doctor | Select-String -Pattern '^languages .*built with') { throw "a grammar was built, not downloaded" }
+  macos:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: macos-14
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: install with the README's line
+        shell: bash
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-scry-installer.sh | sh
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-conjure-installer.sh | sh
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-spellbook-installer.sh | sh
+          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/sorcererdev/sorcerer/releases/latest/download/sorcerer-lackey-installer.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: the version asked for
+        shell: bash
+        run: |
+          test "$(scry --version)" = "scry $VERSION"
+          test "$(conjure --version)" = "conjure $VERSION"
+          test "$(spellbook --version)" = "spellbook $VERSION"
+          test "$(lackey --version)" = "lackey $VERSION"
+      - name: doctor on the bistro demo
+        shell: bash
+        run: scripts/smoke-review --doctor-only
+  registries:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: the version on the Marketplace, Open VSX and crates.io
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/smoke-registries "$VERSION"
+  cargo-install:
+    needs: [version, registries]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+      # crates.io's API (what registries asked) can list a version a few minutes before its index
+      # does, so a "could not find" is tried again, a minute apart, at most five times
+      - name: cargo install from crates.io
+        shell: bash
+        run: |
+          # `shell: bash` runs with -e and pipefail: without this, a failed install ends the
+          # step before its log is read, and nothing is tried again
+          set +e
+          for attempt in 1 2 3 4 5; do
+            cargo install --locked sorcerer-scry --version "$VERSION" 2>&1 | tee "$RUNNER_TEMP/install.log"
+            status=${PIPESTATUS[0]}
+            if [ "$status" = 0 ] || ! grep -q 'could not find' "$RUNNER_TEMP/install.log"; then exit "$status"; fi
+            echo "crates.io's index does not list $VERSION yet (attempt $attempt of 5); trying again in a minute"
+            sleep 60
+          done
+          exit 1
+      - name: the version asked for
+        run: test "$(scry --version)" = "scry $VERSION"

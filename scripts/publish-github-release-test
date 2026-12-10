@@ -23,7 +23,9 @@ case "$1 $2" in
     [ -f "$STATE/exists" ] || { echo "release not found" >&2; exit 1; }
     draft=true; [ -f "$STATE/published" ] && draft=false
     echo '{"databaseId":7,"isDraft":'$draft',"uploadUrl":"https://uploads.example/repos/o/r/releases/7/assets{?name,label}"}' ;;
-  "release create") touch "$STATE/exists" ;;
+  "release create")
+    touch "$STATE/exists"
+    while [ $# -gt 0 ]; do [ "$1" = --notes-file ] && cp "$2" "$STATE/notes"; shift; done ;;
   "release edit") ;;
   "api --paginate")
     jq -R -n '[inputs | split(" ") | {id: (.[0] | tonumber), name: .[1], size: (.[2] | tonumber), state: .[3],
@@ -101,6 +103,23 @@ grep -q '^gh release create v1.0.0 --draft --target abc --title v1.0.0 --notes-f
 tail -1 "$LOG" | grep -q -x 'gh release edit v1.0.0 --draft=false --latest' || fail "not undrafted and latest at the end"
 [ "$(grep -c '^sleep 2$' "$LOG")" = 3 ] || fail "uploads not paced two seconds apart"
 
+# the notes open with the Install block, then dist's announcement as it was; every installer
+# line in the block is the README's, word for word
+grep -q -x '## Install' <(head -1 "$STATE/notes") || fail "the notes do not open with the Install block"
+tail -1 "$STATE/notes" | grep -q -x 'the notes' || fail "dist's notes are not after the block"
+installer_lines=$(grep -E '^(curl|powershell) ' "$STATE/notes")
+[ "$(wc -l <<<"$installer_lines" | tr -d ' ')" = 8 ] || fail "not the four shell and four PowerShell lines: $installer_lines"
+while read -r line; do
+  grep -q -x -F "$line" "$here/../README.md" || fail "an installer line is not the README's: $line"
+done <<<"$installer_lines"
+# and every installer line of the README is in the block (a tool added there is added here)
+while read -r line; do
+  grep -q -x -F "$line" "$STATE/notes" || fail "a README installer line is not in the block: $line"
+done < <(grep -E '^(curl|powershell) .*installer\.(sh|ps1)' "$here/../README.md")
+grep -q 'This is a prerelease' "$STATE/notes" && fail "a release's notes say it is a prerelease"
+grep -q 'grammar libraries' "$STATE/notes" || fail "the notes do not say what the .so/.dylib/.dll files are"
+grep -q 'sorcerer-tools-<version>.vsix' "$STATE/notes" || fail "the notes do not say what the .vsix is"
+
 fresh; answers "b.tar.gz retry-after 7"
 expect "rate limited with Retry-After" 0
 grep -q -x 'sleep 7' "$LOG" || fail "did not wait the Retry-After"
@@ -161,6 +180,7 @@ grep -q '^upload ' "$LOG" && fail "a file whose digest matches was sent again"
 
 fresh; PRERELEASE_FLAG=--prerelease expect "a prerelease" 0
 grep -q '^gh release create v1.0.0 --draft --target abc --prerelease' "$LOG" || fail "not made a prerelease"
+grep -q 'This is a prerelease' "$STATE/notes" || fail "a prerelease's notes do not say the lines install the latest release"
 tail -1 "$LOG" | grep -q -x 'gh release edit v1.0.0 --draft=false' || fail "a prerelease marked latest"
 
 # a release people already see is left as it is: a re-run of a finished release (or of one
